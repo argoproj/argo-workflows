@@ -8,6 +8,7 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/config"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	memodb "github.com/argoproj/argo-workflows/v4/util/memo/db"
 )
 
 func TestUpdateConfig(t *testing.T) {
@@ -21,6 +22,7 @@ func TestUpdateConfig(t *testing.T) {
 	assert.NotNil(t, controller.archiveLabelSelector)
 	assert.NotNil(t, controller.wfArchive)
 	assert.NotNil(t, controller.offloadNodeStatusRepo)
+	assert.Equal(t, memodb.NullMemoizationDB, controller.memoQueries)
 }
 
 func TestUpdateConfigRejectsInvalidHotWorkers(t *testing.T) {
