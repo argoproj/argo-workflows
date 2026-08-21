@@ -5,6 +5,15 @@ For the upgrading guide to a specific version of workflows change the documentat
 Breaking changes  typically (sometimes we don't realise they are breaking) have "!" in the commit message, as per
 the [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/#summary).
 
+## Upgrading to v4.0.17
+
+### SSO users are logged out once on upgrade
+
+The SSO session token format has changed to fix SSO login, which fails in v4.0.16 because the server can't read the session tokens it issues ([#16748](https://github.com/argoproj/argo-workflows/pull/16748)).
+Session cookies issued by v4.0.15 or earlier fail to validate after the upgrade, so users are redirected to log in again once; new sessions work as normal.
+CLI users who saved a token from `argo auth token` need to re-fetch it.
+No configuration or secret changes are required.
+
 ## Upgrading to v4.0.7 and v3.7.16
 
 ### Outputs of skipped and omitted steps and tasks now resolve
