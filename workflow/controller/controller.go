@@ -217,6 +217,9 @@ type WorkflowController struct {
 	poolHealth dispatch.PoolHealth
 	// hotWorkersAtStart is whether hot workers were enabled when the controller started (recordHotWorkers)
 	hotWorkersAtStart atomic.Int32
+	wfActionInformer  cache.SharedIndexInformer
+	wfActionQueue     workqueue.TypedRateLimitingInterface[string]
+	wfActionGCQueue   workqueue.TypedDelayingInterface[string]
 
 	// progressPatchTickDuration defines how often the executor will patch pod annotations if an updated progress is found.
 	// Default is 1m and can be configured using the env var ARGO_PROGRESS_PATCH_TICK_DURATION.
@@ -375,6 +378,8 @@ func NewWorkflowController(ctx context.Context, restConfig *rest.Config, kubecli
 	wfc.wfQueue = wfc.metrics.RateLimiterWithBusyWorkers(ctx, &fixedItemIntervalRateLimiter{requeueTime: wfc.requeueTime}, "workflow_queue")
 	wfc.throttler = wfc.newThrottler()
 	wfc.wfArchiveQueue = wfc.metrics.RateLimiterWithBusyWorkers(ctx, workqueue.DefaultTypedControllerRateLimiter[string](), "workflow_archive_queue")
+	wfc.wfActionQueue = wfc.metrics.RateLimiterWithBusyWorkers(ctx, workqueue.DefaultTypedControllerRateLimiter[string](), "workflow_action_queue")
+	wfc.wfActionGCQueue = workqueue.NewTypedDelayingQueueWithConfig(workqueue.TypedDelayingQueueConfig[string]{Name: "workflow_action_gc_queue"})
 
 	return &wfc, nil
 }
@@ -467,6 +472,8 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 	// The archive workers block in Get() until the queue shuts down, so
 	// cancelling their context alone does not release them.
 	defer wfc.wfArchiveQueue.ShutDown()
+	defer wfc.wfActionQueue.ShutDown()
+	defer wfc.wfActionGCQueue.ShutDown()
 
 	logger.WithFields(argo.GetVersion().Fields()).WithFields(logging.Fields{
 		"instanceID":         wfc.Config.InstanceID,
@@ -504,6 +511,7 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 		logger.WithError(err).Error(ctx, "Failed to register pool gauges")
 		os.Exit(1)
 	}
+	wfc.wfActionInformer = wfc.newWorkflowActionInformer(ctx)
 	_, err = wfc.addWorkflowInformerHandlers(ctx)
 	if err != nil {
 		logger.WithError(err).Error(ctx, "Failed to add workflow informer handlers")
@@ -540,12 +548,13 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 	go wfc.taskResultInformer.Run(ctx.Done())
 	go wfc.pooledTaskSetInformer.Run(ctx.Done())
 	go wfc.poolPodInformer.Run(ctx.Done())
+	go wfc.wfActionInformer.Run(ctx.Done())
 	wfc.createClusterWorkflowTemplateInformer(ctx)
 	go wfc.runPodController(ctx, podCleanupWorkers)
 
 	// Wait for all involved caches to be synced, before processing items from the queue is started
 	_, syncSpan := wfc.tracing.StartStartupCacheSync(ctx)
-	if !cache.WaitForCacheSync(ctx.Done(), wfc.cachesToSync(nsInformerHasSynced, semaphoreConfigMapInformerHasSynced)...) {
+	if !cache.WaitForCacheSync(ctx.Done(), wfc.cachesToSync(nsInformerHasSynced, semaphoreConfigMapInformerHasSynced, wfc.wfActionInformer.HasSynced)...) {
 		logger.Error(ctx, "Timed out waiting for caches to sync")
 		os.Exit(1)
 	}
@@ -572,6 +581,12 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 	for range wfArchiveWorkers {
 		go wait.UntilWithContext(archiveCtx, wfc.runArchiveWorker, time.Second)
 	}
+
+	actionCtx, _ := logger.WithField("component", "workflow_action_worker").InContext(ctx)
+	for range 2 {
+		go wait.UntilWithContext(actionCtx, wfc.runActionWorker, time.Second)
+	}
+	go wait.UntilWithContext(actionCtx, wfc.runActionGCWorker, time.Second)
 	if wfc.cacheGCPeriod != 0 {
 		go wait.JitterUntilWithContext(ctx, wfc.syncAllCacheForGC, wfc.cacheGCPeriod, 0.0, true)
 	}

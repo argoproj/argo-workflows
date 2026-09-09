@@ -96,7 +96,7 @@ var testExporter *telemetry.TestMetricsExporter
 
 // newController builds a test controller from fake API objects and configuration
 // callbacks, then starts and syncs its informers. The returned cancel function
-// stops background work and shuts down the workflow queue.
+// stops background work and shuts down the workflow and workflow action queues.
 func newController(ctx context.Context, options ...any) (context.CancelFunc, *WorkflowController) {
 	// get all the objects and add to the fake
 	var objects, coreObjects []runtime.Object
@@ -185,6 +185,8 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		wfc.entrypoint = entrypoint.New(kube, wfc.Config.Images)
 		wfc.wfQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.wfArchiveQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+		wfc.wfActionQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+		wfc.wfActionGCQueue = workqueue.NewTypedDelayingQueue[string]()
 		wfc.throttler = wfc.newThrottler()
 		wfc.rateLimiter = wfc.newRateLimiter()
 	}
@@ -200,6 +202,7 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		wfc.poolPodInformer = wfc.newPoolPodInformer(ctx)
 		wfc.recordHotWorkers()
 		_ = wfc.registerPoolGauges()
+		wfc.wfActionInformer = wfc.newWorkflowActionInformer(ctx)
 		wfc.wftmplInformer = informerFactory.Argoproj().V1alpha1().WorkflowTemplates()
 		_, _ = wfc.addWorkflowInformerHandlers(ctx)
 		wfc.PodController = pod.NewController(ctx, &wfc.Config, wfc.restConfig, "", wfc.kubeclientset, wfc.wfInformer, wfc.metrics,
@@ -217,6 +220,7 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		go wfc.taskResultInformer.Run(ctx.Done())
 		go wfc.pooledTaskSetInformer.Run(ctx.Done())
 		go wfc.poolPodInformer.Run(ctx.Done())
+		go wfc.wfActionInformer.Run(ctx.Done())
 		wfc.cwftmplInformer = informerFactory.Argoproj().V1alpha1().ClusterWorkflowTemplates()
 		go wfc.cwftmplInformer.Informer().Run(ctx.Done())
 		go wfc.typedConfigMapInformer.Run(ctx.Done())
@@ -231,6 +235,7 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 			wfc.taskResultInformer,
 			wfc.pooledTaskSetInformer,
 			wfc.poolPodInformer,
+			wfc.wfActionInformer,
 			wfc.typedConfigMapInformer,
 		} {
 			for !c.HasSynced() {
@@ -241,6 +246,8 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 	return func() {
 		cancel()
 		wfc.wfQueue.ShutDown()
+		wfc.wfActionQueue.ShutDown()
+		wfc.wfActionGCQueue.ShutDown()
 	}, wfc
 }
 
