@@ -196211,6 +196211,8 @@ rules:
   - workflowtasksets/finalizers
   - workflowtaskresults
   - workflowtaskresults/finalizers
+  - workflowactions
+  - workflowactions/finalizers
   verbs:
   - create
   - delete
@@ -196243,6 +196245,8 @@ rules:
   - clusterworkflowtemplates/finalizers
   - workflowtaskresults
   - workflowtaskresults/finalizers
+  - workflowactions
+  - workflowactions/finalizers
   verbs:
   - create
   - delete
@@ -196275,6 +196279,8 @@ rules:
   - clusterworkflowtemplates/finalizers
   - workflowtaskresults
   - workflowtaskresults/finalizers
+  - workflowactions
+  - workflowactions/finalizers
   verbs:
   - get
   - list
@@ -196355,6 +196361,22 @@ rules:
   - patch
   - delete
   - deletecollection
+- apiGroups:
+  - argoproj.io
+  resources:
+  - workflowactions
+  verbs:
+  - get
+  - list
+  - watch
+  - delete
+- apiGroups:
+  - argoproj.io
+  resources:
+  - workflowactions/status
+  verbs:
+  - update
+  - patch
 - apiGroups:
   - ""
   resources:
@@ -196480,6 +196502,15 @@ rules:
   - update
   - patch
   - delete
+- apiGroups:
+  - argoproj.io
+  resources:
+  - workflowactions
+  verbs:
+  - create
+  - get
+  - list
+  - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
