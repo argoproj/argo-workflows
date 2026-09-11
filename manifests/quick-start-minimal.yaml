@@ -6046,10 +6046,11 @@ spec:
                 type: boolean
               suspend:
                 description: |-
-                  Suspend will suspend the workflow and prevent execution of any future steps in the workflow.
-                  This field is deprecated: create the Workflow with startSuspended instead, and suspend or
-                  resume a running Workflow with a WorkflowAction. It is still honored for now, and the
-                  controller keeps it in sync with status.suspended.
+                  Suspend will suspend the workflow and prevent execution of any future steps in it.
+                  Setting it on a started Workflow is deprecated: suspend or resume a running Workflow with a
+                  WorkflowAction instead. Setting it at creation time ("start suspended") remains supported,
+                  as does startSuspended. It is still honored for now, and the controller keeps it in sync
+                  with status.suspended.
                 type: boolean
               synchronization:
                 description: Synchronization holds synchronization lock configuration
@@ -49989,10 +49990,11 @@ spec:
                     type: boolean
                   suspend:
                     description: |-
-                      Suspend will suspend the workflow and prevent execution of any future steps in the workflow.
-                      This field is deprecated: create the Workflow with startSuspended instead, and suspend or
-                      resume a running Workflow with a WorkflowAction. It is still honored for now, and the
-                      controller keeps it in sync with status.suspended.
+                      Suspend will suspend the workflow and prevent execution of any future steps in it.
+                      Setting it on a started Workflow is deprecated: suspend or resume a running Workflow with a
+                      WorkflowAction instead. Setting it at creation time ("start suspended") remains supported,
+                      as does startSuspended. It is still honored for now, and the controller keeps it in sync
+                      with status.suspended.
                     type: boolean
                   synchronization:
                     description: Synchronization holds synchronization lock configuration
@@ -97002,10 +97004,11 @@ spec:
                 type: boolean
               suspend:
                 description: |-
-                  Suspend will suspend the workflow and prevent execution of any future steps in the workflow.
-                  This field is deprecated: create the Workflow with startSuspended instead, and suspend or
-                  resume a running Workflow with a WorkflowAction. It is still honored for now, and the
-                  controller keeps it in sync with status.suspended.
+                  Suspend will suspend the workflow and prevent execution of any future steps in it.
+                  Setting it on a started Workflow is deprecated: suspend or resume a running Workflow with a
+                  WorkflowAction instead. Setting it at creation time ("start suspended") remains supported,
+                  as does startSuspended. It is still honored for now, and the controller keeps it in sync
+                  with status.suspended.
                 type: boolean
               synchronization:
                 description: Synchronization holds synchronization lock configuration
@@ -158318,10 +158321,11 @@ spec:
                 type: boolean
               suspend:
                 description: |-
-                  Suspend will suspend the workflow and prevent execution of any future steps in the workflow.
-                  This field is deprecated: create the Workflow with startSuspended instead, and suspend or
-                  resume a running Workflow with a WorkflowAction. It is still honored for now, and the
-                  controller keeps it in sync with status.suspended.
+                  Suspend will suspend the workflow and prevent execution of any future steps in it.
+                  Setting it on a started Workflow is deprecated: suspend or resume a running Workflow with a
+                  WorkflowAction instead. Setting it at creation time ("start suspended") remains supported,
+                  as does startSuspended. It is still honored for now, and the controller keeps it in sync
+                  with status.suspended.
                 type: boolean
               synchronization:
                 description: Synchronization holds synchronization lock configuration
@@ -196409,6 +196413,7 @@ rules:
   resources:
   - workflowactions
   verbs:
+  - create
   - get
   - list
   - watch
@@ -196419,7 +196424,6 @@ rules:
   - workflowactions/status
   verbs:
   - update
-  - patch
 - apiGroups:
   - ""
   resources:
@@ -196552,7 +196556,6 @@ rules:
   verbs:
   - create
   - get
-  - list
   - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
