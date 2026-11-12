@@ -27,9 +27,13 @@ func TestingNewController(podInformer cache.SharedIndexInformer) *Controller {
 }
 
 // TestingCleanupQueued reports whether a cleanup is queued, and not yet done,
-// for key: the pod's namespace/name/action, with /uid for deletePodByUID.
+// for key: the pod's namespace/name/action, with /uid for UID-based cleanup.
 func (c *Controller) TestingCleanupQueued(key string) bool {
 	c.cleanupMu.Lock()
 	defer c.cleanupMu.Unlock()
 	return c.cleanupRequests[key] != nil
+}
+
+func (c *Controller) TestingQueueLen() int {
+	return c.workqueue.Len()
 }
