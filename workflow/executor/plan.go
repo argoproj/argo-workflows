@@ -24,6 +24,9 @@ const (
 	// and collects each task while its main container, looping, runs the
 	// pool's tasks one after another.
 	LayoutPool
+	// LayoutResource issues resource requests in the resource agent: no
+	// files, no containers and no plan.
+	LayoutResource
 )
 
 // linksInputArtifacts reports whether main sees its input artifacts as
@@ -44,6 +47,8 @@ func (l Layout) String() string {
 		return "agent"
 	case LayoutPool:
 		return "pool"
+	case LayoutResource:
+		return "resource"
 	}
 	return fmt.Sprintf("Layout(%d)", int(l))
 }
