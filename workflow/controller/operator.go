@@ -1423,7 +1423,7 @@ func (woc *wfOperationCtx) saveMemoizedOutputs(ctx context.Context, node *wfv1.N
 	if node.MemoizationStatus == nil || !node.Succeeded() {
 		return nil
 	}
-	if err := woc.saveMemoizationCache(ctx, node, nil); err != nil {
+	if err := woc.saveMemoizationCache(ctx, node); err != nil {
 		woc.log.WithFields(logging.Fields{"nodeID": node.ID}).WithError(err).Error(ctx, "Failed to save node outputs to cache")
 		return err
 	}
@@ -2948,6 +2948,7 @@ func (woc *wfOperationCtx) initializeExecutableNode(ctx context.Context, nodeNam
 			Hit:       false,
 			Key:       executeTmpl.Memoize.Key,
 			CacheName: executeTmpl.Memoize.Cache.ConfigMap.Name,
+			MaxAge:    executeTmpl.Memoize.MaxAge,
 		}
 		node.MemoizationStatus = memoizationStatus
 	}
