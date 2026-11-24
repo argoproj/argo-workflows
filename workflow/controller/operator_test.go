@@ -3925,16 +3925,19 @@ spec:
 
 func TestPDBCreation(t *testing.T) {
 	wf := wfv1.MustUnmarshalWorkflow("@testdata/operator/pdbwf.yaml")
+	wf.UID = "my-uid"
 	cancel, controller := newController(logging.TestContext(t.Context()), wf)
 	defer cancel()
 	ctx := logging.TestContext(t.Context())
 
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
 	woc.operate(ctx)
-	pdb, _ := controller.kubeclientset.PolicyV1().PodDisruptionBudgets("").Get(ctx, woc.wf.Name, metav1.GetOptions{})
+	pdb, err := controller.kubeclientset.PolicyV1().PodDisruptionBudgets("").Get(ctx, woc.wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
 	assert.Equal(t, pdb.Name, wf.Name)
+	assert.True(t, metav1.IsControlledBy(pdb, woc.wf))
 	ctx = woc.markWorkflowSuccess(ctx)
-	_, err := controller.kubeclientset.PolicyV1().PodDisruptionBudgets("").Get(ctx, woc.wf.Name, metav1.GetOptions{})
+	_, err = controller.kubeclientset.PolicyV1().PodDisruptionBudgets("").Get(ctx, woc.wf.Name, metav1.GetOptions{})
 	require.EqualError(t, err, "poddisruptionbudgets.policy \"my-pdb-wf\" not found")
 
 	// Test when PDB already exists
@@ -3955,6 +3958,7 @@ func TestPDBCreation(t *testing.T) {
 
 	woc = newWorkflowOperationCtx(ctx, wf, controller)
 	woc.operate(ctx)
+	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 	pdb, _ = controller.kubeclientset.PolicyV1().PodDisruptionBudgets("").Get(ctx, woc.wf.Name, metav1.GetOptions{})
 	assert.Equal(t, pdb.Name, wf.Name)
 }
@@ -3973,6 +3977,104 @@ func TestPDBCreationRaceDelete(t *testing.T) {
 	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
 	woc.operate(ctx)
 	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
+}
+
+// A PDB that has the workflow's name but is not controlled by it is neither adopted nor deleted.
+// The workflow fails with Error, unless the PDB is controlled by another Workflow or is being
+// deleted: then it is left by an earlier workflow of the same name, so the workflow is requeued.
+func TestPDBNotOwnedByWorkflow(t *testing.T) {
+	otherWf := wfv1.MustUnmarshalWorkflow("@testdata/operator/pdbwf.yaml")
+	otherWf.UID = "other-uid"
+	replicaSet := &metav1.ObjectMeta{Name: "my-rs", UID: "rs-uid"}
+	for name, tt := range map[string]struct {
+		owners    []metav1.OwnerReference
+		deleting  bool
+		wantPhase wfv1.WorkflowPhase
+	}{
+		"no owner":         {wantPhase: wfv1.WorkflowError},
+		"other controller": {owners: []metav1.OwnerReference{*metav1.NewControllerRef(replicaSet, schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "ReplicaSet"})}, wantPhase: wfv1.WorkflowError},
+		"earlier workflow": {owners: []metav1.OwnerReference{*metav1.NewControllerRef(otherWf, wfv1.SchemeGroupVersion.WithKind(workflow.WorkflowKind))}, wantPhase: wfv1.WorkflowUnknown},
+		"being deleted":    {deleting: true, wantPhase: wfv1.WorkflowUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wf := wfv1.MustUnmarshalWorkflow("@testdata/operator/pdbwf.yaml")
+			wf.UID = "my-uid"
+			cancel, controller := newController(logging.TestContext(t.Context()), wf)
+			defer cancel()
+			ctx := logging.TestContext(t.Context())
+			pdbs := controller.kubeclientset.PolicyV1().PodDisruptionBudgets(wf.Namespace)
+			meta := metav1.ObjectMeta{Name: wf.Name, OwnerReferences: tt.owners}
+			if tt.deleting {
+				now := metav1.Now()
+				meta.DeletionTimestamp = &now
+			}
+			_, err := pdbs.Create(ctx, &policyv1.PodDisruptionBudget{
+				ObjectMeta: meta,
+				Spec:       policyv1.PodDisruptionBudgetSpec{MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 1}},
+			}, metav1.CreateOptions{})
+			require.NoError(t, err)
+
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+			err = woc.createPDBResource(ctx)
+			require.Error(t, err)
+			if tt.wantPhase == wfv1.WorkflowError {
+				require.ErrorIs(t, err, ErrPDBNotOwned)
+			} else {
+				require.NotErrorIs(t, err, ErrPDBNotOwned)
+			}
+
+			woc.operate(ctx)
+			assert.Equal(t, tt.wantPhase, woc.wf.Status.Phase)
+			if tt.wantPhase == wfv1.WorkflowError {
+				assert.Contains(t, woc.wf.Status.Message, "not owned by this workflow")
+			}
+
+			// Marking the workflow Error ran the PDB cleanup, which must have left this PDB alone.
+			pdb, err := pdbs.Get(ctx, wf.Name, metav1.GetOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, int32(1), pdb.Spec.MinAvailable.IntVal)
+		})
+	}
+}
+
+// A failed read of an existing PDB is retried on create and returned from delete, never taken as success.
+func TestPDBGetError(t *testing.T) {
+	failPDBGet := func(controller *WorkflowController) {
+		controller.kubeclientset.(*fake.Clientset).PrependReactor("get", "poddisruptionbudgets", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierr.NewInternalError(fmt.Errorf("pdb get failed"))
+		})
+	}
+
+	t.Run("create", func(t *testing.T) {
+		wf := wfv1.MustUnmarshalWorkflow("@testdata/operator/pdbwf.yaml")
+		wf.UID = "my-uid"
+		cancel, controller := newController(logging.TestContext(t.Context()), wf)
+		defer cancel()
+		ctx := logging.TestContext(t.Context())
+		_, err := controller.kubeclientset.PolicyV1().PodDisruptionBudgets(wf.Namespace).Create(ctx, &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: wf.Name}}, metav1.CreateOptions{})
+		require.NoError(t, err)
+		failPDBGet(controller)
+
+		woc := newWorkflowOperationCtx(ctx, wf, controller)
+		woc.operate(ctx)
+		assert.Equal(t, wfv1.WorkflowUnknown, woc.wf.Status.Phase)
+	})
+
+	t.Run("delete", func(t *testing.T) {
+		wf := wfv1.MustUnmarshalWorkflow("@testdata/operator/pdbwf.yaml")
+		wf.UID = "my-uid"
+		cancel, controller := newController(logging.TestContext(t.Context()), wf)
+		defer cancel()
+		ctx := logging.TestContext(t.Context())
+		woc := newWorkflowOperationCtx(ctx, wf, controller)
+		woc.operate(ctx)
+		require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+		failPDBGet(controller)
+
+		require.Error(t, woc.deletePDBResource(ctx))
+		_, err := controller.kubeclientset.(*fake.Clientset).Tracker().Get(policyv1.SchemeGroupVersion.WithResource("poddisruptionbudgets"), wf.Namespace, wf.Name)
+		require.NoError(t, err)
+	})
 }
 
 func TestStatusConditions(t *testing.T) {

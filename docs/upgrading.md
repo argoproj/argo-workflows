@@ -7,6 +7,13 @@ the [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/#summar
 
 ## Upgrading to v4.2
 
+### A workflow named after a PodDisruptionBudget it does not own now fails
+
+A workflow with `podDisruptionBudget` set creates a PodDisruptionBudget with the workflow's name, controlled by the workflow.
+If a PodDisruptionBudget with that name already exists and the workflow does not control it, the workflow now fails with `Error` and the controller leaves that PodDisruptionBudget in place.
+Previously the workflow used the existing PodDisruptionBudget, and the controller deleted it when the workflow completed.
+If the existing PodDisruptionBudget is controlled by another Workflow or is being deleted, for example because you deleted and recreated a workflow with the same name, the workflow waits until the PodDisruptionBudget has gone and then starts.
+
 ### ContainerSet siblings are no longer terminated when one container fails
 
 Previously, as soon as any container in a `containerSet` exited with a non-zero exit code, the controller terminated the whole pod, killing any sibling containers that were still running.

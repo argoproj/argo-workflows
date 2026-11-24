@@ -158,6 +158,8 @@ var (
 	// ErrParallelismReached indicates this workflow reached its parallelism limit
 	ErrParallelismReached       = argoerrors.New(argoerrors.CodeForbidden, "Max parallelism reached")
 	ErrResourceRateLimitReached = argoerrors.New(argoerrors.CodeForbidden, "resource creation rate-limit reached")
+	// ErrPDBNotOwned indicates that a PodDisruptionBudget with the workflow's name exists and no workflow controls it
+	ErrPDBNotOwned = errors.New("PodDisruptionBudget already exists and is not owned by this workflow")
 	// ErrTimeout indicates a specific template timed out
 	ErrTimeout = argoerrors.New(argoerrors.CodeTimeout, "timeout")
 	// ErrMaxDepthExceeded indicates that the maximum recursion depth was exceeded
@@ -389,6 +391,10 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		pdbErr := woc.createPDBResource(ctx)
 		if pdbErr != nil {
 			woc.log.WithError(pdbErr).WithField("workflow", woc.wf.Name).Error(ctx, "PDB creation failed")
+			if errors.Is(pdbErr, ErrPDBNotOwned) {
+				woc.markWorkflowError(ctx, pdbErr)
+				return
+			}
 			woc.requeue()
 			return
 		}
@@ -4370,9 +4376,25 @@ func (woc *wfOperationCtx) createPDBResource(ctx context.Context) error {
 		},
 		Spec: pdbSpec,
 	}
-	_, err := woc.controller.kubeclientset.PolicyV1().PodDisruptionBudgets(woc.wf.Namespace).Create(ctx, &newPDB, metav1.CreateOptions{})
+	pdbClient := woc.controller.kubeclientset.PolicyV1().PodDisruptionBudgets(woc.wf.Namespace)
+	_, err := pdbClient.Create(ctx, &newPDB, metav1.CreateOptions{})
 	if err != nil {
 		if apierr.IsAlreadyExists(err) {
+			existing, getErr := pdbClient.Get(ctx, newPDB.Name, metav1.GetOptions{})
+			if getErr != nil {
+				return getErr
+			}
+			if !metav1.IsControlledBy(existing, woc.wf) {
+				// A PDB controlled by another Workflow was left by an earlier workflow of the
+				// same name, and the garbage collector removes it once that workflow has gone.
+				// Retry until it, or a PDB that is being deleted, has gone.
+				ref := metav1.GetControllerOf(existing)
+				earlierWorkflow := ref != nil && ref.APIVersion == wfv1.SchemeGroupVersion.String() && ref.Kind == workflow.WorkflowKind
+				if earlierWorkflow || existing.DeletionTimestamp != nil {
+					return fmt.Errorf("PodDisruptionBudget %s still belongs to an earlier workflow or is being deleted", newPDB.Name)
+				}
+				return fmt.Errorf("%w: %s", ErrPDBNotOwned, newPDB.Name)
+			}
 			woc.log.Info(ctx, "PDB resource already exists for workflow.")
 			return nil
 		}
@@ -4387,18 +4409,35 @@ func (woc *wfOperationCtx) deletePDBResource(ctx context.Context) error {
 	if woc.execWf.Spec.PodDisruptionBudget == nil {
 		return nil
 	}
+	pdbClient := woc.controller.kubeclientset.PolicyV1().PodDisruptionBudgets(woc.wf.Namespace)
+	// The PDB is named after the workflow, so a PDB with that name may belong to something
+	// else. Read it and delete it only if this workflow controls it.
 	err := waitutil.Backoff(retry.DefaultRetry(ctx), func() (bool, error) {
-		err := woc.controller.kubeclientset.PolicyV1().PodDisruptionBudgets(woc.wf.Namespace).Delete(ctx, woc.wf.Name, metav1.DeleteOptions{})
+		pdb, err := pdbClient.Get(ctx, woc.wf.Name, metav1.GetOptions{})
 		if apierr.IsNotFound(err) {
 			return true, nil
 		}
-		return !errorsutil.IsTransientErr(ctx, err), err
+		if err != nil {
+			return !errorsutil.IsTransientErr(ctx, err), err
+		}
+		if !metav1.IsControlledBy(pdb, woc.wf) {
+			woc.log.Warn(ctx, "PDB resource is not owned by this workflow, not deleting it.")
+			return true, nil
+		}
+		err = pdbClient.Delete(ctx, pdb.Name, metav1.DeleteOptions{})
+		if apierr.IsNotFound(err) {
+			return true, nil
+		}
+		if err != nil {
+			return !errorsutil.IsTransientErr(ctx, err), err
+		}
+		woc.log.Info(ctx, "Deleted PDB resource for workflow.")
+		return true, nil
 	})
 	if err != nil {
 		woc.log.WithField("err", err).Error(ctx, "Unable to delete PDB resource for workflow.")
 		return err
 	}
-	woc.log.Info(ctx, "Deleted PDB resource for workflow.")
 	return nil
 }
 
