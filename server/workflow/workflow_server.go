@@ -396,7 +396,7 @@ func (s *workflowServer) WatchEvents(req *workflowpkg.WatchEventsRequest, ws wor
 	ctx := ws.Context()
 	kubeClient := auth.GetKubeClient(ctx)
 	opts := req.ListOptions.K8sOrZero()
-	s.instanceIDService.With(opts)
+	// Kubernetes Events do not inherit the instance ID label from their involved object.
 	eventInterface := kubeClient.CoreV1().Events(req.Namespace)
 	watch, err := eventInterface.Watch(ctx, *opts)
 	if err != nil {
