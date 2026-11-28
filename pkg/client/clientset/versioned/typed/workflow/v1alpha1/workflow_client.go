@@ -17,6 +17,7 @@ type ArgoprojV1alpha1Interface interface {
 	WorkflowsGetter
 	WorkflowActionsGetter
 	WorkflowArtifactGCTasksGetter
+	WorkflowArtifactRepositoriesGetter
 	WorkflowEventBindingsGetter
 	WorkflowTaskResultsGetter
 	WorkflowTaskSetsGetter
@@ -46,6 +47,10 @@ func (c *ArgoprojV1alpha1Client) WorkflowActions(namespace string) WorkflowActio
 
 func (c *ArgoprojV1alpha1Client) WorkflowArtifactGCTasks(namespace string) WorkflowArtifactGCTaskInterface {
 	return newWorkflowArtifactGCTasks(c, namespace)
+}
+
+func (c *ArgoprojV1alpha1Client) WorkflowArtifactRepositories(namespace string) WorkflowArtifactRepositoryInterface {
+	return newWorkflowArtifactRepositories(c, namespace)
 }
 
 func (c *ArgoprojV1alpha1Client) WorkflowEventBindings(namespace string) WorkflowEventBindingInterface {

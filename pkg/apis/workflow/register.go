@@ -44,4 +44,6 @@ const (
 	WorkflowActionPlural             string = "workflowactions"
 	WorkflowActionShortName          string = "wfa"
 	WorkflowActionFullName           string = WorkflowActionPlural + "." + Group
+	WorkflowArtifactRepositoryKind   string = "WorkflowArtifactRepository"
+	WorkflowArtifactRepositoryPlural string = "workflowartifactrepositories"
 )
