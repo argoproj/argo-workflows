@@ -16,6 +16,8 @@ type Interface interface {
 	Workflows() TypedWorkflowInformer
 	// WorkflowArtifactGCTasks returns a WorkflowArtifactGCTaskInformer.
 	WorkflowArtifactGCTasks() TypedWorkflowArtifactGCTaskInformer
+	// WorkflowArtifactRepositories returns a WorkflowArtifactRepositoryInformer.
+	WorkflowArtifactRepositories() TypedWorkflowArtifactRepositoryInformer
 	// WorkflowEventBindings returns a WorkflowEventBindingInformer.
 	WorkflowEventBindings() TypedWorkflowEventBindingInformer
 	// WorkflowTaskResults returns a WorkflowTaskResultInformer.
@@ -55,6 +57,11 @@ func (v *version) Workflows() TypedWorkflowInformer {
 // WorkflowArtifactGCTasks returns a TypedWorkflowArtifactGCTaskInformer.
 func (v *version) WorkflowArtifactGCTasks() TypedWorkflowArtifactGCTaskInformer {
 	return &workflowArtifactGCTaskInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
+}
+
+// WorkflowArtifactRepositories returns a TypedWorkflowArtifactRepositoryInformer.
+func (v *version) WorkflowArtifactRepositories() TypedWorkflowArtifactRepositoryInformer {
+	return &workflowArtifactRepositoryInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
 }
 
 // WorkflowEventBindings returns a TypedWorkflowEventBindingInformer.
