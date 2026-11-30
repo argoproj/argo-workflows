@@ -233,11 +233,13 @@ The Kubernetes versions you can run Argo Workflows on are listed under Tested Ve
   Go raises a lower version to the one Argo Workflows requires; a higher version may not compile.
   To list the versions Argo Workflows requires, run `go mod graph | grep '^github.com/argoproj/argo-workflows/v4@' | grep ' k8s.io/'` in your module.
   No build tag is needed.
-* client-go v0.36 and v0.37 turn on new informer behaviour by default, in the workflow controller and the Argo Server alike.
+* client-go v0.36 and v0.37 turn on new client behaviour by default, in every Argo Workflows component that talks to the Kubernetes API: the workflow controller, the Argo Server and the `argoexec` containers in workflow pods.
   With `AtomicFIFO`, an informer applies a whole list or relist to its cache before it calls the event handlers for the objects in it.
   `UnlockWhileProcessingFIFO` lets an informer queue new watch events while it is still processing earlier ones.
   `ClientsAllowCARotation` lets clients pick up a rotated Kubernetes API server certificate authority without a restart.
-  If you suspect one of these, you can turn it off with an environment variable named `KUBE_FEATURE_<name>`, for example `KUBE_FEATURE_AtomicFIFO=false`, on the `workflow-controller` or `argo-server` container.
+  `ClientsAllowTLSCacheGC` lets clients drop cached TLS transports they no longer use.
+  If you suspect one of these, you can turn it off with an environment variable named `KUBE_FEATURE_<name>`, for example `KUBE_FEATURE_AtomicFIFO=false`, on the affected container.
+  `InOrderInformers`, which was already on by default, can no longer be turned off.
 * The list and watch endpoints of the HTTP API accept the new Kubernetes `listOptions.shardSelector` query parameter, which is in the OpenAPI spec and the generated SDKs.
   It is an alpha Kubernetes field that needs the `ShardedListAndWatch` feature gate on the Kubernetes API server.
 

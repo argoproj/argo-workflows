@@ -30,6 +30,7 @@ func goldenMessages() map[string]proto.Message {
 			LabelSelector: "a=b", FieldSelector: "metadata.name=x", Watch: true, ResourceVersion: "12",
 			ResourceVersionMatch: metav1.ResourceVersionMatchNotOlderThan, TimeoutSeconds: ptr.To[int64](30),
 			Limit: 5, Continue: "token", AllowWatchBookmarks: true, SendInitialEvents: new(true),
+			ShardSelector: "shardRange(object.metadata.uid, '0x0000000000000000', '0x8000000000000000')",
 		}},
 		"GetOptions":    &workflowpkg.WorkflowGetRequest{Name: "wf", Namespace: "argo", GetOptions: &k8sproto.GetOptions{ResourceVersion: "34"}},
 		"CreateOptions": &workflowpkg.WorkflowCreateRequest{Namespace: "argo", CreateOptions: &k8sproto.CreateOptions{DryRun: []string{"All"}, FieldManager: "argo", FieldValidation: "Strict"}},
