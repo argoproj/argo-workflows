@@ -1137,8 +1137,12 @@ pre-commit: codegen lint docs  ## Run the pre-commit hooks
 
 # release
 
+# Read the Docs publishes docs per release branch (release-X.Y), not per tag.
+# Release candidates are tagged on main before that branch exists, so anything
+# that is not a final vX.Y.Z tag links to the docs for main (latest).
 release-notes: /dev/null
-	version=$(VERSION) envsubst '$$version' < hack/release-notes.md > release-notes
+	docs_version=$$(echo '$(VERSION)' | sed -nE 's/^v([0-9]+\.[0-9]+)\.[0-9]+$$/release-\1/p'); \
+	version=$(VERSION) docs_version=$${docs_version:-latest} envsubst '$$version $$docs_version' < hack/release-notes.md > release-notes
 
 .PHONY: checksums
 checksums:
