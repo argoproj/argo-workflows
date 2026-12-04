@@ -287,6 +287,12 @@ This version of client-java has a newer API interface, so if your project also c
 The generated `IoK8sApiPolicyV1PodDisruptionBudgetSpec` model is gone.
 If you set this field, construct a `V1PodDisruptionBudgetSpec` instead.
 
+### Java SDK versions no longer have a `v` prefix
+
+Argo Workflows now publishes the Java SDK without the `v` prefix, so depend on `4.2.0` rather than `v4.2.0`.
+Earlier versions on GitHub Packages, before the 4.2.0 release candidates, keep the prefix, for example `v4.1.7`.
+If your build derives the SDK version from the Argo Workflows release tag, remove the leading `v` from the 4.2.0 release candidates onwards, for example `4.2.0-rc1`.
+
 ## Upgrading to v4.1.2
 
 ### SSO users are logged out once on upgrade
