@@ -7,7 +7,8 @@
 // cost. It differs only in two ways:
 //
 //   - It has the ProtoMessage() marker method, which google.golang.org/protobuf
-//     needs and which Kubernetes no longer generates (from k8s.io/* v0.36).
+//     needs and which Kubernetes hides behind a build tag in k8s.io/* v0.35
+//     and no longer generates from v0.36.
 //   - Its protobuf struct tags are corrected where Kubernetes tags a string
 //     field as varint (PodLogOptions.stream, DeleteOptions.propagationPolicy).
 //     google.golang.org/protobuf derives these messages' descriptors from the
@@ -15,11 +16,13 @@
 //
 // Protobuf encoding is delegated to the Kubernetes type's own Marshal and
 // Unmarshal, so the wire bytes are exactly the Kubernetes ones.
+//
+// It runs as part of `make codegen`, through the go:generate directive in
+// pkg/apiclient/k8sproto/doc.go, and writes to the current directory.
 package main
 
 import (
 	"bytes"
-	"flag"
 	"fmt"
 	"go/format"
 	"log"
@@ -49,14 +52,12 @@ var wrapped = []reflect.Type{
 var importAliases = map[string]string{
 	"k8s.io/api/core/v1":                   "corev1",
 	"k8s.io/apimachinery/pkg/apis/meta/v1": "metav1",
-	"k8s.io/apimachinery/pkg/types":        "types",
 	"time":                                 "time",
 }
 
-func main() {
-	out := flag.String("out", "zz_generated.k8sproto.go", "output file")
-	flag.Parse()
+const out = "zz_generated.k8sproto.go"
 
+func main() {
 	g := &generator{imports: map[string]bool{}}
 	names := map[string]bool{}
 	for _, t := range wrapped {
@@ -79,7 +80,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("formatting generated code: %v\n%s", err, src.String())
 	}
-	if err := os.WriteFile(*out, formatted, 0o644); err != nil {
+	if err := os.WriteFile(out, formatted, 0o644); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -106,8 +107,6 @@ func (g *generator) typeExpr(t reflect.Type) string {
 		return "*" + g.typeExpr(t.Elem())
 	case reflect.Slice:
 		return "[]" + g.typeExpr(t.Elem())
-	case reflect.Map:
-		return "map[" + g.typeExpr(t.Key()) + "]" + g.typeExpr(t.Elem())
 	default:
 		log.Fatalf("unsupported unnamed field type %s", t)
 		return ""
@@ -122,7 +121,7 @@ func protobufTag(f reflect.StructField) (string, bool) {
 		return "", false
 	}
 	base := f.Type
-	for base.Kind() == reflect.Pointer || (base.Kind() == reflect.Slice && base.Elem().Kind() != reflect.Uint8) {
+	for base.Kind() == reflect.Pointer || base.Kind() == reflect.Slice {
 		base = base.Elem()
 	}
 	if rest, ok := strings.CutPrefix(tag, "varint,"); ok && base.Kind() == reflect.String {
@@ -139,8 +138,7 @@ func (g *generator) wrap(t reflect.Type) {
 	fmt.Fprintf(w, "\n// %s is %s as a field of an Argo Server API message.\n", name, src)
 	fmt.Fprintf(w, "// Convert with %sFrom and K8s.\n", name)
 	fmt.Fprintf(w, "type %s struct {\n", name)
-	for i := range t.NumField() {
-		f := t.Field(i)
+	for f := range t.Fields() {
 		if !f.IsExported() {
 			log.Fatalf("%s has unexported field %s, which a wrapper cannot copy", t, f.Name)
 		}
@@ -173,6 +171,14 @@ func %[1]sFrom(o *%[2]s) *%[1]s { return (*%[1]s)(o) }
 // K8s returns the Kubernetes %[1]s. Nil stays nil.
 func (o *%[1]s) K8s() *%[2]s { return (*%[2]s)(o) }
 
+// K8sOrZero returns the Kubernetes %[1]s, or a new zero value for nil.
+func (o *%[1]s) K8sOrZero() *%[2]s {
+	if o == nil {
+		return &%[2]s{}
+	}
+	return o.K8s()
+}
+
 func (*%[1]s) ProtoMessage() {}
 
 func (o *%[1]s) Reset() { *o = %[1]s{} }
@@ -182,7 +188,5 @@ func (o *%[1]s) String() string { return o.K8s().String() }
 func (o *%[1]s) Marshal() ([]byte, error) { return o.K8s().Marshal() }
 
 func (o *%[1]s) Unmarshal(b []byte) error { return o.K8s().Unmarshal(b) }
-
-func (o *%[1]s) Size() int { return o.K8s().Size() }
 `, name, src)
 }

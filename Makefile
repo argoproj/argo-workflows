@@ -87,7 +87,7 @@ $(JSON_TEST_OUTPUT):
 define gotest
 	$(TOOL_GOTESTSUM) --rerun-fails-run-root-test --rerun-fails=$(TEST_RETRIES) --jsonfile=$(JSON_TEST_OUTPUT)/$(2).json --format=testname --packages $(1) -- $(3)
 endef
-ALL_BUILD_TAGS        ?= api,cli,cron,executor,examples,corefunctional,functional,plugins
+ALL_BUILD_TAGS        ?= api,cli,cron,executor,examples,corefunctional,functional,plugins,hotworkers
 BENCHMARK_COUNT       ?= 6
 
 # should we build the static files?
@@ -322,8 +322,8 @@ define protoc
       -I $(CURDIR) \
       -I $(CURDIR)/proto_vendor \
       --go_out=paths=source_relative,$(K8SPROTO_MAP):. \
-      --go-grpc_out=require_unimplemented_servers=false,paths=source_relative,$(K8SPROTO_MAP):. \
-      --grpc-gateway_out=paths=source_relative,$(K8SPROTO_MAP):. \
+      --go-grpc_out=require_unimplemented_servers=false,paths=source_relative:. \
+      --grpc-gateway_out=paths=source_relative:. \
       --openapiv2_out=openapi_naming_strategy=fqn:. \
       $(1)
     # Bridge gogo-generated v1alpha1 types (which lack ProtoReflect) to the
@@ -548,7 +548,7 @@ endif
 $(TOOL_OPENAPI_GEN): Makefile
 # update this in Nix when upgrading it here
 ifneq ($(USE_NIX), true)
-	go install k8s.io/kube-openapi/cmd/openapi-gen@v0.0.0-20220124234850-424119656bbf
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install k8s.io/kube-openapi/cmd/openapi-gen@v0.0.0-20260821135717-be32def86098
 endif
 $(TOOL_SWAGGER): Makefile
 # update this in Nix when upgrading it here
@@ -892,6 +892,9 @@ mysql-dump:
 
 test-cli: ./dist/argo
 
+# The hot workers suite retries a workflow with the CLI.
+test-hotworkers: ./dist/argo
+
 test-%: $(TOOL_GOTESTSUM) $(JSON_TEST_OUTPUT) vendor/modules.txt
 	E2E_WAIT_TIMEOUT=$(E2E_WAIT_TIMEOUT) E2E_INITLESS=$(INITLESS) $(call gotest,./test/e2e,$@,-timeout $(E2E_SUITE_TIMEOUT) --tags $*)
 
@@ -945,17 +948,15 @@ ifneq ($(USE_NIX), true)
 pkg/apis/workflow/v1alpha1/openapi_generated.go: $(TOOL_OPENAPI_GEN)
 endif
 pkg/apis/workflow/v1alpha1/openapi_generated.go: $(TYPES) vendor/modules.txt
-	# These files are generated on a v4/ folder by the tool. Link them to the root folder
-	[ -e ./v4 ] || ln -s . v4
 	$(TOOL_OPENAPI_GEN) \
 	  --go-header-file ./hack/custom-boilerplate.go.txt \
-	  --input-dirs github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1 \
-	  --output-package github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1 \
-	  --report-filename pkg/apis/api-rules/violation_exceptions.list
+	  --output-dir pkg/apis/workflow/v1alpha1 \
+	  --output-pkg github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1 \
+	  --output-file openapi_generated.go \
+	  --report-filename pkg/apis/api-rules/violation_exceptions.list \
+	  github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1
 	# Force the timestamp to be up to date
 	touch $@
-	# Delete the link
-	[ -e ./v4 ] && rm -rf v4
 
 
 # generates many other files (listers, informers, client etc).

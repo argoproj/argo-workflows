@@ -23,6 +23,14 @@ func CreateOptionsFrom(o *metav1.CreateOptions) *CreateOptions { return (*Create
 // K8s returns the Kubernetes CreateOptions. Nil stays nil.
 func (o *CreateOptions) K8s() *metav1.CreateOptions { return (*metav1.CreateOptions)(o) }
 
+// K8sOrZero returns the Kubernetes CreateOptions, or a new zero value for nil.
+func (o *CreateOptions) K8sOrZero() *metav1.CreateOptions {
+	if o == nil {
+		return &metav1.CreateOptions{}
+	}
+	return o.K8s()
+}
+
 func (*CreateOptions) ProtoMessage() {}
 
 func (o *CreateOptions) Reset() { *o = CreateOptions{} }
@@ -32,8 +40,6 @@ func (o *CreateOptions) String() string { return o.K8s().String() }
 func (o *CreateOptions) Marshal() ([]byte, error) { return o.K8s().Marshal() }
 
 func (o *CreateOptions) Unmarshal(b []byte) error { return o.K8s().Unmarshal(b) }
-
-func (o *CreateOptions) Size() int { return o.K8s().Size() }
 
 // DeleteOptions is metav1.DeleteOptions as a field of an Argo Server API message.
 // Convert with DeleteOptionsFrom and K8s.
@@ -54,6 +60,14 @@ func DeleteOptionsFrom(o *metav1.DeleteOptions) *DeleteOptions { return (*Delete
 // K8s returns the Kubernetes DeleteOptions. Nil stays nil.
 func (o *DeleteOptions) K8s() *metav1.DeleteOptions { return (*metav1.DeleteOptions)(o) }
 
+// K8sOrZero returns the Kubernetes DeleteOptions, or a new zero value for nil.
+func (o *DeleteOptions) K8sOrZero() *metav1.DeleteOptions {
+	if o == nil {
+		return &metav1.DeleteOptions{}
+	}
+	return o.K8s()
+}
+
 func (*DeleteOptions) ProtoMessage() {}
 
 func (o *DeleteOptions) Reset() { *o = DeleteOptions{} }
@@ -63,8 +77,6 @@ func (o *DeleteOptions) String() string { return o.K8s().String() }
 func (o *DeleteOptions) Marshal() ([]byte, error) { return o.K8s().Marshal() }
 
 func (o *DeleteOptions) Unmarshal(b []byte) error { return o.K8s().Unmarshal(b) }
-
-func (o *DeleteOptions) Size() int { return o.K8s().Size() }
 
 // GetOptions is metav1.GetOptions as a field of an Argo Server API message.
 // Convert with GetOptionsFrom and K8s.
@@ -79,6 +91,14 @@ func GetOptionsFrom(o *metav1.GetOptions) *GetOptions { return (*GetOptions)(o) 
 // K8s returns the Kubernetes GetOptions. Nil stays nil.
 func (o *GetOptions) K8s() *metav1.GetOptions { return (*metav1.GetOptions)(o) }
 
+// K8sOrZero returns the Kubernetes GetOptions, or a new zero value for nil.
+func (o *GetOptions) K8sOrZero() *metav1.GetOptions {
+	if o == nil {
+		return &metav1.GetOptions{}
+	}
+	return o.K8s()
+}
+
 func (*GetOptions) ProtoMessage() {}
 
 func (o *GetOptions) Reset() { *o = GetOptions{} }
@@ -88,8 +108,6 @@ func (o *GetOptions) String() string { return o.K8s().String() }
 func (o *GetOptions) Marshal() ([]byte, error) { return o.K8s().Marshal() }
 
 func (o *GetOptions) Unmarshal(b []byte) error { return o.K8s().Unmarshal(b) }
-
-func (o *GetOptions) Size() int { return o.K8s().Size() }
 
 // ListOptions is metav1.ListOptions as a field of an Argo Server API message.
 // Convert with ListOptionsFrom and K8s.
@@ -114,6 +132,14 @@ func ListOptionsFrom(o *metav1.ListOptions) *ListOptions { return (*ListOptions)
 // K8s returns the Kubernetes ListOptions. Nil stays nil.
 func (o *ListOptions) K8s() *metav1.ListOptions { return (*metav1.ListOptions)(o) }
 
+// K8sOrZero returns the Kubernetes ListOptions, or a new zero value for nil.
+func (o *ListOptions) K8sOrZero() *metav1.ListOptions {
+	if o == nil {
+		return &metav1.ListOptions{}
+	}
+	return o.K8s()
+}
+
 func (*ListOptions) ProtoMessage() {}
 
 func (o *ListOptions) Reset() { *o = ListOptions{} }
@@ -123,8 +149,6 @@ func (o *ListOptions) String() string { return o.K8s().String() }
 func (o *ListOptions) Marshal() ([]byte, error) { return o.K8s().Marshal() }
 
 func (o *ListOptions) Unmarshal(b []byte) error { return o.K8s().Unmarshal(b) }
-
-func (o *ListOptions) Size() int { return o.K8s().Size() }
 
 // Time is metav1.Time as a field of an Argo Server API message.
 // Convert with TimeFrom and K8s.
@@ -138,6 +162,14 @@ func TimeFrom(o *metav1.Time) *Time { return (*Time)(o) }
 // K8s returns the Kubernetes Time. Nil stays nil.
 func (o *Time) K8s() *metav1.Time { return (*metav1.Time)(o) }
 
+// K8sOrZero returns the Kubernetes Time, or a new zero value for nil.
+func (o *Time) K8sOrZero() *metav1.Time {
+	if o == nil {
+		return &metav1.Time{}
+	}
+	return o.K8s()
+}
+
 func (*Time) ProtoMessage() {}
 
 func (o *Time) Reset() { *o = Time{} }
@@ -147,8 +179,6 @@ func (o *Time) String() string { return o.K8s().String() }
 func (o *Time) Marshal() ([]byte, error) { return o.K8s().Marshal() }
 
 func (o *Time) Unmarshal(b []byte) error { return o.K8s().Unmarshal(b) }
-
-func (o *Time) Size() int { return o.K8s().Size() }
 
 // Event is corev1.Event as a field of an Argo Server API message.
 // Convert with EventFrom and K8s.
@@ -177,6 +207,14 @@ func EventFrom(o *corev1.Event) *Event { return (*Event)(o) }
 // K8s returns the Kubernetes Event. Nil stays nil.
 func (o *Event) K8s() *corev1.Event { return (*corev1.Event)(o) }
 
+// K8sOrZero returns the Kubernetes Event, or a new zero value for nil.
+func (o *Event) K8sOrZero() *corev1.Event {
+	if o == nil {
+		return &corev1.Event{}
+	}
+	return o.K8s()
+}
+
 func (*Event) ProtoMessage() {}
 
 func (o *Event) Reset() { *o = Event{} }
@@ -186,8 +224,6 @@ func (o *Event) String() string { return o.K8s().String() }
 func (o *Event) Marshal() ([]byte, error) { return o.K8s().Marshal() }
 
 func (o *Event) Unmarshal(b []byte) error { return o.K8s().Unmarshal(b) }
-
-func (o *Event) Size() int { return o.K8s().Size() }
 
 // PodLogOptions is corev1.PodLogOptions as a field of an Argo Server API message.
 // Convert with PodLogOptionsFrom and K8s.
@@ -212,6 +248,14 @@ func PodLogOptionsFrom(o *corev1.PodLogOptions) *PodLogOptions { return (*PodLog
 // K8s returns the Kubernetes PodLogOptions. Nil stays nil.
 func (o *PodLogOptions) K8s() *corev1.PodLogOptions { return (*corev1.PodLogOptions)(o) }
 
+// K8sOrZero returns the Kubernetes PodLogOptions, or a new zero value for nil.
+func (o *PodLogOptions) K8sOrZero() *corev1.PodLogOptions {
+	if o == nil {
+		return &corev1.PodLogOptions{}
+	}
+	return o.K8s()
+}
+
 func (*PodLogOptions) ProtoMessage() {}
 
 func (o *PodLogOptions) Reset() { *o = PodLogOptions{} }
@@ -221,5 +265,3 @@ func (o *PodLogOptions) String() string { return o.K8s().String() }
 func (o *PodLogOptions) Marshal() ([]byte, error) { return o.K8s().Marshal() }
 
 func (o *PodLogOptions) Unmarshal(b []byte) error { return o.K8s().Unmarshal(b) }
-
-func (o *PodLogOptions) Size() int { return o.K8s().Size() }

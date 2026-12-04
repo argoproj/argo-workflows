@@ -76,8 +76,6 @@ type SQLiteStore struct {
 	conn            *sqlite.Conn
 	instanceService instanceid.Service
 	mtx             sync.Mutex
-	// lastSyncRV is the newest applied resource version; guarded by mtx.
-	lastSyncRV string
 }
 
 var _ WorkflowStore = &SQLiteStore{}
@@ -172,25 +170,11 @@ func (s *SQLiteStore) Add(obj any) error {
 	}
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
-	if err := s.inTransaction(func() error { return s.upsertWorkflow(wf) }); err != nil {
-		return err
-	}
-	s.lastSyncRV = wf.ResourceVersion
-	return nil
+	return s.inTransaction(func() error { return s.upsertWorkflow(wf) })
 }
 
 func (s *SQLiteStore) Update(obj any) error {
-	wf, ok := obj.(*wfv1.Workflow)
-	if !ok {
-		return fmt.Errorf("unable to convert object to Workflow. object: %v", obj)
-	}
-	s.mtx.Lock()
-	defer s.mtx.Unlock()
-	if err := s.inTransaction(func() error { return s.upsertWorkflow(wf) }); err != nil {
-		return err
-	}
-	s.lastSyncRV = wf.ResourceVersion
-	return nil
+	return s.Add(obj)
 }
 
 func (s *SQLiteStore) Delete(obj any) error {
@@ -200,11 +184,7 @@ func (s *SQLiteStore) Delete(obj any) error {
 	}
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
-	if err := sqlitex.Execute(s.conn, deleteWorkflowQuery, &sqlitex.ExecOptions{Args: []any{string(wf.UID)}}); err != nil {
-		return err
-	}
-	s.lastSyncRV = wf.ResourceVersion
-	return nil
+	return sqlitex.Execute(s.conn, deleteWorkflowQuery, &sqlitex.ExecOptions{Args: []any{string(wf.UID)}})
 }
 
 func (s *SQLiteStore) Replace(list []any, resourceVersion string) error {
@@ -218,15 +198,11 @@ func (s *SQLiteStore) Replace(list []any, resourceVersion string) error {
 	}
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
-	if err := s.inTransaction(func() error { return s.replaceWorkflows(wfs) }); err != nil {
-		return err
-	}
-	s.lastSyncRV = resourceVersion
-	return nil
+	return s.inTransaction(func() error { return s.replaceWorkflows(wfs) })
 }
 
-// inTransaction runs f in a transaction and returns f's or the commit's error.
-// Called with the mutex.
+// inTransaction runs f in a transaction and returns f's error or, if f
+// succeeded, the COMMIT's error. Called with the mutex held.
 func (s *SQLiteStore) inTransaction(f func() error) (err error) {
 	done := sqlitex.Transaction(s.conn)
 	defer done(&err)
@@ -237,19 +213,15 @@ func (s *SQLiteStore) Resync() error {
 	return nil
 }
 
-// Bookmark records a resource version without an object change (cache.Store, client-go v0.36+).
-func (s *SQLiteStore) Bookmark(resourceVersion string) {
-	s.mtx.Lock()
-	defer s.mtx.Unlock()
-	s.lastSyncRV = resourceVersion
-}
+// Bookmark is part of cache.Store since client-go v0.36. The store only backs a
+// plain cache.Reflector, which never calls it, so it does nothing.
+func (s *SQLiteStore) Bookmark(string) {}
 
-// LastStoreSyncResourceVersion returns the newest applied resource version, or ""
-// (cache.Store, client-go v0.36+).
+// LastStoreSyncResourceVersion is part of cache.Store since client-go v0.36.
+// Nothing reads it: the server takes the resource version from the reflector.
+// It returns "", as client-go's own store does with the AtomicFIFO gate off.
 func (s *SQLiteStore) LastStoreSyncResourceVersion() string {
-	s.mtx.Lock()
-	defer s.mtx.Unlock()
-	return s.lastSyncRV
+	return ""
 }
 
 func (s *SQLiteStore) List() []any {
