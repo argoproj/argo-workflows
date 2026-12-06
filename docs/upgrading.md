@@ -226,10 +226,10 @@ Output parameter values are unchanged: `jsonPath` expressions still see `managed
 
 ### Kubernetes client libraries v0.37
 
-Argo Workflows v4.2 uses the Kubernetes client libraries (`k8s.io/*`: client-go, api, apimachinery and the others) at v0.37.
+Argo Workflows v4.2 moves the Kubernetes client libraries (`k8s.io/*`: client-go, api, apimachinery and the others) from v0.35 to v0.37.
 The "Tested Versions" section of the releases page lists the Kubernetes versions you can run it on.
 
-* If your Go program imports an Argo Workflows package, move its `k8s.io/*` modules to the versions that Argo Workflows release uses, as the "Minimum Requirements" section of the Go SDK guide describes.
+* If your Go program imports an Argo Workflows package, move its `k8s.io/*` modules from v0.35 to v0.37 too, as the "Minimum Requirements" section of the Go SDK guide describes.
   To list them, run `go mod graph | grep '^github.com/argoproj/argo-workflows/v4@' | grep ' k8s.io/'` in your module.
 * client-go v0.36 and v0.37 turn on new client behaviour by default, in every Argo Workflows component that talks to the Kubernetes API: the workflow controller, the Argo Server, the `argo` CLI and the `argoexec` containers in workflow pods.
   Two change how informers process events:

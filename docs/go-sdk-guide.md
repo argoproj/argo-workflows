@@ -12,8 +12,9 @@ go get github.com/argoproj/argo-workflows/v4@latest
 
 ### Minimum Requirements
 
-- The Go version in the `go` line of the Argo Workflows `go.mod`, or later.
-- The same Kubernetes client library (`k8s.io/*`) versions as the Argo Workflows `go.mod`.
+- Go 1.27 or later.
+- Kubernetes client libraries (`k8s.io/*`) v0.37.
+  Other Argo Workflows releases need the versions in their own `go.mod`.
   With a lower version, `go build` stops with "updates to go.mod needed": run `go get` or `go mod tidy` to raise it.
   With a higher version, your program may not compile.
 - A Kubernetes cluster at or between the [tested versions](releases.md#tested-versions).
