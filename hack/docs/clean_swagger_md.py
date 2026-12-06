@@ -3,6 +3,8 @@
 Clean up kubebuilder and other annotations in generated swagger markdown.
 
 Converts annotations to human-readable text in a "Validation" section.
+Given the swagger.yml the markdown was generated from, also puts each type's
+title (the first sentence of its comment) back in front of its description.
 """
 
 import re

@@ -227,18 +227,18 @@ Output parameter values are unchanged: `jsonPath` expressions still see `managed
 ### Kubernetes client libraries v0.37
 
 Argo Workflows v4.2 uses the Kubernetes client libraries (`k8s.io/*`: client-go, api, apimachinery and the others) at v0.37.
-[Tested Versions](releases.md#tested-versions) lists the Kubernetes versions you can run it on.
+The "Tested Versions" section of the releases page lists the Kubernetes versions you can run it on.
 
-* If your Go program imports an Argo Workflows package, move its `k8s.io/*` modules to the versions that Argo Workflows release uses, as the [Go SDK guide](go-sdk-guide.md#minimum-requirements) describes.
+* If your Go program imports an Argo Workflows package, move its `k8s.io/*` modules to the versions that Argo Workflows release uses, as the "Minimum Requirements" section of the Go SDK guide describes.
   To list them, run `go mod graph | grep '^github.com/argoproj/argo-workflows/v4@' | grep ' k8s.io/'` in your module.
-* client-go v0.36 and v0.37 turn on new client behaviour by default, in every Argo Workflows component that talks to the Kubernetes API: the workflow controller, the Argo Server and the `argoexec` containers in workflow pods.
+* client-go v0.36 and v0.37 turn on new client behaviour by default, in every Argo Workflows component that talks to the Kubernetes API: the workflow controller, the Argo Server, the `argo` CLI and the `argoexec` containers in workflow pods.
   Two change how informers process events:
   `AtomicFIFO` makes an informer apply a whole list or relist to its cache before it calls the event handlers for the objects in it, and `UnlockWhileProcessingFIFO` lets it queue new watch events while it is still processing earlier ones.
   `UnlockWhileProcessingFIFO` only works with `AtomicFIFO`, so turning off `AtomicFIFO` turns off both.
   Two change the client's connection to the Kubernetes API server:
   `ClientsAllowCARotation` lets clients pick up a rotated API server certificate authority without a restart, and `ClientsAllowTLSCacheGC` lets Go garbage-collect TLS transports the client no longer uses, so the transport cache no longer grows without limit.
   If you suspect one of these, turn it off with an environment variable named `KUBE_FEATURE_<name>`, for example `KUBE_FEATURE_AtomicFIFO=false`.
-  Set it on the `workflow-controller` or `argo-server` Deployment, or, for `argoexec`, under `executor.env` in the [workflow controller ConfigMap](workflow-controller-configmap.yaml).
+  Set it on the `workflow-controller` or `argo-server` Deployment, in the environment you run `argo` in, or, for `argoexec`, under `executor.env` in the workflow controller ConfigMap.
   `InOrderInformers` was already on by default, and you can no longer turn it off: client-go ignores `KUBE_FEATURE_InOrderInformers=false` and logs an error.
 
 ### Protobuf code generation migrated to protoc-gen-go and grpc-gateway v2
