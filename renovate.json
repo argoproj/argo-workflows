@@ -22,9 +22,10 @@
   ],
   "packageRules": [
     {
-      "description": "Group the k8s.io modules, code-generator, proto vendor, and OpenAPI spec versions: they must move together",
+      "description": "Group the k8s.io modules, code-generator, controller-tools, proto vendor, and OpenAPI spec versions: they must move together",
       "matchPackageNames": [
         "k8s.io/code-generator",
+        "sigs.k8s.io/controller-tools",
         "k8s.io/api",
         "k8s.io/apimachinery",
         "k8s.io/apiextensions-apiserver",
@@ -183,6 +184,16 @@
         "go list -mod=mod -m -f '\\{\\{\\.Dir\\}\\}' k8s\\.io/code-generator@(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
       ],
       "depNameTemplate": "k8s.io/code-generator",
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "controller-gen pin in Makefile",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": [
+        "go install sigs\\.k8s\\.io/controller-tools/cmd/controller-gen@(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "sigs.k8s.io/controller-tools",
       "datasourceTemplate": "go"
     },
     {

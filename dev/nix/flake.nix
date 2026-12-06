@@ -34,6 +34,7 @@
           toolVersions = {
             kubeauto = "0.0.7";
             mockery = "3.8.1";
+            # renovate: datasource=go depName=sigs.k8s.io/controller-tools
             controllerTools = "0.23.0";
             # renovate: datasource=go depName=k8s.io/code-generator
             codeGenerator = "0.37.2";
