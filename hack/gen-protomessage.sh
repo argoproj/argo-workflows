@@ -6,7 +6,7 @@
 # response types need this method: the grpc-gateway code passes them to
 # gateway.MessageV2Of and gRPC's codec rejects anything else. Nested types are
 # encoded by their parent's Marshal() and don't need it, but every message gets
-# one to match the file go-to-protobuf v0.35 wrote. v0.36+ no longer writes it.
+# one, as go-to-protobuf used to write. go-to-protobuf no longer writes it.
 #
 # Usage: hack/gen-protomessage.sh <generated.proto> <output.go>
 set -euo pipefail
