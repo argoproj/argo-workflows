@@ -38,7 +38,7 @@ func (woc *wfOperationCtx) addPluginArchiveLocation(ctx context.Context, nodeNam
 	if tmpl.ArchiveLocation == nil {
 		return nil
 	}
-	location, err := substituteParams(ctx, tmpl.ArchiveLocation, woc.globalParams(), tmpl, woc.getPodName(nodeName, tmpl.Name))
+	location, err := substituteTaskObject(ctx, tmpl.ArchiveLocation, taskParams(woc.globalParams(), tmpl, woc.getPodName(nodeName, tmpl.Name)), nil)
 	if err != nil {
 		return err
 	}
