@@ -87,8 +87,8 @@ def parse_annotations(text):
         r'\+structType=[^|<\s]+',
         r'\+protobuf[^|<]*',
         r'\+union\b',
-        # Kubernetes 1.37 markers can carry parenthesised arguments with
-        # spaces and chain further markers: +k8s:alpha(since: "1.37")=+k8s:enum
+        # Kubernetes markers can take parenthesised arguments with spaces and
+        # chain further markers, for example +k8s:alpha(since: "1.37")=+k8s:enum
         r'\+k8s:(?:[^|<\s(]+|\([^)]*\))+',
     ]
 

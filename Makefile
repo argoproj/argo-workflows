@@ -593,8 +593,7 @@ pkg/apis/workflow/v1alpha1/generated.proto: $(TYPES) proto-vendor vendor/modules
 		--apimachinery-packages=+k8s.io/apimachinery/pkg/util/intstr,+k8s.io/apimachinery/pkg/api/resource,+k8s.io/apimachinery/pkg/runtime/schema,+k8s.io/apimachinery/pkg/runtime,+k8s.io/apimachinery/pkg/apis/meta/v1,+k8s.io/api/core/v1,+k8s.io/api/policy/v1 \
 		--proto-import $(CURDIR) \
 		--proto-import $(CURDIR)/proto_vendor
-	# The API needs ProtoMessage() on these types and go-to-protobuf v0.36+ doesn't
-	# write it, so write it ourselves.
+	# The API needs ProtoMessage() on these types, which go-to-protobuf doesn't write.
 	./hack/gen-protomessage.sh pkg/apis/workflow/v1alpha1/generated.proto pkg/apis/workflow/v1alpha1/generated.protomessage.pb.go
 	# Delete the link and created k8s.io directory
 	rm -rf github.com v4 k8s.io
