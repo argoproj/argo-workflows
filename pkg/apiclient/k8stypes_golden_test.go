@@ -62,7 +62,9 @@ type golden struct {
 // types carrying them do. The golden file was captured from the Kubernetes
 // types before the k8sproto wrappers replaced them, so it must not be
 // regenerated from the wrappers. The one exception is ListOptions'
-// ShardSelector, a field Kubernetes added after the file was captured: its
+// ShardSelector, a field Kubernetes added after the file was captured.
+// Kubernetes writes it even when it is empty, so the bytes of every
+// ListOptions changed with it, not only of ones that set it. Its
 // protobuf bytes come from metav1.ListOptions' own Marshal, which the wrapper
 // calls, and TestWrappersMatchKubernetesJSONDecoding in pkg/apiclient/k8sproto
 // checks its JSON against metav1.ListOptions.
