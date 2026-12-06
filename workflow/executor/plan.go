@@ -18,7 +18,9 @@ const (
 	// and collects while main waits for its ready marker.
 	LayoutInitless
 	// LayoutAgent runs HTTP and plugin templates in the agent, which calls
-	// the endpoint or plugin itself: no files, no containers and no plan.
+	// the endpoint or plugins itself, with no containers. The only files
+	// are those of plugin templates with artifacts, in the agent's
+	// workspace and staging directory.
 	LayoutAgent
 	// LayoutPool is a hot worker pool pod: its worker container prepares
 	// and collects each task while its main container, looping, runs the
@@ -56,8 +58,19 @@ func (l Layout) String() string {
 // for main's container. A pool pod's worker prepares like the
 // init-less supervisor, but into the task's own directories after clearing
 // what other tasks left, then hands the task to main and waits for it. The
-// template decides how outputs are collected.
+// template decides how outputs are collected. The agent executes the
+// template itself; a plugin template with artifacts also gets a directory of
+// its own, which the agent loads its inputs into and saves its outputs from,
+// and removes once it is done.
 func planFor(tmpl *wfv1.Template, layout Layout, inputPlugins []wfv1.ArtifactPluginName) Plan {
+	if layout == LayoutAgent {
+		plan := Plan{Run: []Stage{executeAgentTask}}
+		if tmpl.Plugin != nil && hasArtifacts(tmpl) {
+			plan.Prepare = []Stage{preparePluginTask}
+			plan.Collect = []Stage{savePluginOutputs, removePluginTask}
+		}
+		return plan
+	}
 	plan := Plan{
 		Prepare: []Stage{installArgoexec, stageFiles, loadArtifacts},
 		Run:     []Stage{initializeOutput, waitMain},
