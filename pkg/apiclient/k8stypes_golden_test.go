@@ -61,7 +61,11 @@ type golden struct {
 // writes) of messages that embed Kubernetes types must not change when the Go
 // types carrying them do. The golden file was captured from the Kubernetes
 // types before the k8sproto wrappers replaced them, so it must not be
-// regenerated from the wrappers.
+// regenerated from the wrappers. The one exception is ListOptions'
+// ShardSelector, which k8s.io/apimachinery v0.36 added after the wrappers
+// existed: its protobuf bytes come from metav1.ListOptions' own Marshal, which
+// the wrapper calls, and TestWrappersMatchKubernetesJSONDecoding in
+// pkg/apiclient/k8sproto checks its JSON against metav1.ListOptions.
 func TestKubernetesTypesWireAndJSONGolden(t *testing.T) {
 	got := map[string]golden{}
 	for name, msg := range goldenMessages() {
