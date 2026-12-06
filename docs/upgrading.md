@@ -236,7 +236,9 @@ The "Tested Versions" section of the releases page lists the Kubernetes versions
   `AtomicFIFO` makes an informer apply a whole list or relist to its cache before it calls the event handlers for the objects in it, and `UnlockWhileProcessingFIFO` lets it queue new watch events while it is still processing earlier ones.
   `UnlockWhileProcessingFIFO` only works with `AtomicFIFO`, so turning off `AtomicFIFO` turns off both.
   Two change the client's connection to the Kubernetes API server:
-  `ClientsAllowCARotation` lets clients pick up a rotated API server certificate authority without a restart, and `ClientsAllowTLSCacheGC` lets Go garbage-collect TLS transports the client no longer uses, so the transport cache no longer grows without limit.
+  `ClientsAllowCARotation` lets clients that read the API server certificate authority from a file pick up a rotated one without a restart.
+  Components running in a pod read it from their service account's `ca.crt` file, but a kubeconfig's `certificate-authority-data` still needs a restart.
+  `ClientsAllowTLSCacheGC` lets Go garbage-collect TLS transports the client no longer uses, so the transport cache no longer grows without limit.
   If you suspect one of these, turn it off with an environment variable named `KUBE_FEATURE_<name>`, for example `KUBE_FEATURE_AtomicFIFO=false`.
   Set it on the `workflow-controller` or `argo-server` Deployment, in the environment you run `argo` in, or, for `argoexec`, under `executor.env` in the `workflow-controller-configmap` ConfigMap.
   `InOrderInformers` was already on by default, and you can no longer turn it off: client-go ignores `KUBE_FEATURE_InOrderInformers=false` and logs an error.
