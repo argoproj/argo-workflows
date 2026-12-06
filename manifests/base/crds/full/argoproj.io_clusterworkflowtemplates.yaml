@@ -41630,6 +41630,7 @@ spec:
                                       reason is a brief CamelCase machine-parseable reason.
                                       Together with status it forms the unique identity of a condition entry.
                                       Maximum permitted length of a reason is 256 bytes.
+                                    minLength: 1
                                     type: string
                                   status:
                                     description: |-
@@ -41638,11 +41639,17 @@ spec:
                                       - "Inaccessible": the volume cannot be accessed.
                                       - "DataLoss": data loss has been detected on the volume.
                                       - "Degraded": the volume is functioning with reduced capability.
+                                    enum:
+                                    - DataLoss
+                                    - Degraded
+                                    - Inaccessible
+                                    minLength: 1
                                     type: string
                                 required:
                                 - reason
                                 - status
                                 type: object
+                              maxItems: 16
                               type: array
                               x-kubernetes-list-map-keys:
                               - status

@@ -34,7 +34,7 @@
           toolVersions = {
             kubeauto = "0.0.7";
             mockery = "3.8.1";
-            controllerTools = "0.18.0";
+            controllerTools = "0.23.0";
             # renovate: datasource=go depName=k8s.io/code-generator
             codeGenerator = "0.37.2";
             # renovate: datasource=go depName=google.golang.org/protobuf
@@ -301,9 +301,9 @@
                 owner = "kubernetes-sigs";
                 repo = "controller-tools";
                 rev = "v${version}";
-                sha256 = "sha256-zrh6GWFivs1fqkvaN6MSiYoCuPbiTQ6mJz4d69Wb7lo=";
+                sha256 = "sha256-BvFMLjxC5iZk9gmTgMA6ZFBHXwGzi35sz63uVB0A+xs=";
               };
-              vendorHash = "sha256-criu2UyNkGaVQnIxrjzIU4D389DbCcjG/kn3kfoD5yE=";
+              vendorHash = "sha256-eGp5KRangcOwvAEFDJrKBFZGLqB4tqK2AiltFlG4hM0=";
             });
 
             k8sio-tools = pkgs.buildGoModule rec {
