@@ -42,8 +42,9 @@ spec:
 
 There are 9 types of templates, divided into two different categories.
 
-Video: [Templates within Argo Workflows](https://youtu.be/PYlWQ3MFS-8) (3 minutes).
-The video's examples use the retired `docker/whalesay` image; use the examples on this page, in the [DAG walk-through](walk-through/dag.md) and in [Workflow Templates](workflow-templates.md) instead.
+[![Video: Templates within Argo Workflows (3 minutes)](assets/videos/templates.jpg)](https://youtu.be/PYlWQ3MFS-8)
+
+The video's examples use the retired `docker/whalesay` image; use the examples in the [DAG walk-through](walk-through/dag.md) and in [Workflow Templates](workflow-templates.md) instead.
 
 #### Template Definitions
 
