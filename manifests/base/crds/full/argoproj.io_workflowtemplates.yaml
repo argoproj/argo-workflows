@@ -13627,6 +13627,11 @@ spec:
                         - merge
                         - json
                         type: string
+                      mode:
+                        enum:
+                        - pod
+                        - agent
+                        type: string
                       setOwnerReference:
                         type: boolean
                       successCondition:
@@ -32544,6 +32549,14 @@ spec:
                           - strategic
                           - merge
                           - json
+                          type: string
+                        mode:
+                          description: 'Mode is where the template runs: "pod" (the
+                            default) is its own pod, "agent" is the workflow''s agent
+                            pod.'
+                          enum:
+                          - pod
+                          - agent
                           type: string
                         setOwnerReference:
                           description: SetOwnerReference sets the reference to the

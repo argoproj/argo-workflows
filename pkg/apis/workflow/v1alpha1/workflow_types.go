@@ -3476,6 +3476,21 @@ type ResourceTemplate struct {
 	// 	"--validate=false"  # disable resource validation
 	// ]
 	Flags []string `json:"flags,omitempty" protobuf:"varint,7,opt,name=flags"`
+
+	// Mode is where the template runs: "pod" (the default) is its own pod, "agent" is the workflow's agent pod.
+	// +kubebuilder:validation:Enum=pod;agent
+	Mode *ResourceTemplateMode `json:"mode,omitempty" protobuf:"bytes,9,opt,name=mode,casttype=ResourceTemplateMode"`
+}
+
+type ResourceTemplateMode string
+
+const (
+	ResourceTemplateModePod   ResourceTemplateMode = "pod"
+	ResourceTemplateModeAgent ResourceTemplateMode = "agent"
+)
+
+func (in *ResourceTemplate) IsAgent() bool {
+	return in != nil && in.Mode != nil && *in.Mode == ResourceTemplateModeAgent
 }
 
 type ManifestFrom struct {

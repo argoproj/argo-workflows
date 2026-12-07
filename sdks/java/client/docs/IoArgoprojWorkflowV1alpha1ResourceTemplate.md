@@ -14,6 +14,7 @@ Name | Type | Description | Notes
 **manifest** | **String** | Manifest contains the kubernetes manifest |  [optional]
 **manifestFrom** | [**IoArgoprojWorkflowV1alpha1ManifestFrom**](IoArgoprojWorkflowV1alpha1ManifestFrom.md) |  |  [optional]
 **mergeStrategy** | **String** | MergeStrategy is the strategy used to merge a patch. It defaults to \&quot;strategic\&quot; Must be one of: strategic, merge, json |  [optional]
+**mode** | **String** | Mode is where the template runs: \&quot;pod\&quot; (the default) is its own pod, \&quot;agent\&quot; is the workflow&#39;s agent pod. |  [optional]
 **setOwnerReference** | **Boolean** | SetOwnerReference sets the reference to the workflow on the OwnerReference of generated resource. |  [optional]
 **successCondition** | **String** | SuccessCondition is a label selector expression which describes the conditions of the k8s resource in which it is acceptable to proceed to the following step |  [optional]
 

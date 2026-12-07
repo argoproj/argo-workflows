@@ -1704,6 +1704,10 @@ message ResourceTemplate {
   // 	"--validate=false"  # disable resource validation
   // ]
   repeated string flags = 7;
+
+  // Mode is where the template runs: "pod" (the default) is its own pod, "agent" is the workflow's agent pod.
+  // +kubebuilder:validation:Enum=pod;agent
+  optional string mode = 9;
 }
 
 // RetryAffinity prevents running steps on the same host.
