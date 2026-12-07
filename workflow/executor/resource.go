@@ -32,7 +32,59 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	argoerr "github.com/argoproj/argo-workflows/v4/util/errors"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
+
+func (we *WorkflowExecutor) runResourceContainer(ctx, bgCtx context.Context) error {
+	we.InitializeOutput(bgCtx)
+	if err := we.execAndWaitResource(ctx); err != nil {
+		we.AddError(ctx, err)
+		return err
+	}
+	return nil
+}
+
+func (we *WorkflowExecutor) execAndWaitResource(ctx context.Context) error {
+	if err := we.StageFiles(ctx); err != nil {
+		return err
+	}
+	resource := we.Template.Resource
+	if err := we.checkResourceDelete(); err != nil {
+		return err
+	}
+	namespace, name, selfLink, err := we.ExecResource(ctx, resource.Action, we.resourceManifestPath(), resource.Flags)
+	if err != nil || resource.Action == "delete" {
+		return err
+	}
+	if err := we.WaitResource(ctx, namespace, name, selfLink); err != nil {
+		return err
+	}
+	return we.SaveResourceParameters(ctx, namespace, name, we.resourceContainerReportsLast())
+}
+
+// resourceContainerReportsLast is false when the template archives its logs: the wait container then reports last.
+func (we *WorkflowExecutor) resourceContainerReportsLast() bool {
+	return !we.Template.SaveLogsAsArtifact()
+}
+
+func (we *WorkflowExecutor) checkResourceDelete() error {
+	resource := we.Template.Resource
+	if resource.Action == "delete" && (resource.SuccessCondition != "" || resource.FailureCondition != "" || len(we.Template.Outputs.Parameters) > 0) {
+		return errors.New("successCondition, failureCondition and outputs are not supported for delete action")
+	}
+	return nil
+}
+
+func (we *WorkflowExecutor) resourceManifestPath() string {
+	from := we.Template.Resource.ManifestFrom
+	if from == nil {
+		return common.ExecutorResourceManifestPath
+	}
+	if art := we.Template.Inputs.GetArtifactByName(from.Artifact.Name); art != nil {
+		return art.Path
+	}
+	return common.ExecutorResourceManifestPath
+}
 
 // ExecResource will run kubectl action against a manifest
 func (we *WorkflowExecutor) ExecResource(ctx context.Context, action string, manifestPath string, flags []string) (string, string, string, error) {
@@ -45,7 +97,7 @@ func (we *WorkflowExecutor) ExecResource(ctx context.Context, action string, man
 	err = retry.OnError(retry.DefaultBackoff, func(err error) bool {
 		return argoerr.IsTransientErr(ctx, err)
 	}, func() error {
-		out, err = runKubectl(ctx, args...)
+		out, err = kubectlRunnerFn(ctx, args...)
 		if err != nil {
 			return err
 		}
@@ -309,9 +361,8 @@ func matchConditions(ctx context.Context, jsonBytes []byte, successReqs labels.R
 // substitute runKubectl, which needs a cluster.
 type kubectlRunner func(ctx context.Context, args ...string) ([]byte, error)
 
-// kubectlRunnerFn is the runner used in production. It is a variable rather than a parameter of
-// SaveResourceParameters so that tests can reach that function's own wiring - it is the only
-// caller of ReportOutputs.
+// kubectlRunnerFn is the runner that ExecResource and SaveResourceParameters use. It is a variable
+// so that tests can replace it and still reach those functions' own wiring.
 var kubectlRunnerFn kubectlRunner = runKubectl
 
 // SaveResourceParameters will save any resource output parameters. final
@@ -419,7 +470,7 @@ func (we *WorkflowExecutor) saveResourceParameters(ctx context.Context, resource
 }
 
 // needsJSONPathRead and needsJQRead report which form of the resource resolving this output
-// parameter requires. They mirror the switch below, where JSONPath wins if a parameter sets both,
+// parameter requires. They mirror the switch in saveResourceParameters, where JSONPath wins if a parameter sets both,
 // so that a parameter is only counted against the form that actually resolves it.
 func needsJSONPathRead(param wfv1.Parameter) bool {
 	return param.ValueFrom != nil && param.ValueFrom.JSONPath != ""

@@ -11,7 +11,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	pprofutil "github.com/argoproj/argo-workflows/v4/util/pprof"
 	"github.com/argoproj/argo-workflows/v4/workflow/executor"
-	"github.com/argoproj/argo-workflows/v4/workflow/executor/tracing"
 )
 
 // PodSource yields the one task a classic pod runs, described by the pod's
@@ -42,22 +41,18 @@ func (s *PodSource) Next(ctx context.Context) (executor.Task, bool, error) {
 // with failures reported through the termination log.
 func podSink(process *executor.Process) func(executor.Task) executor.ResultSink {
 	return func(task executor.Task) executor.ResultSink {
-		return process.NewTaskResultSink(task.Config, false)
+		return process.NewTaskResultSink(task.Config)
 	}
 }
 
 // RunHarness runs the pod's task through role: the composition root for
-// the init, wait and supervisor commands.
+// the init, wait, supervisor and resource commands. The task's spans continue the
+// trace context the controller gave the pod, which the task carries
+// (executor.TaskConfig.TraceContext).
 func RunHarness(ctx context.Context, clientConfig clientcmd.ClientConfig, varRunArgo string, role executor.Role) error {
-	ctx = tracing.InjectTraceContext(ctx)
 	process := InitProcess(ctx, clientConfig)
-	defer func() {
-		if err := process.Tracing.Shutdown(context.WithoutCancel(ctx)); err != nil {
-			logging.RequireLoggerFromContext(ctx).WithError(err).Error(ctx, "Failed to shutdown tracing")
-		}
-	}()
-	stats.StartStatsTicker(5 * time.Minute)
-	defer stats.LogStats()
+	stopProcess := startProcess(ctx, process)
+	defer stopProcess()
 	// Off unless ARGO_PPROF is set. The aux container outlives the main one,
 	// so a leak here shows up as the container being OOMKilled after the step
 	// has already succeeded, with no in-process evidence of what grew.
@@ -69,6 +64,19 @@ func RunHarness(ctx context.Context, clientConfig clientcmd.ClientConfig, varRun
 		Role:    role,
 	}
 	return h.Run(ctx)
+}
+
+// startProcess starts logging process's stats every five minutes, and
+// returns what stops it: the stats are logged once more and tracing shut
+// down.
+func startProcess(ctx context.Context, process *executor.Process) (stop func()) {
+	stats.StartStatsTicker(5 * time.Minute)
+	return func() {
+		stats.LogStats()
+		if err := process.Tracing.Shutdown(context.WithoutCancel(ctx)); err != nil {
+			logging.RequireLoggerFromContext(ctx).WithError(err).Error(ctx, "Failed to shutdown tracing")
+		}
+	}
 }
 
 // startPprof serves the pprof endpoints when ARGO_PPROF is set, and returns

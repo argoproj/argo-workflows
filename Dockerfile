@@ -143,7 +143,7 @@ ENTRYPOINT [ "argo" ]
 
 ####################################################################################################
 
-FROM registry.k8s.io/kubectl:v1.36.3@sha256:6e4fce3c83651edb91b74bc67701c5cd263dd8aa3cd4254b1798d6425a5ab789 AS argo-workflows-crdinstaller
+FROM registry.k8s.io/kubectl:v1.37.3@sha256:82f06779a0dcd86225ffdb96c005418b9716093a39907a5ecf686d7a22e6b788 AS argo-workflows-crdinstaller
 
 USER 8737
 
@@ -161,7 +161,7 @@ CMD [ "apply", "--server-side", "--force-conflicts", "-v=6", "-f", "/crds/full/"
 # the build context, so each binary is built exactly once. On change Tilt
 # rebuilds these (trivial COPY) and recreates the pod.
 
-FROM alpine:3.24 AS workflow-controller-dev
+FROM alpine:3.25 AS workflow-controller-dev
 RUN apk add --no-cache ca-certificates
 COPY hack/ssh_known_hosts /etc/ssh/
 COPY hack/nsswitch.conf /etc/
@@ -174,7 +174,7 @@ ENTRYPOINT [ "workflow-controller" ]
 
 ####################################################################################################
 
-FROM alpine:3.24 AS argocli-dev
+FROM alpine:3.25 AS argocli-dev
 RUN apk add --no-cache ca-certificates
 WORKDIR /home/argo
 COPY hack/ssh_known_hosts /etc/ssh/
@@ -187,7 +187,7 @@ ENTRYPOINT [ "argo" ]
 
 ####################################################################################################
 
-FROM alpine:3.24 AS argoexec-dev
+FROM alpine:3.25 AS argoexec-dev
 RUN apk add --no-cache ca-certificates mailcap
 COPY hack/ssh_known_hosts /etc/ssh/
 COPY hack/nsswitch.conf /etc/
