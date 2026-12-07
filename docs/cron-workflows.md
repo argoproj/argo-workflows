@@ -57,6 +57,9 @@ You can use `CronWorkflow.spec.workflowMetadata` to add `labels` and `annotation
 The cron scheduler uses [standard cron syntax](https://en.wikipedia.org/wiki/Cron).
 The implementation is the same as `CronJobs`, using [`robfig/cron`](https://pkg.go.dev/github.com/robfig/cron#hdr-CRON_Expression_Format).
 
+Video: [Argo Workflows: Intro to Cron Workflows](https://youtu.be/4jj5BPagV8M) (2 minutes) explains cron syntax.
+The video predates v4 and uses the removed `schedule:` field; use the `schedules:` list as in the example on this page.
+
 ### Crash Recovery
 
 If the Controller crashes, you can ensure that any missed schedules still run.
