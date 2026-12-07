@@ -16,7 +16,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/variables"
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	controllercache "github.com/argoproj/argo-workflows/v4/workflow/controller/cache"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/dag"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
 )
@@ -793,11 +792,7 @@ func (e *Engine) saveMemoizationCache(ctx context.Context) error {
 	if err != nil {
 		return nil //nolint:nilerr // node not yet in status → nothing to memoize
 	}
-	if node.MemoizationStatus == nil {
-		return nil
-	}
-	c := e.woc.controller.cacheFactory.GetCache(controllercache.ConfigMapCache, node.MemoizationStatus.CacheName)
-	if saveErr := c.Save(ctx, node.MemoizationStatus.Key, node.ID, node.Outputs); saveErr != nil {
+	if saveErr := e.woc.saveMemoizationCache(ctx, node); saveErr != nil {
 		e.log.WithError(saveErr).Error(ctx, "Failed to save node outputs to cache")
 		_ = e.woc.markNodePhase(ctx, e.nodeName, wfv1.NodeError, saveErr.Error())
 		return saveErr
@@ -1495,7 +1490,9 @@ func (e *Engine) resolveTask(ctx context.Context, task dag.Task, scope *wfScope)
 // values containing quotes or backslashes arrive intact. References to tasks
 // and steps must resolve: a missing one means the producer's output is not
 // in scope yet, reported as ErrRequeue so the caller waits rather than run
-// with the literal tag (#15513). Other tags stay for later passes.
+// with the literal tag (#15513). {{tasks.name}} and {{steps.name}} are the
+// exception: they name the current node, not a producer, and are set when it
+// is executed (#17415). Other tags stay for later passes.
 func substituteJSON[T any](ctx context.Context, v T, params map[string]any) (T, error) {
 	var out T
 	b, err := json.Marshal(v)
