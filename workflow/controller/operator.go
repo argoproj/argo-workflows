@@ -3602,8 +3602,9 @@ func (woc *wfOperationCtx) buildLocalScope(scope *wfScope, ref varkeys.NodeRefKe
 		ref.HostNodeName.Set(scope.scope, node.HostNodeName, name)
 	}
 	switch {
-	case node.MemoizationStatus != nil && node.MemoizationStatus.Hit:
-		// A cache hit runs no pod, so there is no pod name to give.
+	case node.MemoizationStatus != nil && node.MemoizationStatus.Hit, node.Phase == wfv1.NodeSkipped, node.Phase == wfv1.NodeOmitted:
+		// A cache hit, or a skipped or omitted node, runs no pod, so there is
+		// no pod name to give.
 		ref.PodName.Set(scope.scope, "", name)
 	case node.Type == wfv1.NodeTypePod:
 		ref.PodName.Set(scope.scope, woc.getPodName(node.Name, wfutil.GetTemplateFromNode(*node)), name)

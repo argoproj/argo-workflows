@@ -301,3 +301,93 @@ spec:
 		}
 	}
 }
+
+// TestNodeRefPodNameSkipped checks that a step or task which reads podName of
+// a skipped or omitted sibling still runs, and reads "". Such a node ran no
+// pod, but the validator accepts the reference, so leaving it unset kept the
+// reader from ever being created.
+func TestNodeRefPodNameSkipped(t *testing.T) {
+	for _, tc := range []struct {
+		name, main, consumer string
+	}{
+		{"Steps", `
+  - name: main
+    steps:
+    - - name: a
+        template: work
+        when: 'false'
+    - - name: b
+        template: print
+        arguments:
+          parameters:
+          - name: simple
+            value: 'x{{steps.a.podName}}x'
+          - name: expr
+            value: '{{= "x" + steps.a.podName + "x"}}'`, "pod-name-skipped[1].b"},
+		{"DAG", `
+  - name: main
+    dag:
+      tasks:
+      - name: a
+        template: work
+        when: 'false'
+      - name: b
+        depends: a
+        template: print
+        arguments:
+          parameters:
+          - name: simple
+            value: 'x{{tasks.a.podName}}x'
+          - name: expr
+            value: '{{= "x" + tasks.a.podName + "x"}}'`, "pod-name-skipped.b"},
+		// b only runs if a fails, so it is omitted when a succeeds.
+		{"DAGOmitted", `
+  - name: main
+    dag:
+      tasks:
+      - name: a
+        template: work
+      - name: b
+        depends: a.Failed
+        template: work
+      - name: c
+        depends: b.Omitted
+        template: print
+        arguments:
+          parameters:
+          - name: simple
+            value: 'x{{tasks.b.podName}}x'
+          - name: expr
+            value: '{{= "x" + tasks.b.podName + "x"}}'`, "pod-name-skipped.c"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			cancel, controller := newController(ctx)
+			defer cancel()
+			wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: pod-name-skipped
+spec:
+  entrypoint: main
+  templates:` + tc.main + `
+  - name: work
+    container:
+      image: alpine
+      command: [echo, hi]
+  - name: print
+    inputs:
+      parameters:
+      - name: simple
+      - name: expr
+    container:
+      image: alpine
+      command: [echo]
+      args: ['{{inputs.parameters.simple}}', '{{inputs.parameters.expr}}']
+`)
+			_, consumer := runUntilPod(ctx, t, controller, wf, tc.consumer, func(*wfv1.NodeStatus) apiv1.PodPhase { return apiv1.PodSucceeded })
+			assert.Equal(t, []string{"xx", "xx"}, consumer.Spec.Containers[1].Args)
+		})
+	}
+}
