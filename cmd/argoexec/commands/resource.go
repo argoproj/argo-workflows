@@ -9,11 +9,11 @@ import (
 
 func NewResourceCommand() *cobra.Command {
 	command := cobra.Command{
-		Use:   "resource [ACTION]",
+		Use:   "resource",
 		Short: "update a resource and wait for resource conditions",
-		// The action comes from the template. The controller still passes it as an argument.
+		// The controller passes the action, which older versions read. This version reads it from the template.
 		Args: cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Returned unwrapped: main() reads the exit code with a type assertion.
 			return argoexecexecutor.RunHarness(cmd.Context(), clientConfig, varRunArgo, wfexecutor.ResourceContainerRole)
 		},
