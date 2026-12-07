@@ -33,7 +33,7 @@
         "prop-types": "^15.8.1",
         "react": "^18.3.1",
         "react-chartjs-2": "^2.11.2",
-        "react-datepicker": "^4.25.0",
+        "react-datepicker": "^9.0.0",
         "react-dom": "^18.3.1",
         "react-markdown": "^8.0.7",
         "react-monaco-editor": "^0.50.1",
