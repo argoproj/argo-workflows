@@ -887,8 +887,8 @@ schema = 3
     version = "v0.72.0"
     hash = "sha256-/y2GAqSsf5Qp8J0HsW6kNZjsjch3i8BBSHy3xTee4hE="
   [mod."go.opentelemetry.io/contrib/propagators/envcar"]
-    version = "v0.72.0"
-    hash = "sha256-umyDXMg6qpXvykaY7Id4n8aF3V+9yXMoZVejk/vYo48="
+    version = "v0.73.0"
+    hash = "sha256-H9RJMvYI9krOlPIq3oqdzKMp/vxFsPiQXCbPQDfA+0c="
   [mod."go.opentelemetry.io/otel"]
     version = "v1.48.0"
     hash = "sha256-XubZAHzCVRp9eaS0iPqhKfKvspscOOL83HW4OrjU3sQ="
