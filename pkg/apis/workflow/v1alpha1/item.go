@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"strconv"
 
@@ -78,15 +79,25 @@ func (i Item) MarshalJSON() ([]byte, error) {
 	return i.Value.MarshalJSON()
 }
 
+// appendMarshalled appends the value to dst exactly as json.Marshal writes
+// it: compacted, with <, >, &, U+2028 and U+2029 escaped, and nil as null.
+func (i *Item) appendMarshalled(dst []byte) ([]byte, error) {
+	if i.Value == nil {
+		return append(dst, "null"...), nil
+	}
+	return jsontext.AppendFormat(dst, i.Value, json.DefaultOptionsV1())
+}
+
+// DeepCopyInto copies the value as json.Marshal writes it (see
+// appendMarshalled), as the JSON round trip this replaces did, so a copy
+// still compares equal to one made by an older controller. It panics if the
+// value is not valid JSON.
 func (i *Item) DeepCopyInto(out *Item) {
-	inBytes, err := json.Marshal(i)
+	value, err := i.appendMarshalled(make([]byte, 0, len(i.Value)))
 	if err != nil {
 		panic(err)
 	}
-	err = json.Unmarshal(inBytes, out)
-	if err != nil {
-		panic(err)
-	}
+	out.Value = value
 }
 
 // OpenAPISchemaType returns the OpenAPI schema type for Item.
