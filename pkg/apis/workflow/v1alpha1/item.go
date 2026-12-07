@@ -1,10 +1,12 @@
 package v1alpha1
 
 import (
+	"bytes"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
 	"strconv"
+	"strings"
 
 	jsonutil "github.com/argoproj/argo-workflows/v4/util/json"
 )
@@ -33,8 +35,85 @@ func ParseItem(s string) (Item, error) {
 	return item, json.Unmarshal([]byte(s), &item)
 }
 
+// GetType classifies the value. It runs for every item of every
+// withItems/withParam expansion, so well-formed values are classified from
+// their first byte, without decoding them. Anything else takes the original
+// trial-parse path, getTypeByTrialParse, whose results GetType keeps
+// exactly, including the surprising ones: null is a List, padded scalars and
+// numbers out of float64 range are Strings, and Go's ParseBool/ParseFloat
+// spellings (TRUE, NaN, +5) are Bools and Numbers.
 func (i *Item) GetType() Type {
-	strValue := string(i.Value)
+	v := i.Value
+	if len(v) == 0 {
+		return String
+	}
+	switch v[0] {
+	case '"':
+		// No trial parse accepts a value starting with a quote.
+		return String
+	case '[':
+		return containerType(v, List)
+	case '{':
+		return containerType(v, Map)
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		// ParseFloat accepts whatever Atoi does, and a value that neither
+		// accepts cannot be a Bool, List or Map.
+		if _, err := strconv.ParseFloat(string(v), 64); err == nil {
+			return Number
+		}
+		return String
+	case 't', 'f', 'n':
+		switch string(v) {
+		case "true", "false":
+			return Bool
+		case "null":
+			return List // json.Unmarshal into a []any accepts null
+		}
+	}
+	return getTypeByTrialParse(v)
+}
+
+// containerType is GetType for a value starting with [ or {: kind if
+// json.Unmarshal into a []any or a map[string]any accepts it, which is when
+// it is valid JSON whose numbers all fit a float64.
+func containerType(v []byte, kind Type) Type {
+	if !json.Valid(v) || hasOutOfRangeNumber(v) {
+		return String
+	}
+	return kind
+}
+
+// hasOutOfRangeNumber reports whether the valid JSON v holds a number that
+// overflows a float64.
+func hasOutOfRangeNumber(v []byte) bool {
+	for j := 0; j < len(v); j++ {
+		switch c := v[j]; {
+		case c == '"':
+			for j++; v[j] != '"'; j++ {
+				if v[j] == '\\' {
+					j++
+				}
+			}
+		case c == '-' || '0' <= c && c <= '9':
+			end := j + 1
+			for end < len(v) && strings.IndexByte("0123456789.eE+-", v[end]) >= 0 {
+				end++
+			}
+			// Without an exponent, 308 characters cannot reach 1e308.
+			if num := v[j:end]; len(num) > 308 || bytes.ContainsAny(num, "eE") {
+				if _, err := strconv.ParseFloat(string(num), 64); err != nil {
+					return true
+				}
+			}
+			j = end - 1
+		}
+	}
+	return false
+}
+
+// getTypeByTrialParse is the original GetType, which defines its results.
+func getTypeByTrialParse(v []byte) Type {
+	strValue := string(v)
 	if _, err := strconv.Atoi(strValue); err == nil {
 		return Number
 	}
@@ -45,11 +124,11 @@ func (i *Item) GetType() Type {
 		return Bool
 	}
 	var list []any
-	if err := json.Unmarshal(i.Value, &list); err == nil {
+	if err := json.Unmarshal(v, &list); err == nil {
 		return List
 	}
 	var object map[string]any
-	if err := json.Unmarshal(i.Value, &object); err == nil {
+	if err := json.Unmarshal(v, &object); err == nil {
 		return Map
 	}
 	return String

@@ -111,6 +111,9 @@ var itemCorpus = []string{
 	"{\"\xff\":1}", `{"a":[1e400]}`, `{"a":"1e400"}`, `{"e":1}`, `{"b":2,"a":1}`,
 	`{"name":"item-1","size":12,"tags":["a","b"],"nested":{"x":1.50,"y":null}}`,
 	`{"html":"<&>","js":"` + "\xe2\x80\xa8" + `"}`, `{ "k" : [ 1 , { "n" : "v" } ] }`,
+	`["a\"1e400"]`, `{"k\\":1e400}`, `[-1e400]`, `[1.5e-400]`,
+	"[" + strings.Repeat("9", 308) + "]", "[" + strings.Repeat("9", 309) + "]",
+	"[0." + strings.Repeat("9", 400) + "]",
 }
 
 // TestItem_GetType records how GetType classifies each value, including the
@@ -141,6 +144,9 @@ func TestItem_GetType(t *testing.T) {
 		{`{}`, Map}, {`{"a":1}`, Map}, {` {"a" : 1} `, Map}, {`{"a":1e400}`, String},
 		{`{"a":`, String}, {`{"a":1}x`, String}, {`{"a":1,"a":2}`, Map}, {"{\"\xff\":1}", Map},
 		{`{"a":[1e400]}`, String}, {`{"a":"1e400"}`, Map}, {`{"e":1}`, Map},
+		{`["a\"1e400"]`, List}, {`{"k\\":1e400}`, String}, {`[-1e400]`, String}, {`[1.5e-400]`, List},
+		{"[" + strings.Repeat("9", 308) + "]", List}, {"[" + strings.Repeat("9", 309) + "]", String},
+		{"[0." + strings.Repeat("9", 400) + "]", List},
 	}
 	for _, tt := range tests {
 		t.Run(strconv.Quote(tt.value), func(t *testing.T) {
