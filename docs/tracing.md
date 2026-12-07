@@ -291,7 +291,7 @@ Run the main container of a workload.
 
 #### `run_resource_container`
 
-Run the resource container of a resource template's pod.
+Run the main container of a resource template's pod (`argoexec resource`).
 
 |  attribute  |              explanation              |
 |-------------|---------------------------------------|

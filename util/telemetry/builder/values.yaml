@@ -715,7 +715,7 @@ spans:
       - name: WorkflowName
       - name: WorkflowNamespace
   - name: RunResourceContainer
-    description: Run the resource container of a resource template's pod
+    description: Run the main container of a resource template's pod (`argoexec resource`)
     parents: [CreateWorkflowPod]
     attributes:
       - name: WorkflowName

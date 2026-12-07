@@ -9,9 +9,10 @@ import (
 
 func NewResourceCommand() *cobra.Command {
 	command := cobra.Command{
-		Use:   "resource (get|create|apply|delete) MANIFEST",
+		Use:   "resource [ACTION]",
 		Short: "update a resource and wait for resource conditions",
-		Args:  cobra.ExactArgs(1),
+		// The action comes from the template. The controller still passes it as an argument.
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Returned unwrapped: main() reads the exit code with a type assertion.
 			return argoexecexecutor.RunHarness(cmd.Context(), clientConfig, varRunArgo, wfexecutor.ResourceContainerRole)

@@ -59,7 +59,12 @@ func (we *WorkflowExecutor) execAndWaitResource(ctx context.Context) error {
 	if err := we.WaitResource(ctx, namespace, name, selfLink); err != nil {
 		return err
 	}
-	return we.SaveResourceParameters(ctx, namespace, name, !we.Template.SaveLogsAsArtifact())
+	return we.SaveResourceParameters(ctx, namespace, name, we.resourceContainerReportsLast())
+}
+
+// resourceContainerReportsLast is false when the template archives its logs: the wait container then reports last.
+func (we *WorkflowExecutor) resourceContainerReportsLast() bool {
+	return !we.Template.SaveLogsAsArtifact()
 }
 
 func (we *WorkflowExecutor) checkResourceDelete() error {
@@ -75,33 +80,17 @@ func (we *WorkflowExecutor) resourceManifestPath() string {
 	if from == nil {
 		return common.ExecutorResourceManifestPath
 	}
-	for _, art := range we.Template.Inputs.Artifacts {
-		if art.Name == from.Artifact.Name {
-			return art.Path
-		}
+	if art := we.Template.Inputs.GetArtifactByName(from.Artifact.Name); art != nil {
+		return art.Path
 	}
 	return common.ExecutorResourceManifestPath
 }
 
 // ExecResource will run kubectl action against a manifest
 func (we *WorkflowExecutor) ExecResource(ctx context.Context, action string, manifestPath string, flags []string) (string, string, string, error) {
-	obj, err := we.execResource(ctx, action, manifestPath, flags)
-	if err != nil || obj == nil {
-		return "", "", "", err
-	}
-	resourceFullName := fmt.Sprintf("%s.%s/%s", strings.ToLower(obj.GetKind()), obj.GroupVersionKind().Group, obj.GetName())
-	selfLink := inferObjectSelfLink(*obj)
-	logger := logging.RequireLoggerFromContext(ctx)
-	logger.WithFields(logging.Fields{"namespace": obj.GetNamespace(), "resource": resourceFullName, "selfLink": selfLink}).Info(ctx, "Resource")
-	return obj.GetNamespace(), resourceFullName, selfLink, nil
-}
-
-// execResource runs the kubectl action and returns the object it printed:
-// none for a delete, or a get that found nothing.
-func (we *WorkflowExecutor) execResource(ctx context.Context, action string, manifestPath string, flags []string) (*unstructured.Unstructured, error) {
 	args, err := we.getKubectlArguments(action, manifestPath, flags)
 	if err != nil {
-		return nil, err
+		return "", "", "", err
 	}
 
 	var out []byte
@@ -122,34 +111,40 @@ func (we *WorkflowExecutor) execResource(ctx context.Context, action string, man
 			err = argoerrors.Wrap(err, argoerrors.CodeBadRequest, err.Error())
 		}
 		err = argoerrors.Wrap(err, argoerrors.CodeBadRequest, "no more retries "+err.Error())
-		return nil, err
+		return "", "", "", err
 	}
 	if action == "delete" {
-		return nil, nil
+		return "", "", "", nil
 	}
 	if action == "get" && len(out) == 0 {
-		return nil, nil
+		return "", "", "", nil
 	}
-	obj := &unstructured.Unstructured{}
-	if err := json.Unmarshal(out, obj); err != nil {
-		return nil, err
+	obj := unstructured.Unstructured{}
+	err = json.Unmarshal(out, &obj)
+	if err != nil {
+		return "", "", "", err
 	}
-	if obj.GetName() == "" || obj.GetKind() == "" {
-		return nil, argoerrors.New(argoerrors.CodeBadRequest, "Kind and name are both required but at least one of them is missing from the manifest")
+	resourceGroup := obj.GroupVersionKind().Group
+	resourceName := obj.GetName()
+	resourceKind := obj.GroupVersionKind().Kind
+	if resourceName == "" || resourceKind == "" {
+		return "", "", "", argoerrors.New(argoerrors.CodeBadRequest, "Kind and name are both required but at least one of them is missing from the manifest")
 	}
-	return obj, nil
-}
-
-// inferPlural guesses the resource name of a kind as `kubectl` does under
-// the hood.
-func inferPlural(kind string) string {
-	lowercaseNamer := namer.NewAllLowercasePluralNamer(map[string]string{})
-	return lowercaseNamer.Name(&gengotypes.Type{Name: gengotypes.Name{Name: kind}})
+	resourceFullName := fmt.Sprintf("%s.%s/%s", strings.ToLower(resourceKind), resourceGroup, resourceName)
+	selfLink := inferObjectSelfLink(obj)
+	logger := logging.RequireLoggerFromContext(ctx)
+	logger.WithFields(logging.Fields{"namespace": obj.GetNamespace(), "resource": resourceFullName, "selfLink": selfLink}).Info(ctx, "Resource")
+	return obj.GetNamespace(), resourceFullName, selfLink, nil
 }
 
 func inferObjectSelfLink(obj unstructured.Unstructured) string {
 	gvk := obj.GroupVersionKind()
-	pluralName := inferPlural(gvk.Kind)
+	// This is the best guess we can do here and is what `kubectl` uses under the hood. Hopefully future versions of the
+	// REST client would remove the need to infer the plural name.
+	lowercaseNamer := namer.NewAllLowercasePluralNamer(map[string]string{})
+	pluralName := lowercaseNamer.Name(&gengotypes.Type{Name: gengotypes.Name{
+		Name: gvk.Kind,
+	}})
 
 	var selfLinkPrefix string
 	if gvk.Group == "" {
@@ -366,9 +361,8 @@ func matchConditions(ctx context.Context, jsonBytes []byte, successReqs labels.R
 // substitute runKubectl, which needs a cluster.
 type kubectlRunner func(ctx context.Context, args ...string) ([]byte, error)
 
-// kubectlRunnerFn is the runner used in production. It is a variable rather than a parameter of
-// SaveResourceParameters so that tests can reach that function's own wiring - it is the only
-// caller of ReportOutputs.
+// kubectlRunnerFn is the runner that ExecResource and SaveResourceParameters use. It is a variable
+// so that tests can replace it and still reach those functions' own wiring.
 var kubectlRunnerFn kubectlRunner = runKubectl
 
 // SaveResourceParameters will save any resource output parameters. final
@@ -453,40 +447,30 @@ func (we *WorkflowExecutor) saveResourceParameters(ctx context.Context, resource
 			outputs.Parameters[i].Value = wfv1.AnyStringPtr(output)
 			continue
 		}
-		output, ok, err := resourceParameterValue(ctx, param, obj, jsonBytes)
+		var output string
+		var err error
+		switch {
+		case param.ValueFrom.JSONPath != "":
+			output, err = jsonPathFilter(obj, param.ValueFrom.JSONPath)
+			logger.WithError(err).WithField("jsonPath", param.ValueFrom.JSONPath).Info(ctx, "jsonpath")
+		case param.ValueFrom.JQFilter != "":
+			output, err = jqFilter(ctx, jsonBytes, param.ValueFrom.JQFilter)
+			logger.WithError(err).WithField("filter", param.ValueFrom.JQFilter).Info(ctx, "gojq")
+		default:
+			continue
+		}
 		if err != nil {
 			return err
 		}
-		if !ok {
-			continue
-		}
+
 		outputs.Parameters[i].Value = wfv1.AnyStringPtr(output)
 		logger.WithFields(logging.Fields{"name": param.Name, "value": output}).Info(ctx, "Saved output parameter")
 	}
 	return nil
 }
 
-// resourceParameterValue resolves one output parameter against the
-// resource: obj as `kubectl get -o jsonpath=` saw it, jsonBytes as
-// `kubectl get -o json` printed it. ok is false for a parameter resolved
-// neither way. JSONPath wins if a parameter sets both.
-func resourceParameterValue(ctx context.Context, param wfv1.Parameter, obj *unstructured.Unstructured, jsonBytes []byte) (string, bool, error) {
-	logger := logging.RequireLoggerFromContext(ctx)
-	switch {
-	case param.ValueFrom.JSONPath != "":
-		output, err := jsonPathFilter(obj, param.ValueFrom.JSONPath)
-		logger.WithError(err).WithField("jsonPath", param.ValueFrom.JSONPath).Info(ctx, "jsonpath")
-		return output, true, err
-	case param.ValueFrom.JQFilter != "":
-		output, err := jqFilter(ctx, jsonBytes, param.ValueFrom.JQFilter)
-		logger.WithError(err).WithField("filter", param.ValueFrom.JQFilter).Info(ctx, "gojq")
-		return output, true, err
-	}
-	return "", false, nil
-}
-
 // needsJSONPathRead and needsJQRead report which form of the resource resolving this output
-// parameter requires. They mirror the switch below, where JSONPath wins if a parameter sets both,
+// parameter requires. They mirror the switch in saveResourceParameters, where JSONPath wins if a parameter sets both,
 // so that a parameter is only counted against the form that actually resolves it.
 func needsJSONPathRead(param wfv1.Parameter) bool {
 	return param.ValueFrom != nil && param.ValueFrom.JSONPath != ""

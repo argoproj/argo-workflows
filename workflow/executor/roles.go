@@ -169,6 +169,7 @@ var (
 
 	// ResourceContainerRole is a resource pod's main container: issue the
 	// request, wait for the resource's conditions, save its parameters.
+	// Its layout is unused: it runs no plan and reads none of main's files.
 	ResourceContainerRole = Role{
 		Name:   "resource-container",
 		Layout: LayoutLegacy,

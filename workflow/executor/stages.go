@@ -132,7 +132,7 @@ var (
 	}}
 	// finalizeResourceOutput leaves the result to the wait container when the template archives its logs.
 	finalizeResourceOutput = Stage{Name: "finalize-resource-output", Run: func(ctx context.Context, we *WorkflowExecutor) error {
-		if !we.Template.SaveLogsAsArtifact() {
+		if we.resourceContainerReportsLast() {
 			we.FinalizeOutput(ctx)
 		}
 		return nil
