@@ -188,9 +188,10 @@ func (woc *wfOperationCtx) taskSetResultReconciliation(ctx context.Context) {
 	}
 }
 
-// taskSetReconciliation hands the HTTP and plugin nodes dispatched this
-// operation to the agent: it writes them to the WorkflowTaskSet and makes sure
-// the agent pod exists. It runs after reconcileTemplate has created them.
+// taskSetReconciliation hands the unfinished HTTP and plugin nodes this
+// operation visited (woc.taskSet) to the agent: it writes them to the
+// WorkflowTaskSet and makes sure the agent pod exists. It runs after
+// reconcileTemplate, which creates the new ones.
 func (woc *wfOperationCtx) taskSetReconciliation(ctx context.Context) {
 	if err := woc.createTaskSet(ctx); err != nil {
 		woc.log.WithError(err).Error(ctx, "error in workflowtaskset reconciliation")
@@ -236,7 +237,10 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 }
 
 // mergeTaskSetResults copies the results the agent has reported in the
-// WorkflowTaskSet onto their nodes, and finishes the nodes they complete.
+// WorkflowTaskSet onto their nodes. A node it completes is then finished as a
+// pod node is: exportCompletedNodes exports its globalName outputs in
+// completion order, and handleNodeFulfilled releases its lock and emits its
+// metrics when reconcileTemplate reaches it.
 func (woc *wfOperationCtx) mergeTaskSetResults(ctx context.Context) error {
 	workflowTaskSet, err := woc.getWorkflowTaskSet()
 	if err != nil {
@@ -263,8 +267,6 @@ func (woc *wfOperationCtx) mergeTaskSetResults(ctx context.Context) error {
 			node.Message = taskResult.Message
 			node.FinishedAt = metav1.Now()
 
-			// The task set holds the template the node was dispatched with.
-			tmpl := workflowTaskSet.Spec.Tasks[nodeID]
 			if node.Succeeded() {
 				if err := woc.saveMemoizationCache(ctx, node); err != nil {
 					woc.log.WithField("nodeID", node.ID).WithError(err).Error(ctx, "Failed to save node outputs to cache")
@@ -273,7 +275,6 @@ func (woc *wfOperationCtx) mergeTaskSetResults(ctx context.Context) error {
 				}
 			}
 			woc.wf.Status.Nodes.Set(ctx, nodeID, *node)
-			woc.handleNodeFulfilled(ctx, node, &tmpl)
 			woc.updated = true
 		}
 	}

@@ -289,12 +289,6 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 
 	// Reconciliation of Outputs (Artifacts). See ReportOutputs() of executor.go.
 	woc.taskResultReconciliation(reconcileCtx)
-	// The same for HTTP and plugin nodes, whose results the agent reports in
-	// the WorkflowTaskSet. Merged here, before reconcileTemplate, the nodes
-	// that depend on them start in this operation. Like pod results, they
-	// are merged during shutdown too, and before deadline or shutdown
-	// handling fails unfinished nodes, so a result that has arrived wins.
-	woc.taskSetResultReconciliation(reconcileCtx)
 
 	// Do artifact GC if task result reconciliation is complete.
 	if woc.wf.Status.Fulfilled() {
@@ -309,6 +303,13 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	if woc.wf.Labels[common.LabelKeyCompleted] == "true" { // abort now, we do not want to perform any more processing on a complete workflow because we could corrupt it
 		return
 	}
+
+	// The same for HTTP and plugin nodes, whose results the agent reports in
+	// the WorkflowTaskSet. Merged here, before reconcileTemplate, the nodes
+	// that depend on them start in this operation. Like pod results, they
+	// are merged during shutdown too, and before deadline or shutdown
+	// handling fails unfinished nodes, so a result that has arrived wins.
+	woc.taskSetResultReconciliation(reconcileCtx)
 
 	// Workflow Level Synchronization lock
 	if woc.execWf.Spec.Synchronization != nil {
@@ -527,8 +528,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		// transition" every reconcile until the workflow completes.
 		woc.markNodeError(ctx, node.Name, err)
 	}
-	// Hand the HTTP/Plugin nodes dispatched this operation to the agent, unless
-	// shutting down. Their results were merged before reconcileTemplate.
+	// Hand the unfinished HTTP/Plugin nodes this operation visited to the
+	// agent, unless shutting down. Their results were merged before
+	// reconcileTemplate.
 	if !woc.execWf.Spec.Shutdown.Enabled() {
 		woc.taskSetReconciliation(ctx)
 	}
@@ -2655,7 +2657,8 @@ func (woc *wfOperationCtx) emitNodeMetrics(ctx context.Context, node *wfv1.NodeS
 }
 
 // exportCompletedNodes exports the globalName outputs of the nodes found
-// fulfilled since the last operation (pods, by pod reconciliation), in the
+// fulfilled since the last operation (pods by pod reconciliation, HTTP and
+// plugin nodes by mergeTaskSetResults), in the
 // order they finished, before any template of this operation is processed:
 // a template substitutes the workflow's globals when it is processed, so a
 // task it dispatches in this operation must see them. handleNodeFulfilled
