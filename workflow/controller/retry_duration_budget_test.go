@@ -3,13 +3,18 @@ package controller
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	intstrutil "github.com/argoproj/argo-workflows/v4/util/intstr"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/util/telemetry"
+	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
 )
 
 // retryFixture builds a retry node with `children` fulfilled children in `childPhase`,
@@ -40,80 +45,92 @@ func retryFixture(t *testing.T, children int, childPhase wfv1.NodePhase) (*wfOpe
 	return woc, n, childIDs
 }
 
-// TestRetryAllowedIgnoringDurationBudget_AgreesWithRetryPath is the test the
-// predicate's doc comment promises. retryAllowedIgnoringDurationBudget duplicates the
-// policy / retryability / limit / expression conditions instead of restructuring the
-// live retry path, so the duplication needs something that fails when the two drift.
-//
-// With no backoff configured there is no duration budget, so processNodeRetries'
-// own verdict is exactly "would this retry go ahead" — which is what the predicate
-// claims to answer. Any disagreement is the drift.
-func TestRetryAllowedIgnoringDurationBudget_AgreesWithRetryPath(t *testing.T) {
-	cases := []struct {
-		name       string
-		childPhase wfv1.NodePhase
-		children   int
-		strategy   wfv1.RetryStrategy
-	}{
-		{"onFailure policy, failed child, under limit", wfv1.NodeFailed, 1,
-			wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("3"), RetryPolicy: wfv1.RetryPolicyOnFailure}},
-		{"onFailure policy, failed child, limit exhausted", wfv1.NodeFailed, 4,
-			wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("2"), RetryPolicy: wfv1.RetryPolicyOnFailure}},
-		{"onError policy but child merely failed", wfv1.NodeFailed, 1,
-			wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("3"), RetryPolicy: wfv1.RetryPolicyOnError}},
-		{"onError policy, errored child", wfv1.NodeError, 1,
-			wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("3"), RetryPolicy: wfv1.RetryPolicyOnError}},
-		{"always policy, errored child", wfv1.NodeError, 1,
-			wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("3"), RetryPolicy: wfv1.RetryPolicyAlways}},
-		{"expression refuses the retry", wfv1.NodeFailed, 1,
-			wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("3"), RetryPolicy: wfv1.RetryPolicyOnFailure, Expression: "false"}},
-		{"expression permits the retry", wfv1.NodeFailed, 1,
-			wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("3"), RetryPolicy: wfv1.RetryPolicyOnFailure, Expression: "true"}},
-		{"limit of zero", wfv1.NodeFailed, 1,
-			wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("0"), RetryPolicy: wfv1.RetryPolicyOnFailure}},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			woc, node, childIDs := retryFixture(t, tc.children, tc.childPhase)
-			lastChild, err := woc.wf.Status.Nodes.Get(childIDs[len(childIDs)-1])
-			require.NoError(t, err)
-
-			predicted := woc.retryAllowedIgnoringDurationBudget(logging.TestContext(t.Context()), node, lastChild, childIDs, tc.strategy)
-
-			// No Backoff => no duration budget => the real path's verdict is purely
-			// policy/retryability/limit/expression, the same question the predicate asks.
-			ctx := logging.TestContext(t.Context())
-			got, _, err := woc.processNodeRetries(ctx, node, tc.strategy, &executeTemplateOpts{})
-			require.NoError(t, err)
-			actual := !got.Phase.Fulfilled(got.TaskResultSynced)
-
-			assert.Equal(t, actual, predicted,
-				"predicate says %v but the retry path says %v — retryAllowedIgnoringDurationBudget has drifted from processNodeRetries",
-				predicted, actual)
-		})
-	}
-}
-
 // A retry the limit would have rejected anyway must not be attributed to the duration
 // budget. This is the requirement from #16856 that the counter report the reason the
 // retry did not happen rather than whichever check the controller evaluated first.
-func TestRetryAllowedIgnoringDurationBudget_FalseWhenLimitExhausted(t *testing.T) {
+func TestRetryStop_LimitExhausted(t *testing.T) {
 	woc, node, childIDs := retryFixture(t, 4, wfv1.NodeFailed)
 	lastChild, err := woc.wf.Status.Nodes.Get(childIDs[len(childIDs)-1])
 	require.NoError(t, err)
 
 	strategy := wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("2"), RetryPolicy: wfv1.RetryPolicyOnFailure}
-	assert.False(t, woc.retryAllowedIgnoringDurationBudget(logging.TestContext(t.Context()), node, lastChild, childIDs, strategy),
-		"limit is already exhausted, so the duration budget is not the reason this retry stops")
+	stop, message, err := woc.retryStop(logging.TestContext(t.Context()), node, lastChild, childIDs, strategy)
+	require.NoError(t, err)
+	assert.True(t, stop, "limit is already exhausted")
+	assert.Equal(t, "No more retries left", message)
 }
 
-func TestRetryAllowedIgnoringDurationBudget_TrueWhenOnlyTheBudgetStopsIt(t *testing.T) {
+func TestRetryStop_NothingStopsIt(t *testing.T) {
 	woc, node, childIDs := retryFixture(t, 1, wfv1.NodeFailed)
 	lastChild, err := woc.wf.Status.Nodes.Get(childIDs[len(childIDs)-1])
 	require.NoError(t, err)
 
 	strategy := wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("5"), RetryPolicy: wfv1.RetryPolicyOnFailure}
-	assert.True(t, woc.retryAllowedIgnoringDurationBudget(logging.TestContext(t.Context()), node, lastChild, childIDs, strategy),
-		"nothing but the duration budget stands in the way, so this is a budget termination")
+	stop, _, err := woc.retryStop(logging.TestContext(t.Context()), node, lastChild, childIDs, strategy)
+	require.NoError(t, err)
+	assert.False(t, stop)
+}
+
+// TestRetryStrategyTerminatedCounted drives the two backoff.maxDuration branches of
+// processNodeRetries and checks the counter goes up only when nothing but the
+// duration budget stopped the retry.
+func TestRetryStrategyTerminatedCounted(t *testing.T) {
+	for _, branch := range []struct {
+		name   string
+		reason metrics.RetryTerminationReason
+		// backoff and how long ago the first attempt started
+		backoff   wfv1.Backoff
+		startedAt time.Duration
+	}{
+		{"MaxDurationExceeded", metrics.RetryTerminationMaxDurationExceeded,
+			wfv1.Backoff{Duration: "1s", MaxDuration: "1m"}, time.Hour},
+		{"BackoffWouldExceedMaxDuration", metrics.RetryTerminationBackoffWouldExceedMaxDuration,
+			wfv1.Backoff{Duration: "2h", MaxDuration: "1h"}, 0},
+	} {
+		for _, tc := range []struct {
+			name     string
+			children int
+			strategy wfv1.RetryStrategy
+			want     int64
+		}{
+			{"only the budget stops it", 1, wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("5"), RetryPolicy: wfv1.RetryPolicyOnFailure}, 1},
+			{"limit exhausted", 4, wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("2"), RetryPolicy: wfv1.RetryPolicyOnFailure}, 0},
+			{"policy refuses", 1, wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("5"), RetryPolicy: wfv1.RetryPolicyOnError}, 0},
+			{"expression refuses", 1, wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("5"), RetryPolicy: wfv1.RetryPolicyOnFailure, Expression: "false"}, 0},
+		} {
+			t.Run(branch.name+"/"+tc.name, func(t *testing.T) {
+				ctx := logging.TestContext(t.Context())
+				woc, node, childIDs := retryFixture(t, tc.children, wfv1.NodeFailed)
+				now := time.Now()
+				for i, id := range childIDs {
+					child, err := woc.wf.Status.Nodes.Get(id)
+					require.NoError(t, err)
+					if i == 0 {
+						child.StartedAt = metav1.NewTime(now.Add(-branch.startedAt))
+					}
+					child.FinishedAt = metav1.NewTime(now)
+					woc.wf.Status.Nodes.Set(ctx, id, *child)
+				}
+				backoff := branch.backoff
+				tc.strategy.Backoff = &backoff
+
+				got, _, err := woc.processNodeRetries(ctx, node, tc.strategy, &executeTemplateOpts{})
+				require.NoError(t, err)
+				assert.Equal(t, wfv1.NodeFailed, got.Phase, "the duration budget fails the node either way")
+
+				attribs := attribute.NewSet(
+					attribute.String(telemetry.AttribRetryTerminationReason, string(branch.reason)),
+					attribute.String(telemetry.AttribWorkflowNamespace, woc.wf.Namespace),
+				)
+				count, err := testExporter.GetInt64CounterValue(ctx, telemetry.InstrumentRetryStrategyTerminationsTotal.Name(), &attribs)
+				if tc.want == 0 {
+					// Nothing was ever recorded under this reason, so there is no data point.
+					assert.Error(t, err)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, count)
+			})
+		}
+	}
 }

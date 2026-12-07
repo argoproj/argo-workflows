@@ -28,11 +28,11 @@ func addRetryStrategyTerminationsCounter(_ context.Context, m *Metrics) error {
 // RetryStrategyTerminated records one retry suppressed by a duration budget.
 //
 // Callers must only invoke this when the retry would otherwise have gone ahead.
-// A retry that its policy, the node's own retryability, limit or expression
-// would have rejected anyway is not a duration-budget termination, even though
-// the duration check happens to run first — counting it would attribute the
-// stop to whichever check the controller evaluated earliest rather than to the
-// reason the retry did not happen.
+// A retry that its policy, limit or expression would have rejected anyway is
+// not a duration-budget termination, even though the duration check happens to
+// run first. Counting it would attribute the stop to whichever check the
+// controller evaluated earliest rather than to the reason the retry did not
+// happen.
 func (m *Metrics) RetryStrategyTerminated(ctx context.Context, reason RetryTerminationReason, namespace string) {
 	m.AddRetryStrategyTerminationsTotal(ctx, 1, string(reason), namespace)
 }
