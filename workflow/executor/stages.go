@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"os"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -136,6 +137,10 @@ var (
 			we.FinalizeOutput(ctx)
 		}
 		return nil
+	}}
+	// removeResourceTask removes a resource agent's task's own directory.
+	removeResourceTask = Stage{Name: "remove-resource-task", Run: func(_ context.Context, we *WorkflowExecutor) error {
+		return os.RemoveAll(we.paths.Staging)
 	}}
 	// completePoolTask completes a pool pod's task's claim, or stops the
 	// worker if it can't.

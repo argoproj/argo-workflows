@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/itchyny/gojq"
 	"github.com/tidwall/gjson"
@@ -33,7 +34,6 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	argoerr "github.com/argoproj/argo-workflows/v4/util/errors"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
-	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 func (we *WorkflowExecutor) runResourceContainer(ctx, bgCtx context.Context) error {
@@ -79,12 +79,12 @@ func (we *WorkflowExecutor) checkResourceDelete() error {
 func (we *WorkflowExecutor) resourceManifestPath() string {
 	from := we.Template.Resource.ManifestFrom
 	if from == nil {
-		return common.ExecutorResourceManifestPath
+		return we.paths.ResourceManifest
 	}
 	if art := we.Template.Inputs.GetArtifactByName(from.Artifact.Name); art != nil {
 		return art.Path
 	}
-	return common.ExecutorResourceManifestPath
+	return we.paths.ResourceManifest
 }
 
 // ExecResource will run kubectl action against a manifest
@@ -535,7 +535,11 @@ func jqFilter(ctx context.Context, input []byte, filter string) (string, error) 
 	return strings.TrimSpace(buf.String()), nil
 }
 
+var kubectlMu sync.Mutex
+
 func runKubectl(ctx context.Context, args ...string) ([]byte, error) {
+	kubectlMu.Lock()
+	defer kubectlMu.Unlock()
 	logging.RequireLoggerFromContext(ctx).Info(ctx, strings.Join(args, " "))
 	osArgs := append([]string{}, os.Args...)
 	os.Args = args

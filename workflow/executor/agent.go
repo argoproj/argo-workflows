@@ -230,6 +230,9 @@ func (ae *AgentExecutor) Agent(ctx context.Context) error {
 			}
 
 			for nodeID, tmpl := range taskSet.Spec.Tasks {
+				if tmpl.Resource != nil {
+					continue
+				}
 				if !source.offer(Task{Config: TaskConfig{
 					WorkflowName: ae.WorkflowName,
 					WorkflowUID:  types.UID(ae.workflowUID),

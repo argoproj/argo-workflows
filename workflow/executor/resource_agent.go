@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -35,6 +36,7 @@ import (
 // to every resource worker's harness.
 type resourceTaskSource struct {
 	tasks      chan Task
+	paths      TaskPaths
 	considered sync.Map
 }
 
@@ -63,7 +65,15 @@ func (s *resourceTaskSource) feed(ctx context.Context, workflowName string, work
 		if tmpl.Resource == nil {
 			continue
 		}
-		task := Task{Config: TaskConfig{WorkflowName: workflowName, WorkflowUID: workflowUID, NodeID: nodeID, Template: tmpl}}
+		paths, err := s.paths.ResourceTask(nodeID)
+		if err != nil {
+			logging.RequireLoggerFromContext(ctx).WithField("nodeID", nodeID).WithError(err).Error(ctx, "Resource task has no paths")
+			continue
+		}
+		task := Task{
+			Config: TaskConfig{WorkflowName: workflowName, WorkflowUID: workflowUID, NodeID: nodeID, Template: tmpl},
+			Paths:  paths,
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -112,10 +122,20 @@ type informerKey struct {
 	namespace string
 }
 
-// resourceState is what an informer last saw of a task's resource.
+type resourceKey struct {
+	informerKey
+	name string
+}
+
+// resourceState is what an informer last saw of a resource.
 type resourceState struct {
 	obj     *unstructured.Unstructured
 	deleted bool
+}
+
+type observation struct {
+	key   resourceKey
+	state resourceState
 }
 
 // expectedResource is a task whose resource is yet to meet a condition.
@@ -127,32 +147,35 @@ type expectedResource struct {
 
 // resourceWatch watches the resources the tasks claim, with one informer
 // per resource type and namespace that outlives the task that started it.
-// An informer handler stores the resource's state by node ID and sends the
-// node ID on outputs.
+// An informer handler sends what it saw of a resource on outputs.
 type resourceWatch struct {
 	client      dynamic.Interface
 	workflowUID string
 	stop        <-chan struct{}
-	outputs     chan string
-	// states holds the last observed resourceState per node ID.
-	states sync.Map
-	// expected holds the expectedResource per node ID until its result.
-	expected  sync.Map
-	mu        sync.Mutex
-	informers map[informerKey]cache.SharedIndexInformer
+	outputs     chan observation
+	mu          sync.Mutex
+	informers   map[informerKey]cache.SharedIndexInformer
+	expectedMu  sync.Mutex
+	// expected holds, per resource, the nodes that wait for its result.
+	expected map[resourceKey]map[string]expectedResource
 }
 
 func newResourceWatch(client dynamic.Interface, workflowUID string) *resourceWatch {
 	return &resourceWatch{
 		client:      client,
 		workflowUID: workflowUID,
-		outputs:     make(chan string),
+		outputs:     make(chan observation),
 		informers:   map[informerKey]cache.SharedIndexInformer{},
+		expected:    map[resourceKey]map[string]expectedResource{},
 	}
 }
 
-// expect registers the task whose resource the informers are to report on.
-func (w *resourceWatch) expect(nodeID string, tmpl *wfv1.Template) error {
+func (w *resourceWatch) labelKey() string {
+	return common.LabelKeyAgentResourcePrefix + w.workflowUID
+}
+
+// expect registers the node as waiting for the resource's result.
+func (w *resourceWatch) expect(nodeID string, key resourceKey, tmpl *wfv1.Template) error {
 	successReqs, err := parseResourceCondition("success", tmpl.Resource.SuccessCondition)
 	if err != nil {
 		return err
@@ -161,7 +184,12 @@ func (w *resourceWatch) expect(nodeID string, tmpl *wfv1.Template) error {
 	if err != nil {
 		return err
 	}
-	w.expected.Store(nodeID, expectedResource{template: tmpl, successReqs: successReqs, failReqs: failReqs})
+	w.expectedMu.Lock()
+	defer w.expectedMu.Unlock()
+	if w.expected[key] == nil {
+		w.expected[key] = map[string]expectedResource{}
+	}
+	w.expected[key][nodeID] = expectedResource{template: tmpl, successReqs: successReqs, failReqs: failReqs}
 	return nil
 }
 
@@ -177,43 +205,62 @@ func parseResourceCondition(kind, condition string) (labels.Requirements, error)
 	return reqs, nil
 }
 
-// claim labels obj as the workflow's and annotates it with the node ID, so
-// that the informers list it and attribute its events to the node.
-func (w *resourceWatch) claim(ctx context.Context, gvr schema.GroupVersionResource, obj *unstructured.Unstructured, nodeID string) error {
+// claim labels the resource as one the workflow watches, so that the informers list it.
+func (w *resourceWatch) claim(ctx context.Context, key resourceKey) error {
 	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{
-		"labels":      map[string]string{common.LabelKeyAgentResource: w.workflowUID},
-		"annotations": map[string]string{common.AnnotationKeyNodeID: nodeID},
+		"labels": map[string]string{w.labelKey(): "true"},
 	}})
 	if err != nil {
 		return err
 	}
-	_, err = w.client.Resource(gvr).Namespace(obj.GetNamespace()).Patch(ctx, obj.GetName(), types.MergePatchType, patch, metav1.PatchOptions{})
+	_, err = w.client.Resource(key.gvr).Namespace(key.namespace).Patch(ctx, key.name, types.MergePatchType, patch, metav1.PatchOptions{})
 	return err
 }
 
 // ensure runs an informer for the resource type in the namespace, unless
 // one runs already, and waits for its first list.
-func (w *resourceWatch) ensure(ctx context.Context, gvr schema.GroupVersionResource, namespace string) error {
+func (w *resourceWatch) ensure(ctx context.Context, key informerKey) (cache.SharedIndexInformer, error) {
+	informer, err := w.informer(key)
+	if err != nil {
+		return nil, err
+	}
+	return informer, w.waitSynced(ctx, key.gvr, informer)
+}
+
+func (w *resourceWatch) informer(key informerKey) (cache.SharedIndexInformer, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	key := informerKey{gvr: gvr, namespace: namespace}
 	if informer, ok := w.informers[key]; ok {
-		return w.waitSynced(ctx, gvr, informer)
+		return informer, nil
 	}
-	informer := dynamicinformer.NewFilteredDynamicInformer(w.client, gvr, namespace, 0, cache.Indexers{}, func(opts *metav1.ListOptions) {
-		opts.LabelSelector = common.LabelKeyAgentResource + "=" + w.workflowUID
+	informer := dynamicinformer.NewFilteredDynamicInformer(w.client, key.gvr, key.namespace, 0, cache.Indexers{}, func(opts *metav1.ListOptions) {
+		opts.LabelSelector = w.labelKey()
 	}).Informer()
 	_, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(o any) { w.observe(o, false) },
-		UpdateFunc: func(_, o any) { w.observe(o, false) },
-		DeleteFunc: func(o any) { w.observe(o, true) },
+		AddFunc:    func(o any) { w.observe(key, o, false) },
+		UpdateFunc: func(_, o any) { w.observe(key, o, false) },
+		DeleteFunc: func(o any) { w.observe(key, o, true) },
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	go informer.Run(w.stop)
 	w.informers[key] = informer
-	return w.waitSynced(ctx, gvr, informer)
+	return informer, nil
+}
+
+// watch has the informers report on the resource, starting with what they already hold of it.
+func (w *resourceWatch) watch(ctx context.Context, key resourceKey) error {
+	informer, err := w.ensure(ctx, key.informerKey)
+	if err != nil {
+		return err
+	}
+	cached, found, err := informer.GetStore().GetByKey(cache.NewObjectName(key.namespace, key.name).String())
+	if err != nil || !found {
+		return err
+	}
+	w.observe(key.informerKey, cached, false)
+	return nil
 }
 
 // theory-debt: the sync timeout is the only signal that the agent may not list or watch the resource type.
@@ -226,8 +273,8 @@ func (w *resourceWatch) waitSynced(ctx context.Context, gvr schema.GroupVersionR
 	return nil
 }
 
-// observe records the resource's state and sends its node ID on outputs.
-func (w *resourceWatch) observe(o any, deleted bool) {
+// observe sends the resource's state on outputs.
+func (w *resourceWatch) observe(informer informerKey, o any, deleted bool) {
 	if tombstone, ok := o.(cache.DeletedFinalStateUnknown); ok {
 		o = tombstone.Obj
 	}
@@ -235,34 +282,31 @@ func (w *resourceWatch) observe(o any, deleted bool) {
 	if !ok {
 		return
 	}
-	nodeID := obj.GetAnnotations()[common.AnnotationKeyNodeID]
-	if nodeID == "" {
-		return
+	seen := observation{
+		key:   resourceKey{informerKey: informer, name: obj.GetName()},
+		state: resourceState{obj: obj, deleted: deleted},
 	}
-	w.states.Store(nodeID, resourceState{obj: obj, deleted: deleted})
 	select {
 	case <-w.stop:
-	case w.outputs <- nodeID:
+	case w.outputs <- seen:
 	}
 }
 
-// evaluate returns the node's result if its resource has reached one. A
-// node that is not expected, or whose state is unknown, has none.
-func (w *resourceWatch) evaluate(ctx context.Context, nodeID string) (wfv1.NodeResult, bool) {
-	e, ok := w.expected.Load(nodeID)
-	if !ok {
-		return wfv1.NodeResult{}, false
+// evaluate returns the result of each node for which the observed resource has reached one, and stops expecting those nodes.
+func (w *resourceWatch) evaluate(ctx context.Context, seen observation) map[string]wfv1.NodeResult {
+	w.expectedMu.Lock()
+	defer w.expectedMu.Unlock()
+	results := map[string]wfv1.NodeResult{}
+	for nodeID, expected := range w.expected[seen.key] {
+		if result, done := resourceResult(ctx, expected, seen.state); done {
+			results[nodeID] = result
+			delete(w.expected[seen.key], nodeID)
+		}
 	}
-	s, ok := w.states.Load(nodeID)
-	if !ok {
-		return wfv1.NodeResult{}, false
+	if len(w.expected[seen.key]) == 0 {
+		delete(w.expected, seen.key)
 	}
-	result, done := resourceResult(ctx, e.(expectedResource), s.(resourceState))
-	if done {
-		w.expected.Delete(nodeID)
-		w.states.Delete(nodeID)
-	}
-	return result, done
+	return results
 }
 
 func resourceResult(ctx context.Context, expected expectedResource, state resourceState) (wfv1.NodeResult, bool) {
@@ -330,7 +374,9 @@ func (we *WorkflowExecutor) runResourceTask(ctx context.Context) error {
 	if err := we.checkResourceDelete(); err != nil {
 		return err
 	}
-	// theory-debt: the manifest is staged at one fixed path, so the tasks of one process must not overlap.
+	if err := os.MkdirAll(we.paths.Staging, 0o755); err != nil {
+		return err
+	}
 	if err := we.StageFiles(ctx); err != nil {
 		return err
 	}
@@ -345,17 +391,17 @@ func (we *WorkflowExecutor) runResourceTask(ctx context.Context) error {
 		}
 		return we.sink.Report(ctx, wfv1.NodeResult{Phase: wfv1.NodeSucceeded, Outputs: outputs})
 	}
-	if err := we.resourceWatch.expect(we.nodeID, &we.Template); err != nil {
+	if err := we.sink.Report(ctx, wfv1.NodeResult{Phase: wfv1.NodeRunning}); err != nil {
 		return err
 	}
-	gvr := inferGVR(*obj)
-	if err := we.resourceWatch.claim(ctx, gvr, obj, we.nodeID); err != nil {
+	key := resourceKey{informerKey: informerKey{gvr: inferGVR(*obj), namespace: obj.GetNamespace()}, name: obj.GetName()}
+	if err := we.resourceWatch.expect(we.nodeID, key, &we.Template); err != nil {
 		return err
 	}
-	if err := we.resourceWatch.ensure(ctx, gvr, obj.GetNamespace()); err != nil {
+	if err := we.resourceWatch.claim(ctx, key); err != nil {
 		return err
 	}
-	return we.sink.Report(ctx, wfv1.NodeResult{Phase: wfv1.NodeRunning})
+	return we.resourceWatch.watch(ctx, key)
 }
 
 // ResourceAgentExecutor runs a workflow's resource tasks. Each task issues
@@ -366,6 +412,7 @@ type ResourceAgentExecutor struct {
 	workflowUID       string
 	WorkflowInterface workflow.Interface
 	process           *Process
+	paths             TaskPaths
 	watch             *resourceWatch
 	taskWorkers       int
 	requeueTime       time.Duration
@@ -373,7 +420,7 @@ type ResourceAgentExecutor struct {
 
 // NewResourceAgentExecutor gives process the watch its resource tasks
 // claim resources with.
-func NewResourceAgentExecutor(process *Process, wfClient workflow.Interface, dynamicClient dynamic.Interface, workflowName, workflowUID string, taskWorkers int, requeueTime time.Duration) *ResourceAgentExecutor {
+func NewResourceAgentExecutor(process *Process, paths TaskPaths, wfClient workflow.Interface, dynamicClient dynamic.Interface, workflowName, workflowUID string, taskWorkers int, requeueTime time.Duration) *ResourceAgentExecutor {
 	watch := newResourceWatch(dynamicClient, workflowUID)
 	process.resourceWatch = watch
 	return &ResourceAgentExecutor{
@@ -381,6 +428,7 @@ func NewResourceAgentExecutor(process *Process, wfClient workflow.Interface, dyn
 		workflowUID:       workflowUID,
 		WorkflowInterface: wfClient,
 		process:           process,
+		paths:             paths,
 		watch:             watch,
 		taskWorkers:       taskWorkers,
 		requeueTime:       requeueTime,
@@ -401,7 +449,7 @@ func (re *ResourceAgentExecutor) Run(ctx context.Context) error {
 	defer cancel()
 	re.watch.stop = ctx.Done()
 
-	source := &resourceTaskSource{tasks: make(chan Task)}
+	source := &resourceTaskSource{tasks: make(chan Task), paths: re.paths}
 	responses := make(chan response)
 	taskSets := re.WorkflowInterface.ArgoprojV1alpha1().WorkflowTaskSets(re.process.Namespace)
 
@@ -428,8 +476,8 @@ func (re *ResourceAgentExecutor) reportResults(ctx context.Context, responses ch
 		select {
 		case <-ctx.Done():
 			return
-		case nodeID := <-re.watch.outputs:
-			if result, done := re.watch.evaluate(ctx, nodeID); done {
+		case seen := <-re.watch.outputs:
+			for nodeID, result := range re.watch.evaluate(ctx, seen) {
 				_ = resourceSink{nodeID: nodeID, responses: responses}.Report(ctx, result)
 			}
 		}
@@ -463,6 +511,14 @@ func watchTaskSet(ctx context.Context, taskSets v1alpha1.WorkflowTaskSetInterfac
 	}
 }
 
+var taskSetPatchBackoff = wait.Backoff{
+	Duration: time.Second,
+	Factor:   2,
+	Jitter:   0.1,
+	Steps:    5,
+	Cap:      30 * time.Second,
+}
+
 // patchTaskSetStatus patches the results it receives into the task set's
 // status, batched per requeueTime.
 func patchTaskSetStatus(ctx context.Context, taskSets v1alpha1.WorkflowTaskSetInterface, name string, responses <-chan response, requeueTime time.Duration) {
@@ -485,24 +541,20 @@ func patchTaskSetStatus(ctx context.Context, taskSets v1alpha1.WorkflowTaskSetIn
 				logger.WithError(err).Error(ctx, "Generating Patch Failed")
 				continue
 			}
-			err = retry.OnError(wait.Backoff{
-				Duration: time.Second,
-				Factor:   2,
-				Jitter:   0.1,
-				Steps:    5,
-				Cap:      30 * time.Second,
-			}, func(retryErr error) bool {
+			err = retry.OnError(taskSetPatchBackoff, func(retryErr error) bool {
 				return argoerr.IsTransientErr(ctx, retryErr)
 			}, func() error {
 				_, patchErr := taskSets.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}, "status")
 				return patchErr
 			})
-			if err != nil && !argoerr.IsTransientErr(ctx, err) {
+			if err != nil {
 				logger.WithError(err).Error(ctx, "TaskSet Patch Failed")
-				for node := range nodeResults {
-					nodeResults[node] = wfv1.NodeResult{
-						Phase:   wfv1.NodeError,
-						Message: fmt.Sprintf("task completed but an error occurred when patching its result: %s", err),
+				if !argoerr.IsTransientErr(ctx, err) {
+					for node := range nodeResults {
+						nodeResults[node] = wfv1.NodeResult{
+							Phase:   wfv1.NodeError,
+							Message: fmt.Sprintf("task completed but an error occurred when patching its result: %s", err),
+						}
 					}
 				}
 				continue

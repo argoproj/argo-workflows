@@ -34,6 +34,8 @@ flowchart TD
 ```mermaid
 flowchart TD
     RunResourceTask[<a href='#run_resource_task'>run_resource_task</a>]
+    StageFiles[<a href='#stage_files'>stage_files</a>]
+    RunResourceTask --> StageFiles
 ```
 
 ### Trace: `RunWorkerTask`

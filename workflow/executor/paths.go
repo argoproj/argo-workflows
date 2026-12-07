@@ -12,9 +12,8 @@ import (
 // paths are the fixed locations the controller mounts (PodPaths); a pool
 // pod gives each task its own directory beneath each of the fixed
 // locations (PoolTask). Paths outside TaskPaths are still
-// shared between tasks: the template's own input and output paths, the
-// resource manifest, and, outside a pool pod, the emissary's large-argument
-// files.
+// shared between tasks: the template's own input and output paths and,
+// outside a pool pod, the emissary's large-argument files.
 type TaskPaths struct {
 	// VarRunArgo is the directory shared between main and its auxiliary
 	// containers: template, staged outputs, per-container logs and exit
@@ -31,16 +30,19 @@ type TaskPaths struct {
 	// its outputs/ subdirectory is also mounted into artifact plugin
 	// sidecars, so the pod value must match the controller's mount.
 	Scratch string
+	// ResourceManifest is the file Prepare writes a resource template's inline manifest to.
+	ResourceManifest string
 }
 
 // PodPaths returns the paths of the classic one-task pod layout.
 func PodPaths() TaskPaths {
 	return TaskPaths{
-		VarRunArgo:     common.VarRunArgoPath,
-		InputArtifacts: common.ExecutorArtifactBaseDir,
-		Staging:        common.ExecutorStagingEmptyDir,
-		MainFS:         common.ExecutorMainFilesystemDir,
-		Scratch:        "/tmp/argo",
+		VarRunArgo:       common.VarRunArgoPath,
+		InputArtifacts:   common.ExecutorArtifactBaseDir,
+		Staging:          common.ExecutorStagingEmptyDir,
+		MainFS:           common.ExecutorMainFilesystemDir,
+		Scratch:          "/tmp/argo",
+		ResourceManifest: common.ExecutorResourceManifestPath,
 	}
 }
 
@@ -65,6 +67,15 @@ func (p TaskPaths) PoolTask(task string) (TaskPaths, error) {
 		MainFS:         p.MainFS,
 		Scratch:        filepath.Join(shared.Scratch, task),
 	}, nil
+}
+
+// ResourceTask returns the paths of one task in a resource agent whose paths are p: its manifest is in a directory of its own, named task, beneath Staging.
+func (p TaskPaths) ResourceTask(task string) (TaskPaths, error) {
+	if err := poolpod.CheckTaskName(task); err != nil {
+		return TaskPaths{}, err
+	}
+	staging := filepath.Join(p.Staging, task)
+	return TaskPaths{Staging: staging, ResourceManifest: filepath.Join(staging, "manifest.yaml")}, nil
 }
 
 // poolShared returns the directories of a pool pod whose paths are p's

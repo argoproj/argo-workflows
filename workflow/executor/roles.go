@@ -193,5 +193,6 @@ var (
 		Run: func(ctx, _ context.Context, we *WorkflowExecutor) error {
 			return we.runResourceTask(ctx)
 		},
+		Finally: []Stage{removeResourceTask},
 	}
 )

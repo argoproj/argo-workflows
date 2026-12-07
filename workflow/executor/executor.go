@@ -616,8 +616,8 @@ func (we *WorkflowExecutor) StageFiles(ctx context.Context) error {
 			logger.WithField("name", we.Template.Resource.ManifestFrom.Artifact.Name).Info(ctx, "manifest already staged")
 			return nil
 		}
-		logger.WithField("path", common.ExecutorResourceManifestPath).Info(ctx, "Loading manifest")
-		filePath = common.ExecutorResourceManifestPath
+		filePath = we.paths.ResourceManifest
+		logger.WithField("path", filePath).Info(ctx, "Loading manifest")
 		body = []byte(we.Template.Resource.Manifest)
 	default:
 		return nil

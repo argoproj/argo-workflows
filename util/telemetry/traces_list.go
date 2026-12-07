@@ -482,7 +482,8 @@ func (t *Tracing) StartRunResourceContainer(ctx context.Context, workflowName st
 }
 
 var SpanRunResourceTask = Span{
-	name: "runResourceTask",
+	name:     "runResourceTask",
+	children: []*Span{&SpanStageFiles},
 	attributes: []BuiltinAttribute{
 		{
 			name: AttribWorkflowName,
@@ -666,8 +667,8 @@ func (t *Tracing) StartStageFiles(ctx context.Context) (context.Context, trace.S
 	parent := trace.SpanFromContext(ctx)
 	if roParent, ok := parent.(sdktrace.ReadOnlySpan); ok {
 		parentName := roParent.Name()
-		if parentName != "runInitContainer" && parentName != "runResourceContainer" && parentName != "runSupervisorContainer" && parentName != "runWorkerTask" {
-			logging.RequireLoggerFromContext(ctx).WithFields(logging.Fields{"startMethod": "StartStageFiles", "expectedParents": "runInitContainer, runResourceContainer, runSupervisorContainer, runWorkerTask", "actualParent": parentName}).Error(ctx, "incorrect trace parentage")
+		if parentName != "runInitContainer" && parentName != "runResourceContainer" && parentName != "runResourceTask" && parentName != "runSupervisorContainer" && parentName != "runWorkerTask" {
+			logging.RequireLoggerFromContext(ctx).WithFields(logging.Fields{"startMethod": "StartStageFiles", "expectedParents": "runInitContainer, runResourceContainer, runResourceTask, runSupervisorContainer, runWorkerTask", "actualParent": parentName}).Error(ctx, "incorrect trace parentage")
 		}
 	}
 	return t.tracer.Start(ctx, "stageFiles", trace.WithSpanKind(trace.SpanKindInternal))
