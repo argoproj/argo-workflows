@@ -2228,7 +2228,14 @@
     "@types/history" "^4.7.11"
     "@types/react" "*"
 
-"@types/react@*", "@types/react@^16", "@types/react@^16.8.5":
+"@types/react@*", "@types/react@^19.0.0":
+  version "19.3.3"
+  resolved "https://registry.yarnpkg.com/@types/react/-/react-19.3.3.tgz#eba04bdeb1862d66507c2b49ee23ab71d554cb04"
+  integrity sha512-K8uWpJc4teiuOPdiP1umjeA9rGMgVPiXuoL66fcS1QlwBT1WMqY8PORmub9FadopIs+RCW6siYEs7Lpq+vDlog==
+  dependencies:
+    csstype "^3.2.2"
+
+"@types/react@^16":
   version "16.14.71"
   resolved "https://registry.yarnpkg.com/@types/react/-/react-16.14.71.tgz#180c9a8fb5e3ecb9424b08e33e47740deebedac2"
   integrity sha512-tpYq35PvQDrmJGPZf27F3W15lRWU13STwgy8Px+j5BNNymOY3svuqK8wsYnLW3d66NfRMk79pO3WeoNuWAxJxg==
@@ -8008,12 +8015,10 @@ react-toastify@9.0.3:
   dependencies:
     clsx "^1.1.1"
 
-react@^18.3.1:
-  version "18.3.1"
-  resolved "https://registry.yarnpkg.com/react/-/react-18.3.1.tgz#49ab892009c53933625bd16b2533fc754cab2891"
-  integrity sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==
-  dependencies:
-    loose-envify "^1.1.0"
+react@^19.0.0:
+  version "19.3.1"
+  resolved "https://registry.yarnpkg.com/react/-/react-19.3.1.tgz#26e9523fc36ea06be5050ebb780249a133260ad7"
+  integrity sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==
 
 read-pkg-up@^7.0.1:
   version "7.0.1"
