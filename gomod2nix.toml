@@ -881,8 +881,8 @@ schema = 3
     version = "v0.73.0"
     hash = "sha256-Ck8Wb9MuHtALxukjEKgKDJlJ5Hsu/XkjqBOJYsXUFRM="
   [mod."go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"]
-    version = "v0.72.0"
-    hash = "sha256-sNnIeJ9LYJV9Btp+Rg5xHw6aZ8DZW8ukJ8XoKPhqKqw="
+    version = "v0.73.0"
+    hash = "sha256-w0duGNNwMJFbvm4Z+csRifYz68E2InRMr/SwhAkFN6M="
   [mod."go.opentelemetry.io/contrib/instrumentation/runtime"]
     version = "v0.72.0"
     hash = "sha256-/y2GAqSsf5Qp8J0HsW6kNZjsjch3i8BBSHy3xTee4hE="
