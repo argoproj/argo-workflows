@@ -129,6 +129,10 @@ type wfOperationCtx struct {
 	execWf *wfv1.Workflow
 
 	taskSet map[string]wfv1.Template
+	// mergedTaskSetNodes holds the HTTP and plugin nodes mergeTaskSetResults
+	// completed in this operation, with the template each was dispatched
+	// with, for finishMergedTaskSetNodes.
+	mergedTaskSetNodes map[string]wfv1.Template
 
 	// unpersistedPooledTaskSets are the pooled TaskSets the ledgers of a
 	// status this operation couldn't persist recorded
@@ -195,6 +199,7 @@ func newWorkflowOperationCtx(ctx context.Context, wf *wfv1.Workflow, wfc *Workfl
 		preExecutionNodeStatuses: make(map[string]wfv1.NodeStatus),
 		finishedNodes:            make(map[string]bool),
 		exportedNodes:            make(map[string]bool),
+		mergedTaskSetNodes:       make(map[string]wfv1.Template),
 		taskSet:                  make(map[string]wfv1.Template),
 		currentStackDepth:        0,
 	}
@@ -281,8 +286,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	woc.addArtifactGCFinalizer(reconcileCtx)
 
 	// Populate the phase of all the nodes prior to execution, before task
-	// results are merged: a node whose task result syncs now completes in
-	// this operation (handleNodeFulfilled, exportCompletedNodes).
+	// results and WorkflowTaskSet results are merged: a node whose task result
+	// syncs, or whose HTTP or plugin result the agent reported, now completes
+	// in this operation (handleNodeFulfilled, exportCompletedNodes).
 	for _, node := range woc.wf.Status.Nodes {
 		woc.preExecutionNodeStatuses[node.ID] = *node.DeepCopy()
 	}
@@ -303,13 +309,6 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	if woc.wf.Labels[common.LabelKeyCompleted] == "true" { // abort now, we do not want to perform any more processing on a complete workflow because we could corrupt it
 		return
 	}
-
-	// The same for HTTP and plugin nodes, whose results the agent reports in
-	// the WorkflowTaskSet. Merged here, before reconcileTemplate, the nodes
-	// that depend on them start in this operation. Like pod results, they
-	// are merged during shutdown too, and before deadline or shutdown
-	// handling fails unfinished nodes, so a result that has arrived wins.
-	woc.taskSetResultReconciliation(reconcileCtx)
 
 	// Workflow Level Synchronization lock
 	if woc.execWf.Spec.Synchronization != nil {
@@ -383,6 +382,12 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	} else {
 		woc.workflowDeadline = woc.getWorkflowDeadline()
 		podReconciliationCompleted, podReconcErr := woc.podReconciliation(reconcileCtx)
+		// Merge the results the agent reported in the WorkflowTaskSet for HTTP
+		// and plugin nodes, as pod reconciliation does for pods: before
+		// reconcileTemplate, so the nodes that depend on them start in this
+		// operation, and before deadline or shutdown handling fails unfinished
+		// nodes, so a result that has arrived wins, during shutdown too.
+		woc.taskSetResultReconciliation(reconcileCtx)
 		if podReconcErr == nil {
 			// Execution control has been applied to the nodes with created pods after pod reconciliation.
 			// However, pending and suspended nodes do not have created pods, and taskset nodes use the agent pod.
@@ -392,6 +397,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			woc.failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(reconcileCtx)
 		}
 		woc.exportCompletedNodes(ctx)
+		woc.finishMergedTaskSetNodes(ctx)
 
 		if podReconcErr != nil {
 			woc.log.WithError(podReconcErr).WithField("workflow", woc.wf.ObjectMeta.Name).Error(reconcileCtx, "workflow timeout")

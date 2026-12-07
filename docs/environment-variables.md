@@ -120,8 +120,7 @@ The exception is a reconcile retried after it was skipped as outdated.
 Leave the setting unset or empty to keep normal rate limiting.
 The controller fails to start if the value is zero, negative, not an integer, or too large to represent as an internal duration.
 
-The reconcile that merges an HTTP or executor-plugin node's result also starts any nodes that the result makes ready to run, with or without this setting, as for pod nodes.
-For these nodes, the agent batches results on its own ticker at `ARGO_AGENT_PATCH_RATE`, which defaults to `DEFAULT_REQUEUE_TIME`.
+For HTTP and executor-plugin nodes, the agent batches results on its own ticker at `ARGO_AGENT_PATCH_RATE`, which defaults to `DEFAULT_REQUEUE_TIME`.
 Results can wait up to that patch interval before reaching the controller; this setting does not change agent batching.
 To see much benefit, lower `ARGO_AGENT_PATCH_RATE` alongside this setting, for example:
 

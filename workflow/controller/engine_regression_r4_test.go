@@ -6909,14 +6909,8 @@ func r4C65RunHTTP(t *testing.T, manifest string, rounds int) *wfOperationCtx {
 			}
 			return apiv1.PodSucceeded
 		})
-		podcs := controller.kubeclientset.CoreV1().Pods(woc.wf.Namespace)
-		if agent, err := podcs.Get(ctx, woc.getAgentPodName(), metav1.GetOptions{}); err == nil && agent.Status.Phase != apiv1.PodRunning {
-			agent.Status.Phase = apiv1.PodRunning
-			updated, err := podcs.Update(ctx, agent, metav1.UpdateOptions{})
-			require.NoError(t, err)
-			waitForInformer(ctx, controller.PodController.TestingPodInformer(), updated, func(obj any) bool {
-				return obj.(*apiv1.Pod).Status.Phase == apiv1.PodRunning
-			})
+		if _, err := controller.kubeclientset.CoreV1().Pods(woc.wf.Namespace).Get(ctx, woc.getAgentPodName(), metav1.GetOptions{}); err == nil {
+			runAgentPod(ctx, t, woc)
 		}
 		results := map[string]wfv1.NodeResult{}
 		if ts, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, metav1.GetOptions{}); err == nil {
@@ -7142,8 +7136,8 @@ spec:
 }
 
 // C51: `argo stop` while a non-target DAG task with an HTTP exit hook runs.
-// Operate skips task-set reconciliation while shutting down, so the exit
-// driver must hand the hook to the agent itself, as the workflow's onExit
+// Operate does not hand nodes to the agent (taskSetReconciliation) while
+// shutting down, so the exit driver must hand the hook to the agent itself, as the workflow's onExit
 // does; otherwise the hook stays Pending and the workflow Running.
 func TestRegressionR4_C51_StopCtrTaskHTTPExitHook(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
@@ -8576,8 +8570,8 @@ func TestRegressionR4_C24_ResumedSuspendMutexDAG(t *testing.T) {
 	r4C24ResumedSuspend(t, r4C24SuspendMutexDAG)
 }
 
-// C24: an HTTP task, completed by task-set reconciliation after the Engine
-// has run, releases its mutex so its dependant can take it.
+// C24: an HTTP task, completed by merging its task-set result, releases its
+// mutex so its dependant can take it.
 func TestRegressionR4_C24_HTTPTaskReleasesMutex(t *testing.T) {
 	ctx, r := r4StartLocked(t, `
 apiVersion: argoproj.io/v1alpha1
@@ -9292,15 +9286,7 @@ spec:
 	woc := r4Operate(t, ctx, controller, wf)
 	h := woc.wf.Status.Nodes.FindByDisplayName("h")
 	require.NotNil(t, h)
-	podcs := controller.kubeclientset.CoreV1().Pods(woc.wf.Namespace)
-	agent, err := podcs.Get(ctx, woc.getAgentPodName(), metav1.GetOptions{})
-	require.NoError(t, err)
-	agent.Status.Phase = apiv1.PodRunning
-	agent, err = podcs.Update(ctx, agent, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	waitForInformer(ctx, controller.PodController.TestingPodInformer(), agent, func(obj any) bool {
-		return obj.(*apiv1.Pod).Status.Phase == apiv1.PodRunning
-	})
+	runAgentPod(ctx, t, woc)
 	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{h.ID: {Phase: wfv1.NodeSucceeded, Outputs: r4GlobalOut("H")}})
 	for i := 0; i < 6 && !woc.wf.Status.Phase.Completed(); i++ {
 		woc = r4Operate(t, ctx, controller, woc.wf)

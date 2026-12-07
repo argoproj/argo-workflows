@@ -177,11 +177,6 @@ func TestNonHTTPTemplateScenario(t *testing.T) {
 	defer cancel()
 	wf := wfv1.MustUnmarshalWorkflow(helloWorldWf)
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	t.Run("mergeTaskSetResults", func(t *testing.T) {
-		woc.operate(ctx)
-		err := woc.mergeTaskSetResults(ctx)
-		require.NoError(t, err)
-	})
 	t.Run("removeCompletedTaskSetStatus", func(t *testing.T) {
 		woc.operate(ctx)
 		err := woc.removeCompletedTaskSetStatus(ctx, woc.wf.Status.Nodes)
@@ -394,10 +389,29 @@ spec:
       suspend: {}
 `
 
+// runAgentPod has the workflow's agent pod report Running, as the kubelet
+// would, and waits for the pod informer to see it. The fake clientset creates
+// the pod with no phase, which pod reconciliation treats as an agent failure.
+func runAgentPod(ctx context.Context, t *testing.T, woc *wfOperationCtx) {
+	t.Helper()
+	pods := woc.controller.kubeclientset.CoreV1().Pods(woc.wf.Namespace)
+	agent, err := pods.Get(ctx, woc.getAgentPodName(), v1.GetOptions{})
+	require.NoError(t, err)
+	if agent.Status.Phase == apiv1.PodRunning {
+		return
+	}
+	agent.Status.Phase = apiv1.PodRunning
+	agent, err = pods.Update(ctx, agent, v1.UpdateOptions{})
+	require.NoError(t, err)
+	waitForInformer(ctx, woc.controller.PodController.TestingPodInformer(), agent, func(obj any) bool {
+		return obj.(*apiv1.Pod).Status.Phase == apiv1.PodRunning
+	})
+}
+
 // dispatchTaskSetChain runs the first operation of taskSetChainWf, which hands
-// the driver to the agent, then has the agent report the driver as phase. It
-// returns a fresh operation context and the driver's node ID.
-func dispatchTaskSetChain(ctx context.Context, t *testing.T, mutate func(wf *wfv1.Workflow), phase wfv1.NodePhase) (*wfOperationCtx, string) {
+// the driver to the agent, then has the agent report the driver as succeeded.
+// It returns a fresh operation context and the driver's node ID.
+func dispatchTaskSetChain(ctx context.Context, t *testing.T, mutate func(wf *wfv1.Workflow)) (*wfOperationCtx, string) {
 	t.Helper()
 	wf := wfv1.MustUnmarshalWorkflow(taskSetChainWf)
 	cancel, controller := newController(ctx, wf, defaultServiceAccount)
@@ -409,7 +423,8 @@ func dispatchTaskSetChain(ctx context.Context, t *testing.T, mutate func(wf *wfv
 	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
 	require.NotNil(t, driver)
 	driverID := driver.ID
-	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{driverID: {Phase: phase}})
+	runAgentPod(ctx, t, woc)
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{driverID: {Phase: wfv1.NodeSucceeded}})
 
 	next := woc.wf.DeepCopy()
 	if mutate != nil {
@@ -423,7 +438,7 @@ func dispatchTaskSetChain(ctx context.Context, t *testing.T, mutate func(wf *wfv
 // reconcile.
 func TestTaskSetResultStartsDependantsInSameOperation(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	woc, driverID := dispatchTaskSetChain(ctx, t, nil, wfv1.NodeSucceeded)
+	woc, driverID := dispatchTaskSetChain(ctx, t, nil)
 	woc.operate(ctx)
 	assert.Equal(t, wfv1.NodeSucceeded, woc.wf.Status.Nodes[driverID].Phase)
 	component := woc.wf.Status.Nodes.FindByDisplayName("component")
@@ -446,7 +461,7 @@ func TestTaskSetResultMergedOnShutdown(t *testing.T) {
 						wf.Spec.Templates[i].HTTP = &wfv1.HTTP{URL: "http://localhost"}
 					}
 				}
-			}, wfv1.NodeSucceeded)
+			})
 			woc.operate(ctx)
 			assert.Equal(t, wfv1.NodeSucceeded, woc.wf.Status.Nodes[driverID].Phase, "the arrived result is merged")
 			ts, err := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
@@ -466,7 +481,7 @@ func TestTaskSetResultMergedAfterDeadline(t *testing.T) {
 	woc, driverID := dispatchTaskSetChain(ctx, t, func(wf *wfv1.Workflow) {
 		wf.Spec.ActiveDeadlineSeconds = new(int64(1))
 		wf.Status.StartedAt = v1.NewTime(time.Now().Add(-time.Hour))
-	}, wfv1.NodeSucceeded)
+	})
 	woc.operate(ctx)
 	assert.Equal(t, wfv1.NodeSucceeded, woc.wf.Status.Nodes[driverID].Phase, "the arrived result is merged")
 	require.NotNil(t, woc.wf.Status.Nodes.FindByDisplayName("component"), "the dependant starts in the merging operation")
@@ -522,8 +537,9 @@ func TestTaskSetResultNotMergedIntoCompletedWorkflow(t *testing.T) {
 }
 
 // When an HTTP result and a pod both complete nodes before the same operation,
-// their globalName outputs are exported together in completion order, ties by
-// name, as for pods: the HTTP task h, later by name than the pod task a, wins.
+// their globalName outputs are exported together in completion order, as for
+// pods: the HTTP task h, whose result is merged after the pod task a finished,
+// wins.
 func TestTaskSetResultGlobalsExportedInCompletionOrder(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wf := wfv1.MustUnmarshalWorkflow(`
@@ -563,4 +579,80 @@ spec:
 	require.Equal(t, wfv1.NodeSucceeded, woc.wf.Status.Nodes.FindByDisplayName("a").Phase)
 	require.Equal(t, wfv1.NodeSucceeded, woc.wf.Status.Nodes[h.ID].Phase)
 	assert.Equal(t, "H", r4GlobalParam(woc.wf))
+}
+
+// An HTTP node whose result is merged is finished in that operation: its mutex
+// is released and its completion metric emitted once, also when the operation
+// returns before reconcileTemplate, as for a suspended workflow, and for a
+// retried template.
+func TestTaskSetResultFinishesMergedNode(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		retry, suspend bool
+	}{{name: "running"}, {name: "suspended", suspend: true}, {name: "retried", retry: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			metric := "taskset_merged_" + tc.name
+			mutex := "taskset-merged-" + tc.name
+			retry := ""
+			if tc.retry {
+				retry = "    retryStrategy:\n      limit: 1\n"
+			}
+			wf := wfv1.MustUnmarshalWorkflow(`
+metadata:
+  name: taskset-merged
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: call
+        template: http
+  - name: http
+` + retry + `    synchronization:
+      mutexes:
+      - name: ` + mutex + `
+    metrics:
+      prometheus:
+      - name: ` + metric + `
+        help: "completions"
+        labels:
+        - key: status
+          value: "{{status}}"
+        counter:
+          value: "1"
+    http:
+      url: http://localhost
+`)
+			cancel, controller := newController(ctx, wf, defaultServiceAccount)
+			t.Cleanup(cancel)
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+			woc.operate(ctx)
+			var callID string
+			for _, node := range woc.wf.Status.Nodes {
+				if node.Type == wfv1.NodeTypeHTTP {
+					callID = node.ID
+				}
+			}
+			require.NotEmpty(t, callID)
+			runAgentPod(ctx, t, woc)
+			r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{callID: {Phase: wfv1.NodeSucceeded}})
+			next := woc.wf.DeepCopy()
+			if tc.suspend {
+				next.Spec.Suspend = new(true)
+			}
+			woc = newWorkflowOperationCtx(ctx, next, controller)
+			woc.operate(ctx)
+			require.Equal(t, wfv1.NodeSucceeded, woc.wf.Status.Nodes[callID].Phase)
+
+			other := woc.wf.DeepCopy()
+			other.Name, other.UID = "other", "other"
+			acquired, _, msg, _, err := controller.syncManager.TryAcquire(ctx, other, "other", &wfv1.Synchronization{Mutexes: []*wfv1.Mutex{{Name: mutex}}})
+			require.NoError(t, err)
+			assert.True(t, acquired, "the merged node releases its mutex: %s", msg)
+			assert.InDelta(t, 1, r4C65Counter(t, metric, "status", "Succeeded"), 0.001, "one completion metric")
+		})
+	}
 }

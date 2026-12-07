@@ -179,9 +179,9 @@ func (woc *wfOperationCtx) checkAgentTaskSetName() error {
 }
 
 // taskSetResultReconciliation merges the agent's results for HTTP and plugin
-// nodes into the workflow. operate calls it before reconcileTemplate, next to
-// taskResultReconciliation for pod nodes, so the reconcile that sees a node
-// complete also starts the nodes that depend on it.
+// nodes into the workflow. operate calls it right after pod reconciliation and
+// before reconcileTemplate, so the reconcile that sees a node complete also
+// starts the nodes that depend on it.
 func (woc *wfOperationCtx) taskSetResultReconciliation(ctx context.Context) {
 	if err := woc.mergeTaskSetResults(ctx); err != nil {
 		woc.log.WithError(err).Error(ctx, "error merging workflowtaskset results")
@@ -237,10 +237,9 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 }
 
 // mergeTaskSetResults copies the results the agent has reported in the
-// WorkflowTaskSet onto their nodes. A node it completes is then finished as a
-// pod node is: exportCompletedNodes exports its globalName outputs in
-// completion order, and handleNodeFulfilled releases its lock and emits its
-// metrics when reconcileTemplate reaches it.
+// WorkflowTaskSet onto their nodes. A node it completes is finished after
+// exportCompletedNodes has exported its globalName outputs in completion
+// order, by finishMergedTaskSetNodes.
 func (woc *wfOperationCtx) mergeTaskSetResults(ctx context.Context) error {
 	workflowTaskSet, err := woc.getWorkflowTaskSet()
 	if err != nil {
@@ -275,6 +274,8 @@ func (woc *wfOperationCtx) mergeTaskSetResults(ctx context.Context) error {
 				}
 			}
 			woc.wf.Status.Nodes.Set(ctx, nodeID, *node)
+			// The task set holds the template the node was dispatched with.
+			woc.mergedTaskSetNodes[nodeID] = workflowTaskSet.Spec.Tasks[nodeID]
 			woc.updated = true
 		}
 	}
@@ -338,4 +339,21 @@ func (woc *wfOperationCtx) createTaskSet(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// finishMergedTaskSetNodes finishes the nodes mergeTaskSetResults completed in
+// this operation (handleNodeFulfilled releases their locks and emits their
+// completion metrics). operate calls it after exportCompletedNodes, so their
+// outputs are exported in completion order with the pods', and before any
+// return that would stop reconcileTemplate from reaching them, such as a
+// suspended workflow: the next operation sees them already fulfilled and would
+// not finish them.
+func (woc *wfOperationCtx) finishMergedTaskSetNodes(ctx context.Context) {
+	for nodeID, tmpl := range woc.mergedTaskSetNodes {
+		node, err := woc.wf.Status.Nodes.Get(nodeID)
+		if err != nil {
+			continue
+		}
+		woc.handleNodeFulfilled(ctx, node, &tmpl)
+	}
 }
