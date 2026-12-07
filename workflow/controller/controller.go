@@ -229,8 +229,8 @@ type WorkflowController struct {
 	// with a finishing operation and resurrect its timing record.
 	reconcileTimings map[types.UID]workflowReconcileTiming
 	// outdatedRetries remembers reconciles that were skipped because the workflow
-	// informer had not yet seen the controller's last write, so they run again as
-	// soon as it catches up.
+	// informer had not yet seen the controller's last write, so they run again
+	// after the duty-cycled completion delay once it catches up.
 	outdatedRetries outdatedRetries
 }
 
@@ -477,7 +477,7 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 		logger.WithError(err).Error(ctx, "Failed to register pool gauges")
 		os.Exit(1)
 	}
-	err = wfc.addWorkflowInformerHandlers(ctx)
+	_, err = wfc.addWorkflowInformerHandlers(ctx)
 	if err != nil {
 		logger.WithError(err).Error(ctx, "Failed to add workflow informer handlers")
 		os.Exit(1)
@@ -1019,11 +1019,9 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 	wfc.workflowKeyLock.Lock(key)
 	defer wfc.workflowKeyLock.Unlock(key)
 
-	if wfc.minCompletionRequeueDelay != nil {
-		// This dequeue takes over any earlier skip; if it is skipped too, it marks
-		// the key again below.
-		wfc.outdatedRetries.clearSkipped(key)
-	}
+	// This dequeue takes over any earlier skip; if it is skipped too, it marks the
+	// key again below.
+	wfc.outdatedRetries.clearSkipped(key)
 	obj, ok := wfc.getWorkflowByKey(ctx, key)
 	if !ok {
 		return true
@@ -1047,9 +1045,7 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 		logger.WithField("key", key).Debug(ctx, "Skipping outdated workflow event")
 		// The rate-limited retry is the fallback if the informer never delivers the update.
 		wfc.wfQueue.AddRateLimited(key)
-		if wfc.minCompletionRequeueDelay != nil {
-			wfc.skipOutdated(ctx, key)
-		}
+		wfc.skipOutdated(ctx, key)
 		return true
 	}
 
@@ -1356,9 +1352,12 @@ func (wfc *WorkflowController) recordWorkflowCompleted(wf metav1.Object) {
 	}
 }
 
-func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) error {
+// addWorkflowInformerHandlers registers the workflow informer's handlers. It
+// returns the registration of the handler that enqueues workflows, whose
+// HasSynced reports when the informer's initial adds have reached the queue.
+func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) (cache.ResourceEventHandlerRegistration, error) {
 	logger := logging.RequireLoggerFromContext(ctx)
-	_, err := wfc.wfInformer.AddEventHandler(
+	queueHandler, err := wfc.wfInformer.AddEventHandler(
 		cache.FilteringResourceEventHandler{
 			// FilterFunc is called for every operation affecting the
 			// informer cache and can be used to reject things from
@@ -1437,7 +1436,7 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 		},
 	)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, err = wfc.wfInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj any) bool {
@@ -1470,7 +1469,7 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 		},
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, err = wfc.wfInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		DeleteFunc: func(obj any) {
@@ -1487,9 +1486,9 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 		},
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return queueHandler, nil
 }
 
 func (wfc *WorkflowController) archiveWorkflowAux(ctx context.Context, obj any) error {

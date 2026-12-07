@@ -83,18 +83,34 @@ func podCompletionTaskResult(completed string) *wfv1.WorkflowTaskResult {
 // that the completion-delay metric was recorded only for completions.
 func assertEnqueuedAfter(t *testing.T, controller *WorkflowController, exporter *telemetry.TestMetricsExporter, want time.Duration, completion bool) {
 	t.Helper()
-	ctx := logging.TestContext(t.Context())
-	attrs := attribute.NewSet()
-	data, err := exporter.GetFloat64HistogramData(ctx, telemetry.InstrumentWorkflowCompletionRequeueDelay.Name(), &attrs)
 	if completion {
-		require.NoError(t, err)
-		assert.Equal(t, uint64(1), data.Count)
-		assert.InDelta(t, want.Seconds(), data.Sum, 0.000001)
-		assert.Zero(t, data.Attributes.Len())
+		assertCompletionDelayRecorded(t, exporter, requeueTriggerCompletion, want)
 	} else {
+		ctx := logging.TestContext(t.Context())
+		attrs := completionDelayAttributes(requeueTriggerCompletion)
+		_, err := exporter.GetFloat64HistogramData(ctx, telemetry.InstrumentWorkflowCompletionRequeueDelay.Name(), &attrs)
 		require.Error(t, err, "routine and disabled enqueues do not record a completion delay")
 	}
 	assertReadyAfter(t, controller.wfQueue, want)
+}
+
+// completionDelayAttributes returns the attributes the completion-delay metric
+// records for trigger.
+func completionDelayAttributes(trigger string) attribute.Set {
+	return attribute.NewSet(attribute.String(telemetry.AttribRequeueTrigger, trigger))
+}
+
+// assertCompletionDelayRecorded checks that the completion-delay metric recorded
+// exactly one delay, of want, for trigger, with no other attribute.
+func assertCompletionDelayRecorded(t *testing.T, exporter *telemetry.TestMetricsExporter, trigger string, want time.Duration) {
+	t.Helper()
+	ctx := logging.TestContext(t.Context())
+	attrs := completionDelayAttributes(trigger)
+	data, err := exporter.GetFloat64HistogramData(ctx, telemetry.InstrumentWorkflowCompletionRequeueDelay.Name(), &attrs)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1), data.Count)
+	assert.InDelta(t, want.Seconds(), data.Sum, 0.000001)
+	assert.Equal(t, 1, data.Attributes.Len())
 }
 
 // assertReadyAfter checks that one key becomes ready in the queue exactly want
