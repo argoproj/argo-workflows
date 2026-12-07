@@ -15,6 +15,7 @@ import (
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 const transientEnvVarKey = "TRANSIENT_ERROR_PATTERN"
@@ -799,4 +800,68 @@ func TestNewClientInvalidTrustedCA(t *testing.T) {
 	driver.TrustedCA = ""
 	_, err = driver.newClient(ctx)
 	require.NoError(t, err)
+}
+
+func TestUploadPartSize(t *testing.T) {
+	const mib = 1024 * 1024
+	tests := map[string]struct {
+		envPartSizeMiB string
+		fileSize       int64
+		expected       uint64
+	}{
+		"empty env uses the minimum part size":          {fileSize: 17 * mib, expected: 16 * mib},
+		"valid env part size is used":                   {envPartSizeMiB: "32", fileSize: 64 * mib, expected: 32 * mib},
+		"env part size larger than the file falls back": {envPartSizeMiB: "64", fileSize: 20 * mib, expected: 16 * mib},
+		"env part size below the minimum falls back":    {envPartSizeMiB: "3", fileSize: 20 * mib, expected: 16 * mib},
+		"invalid env part size falls back":              {envPartSizeMiB: "abc", fileSize: 20 * mib, expected: 16 * mib},
+		"empty file has no parts":                       {fileSize: 0, expected: 0},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(common.EnvVarS3UploadPartSizeMiB, tc.envPartSizeMiB)
+			path := filepath.Join(t.TempDir(), "artifact")
+			f, err := os.Create(path)
+			require.NoError(t, err)
+			require.NoError(t, f.Truncate(tc.fileSize))
+			require.NoError(t, f.Close())
+
+			s := &s3client{ctx: logging.TestContext(t.Context())}
+			partSize, err := s.uploadPartSize(path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, partSize)
+		})
+	}
+}
+
+func TestUploadPartSizeMissingFile(t *testing.T) {
+	t.Setenv(common.EnvVarS3UploadPartSizeMiB, "")
+	s := &s3client{ctx: logging.TestContext(t.Context())}
+	_, err := s.uploadPartSize(filepath.Join(t.TempDir(), "missing"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestOptimalPartSize(t *testing.T) {
+	const mib = 1024 * 1024
+	const tib = 1024 * 1024 * mib
+	tests := map[string]struct {
+		fileSize int64
+		expected uint64
+		wantErr  bool
+	}{
+		"file over 156 GiB gets larger parts":        {fileSize: 200 * 1024 * mib, expected: 32 * mib},
+		"file over 5 TiB is not capped at 5 TiB":     {fileSize: 6 * tib, expected: 640 * mib},
+		"file over the maximum object size is error": {fileSize: 49 * tib, wantErr: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			s := &s3client{ctx: logging.TestContext(t.Context())}
+			partSize, err := s.optimalPartSize(tc.fileSize)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, partSize)
+		})
+	}
 }
