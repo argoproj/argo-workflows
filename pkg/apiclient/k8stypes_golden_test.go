@@ -29,6 +29,7 @@ func goldenMessages() map[string]proto.Message {
 			LabelSelector: "a=b", FieldSelector: "metadata.name=x", Watch: true, ResourceVersion: "12",
 			ResourceVersionMatch: metav1.ResourceVersionMatchNotOlderThan, TimeoutSeconds: new(int64(30)),
 			Limit: 5, Continue: "token", AllowWatchBookmarks: true, SendInitialEvents: new(true),
+			ShardSelector: "shardRange(object.metadata.uid, '0x0000000000000000', '0x8000000000000000')",
 		}},
 		"GetOptions":    &workflowpkg.WorkflowGetRequest{Name: "wf", Namespace: "argo", GetOptions: &k8sproto.GetOptions{ResourceVersion: "34"}},
 		"CreateOptions": &workflowpkg.WorkflowCreateRequest{Namespace: "argo", CreateOptions: &k8sproto.CreateOptions{DryRun: []string{"All"}, FieldManager: "argo", FieldValidation: "Strict"}},
@@ -60,7 +61,13 @@ type golden struct {
 // writes) of messages that embed Kubernetes types must not change when the Go
 // types carrying them do. The golden file was captured from the Kubernetes
 // types before the k8sproto wrappers replaced them, so it must not be
-// regenerated from the wrappers.
+// regenerated from the wrappers. The one exception is ListOptions'
+// ShardSelector, a field Kubernetes added after the file was captured.
+// Kubernetes writes it even when it is empty, so the bytes of every
+// ListOptions changed with it, not only of ones that set it. Its
+// protobuf bytes come from metav1.ListOptions' own Marshal, which the wrapper
+// calls, and TestWrappersMatchKubernetesJSONDecoding in pkg/apiclient/k8sproto
+// checks its JSON against metav1.ListOptions.
 func TestKubernetesTypesWireAndJSONGolden(t *testing.T) {
 	got := map[string]golden{}
 	for name, msg := range goldenMessages() {

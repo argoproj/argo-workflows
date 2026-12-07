@@ -57,7 +57,6 @@ import (
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	waitutil "github.com/argoproj/argo-workflows/v4/util/wait"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	controllercache "github.com/argoproj/argo-workflows/v4/workflow/controller/cache"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/dag"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/estimation"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/indexes"
@@ -1424,8 +1423,7 @@ func (woc *wfOperationCtx) saveMemoizedOutputs(ctx context.Context, node *wfv1.N
 	if node.MemoizationStatus == nil || !node.Succeeded() {
 		return nil
 	}
-	c := woc.controller.cacheFactory.GetCache(controllercache.ConfigMapCache, node.MemoizationStatus.CacheName)
-	if err := c.Save(ctx, node.MemoizationStatus.Key, node.ID, node.Outputs); err != nil {
+	if err := woc.saveMemoizationCache(ctx, node); err != nil {
 		woc.log.WithFields(logging.Fields{"nodeID": node.ID}).WithError(err).Error(ctx, "Failed to save node outputs to cache")
 		return err
 	}
@@ -2945,12 +2943,12 @@ func (woc *wfOperationCtx) initializeExecutableNode(ctx context.Context, nodeNam
 		node.Inputs = executeTmpl.Inputs.DeepCopy()
 	}
 
-	// Set the MemoizationStatus
-	if node.MemoizationStatus == nil && executeTmpl.Memoize != nil {
+	if node.MemoizationStatus == nil && executeTmpl.Memoize != nil && executeTmpl.Memoize.Cache != nil && executeTmpl.Memoize.Cache.ConfigMap != nil {
 		memoizationStatus := &wfv1.MemoizationStatus{
 			Hit:       false,
 			Key:       executeTmpl.Memoize.Key,
 			CacheName: executeTmpl.Memoize.Cache.ConfigMap.Name,
+			MaxAge:    executeTmpl.Memoize.MaxAge,
 		}
 		node.MemoizationStatus = memoizationStatus
 	}

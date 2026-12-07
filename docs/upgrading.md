@@ -224,6 +224,25 @@ If your log retention covers those versions, check the stored executor logs of t
 
 Output parameter values are unchanged: `jsonPath` expressions still see `managedFields` and `jqFilter` still does not.
 
+### Kubernetes client libraries v0.37
+
+Argo Workflows v4.2 moves the Kubernetes client libraries (`k8s.io/*`: client-go, api, apimachinery and the others) from v0.35 to v0.37.
+The "Tested Versions" section of the releases page lists the Kubernetes versions you can run it on.
+
+* If your Go program imports an Argo Workflows package, move its `k8s.io/*` modules from v0.35 to v0.37 too, as the "Minimum Requirements" section of the Go SDK guide describes.
+  To list them, run `go mod graph | grep '^github.com/argoproj/argo-workflows/v4@' | grep ' k8s.io/'` in your module.
+* client-go v0.36 and v0.37 turn on new client behavior by default, in every Argo Workflows component that talks to the Kubernetes API: the workflow controller, the Argo Server, the `argo` CLI and the `argoexec` containers in workflow pods.
+  Two change how informers process events:
+  `AtomicFIFO` makes an informer apply a whole list or relist to its cache before it calls the event handlers for the objects in it, and `UnlockWhileProcessingFIFO` lets it queue new watch events while it is still processing earlier ones.
+  `UnlockWhileProcessingFIFO` only works with `AtomicFIFO`, so turning off `AtomicFIFO` turns off both.
+  Two change the client's connection to the Kubernetes API server:
+  `ClientsAllowCARotation` lets clients that read the API server certificate authority from a file pick up a rotated one without a restart.
+  Components running in a pod read it from their service account's `ca.crt` file, but a kubeconfig's `certificate-authority-data` still needs a restart.
+  `ClientsAllowTLSCacheGC` lets Go garbage-collect TLS transports the client no longer uses, so the transport cache no longer grows without limit.
+  If you suspect one of these, turn it off with an environment variable named `KUBE_FEATURE_<name>`, for example `KUBE_FEATURE_AtomicFIFO=false`.
+  Set it on the `workflow-controller` or `argo-server` Deployment, in the environment you run `argo` in, or, for `argoexec`, under `executor.env` in the `workflow-controller-configmap` ConfigMap.
+  `InOrderInformers` was already on by default, and you can no longer turn it off: client-go ignores `KUBE_FEATURE_InOrderInformers=false` and logs an error.
+
 ### Protobuf code generation migrated to protoc-gen-go and grpc-gateway v2
 
 The API stubs are now generated with the officially maintained `protoc-gen-go`/`protoc-gen-go-grpc` instead of the unmaintained gogo/protobuf fork, and the HTTP gateway moved from grpc-gateway v1 to v2.
@@ -243,8 +262,8 @@ The protobuf wire encoding of existing messages is unchanged, but there are API-
   Request and response fields that held a Kubernetes type (`ListOptions`, `GetOptions`, `CreateOptions`, `DeleteOptions`, `PodLogOptions`, `Time` and `Event`) now hold the type of the same name from `github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto`, with the same fields.
   Convert with `k8sproto.<Type>From(...)` and `.K8s()`, for example `ListOptions: k8sproto.ListOptionsFrom(&metav1.ListOptions{LabelSelector: "app=demo"})`.
   Both convert a pointer without copying, so changing the result of `.K8s()` changes the request.
-  Programs that import `pkg/apiclient` must keep `k8s.io/api` and `k8s.io/apimachinery`, and so `k8s.io/client-go`, at v0.35.
   Each Argo release compiles against exactly one Kubernetes minor version, because the `k8sproto` types must have exactly the fields of the Kubernetes types.
+  See [Kubernetes client libraries v0.37](#kubernetes-client-libraries-v037) for the `k8s.io/*` versions these programs need.
 
 ### Idle in-memory locks no longer report `locks_held` and `locks_pending`
 

@@ -3,6 +3,8 @@ package executor
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -354,6 +356,7 @@ func TestRoles_Finally(t *testing.T) {
 	assert.Equal(t, []string{"kill-artifact-sidecars", "finalize-output"}, names(WaitRole.Finally))
 	assert.Equal(t, []string{"kill-artifact-sidecars", "finalize-output"}, names(SupervisorRole.Finally))
 	assert.Equal(t, []string{"complete-pool-task", "remove-pool-task", "wipe-empty-dirs"}, names(PoolRole.Finally))
+	assert.Equal(t, []string{"finalize-resource-output"}, names(ResourceContainerRole.Finally))
 }
 
 // Each task's spans continue the trace context it came with.
@@ -404,4 +407,74 @@ func TestHarness_TaskSpanContinuesItsTraceContext(t *testing.T) {
 	assert.Equal(t, "0af7651916cd43dd8448eb211c80319c", span.SpanContext().TraceID().String())
 	assert.Equal(t, "b7ad6b7169203331", span.Parent().SpanID().String())
 	assert.True(t, span.Parent().IsRemote())
+}
+
+// The resource container marks its outputs complete itself, unless the
+// template archives its logs: then the wait container does.
+func TestResourceContainerRole(t *testing.T) {
+	var calls [][]string
+	stubKubectl(t, fakeKubectl(&calls))
+
+	manifest := filepath.Join(t.TempDir(), "manifest.yaml")
+	require.NoError(t, os.WriteFile(manifest, []byte("kind: Foo"), 0o644))
+	manifestFrom := &wfv1.ManifestFrom{Artifact: &wfv1.Artifact{Name: "manifest"}}
+	run := func(t *testing.T, tmpl wfv1.Template) (*finalizingSink, error) {
+		calls = nil
+		tmpl.Inputs.Artifacts = wfv1.Artifacts{{Name: "manifest", Path: manifest}}
+		task := Task{Config: TaskConfig{NodeID: "a", Template: tmpl}, Paths: PodPaths()}
+		ctx, h, _ := newTestHarness(t, &sliceSource{tasks: []Task{task}}, ResourceContainerRole)
+		s := &finalizingSink{}
+		h.Sink = func(Task) ResultSink { return s }
+		return s, h.Run(ctx)
+	}
+	deletion := &wfv1.ResourceTemplate{Action: "delete", ManifestFrom: manifestFrom}
+	archived := &wfv1.ArtifactLocation{ArchiveLogs: new(true)}
+	nameOutput := wfv1.Outputs{Parameters: []wfv1.Parameter{{Name: "name", ValueFrom: &wfv1.ValueFrom{JSONPath: "{.metadata.name}"}}}}
+
+	t.Run("Finalizes", func(t *testing.T) {
+		s, err := run(t, wfv1.Template{Resource: deletion})
+		require.NoError(t, err)
+		assert.Equal(t, 1, s.started)
+		assert.Equal(t, 1, s.finalized)
+	})
+	t.Run("LeavesFinalizeToWaitWhenLogsAreArchived", func(t *testing.T) {
+		s, err := run(t, wfv1.Template{Resource: deletion, ArchiveLocation: archived})
+		require.NoError(t, err)
+		assert.Equal(t, 1, s.started)
+		assert.Equal(t, 0, s.finalized)
+	})
+	t.Run("ApplyHoldsItsOutputsForFinalize", func(t *testing.T) {
+		apply := &wfv1.ResourceTemplate{Action: "apply", ManifestFrom: manifestFrom}
+		s, err := run(t, wfv1.Template{Resource: apply, Outputs: nameOutput})
+		require.NoError(t, err)
+		require.Len(t, calls, 2)
+		assert.Contains(t, calls[1], "pod./my-pod")
+		require.Len(t, s.reports, 1)
+		assert.Equal(t, "my-pod", s.reports[0].Outputs.Parameters[0].Value.String())
+		assert.Empty(t, s.sends)
+		assert.Equal(t, 1, s.finalized)
+	})
+	t.Run("ApplySendsItsOutputsWhenLogsAreArchived", func(t *testing.T) {
+		apply := &wfv1.ResourceTemplate{Action: "apply", ManifestFrom: manifestFrom}
+		s, err := run(t, wfv1.Template{Resource: apply, Outputs: nameOutput, ArchiveLocation: archived})
+		require.NoError(t, err)
+		assert.Empty(t, s.reports)
+		require.Len(t, s.sends, 1)
+		assert.Equal(t, "my-pod", s.sends[0].Outputs.Parameters[0].Value.String())
+		assert.Equal(t, 1, s.started)
+		assert.Equal(t, 0, s.finalized)
+	})
+	for name, tmpl := range map[string]wfv1.Template{
+		"DeleteWithSuccessConditionFails": {Resource: &wfv1.ResourceTemplate{Action: "delete", ManifestFrom: manifestFrom, SuccessCondition: "status.phase == Done"}},
+		"DeleteWithFailureConditionFails": {Resource: &wfv1.ResourceTemplate{Action: "delete", ManifestFrom: manifestFrom, FailureCondition: "status.phase == Failed"}},
+		"DeleteWithOutputsFails":          {Resource: deletion, Outputs: nameOutput},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, err := run(t, tmpl)
+			require.EqualError(t, err, "successCondition, failureCondition and outputs are not supported for delete action")
+			assert.Equal(t, []string{err.Error()}, s.failures)
+			assert.Empty(t, calls)
+			assert.Equal(t, 1, s.finalized)
+		})
+	}
 }
