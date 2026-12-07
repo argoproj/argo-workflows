@@ -194,8 +194,9 @@ func TestPersistUpdatesMarksReapplyFailedOnNonConflictError(t *testing.T) {
 // https://github.com/argoproj/argo-workflows/issues/17571
 func TestPhaseCounterNotDoubleCountedOnFailedUpdate(t *testing.T) {
 	for _, tt := range []struct {
-		name     string
-		failWith func() error
+		name            string
+		failWith        func() error
+		reapplySucceeds bool
 	}{
 		{
 			name: "non-conflict error",
@@ -208,6 +209,16 @@ func TestPhaseCounterNotDoubleCountedOnFailedUpdate(t *testing.T) {
 			failWith: func() error {
 				return apierr.NewConflict(schema.GroupResource{Group: "argoproj.io", Resource: "workflows"}, "hello-world", fmt.Errorf("the object has been modified"))
 			},
+		},
+		{
+			// Only the first Update fails, so the conflict is resolved by a
+			// re-apply that persists within the same operation: this is the
+			// conflict-then-reapply path, which must count the transition too.
+			name: "conflict resolved by a successful re-apply",
+			failWith: func() error {
+				return apierr.NewConflict(schema.GroupResource{Group: "argoproj.io", Resource: "workflows"}, "hello-world", fmt.Errorf("the object has been modified"))
+			},
+			reapplySucceeds: true,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -223,9 +234,13 @@ func TestPhaseCounterNotDoubleCountedOnFailedUpdate(t *testing.T) {
 			controller.offloadNodeStatusRepo, controller.hydrator = getMockDBCtx(nil, false)
 
 			// Fail workflow Updates until the retry below, then let them through.
+			// With reapplySucceeds only the first Update fails, so the conflict is
+			// resolved by the re-apply within the same operation.
 			failing := true
+			updates := 0
 			controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
-				if failing {
+				updates++
+				if failing && (!tt.reapplySucceeds || updates == 1) {
 					return true, nil, tt.failWith()
 				}
 				return false, nil, nil
@@ -246,6 +261,14 @@ func TestPhaseCounterNotDoubleCountedOnFailedUpdate(t *testing.T) {
 			woc := newWorkflowOperationCtx(ctx, wf, controller)
 			woc.operate(ctx)
 			require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+			if tt.reapplySucceeds {
+				// The conflict was resolved by a re-apply that persisted in the same
+				// operation: that flush counts the transition, exactly once. This is
+				// the path that breaks if the flush is moved into the plain-success
+				// branch only.
+				assert.Equal(t, int64(1), runningCount(), "a conflict resolved by a re-apply must count the transition exactly once")
+				return
+			}
 			assert.Equal(t, int64(0), runningCount(), "a phase transition whose update failed must not be counted")
 
 			// Second reconcile starts from the stored phase, makes the same transition
