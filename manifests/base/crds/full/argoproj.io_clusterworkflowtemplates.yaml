@@ -41155,6 +41155,11 @@ spec:
                 - message: activeDeadlineSeconds is only valid for leaf templates
                   rule: self.all(t, !(has(t.activeDeadlineSeconds) && (has(t.steps)
                     || has(t.dag))))
+                - message: 'serviceAccountName cannot be used with resource.mode agent:
+                    the agent pod uses the workflow''s service account'
+                  rule: self.all(t, !(has(t.resource) && has(t.resource.mode) && t.resource.mode
+                    == 'agent' && (has(t.serviceAccountName) || (has(t.executor) &&
+                    has(t.executor.serviceAccountName)))))
               tolerations:
                 description: Tolerations to apply to workflow pods.
                 items:

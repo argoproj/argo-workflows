@@ -15,7 +15,7 @@ See [Kubernetes Resources](walk-through/kubernetes-resources.md).
 
 With `mode: agent`:
 
-- The agent pod uses the Workflow's service account. The template's `serviceAccountName` and `executor.serviceAccountName` have no effect.
+- The agent pod uses the Workflow's service account. Validation rejects a template that sets `serviceAccountName` or `executor.serviceAccountName`.
 - `manifestFrom` errors the node.
 - The `{{pod.name}}` variable is not available.
 - The node's type is `ResourceAgent`, not `Pod`.
