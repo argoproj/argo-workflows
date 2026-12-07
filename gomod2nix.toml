@@ -878,8 +878,8 @@ schema = 3
     version = "v0.73.0"
     hash = "sha256-8yZpeEDp4cKNg6QCeJ7JCrW6UlLkf0QvCKaeyR6q1L8="
   [mod."go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"]
-    version = "v0.72.0"
-    hash = "sha256-VrHgwDwPBZJi9QFcnAJAA90HpCvmN92YcIl3rkMm3jg="
+    version = "v0.73.0"
+    hash = "sha256-Ck8Wb9MuHtALxukjEKgKDJlJ5Hsu/XkjqBOJYsXUFRM="
   [mod."go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"]
     version = "v0.72.0"
     hash = "sha256-sNnIeJ9LYJV9Btp+Rg5xHw6aZ8DZW8ukJ8XoKPhqKqw="
