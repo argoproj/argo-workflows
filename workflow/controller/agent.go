@@ -72,18 +72,19 @@ func dropNodeScopedMetadata(ctx context.Context, log logging.Logger, meta *wfv1.
 //
 // So supplied fields win and unset ones fall back to the floor. A field that is
 // set keeps its value, `runAsNonRoot: false` included: only nil is filled in.
-// podSpecPatch runs after this and still overrides everything, which is the
-// escape hatch for anyone who needs the agent pod unhardened.
+// runAsNonRoot and runAsUser are filled together, and only when both are nil,
+// because filling one beside the other changes what was asked for: with only
+// `runAsUser: 0` set, adding `runAsNonRoot: true` stops the kubelet starting
+// the sidecars. podSpecPatch runs after this and still overrides everything,
+// which is the escape hatch for anyone who needs the agent pod unhardened.
 func keepAgentPodSecurityFloor(spec *apiv1.PodSpec) {
 	minimal := common.MinimalPodSC()
 	if spec.SecurityContext == nil {
 		spec.SecurityContext = minimal
 		return
 	}
-	if spec.SecurityContext.RunAsNonRoot == nil {
+	if spec.SecurityContext.RunAsNonRoot == nil && spec.SecurityContext.RunAsUser == nil {
 		spec.SecurityContext.RunAsNonRoot = minimal.RunAsNonRoot
-	}
-	if spec.SecurityContext.RunAsUser == nil {
 		spec.SecurityContext.RunAsUser = minimal.RunAsUser
 	}
 	if spec.SecurityContext.SeccompProfile == nil {

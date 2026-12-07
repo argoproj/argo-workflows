@@ -325,23 +325,51 @@ func Test_createAgentPod_securityContextKeepsTheFloor(t *testing.T) {
 	assert.True(t, *pod.Spec.SecurityContext.RunAsNonRoot)
 }
 
-// The floor fills nil fields, it does not overrule a decision. Someone who
-// explicitly asks for the agent pod to run as root has said so, and getting
-// RunAsNonRoot back silently would be worse than refusing outright.
+// The floor fills nil fields, it does not overrule a decision. runAsNonRoot
+// and runAsUser are one decision about who the pod runs as, so they are filled
+// together and only when both are unset. Filling just one of them changes what
+// the other one meant: runAsNonRoot: true beside runAsUser: 0 stops the kubelet
+// starting the sidecars, and runAsUser: 8737 beside runAsNonRoot: false runs
+// them as 8737 when root was asked for.
 func Test_keepAgentPodSecurityFloor_doesNotOverrideAnExplicitValue(t *testing.T) {
-	spec := &apiv1.PodSpec{SecurityContext: &apiv1.PodSecurityContext{
-		RunAsNonRoot:   new(false),
-		SeccompProfile: &apiv1.SeccompProfile{Type: apiv1.SeccompProfileTypeUnconfined},
-	}}
+	for _, tc := range []struct {
+		name           string
+		sc             apiv1.PodSecurityContext
+		wantNonRoot    *bool
+		wantUser       *int64
+		wantSeccompTyp apiv1.SeccompProfileType
+	}{
+		{
+			name:           "runAsNonRoot false alone",
+			sc:             apiv1.PodSecurityContext{RunAsNonRoot: new(false), SeccompProfile: &apiv1.SeccompProfile{Type: apiv1.SeccompProfileTypeUnconfined}},
+			wantNonRoot:    new(false),
+			wantSeccompTyp: apiv1.SeccompProfileTypeUnconfined,
+		},
+		{
+			name:           "runAsUser 0 alone",
+			sc:             apiv1.PodSecurityContext{RunAsUser: new(int64(0))},
+			wantUser:       new(int64(0)),
+			wantSeccompTyp: apiv1.SeccompProfileTypeRuntimeDefault,
+		},
+		{
+			name:           "neither set",
+			sc:             apiv1.PodSecurityContext{FSGroup: new(int64(2000))},
+			wantNonRoot:    new(true),
+			wantUser:       new(int64(8737)),
+			wantSeccompTyp: apiv1.SeccompProfileTypeRuntimeDefault,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := &apiv1.PodSpec{SecurityContext: &tc.sc}
 
-	keepAgentPodSecurityFloor(spec)
+			keepAgentPodSecurityFloor(spec)
 
-	require.NotNil(t, spec.SecurityContext.RunAsNonRoot)
-	assert.False(t, *spec.SecurityContext.RunAsNonRoot, "an explicit false must survive")
-	assert.Equal(t, apiv1.SeccompProfileTypeUnconfined, spec.SecurityContext.SeccompProfile.Type,
-		"an explicit Unconfined must survive")
-	require.NotNil(t, spec.SecurityContext.RunAsUser, "the unset field still gets the floor")
-	assert.Equal(t, int64(8737), *spec.SecurityContext.RunAsUser)
+			assert.Equal(t, tc.wantNonRoot, spec.SecurityContext.RunAsNonRoot)
+			assert.Equal(t, tc.wantUser, spec.SecurityContext.RunAsUser)
+			require.NotNil(t, spec.SecurityContext.SeccompProfile)
+			assert.Equal(t, tc.wantSeccompTyp, spec.SecurityContext.SeccompProfile.Type)
+		})
+	}
 }
 
 func TestDisableAgentPodCreation(t *testing.T) {
