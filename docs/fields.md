@@ -287,6 +287,10 @@ Workflow is the definition of a workflow resource
 
 - [`recursive-for-loop.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/recursive-for-loop.yaml)
 
+- [`resource-agent-mixed.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-mixed.yaml)
+
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
+
 - [`resource-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent.yaml)
 
 - [`resource-claims-template-override.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-claims-template-override.yaml)
@@ -800,6 +804,8 @@ WorkflowSpec is the specification of a Workflow.
 
 - [`recursive-for-loop.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/recursive-for-loop.yaml)
 
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
+
 - [`resource-claims-template-override.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-claims-template-override.yaml)
 
 - [`resource-claims.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-claims.yaml)
@@ -1291,6 +1297,8 @@ CronWorkflowSpec is the specification of a CronWorkflow
 
 - [`recursive-for-loop.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/recursive-for-loop.yaml)
 
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
+
 - [`resource-claims-template-override.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-claims-template-override.yaml)
 
 - [`resource-claims.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-claims.yaml)
@@ -1634,6 +1642,8 @@ Arguments to a template
 - [`pod-spec-yaml-patch.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/pod-spec-yaml-patch.yaml)
 
 - [`recursive-for-loop.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/recursive-for-loop.yaml)
+
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
 
 - [`retry-conditional.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/retry-conditional.yaml)
 
@@ -2200,6 +2210,8 @@ Template is a reusable and composable unit of execution in a workflow
 
 - [`recursive-for-loop.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/recursive-for-loop.yaml)
 
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
+
 - [`resource-claims-template-override.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-claims-template-override.yaml)
 
 - [`resource-claims.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-claims.yaml)
@@ -2598,6 +2610,8 @@ Outputs hold parameters, artifacts, and results from a step
 
 - [`pod-spec-from-previous-step.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/pod-spec-from-previous-step.yaml)
 
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
+
 - [`consumer-input-default.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/skipped-output-defaults/consumer-input-default.yaml)
 
 - [`expression-fallback.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/skipped-output-defaults/expression-fallback.yaml)
@@ -2968,6 +2982,8 @@ Parameter indicate a passed string parameter to a service template with an optio
 
 - [`recursive-for-loop.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/recursive-for-loop.yaml)
 
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
+
 - [`retry-conditional.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/retry-conditional.yaml)
 
 - [`scripts-bash.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/scripts-bash.yaml)
@@ -3293,6 +3309,8 @@ DAGTemplate is a template subtype for directed acyclic graph templates
 
 - [`pod-spec-from-previous-step.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/pod-spec-from-previous-step.yaml)
 
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
+
 - [`resubmit.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resubmit.yaml)
 
 - [`consumer-input-default.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/skipped-output-defaults/consumer-input-default.yaml)
@@ -3606,6 +3624,8 @@ Inputs are the mechanism for passing parameters, artifacts, volumes from one tem
 
 - [`recursive-for-loop.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/recursive-for-loop.yaml)
 
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
+
 - [`retry-conditional.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/retry-conditional.yaml)
 
 - [`scripts-bash.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/scripts-bash.yaml)
@@ -3713,6 +3733,8 @@ ResourceTemplate is a template subtype to manipulate kubernetes resources
 - [`k8s-patch-merge-pod.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/k8s-patch-merge-pod.yaml)
 
 - [`k8s-wait-wf.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/k8s-wait-wf.yaml)
+
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
 
 - [`workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/workflow-of-workflows.yaml)
 </details>
@@ -4514,6 +4536,8 @@ ValueFrom describes a location in which to obtain the value to a parameter
 
 - [`pod-spec-from-previous-step.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/pod-spec-from-previous-step.yaml)
 
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
+
 - [`secrets.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/secrets.yaml)
 
 - [`consumer-input-default.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/skipped-output-defaults/consumer-input-default.yaml)
@@ -4824,6 +4848,8 @@ DAGTask represents a node in the graph during DAG execution Note: CEL validation
 
 - [`pod-spec-from-previous-step.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/pod-spec-from-previous-step.yaml)
 
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
+
 - [`resubmit.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resubmit.yaml)
 
 - [`consumer-input-default.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/skipped-output-defaults/consumer-input-default.yaml)
@@ -5055,6 +5081,8 @@ Item expands a single workflow step into multiple parallel steps The value of It
 - [`parameter-aggregation-script.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/parameter-aggregation-script.yaml)
 
 - [`parameter-aggregation.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/parameter-aggregation.yaml)
+
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
 
 - [`timeouts-workflow.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/timeouts-workflow.yaml)
 
@@ -5472,6 +5500,8 @@ _No description available_
 
 - [`pod-spec-from-previous-step.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/pod-spec-from-previous-step.yaml)
 
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
+
 - [`secrets.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/secrets.yaml)
 
 - [`consumer-input-default.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/skipped-output-defaults/consumer-input-default.yaml)
@@ -5846,6 +5876,8 @@ ObjectMeta is metadata that all persisted resources must have, which includes al
 - [`pod-spec-yaml-patch.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/pod-spec-yaml-patch.yaml)
 
 - [`recursive-for-loop.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/recursive-for-loop.yaml)
+
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
 
 - [`resource-claims-template-override.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-claims-template-override.yaml)
 
@@ -6581,6 +6613,8 @@ A single application container that you want to run within a pod.
 - [`pod-spec-patch.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/pod-spec-patch.yaml)
 
 - [`pod-spec-yaml-patch.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/pod-spec-yaml-patch.yaml)
+
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
 
 - [`resource-claims-template-override.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-claims-template-override.yaml)
 
@@ -7712,6 +7746,8 @@ ImageVolumeSource represents a image volume resource.
 
 - [`recursive-for-loop.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/recursive-for-loop.yaml)
 
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
+
 - [`resource-claims-template-override.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-claims-template-override.yaml)
 
 - [`resource-claims.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-claims.yaml)
@@ -8052,6 +8088,8 @@ EnvVarSource represents a source for the value of an EnvVar.
 - [`parameter-aggregation.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/parameter-aggregation.yaml)
 
 - [`pod-spec-from-previous-step.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/pod-spec-from-previous-step.yaml)
+
+- [`resource-agent-workflow-of-workflows.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/resource-agent-workflow-of-workflows.yaml)
 
 - [`secrets.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/secrets.yaml)
 

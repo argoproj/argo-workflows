@@ -29,9 +29,12 @@ Templates that run on [hot workers](hot-workers.md) need more: see [the worker's
 
 ## Resource Templates
 
-A [resource template](resource-template.md) needs the verbs that `kubectl` uses for its `action`, and `get`, on each resource it names.
+A [resource template](resource-template.md) runs `kubectl` with the Workflow's service account.
+Argo Workflows grants no permissions on the resources that your templates create, so you must grant them for each kind of resource.
 
-A resource template with `mode: agent` also needs these on each resource it names:
+The service account needs the verbs that `kubectl` uses for the template's `action`, and `get`.
+
+A resource template with `mode: agent` also needs these verbs on each kind of resource:
 
 | Verb | Use |
 |---|---|
@@ -41,4 +44,34 @@ A resource template with `mode: agent` also needs these on each resource it name
 Without `list` and `watch`, the node errors after 30 seconds.
 Without `patch`, the node errors immediately.
 
-It also needs the [agent role](https://github.com/argoproj/argo-workflows/tree/main/manifests/quick-start/base/agent-role.yaml).
+For example, this Role is for templates with `mode: agent` that create ConfigMaps and Workflows:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: resource-agent
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - create
+      - get
+      - list
+      - watch
+      - patch
+  - apiGroups:
+      - argoproj.io
+    resources:
+      - workflows
+    verbs:
+      - create
+      - get
+      - list
+      - watch
+      - patch
+```
+
+With `mode: agent`, the service account also needs the [agent role](https://github.com/argoproj/argo-workflows/tree/main/manifests/quick-start/base/agent-role.yaml).
