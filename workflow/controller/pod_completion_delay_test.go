@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/util/workqueue"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -82,24 +83,47 @@ func podCompletionTaskResult(completed string) *wfv1.WorkflowTaskResult {
 // that the completion-delay metric was recorded only for completions.
 func assertEnqueuedAfter(t *testing.T, controller *WorkflowController, exporter *telemetry.TestMetricsExporter, want time.Duration, completion bool) {
 	t.Helper()
-	ctx := logging.TestContext(t.Context())
-	attrs := attribute.NewSet()
-	data, err := exporter.GetFloat64HistogramData(ctx, telemetry.InstrumentWorkflowCompletionRequeueDelay.Name(), &attrs)
 	if completion {
-		require.NoError(t, err)
-		assert.Equal(t, uint64(1), data.Count)
-		assert.InDelta(t, want.Seconds(), data.Sum, 0.000001)
-		assert.Zero(t, data.Attributes.Len())
+		assertCompletionDelayRecorded(t, exporter, requeueTriggerCompletion, want)
 	} else {
+		ctx := logging.TestContext(t.Context())
+		attrs := completionDelayAttributes(requeueTriggerCompletion)
+		_, err := exporter.GetFloat64HistogramData(ctx, telemetry.InstrumentWorkflowCompletionRequeueDelay.Name(), &attrs)
 		require.Error(t, err, "routine and disabled enqueues do not record a completion delay")
 	}
+	assertReadyAfter(t, controller.wfQueue, want)
+}
+
+// completionDelayAttributes returns the attributes the completion-delay metric
+// records for trigger.
+func completionDelayAttributes(trigger string) attribute.Set {
+	return attribute.NewSet(attribute.String(telemetry.AttribRequeueTrigger, trigger))
+}
+
+// assertCompletionDelayRecorded checks that the completion-delay metric recorded
+// exactly one delay, of want, for trigger, with no other attribute.
+func assertCompletionDelayRecorded(t *testing.T, exporter *telemetry.TestMetricsExporter, trigger string, want time.Duration) {
+	t.Helper()
+	ctx := logging.TestContext(t.Context())
+	attrs := completionDelayAttributes(trigger)
+	data, err := exporter.GetFloat64HistogramData(ctx, telemetry.InstrumentWorkflowCompletionRequeueDelay.Name(), &attrs)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1), data.Count)
+	assert.InDelta(t, want.Seconds(), data.Sum, 0.000001)
+	assert.Equal(t, 1, data.Attributes.Len())
+}
+
+// assertReadyAfter checks that one key becomes ready in the queue exactly want
+// from now, and not a nanosecond sooner. Call it inside a synctest bubble.
+func assertReadyAfter(t *testing.T, queue workqueue.TypedRateLimitingInterface[string], want time.Duration) {
+	t.Helper()
 	synctest.Wait()
 	time.Sleep(want - time.Nanosecond)
 	synctest.Wait()
-	require.Zero(t, controller.wfQueue.Len())
+	require.Zero(t, queue.Len(), "ready before %s", want)
 	time.Sleep(time.Nanosecond)
 	synctest.Wait()
-	require.Equal(t, 1, controller.wfQueue.Len())
+	require.Equal(t, 1, queue.Len(), "not ready after %s", want)
 }
 
 // TestPodCompletionDelay checks that a pod reaching Failed takes the completion
