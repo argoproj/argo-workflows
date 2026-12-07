@@ -110,6 +110,8 @@ metadata:
     # * `groups` - an array of the OIDC groups
     # * `iss` - the issuer ("argo-server")
     # * `sub` - the subject (typically the username)
+    # * `email` - the email address
+    # * `email_verified` - whether the identity provider verified the email address
     # Must evaluate to a boolean.
     # If you want an account to be the default to use, this rule can be "true".
     # Details of the expression language are available in
