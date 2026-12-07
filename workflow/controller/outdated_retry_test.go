@@ -8,7 +8,6 @@ import (
 	syncpkg "github.com/argoproj/pkg/sync"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/attribute"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -100,11 +99,8 @@ func TestOutdatedRetry(t *testing.T) {
 				"uid": {duration: time.Second, lastEnd: time.Now()},
 			}
 			informerDelivers(t, controller, outdatedRetryWritten)
-			attrs := attribute.NewSet()
-			data, err := exporter.GetFloat64HistogramData(ctx, telemetry.InstrumentWorkflowCompletionRequeueDelay.Name(), &attrs)
-			require.NoError(t, err)
-			assert.Equal(t, uint64(2), data.Count, "the completion and its retry")
-			assert.InDelta(t, (outdatedRetryFloor + 4*time.Second).Seconds(), data.Sum, 0.000001)
+			assertCompletionDelayRecorded(t, exporter, requeueTriggerCompletion, outdatedRetryFloor)
+			assertCompletionDelayRecorded(t, exporter, requeueTriggerOutdatedRetry, 4*time.Second)
 			assertReadyAfter(t, controller.wfQueue, 4*time.Second)
 		})
 	})
@@ -247,15 +243,46 @@ func TestOutdatedRetryNoLeak(t *testing.T) {
 			assertNoRecords(t, controller)
 		})
 	})
-	t.Run("completion for a deleted workflow", func(t *testing.T) {
+	t.Run("stale copy of a completed workflow", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
+			// No fallback is queued for a completed workflow and the filter drops
+			// its later updates, so no dequeue would ever clear a mark here.
 			controller, _ := newOutdatedRetryController(t, new(outdatedRetryFloor))
-			require.NoError(t, controller.wfInformer.GetIndexer().Delete(outdatedRetryWorkflow(outdatedRetryBehind)))
-			controller.enqueueNodeCompletion(logging.TestContext(t.Context()), outdatedRetryKey, podCompletionOwners)
-			processWhenReady(t, controller, outdatedRetryFloor)
+			controller.recordWorkflowCompleted(outdatedRetryWorkflow(outdatedRetryWritten))
+			controller.wfQueue.Add(outdatedRetryKey)
+			synctest.Wait()
+			assert.True(t, controller.processNextItem(logging.TestContext(t.Context())))
 			assertNoRecords(t, controller)
+			require.Zero(t, controller.wfQueue.Len(), "a stale copy of a completed workflow is not retried")
 		})
 	})
+}
+
+// TestOutdatedRetryOneCaller checks that when two callers find the same skipped
+// key caught up at once (the informer handler and the worker re-checking after
+// its skip), only the one that clears the mark re-enqueues it.
+func TestOutdatedRetryOneCaller(t *testing.T) {
+	controller, exporter := newOutdatedRetryController(t, new(outdatedRetryFloor))
+	ctx := logging.TestContext(t.Context())
+	controller.outdatedRetries.markSkipped(outdatedRetryKey)
+	caughtUp := outdatedRetryWorkflow(outdatedRetryWritten)
+	// Both callers pass the mark check, then wait in isOutdated for this lock.
+	controller.lastWrittenVersions.mutex.Lock()
+	retried := make(chan bool, 2)
+	for range 2 {
+		go func() { retried <- controller.retryOutdated(ctx, outdatedRetryKey, caughtUp) }()
+	}
+	time.Sleep(100 * time.Millisecond)
+	controller.lastWrittenVersions.mutex.Unlock()
+	retries := 0
+	for range 2 {
+		if <-retried {
+			retries++
+		}
+	}
+	assert.Equal(t, 1, retries, "exactly one caller retries")
+	assertCompletionDelayRecorded(t, exporter, requeueTriggerOutdatedRetry, outdatedRetryFloor)
+	assertNoRecords(t, controller)
 }
 
 // TestOutdatedRetryInformer runs the real workflow informer and its
@@ -271,11 +298,16 @@ func TestOutdatedRetryInformer(t *testing.T) {
 	dynamicClient := dynamicfake.NewSimpleDynamicClient(scheme.Scheme, outdatedRetryWorkflow(outdatedRetryBehind))
 	workflows := dynamicClient.Resource(wfv1.WorkflowSchemaGroupVersionKind.GroupVersion().WithResource(workflow.WorkflowPlural)).Namespace("default")
 	controller.wfInformer = util.NewWorkflowInformer(ctx, dynamicClient, "", 0, controller.tweakListRequestListOptions, controller.tweakWatchRequestListOptions, cache.Indexers{})
-	require.NoError(t, controller.addWorkflowInformerHandlers(ctx))
+	queueHandler, err := controller.addWorkflowInformerHandlers(ctx)
+	require.NoError(t, err)
 	go controller.wfInformer.Run(ctx.Done())
-	require.True(t, cache.WaitForCacheSync(ctx.Done(), controller.wfInformer.HasSynced))
+	// The handler registration syncs only once the handler has returned for the
+	// initial add, which enqueues the key twice (AddAfter, then the throttler).
+	require.True(t, cache.WaitForCacheSync(ctx.Done(), controller.wfInformer.HasSynced, queueHandler.HasSynced))
 
-	// Drop the enqueue from the informer's initial add.
+	// Drop the enqueue from the informer's initial add, so no copy of it is left
+	// for processNextItem.
+	require.Equal(t, 1, controller.wfQueue.Len())
 	key, _ := controller.wfQueue.Get()
 	controller.wfQueue.Done(key)
 
@@ -283,7 +315,7 @@ func TestOutdatedRetryInformer(t *testing.T) {
 	require.True(t, controller.processNextItem(ctx))
 	require.Zero(t, controller.wfQueue.Len(), "outdated reconcile is skipped")
 
-	_, err := workflows.Update(ctx, outdatedRetryWorkflow(outdatedRetryWritten), metav1.UpdateOptions{})
+	_, err = workflows.Update(ctx, outdatedRetryWorkflow(outdatedRetryWritten), metav1.UpdateOptions{})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return controller.wfQueue.Len() == 1 }, 5*time.Second, time.Millisecond, "the informer update retries the skipped reconcile")
 }

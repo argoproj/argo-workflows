@@ -378,8 +378,11 @@ func (m *Metrics) AddWorkersBusyCount(ctx context.Context, val int64, workerType
 }
 
 // RecordWorkflowCompletionRequeueDelay records a value to the workflow_completion_requeue_delay histogram
-func (m *Metrics) RecordWorkflowCompletionRequeueDelay(ctx context.Context, val float64) {
-	m.Record(ctx, InstrumentWorkflowCompletionRequeueDelay.Name(), val, Attributes{})
+func (m *Metrics) RecordWorkflowCompletionRequeueDelay(ctx context.Context, val float64, requeueTrigger string) {
+	attribs := Attributes{
+		{Name: AttribRequeueTrigger, Value: requeueTrigger},
+	}
+	m.Record(ctx, InstrumentWorkflowCompletionRequeueDelay.Name(), val, attribs)
 }
 
 // ObserveWorkflowCondition observes a value for the workflow_condition gauge

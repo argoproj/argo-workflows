@@ -263,13 +263,17 @@ func (woc *wfOperationCtx) mergeTaskSetResults(ctx context.Context) error {
 			node.Message = taskResult.Message
 			node.FinishedAt = metav1.Now()
 
-			woc.wf.Status.Nodes.Set(ctx, nodeID, *node)
-			// The node is finished with the template it was dispatched with,
-			// which the task set holds.
+			// The task set holds the template the node was dispatched with.
 			tmpl := workflowTaskSet.Spec.Tasks[nodeID]
+			if node.Succeeded() {
+				if err := woc.saveMemoizationCache(ctx, node); err != nil {
+					woc.log.WithField("nodeID", node.ID).WithError(err).Error(ctx, "Failed to save node outputs to cache")
+					node.Phase = wfv1.NodeError
+					node.Message = err.Error()
+				}
+			}
+			woc.wf.Status.Nodes.Set(ctx, nodeID, *node)
 			woc.handleNodeFulfilled(ctx, node, &tmpl)
-			// A failed save is only logged: the node is finished already.
-			_ = woc.saveMemoizedOutputs(ctx, node)
 			woc.updated = true
 		}
 	}

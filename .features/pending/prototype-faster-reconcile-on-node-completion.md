@@ -11,4 +11,6 @@ For HTTP and executor-plugin nodes, the agent still batches results on its own t
 The controller merges HTTP and executor-plugin results before it starts ready nodes, so the reconcile that completes such a node also starts any nodes that the result makes ready to run, with or without this setting.
 A result the agent has already reported is merged even when the workflow is being stopped or terminated or has passed its deadline, as a pod node's result is, rather than the node being failed.
 The controller increases completion delays for expensive workflows using `COMPLETED_REQUEUE_DUTY_CYCLE_PERCENT`, which defaults to `20` percent of one worker's time per workflow.
-If the workflow informer is behind the controller's last write, the controller skips any reconcile as outdated and schedules it again after the duty-cycled completion delay once the informer catches up, or runs it after `DEFAULT_REQUEUE_TIME` if that comes first.
+If the workflow informer is behind the controller's last write, the controller skips the reconcile as outdated.
+Once the informer catches up, it runs the skipped reconcile again after the duty-cycled completion delay, or after `DEFAULT_REQUEUE_TIME` if that comes first.
+This applies to every reconcile skipped as outdated, not only one that follows a node completion.

@@ -9,9 +9,11 @@ import (
 
 // outdatedRetries remembers the wfQueue keys ("namespace/name") whose reconcile
 // was skipped because the workflow informer had not yet seen the controller's
-// last write, so they run again as soon as it catches up instead of after
-// DEFAULT_REQUEUE_TIME. The next dequeue of a key clears its record, so a record
-// does not outlive a deleted workflow.
+// last write, so that once it catches up they run again after the workflow's
+// duty-cycled completion delay instead of after DEFAULT_REQUEUE_TIME. The next
+// dequeue of a key clears its record, so a record does not outlive a deleted
+// workflow. Keys are only marked with COMPLETED_REQUEUE_TIME_MS set, so with it
+// unset the set stays empty.
 type outdatedRetries struct {
 	mutex   gosync.Mutex
 	skipped map[string]bool
@@ -44,8 +46,12 @@ func (c *outdatedRetries) clearSkipped(key string) bool {
 }
 
 // skipOutdated marks a key as skipped as outdated, then retries it in case the
-// informer update arrived while the worker was checking.
+// informer update arrived while the worker was checking. It does nothing with
+// COMPLETED_REQUEUE_TIME_MS unset.
 func (wfc *WorkflowController) skipOutdated(ctx context.Context, key string) {
+	if wfc.minCompletionRequeueDelay == nil {
+		return
+	}
 	wfc.outdatedRetries.markSkipped(key)
 	obj, ok := wfc.getWorkflowByKey(ctx, key)
 	if !ok {
@@ -63,9 +69,6 @@ func (wfc *WorkflowController) skipOutdated(ctx context.Context, key string) {
 // replaces the rate-limited one queued at the skip, because the queue keeps the
 // earlier of the two times for a key.
 func (wfc *WorkflowController) retryOutdated(ctx context.Context, key string, wf metav1.Object) bool {
-	if wfc.minCompletionRequeueDelay == nil {
-		return false
-	}
 	if !wfc.outdatedRetries.isSkipped(key) {
 		return false
 	}
@@ -75,7 +78,7 @@ func (wfc *WorkflowController) retryOutdated(ctx context.Context, key string, wf
 	if !wfc.outdatedRetries.clearSkipped(key) {
 		return false
 	}
-	wfc.enqueueAfterCompletionDelay(ctx, key, wf.GetUID())
+	wfc.enqueueAfterCompletionDelay(ctx, key, wf.GetUID(), requeueTriggerOutdatedRetry)
 	return true
 }
 
