@@ -49,5 +49,6 @@ argo resume WORKFLOW
 
 Or automatically with a `duration` limit as the example above.
 
-Video: [Argo Workflows: Suspend Templates](https://youtu.be/15-8rhGKzCA) (3 minutes).
-The video's example uses the retired `docker/whalesay` image; use the YAML on this page instead.
+[![Video: Argo Workflows: Suspend Templates (3 minutes)](../assets/videos/suspend.jpg)](https://youtu.be/15-8rhGKzCA)
+
+The video's example uses the retired `docker/whalesay` image.
