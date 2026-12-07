@@ -565,7 +565,7 @@ This and associated metrics are all directly sourced from the [client-go workque
 #### `workflow_completion_requeue_delay`
 
 A histogram of computed workflow requeue delays for node completions and outdated-reconcile retries.
-Records the delay requested for each completion-triggered enqueue (`trigger` is `completion`), and for each retry of a reconcile skipped as outdated, whatever event triggered that reconcile (`trigger` is `outdated_retry`), in seconds, when `COMPLETED_REQUEUE_TIME_MS` is enabled.
+Records the delay requested for each completion-triggered enqueue (`trigger` is `completion`), and for each retry of a reconcile skipped as outdated, completion-triggered or not (`trigger` is `outdated_retry`), in seconds, when `COMPLETED_REQUEUE_TIME_MS` is enabled.
 The delay includes the per-workflow duty-cycle gap and is bounded by `COMPLETED_REQUEUE_TIME_MS` and `DEFAULT_REQUEUE_TIME`.
 If `DEFAULT_REQUEUE_TIME` is lower, it takes precedence.
 This is not the actual queue wait: an earlier event can advance reconciliation, and busy workers can delay it.

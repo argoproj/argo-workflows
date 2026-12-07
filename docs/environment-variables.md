@@ -105,7 +105,7 @@ spec:
 
 ### COMPLETED_REQUEUE_TIME_MS
 
-This opt-in prototype sets the minimum delay before reconciling a workflow after a node completes, and before retrying a reconcile skipped as outdated (described below).
+This opt-in prototype sets the minimum delay before reconciling a workflow after a node completes, and before retrying a reconcile skipped as outdated.
 The completion delay applies to pod nodes, and to HTTP and executor-plugin nodes whose results arrive through a [WorkflowTaskSet](http-template.md#argo-agent-rbac).
 A pod node completes when its pod reaches `Failed`, or when its pod reaches `Succeeded` and its WorkflowTaskResult reports its outputs as complete.
 For a `Succeeded` pod these arrive as separate events, so usually only the second one uses the completion delay.
@@ -116,7 +116,7 @@ If the pod disappears before finishing, for example because someone deleted it, 
 Use it for short nodes that spend longer waiting for reconciliation than running.
 Specify a positive integer number of milliseconds: for example, `250` for 250 milliseconds or `1000` for one second.
 `DEFAULT_REQUEUE_TIME` caps the completion delay and remains the delay for all other updates, such as pods starting or progress reported before outputs are complete.
-The exception is a reconcile retried after it was skipped as outdated, described below.
+The exception is a reconcile retried after it was skipped as outdated.
 Leave the setting unset or empty to keep normal rate limiting.
 The controller fails to start if the value is zero, negative, not an integer, or too large to represent as an internal duration.
 
@@ -134,8 +134,9 @@ env:
 
 This is a completion scheduling delay, not a minimum interval between all reconciliations: other events may enqueue a workflow sooner.
 The [per-workflow duty cycle](#completed_requeue_duty_cycle_percent) increases the delay for workflows with expensive reconciliations.
-If the workflow informer has not yet seen the controller's last write, the controller skips the reconcile as outdated, whatever event triggered it.
+If the workflow informer has not yet seen the controller's last write, the controller skips the reconcile as outdated.
 When the informer catches up, the controller schedules the reconcile again after the same duty-cycled completion delay; the `DEFAULT_REQUEUE_TIME` retry queued at the skip still runs it if that comes first.
+This applies to every reconcile skipped as outdated, not only one that follows a node completion.
 
 ### COMPLETED_REQUEUE_DUTY_CYCLE_PERCENT
 
