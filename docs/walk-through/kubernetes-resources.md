@@ -53,7 +53,7 @@ Resources created in this way are independent of the workflow. If you want the r
 You can also collect data about the resource in output parameters (see more at [k8s-jobs.yaml](https://github.com/argoproj/argo-workflows/tree/main/examples/k8s-jobs.yaml))
 
 To see the logs of pods that a resource creates, label them with `workflows.argoproj.io/workflow: "{{workflow.name}}"`, as in [this example](https://github.com/argoproj/argo-workflows/blob/main/examples/k8s-resource-log-selector.yaml).
-`argo logs` then includes those pods if they are in the workflow's namespace; it shows the `main` container by default, so pass the pods' container name with `-c`, for example `argo logs my-wf -c tensorflow`.
+`argo logs` then includes those pods if they are in the workflow's namespace; it reads the same container from every pod, `main` by default, so pass the pods' container name with `-c`, for example `argo logs my-wf -c tensorflow`.
 
 [![Video: Argo Workflows: K8s Resource Logs (2 minutes)](../assets/videos/kubernetes-resource-logs.jpg)](https://youtu.be/uHXu-aCnrK0)
 
