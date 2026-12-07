@@ -16,7 +16,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	controllercache "github.com/argoproj/argo-workflows/v4/workflow/controller/cache"
 	wfsync "github.com/argoproj/argo-workflows/v4/workflow/sync"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
 	wfutil "github.com/argoproj/argo-workflows/v4/workflow/util"
@@ -58,7 +57,25 @@ func (woc *wfOperationCtx) checkConstraints(ctx context.Context, nodeName string
 		return err
 	}
 
-	// Check the timeout and pendingTimeout deadlines for Pending nodes.
+	// A pooled node's timeouts are checked where its task is reconciled
+	// (checkPooledTimeouts), which drops its task as it ends the node.
+	if node == nil || !isPooled(node) {
+		if err := woc.checkTemplateTimeouts(ctx, nodeName, node, processedTmpl); err != nil {
+			return err
+		}
+	}
+
+	if err := woc.checkParallelism(ctx, processedTmpl, node, boundaryID); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkTemplateTimeouts checks the timeout and pendingTimeout deadlines for
+// Pending nodes. This also covers the resource-forbidden and synchronization
+// scenarios, where only the node exists, in a pending state, with no pod
+// created.
+func (woc *wfOperationCtx) checkTemplateTimeouts(ctx context.Context, nodeName string, node *wfv1.NodeStatus, processedTmpl *wfv1.Template) error {
 	tmplToCheck := processedTmpl
 	if woc.retryStrategy(processedTmpl) != nil {
 		// retry variables are bound per attempt in handleRetries; check
@@ -68,14 +85,7 @@ func (woc *wfOperationCtx) checkConstraints(ctx context.Context, nodeName string
 			return err
 		}
 	}
-	if err := woc.enforceTemplateTimeouts(ctx, nodeName, node, tmplToCheck); err != nil {
-		return err
-	}
-
-	if err := woc.checkParallelism(ctx, processedTmpl, node, boundaryID); err != nil {
-		return err
-	}
-	return nil
+	return woc.enforceTemplateTimeouts(ctx, nodeName, node, tmplToCheck)
 }
 
 // enforceTemplateTimeouts fails node if the template's timeout or
@@ -92,7 +102,7 @@ func (woc *wfOperationCtx) checkConstraints(ctx context.Context, nodeName string
 // there too is what makes timeout and pendingTimeout behave the same with a
 // retryStrategy as without one (#17258).
 //
-// processedTmpl must already have its retry variables bound. checkConstraints
+// processedTmpl must already have its retry variables bound. checkTemplateTimeouts
 // resolves them against attempt 0 (#17356), because the Retry node it sees has
 // no attempt of its own; handleRetries calls SubstituteParams for the real
 // attempt before reaching here.
@@ -102,11 +112,8 @@ func (woc *wfOperationCtx) enforceTemplateTimeouts(ctx context.Context, nodeName
 		return woc.markTimeoutError(ctx, processedTmpl, node, nodeName, err)
 	}
 	// Ensure that we will check again soon after the earliest deadline
-	if deadline == nil || (pendingDeadline != nil && pendingDeadline.Before(*deadline)) {
-		deadline = pendingDeadline
-	}
-	if deadline != nil && time.Now().Before(*deadline) {
-		woc.requeueAfter(time.Until(*deadline))
+	if first := earliest(deadline, pendingDeadline); first != nil && time.Now().Before(*first) {
+		woc.requeueAfter(time.Until(*first))
 	}
 	return nil
 }
@@ -138,8 +145,8 @@ func (woc *wfOperationCtx) markTimeoutError(ctx context.Context, processedTmpl *
 		}
 	}
 	phase := wfv1.NodeFailed
-	if node != nil && node.NodeFlag != nil && node.NodeFlag.Hooked {
-		phase = wfv1.NodeError
+	if node != nil {
+		phase = timedOutPhase(node)
 	}
 	_ = woc.markNodePhase(ctx, nodeName, phase, err.Error())
 	return err
@@ -197,7 +204,11 @@ func (woc *wfOperationCtx) handleMemoization(ctx context.Context, nodeName strin
 	}
 
 	if node == nil || unlockedNode {
-		memoizationCache := woc.controller.cacheFactory.GetCache(controllercache.ConfigMapCache, processedTmpl.Memoize.Cache.ConfigMap.Name)
+		if processedTmpl.Memoize.Cache == nil || processedTmpl.Memoize.Cache.ConfigMap == nil || processedTmpl.Memoize.Cache.ConfigMap.Name == "" {
+			err := fmt.Errorf("memoize.cache.configMap.name is required")
+			return true, woc.initializeNodeOrMarkError(ctx, node, nodeName, templateScope, orgTmpl, boundaryID, nodeFlag, err), err
+		}
+		memoizationCache := woc.controller.cacheFactory.GetCache(processedTmpl.Memoize.Cache.ConfigMap.Name)
 		if memoizationCache == nil {
 			err := fmt.Errorf("cache could not be found or created")
 			woc.log.WithFields(logging.Fields{"cacheName": processedTmpl.Memoize.Cache.ConfigMap.Name}).WithError(err).Error(ctx, "memoization cache could not be found or created")
@@ -230,6 +241,7 @@ func (woc *wfOperationCtx) handleMemoization(ctx context.Context, nodeName strin
 			Hit:       hit,
 			Key:       processedTmpl.Memoize.Key,
 			CacheName: processedTmpl.Memoize.Cache.ConfigMap.Name,
+			MaxAge:    processedTmpl.Memoize.MaxAge,
 		}
 		if hit {
 			if node == nil {
@@ -353,7 +365,7 @@ func (woc *wfOperationCtx) handleRetries(ctx context.Context, node *wfv1.NodeSta
 
 	localParams := make(map[string]string)
 	if processedTmpl.IsPodType() {
-		setPodNameParams(localParams, woc.getPodName(nodeName, processedTmpl.Name))
+		setTaskNameParams(localParams, processedTmpl, woc.getPodName(nodeName, processedTmpl.Name))
 	}
 	localParams[varkeys.Retries.Template()] = strconv.Itoa(retryNum)
 
@@ -413,7 +425,10 @@ func (woc *wfOperationCtx) handleRetries(ctx context.Context, node *wfv1.NodeSta
 	// and templateTimeoutDeadlines reports an unparseable duration the same way
 	// it reports an expired one, so checking first failed such a template on
 	// its own placeholder instead of on its deadline.
-	if reenteringAttempt {
+	//
+	// A pooled attempt is left to checkPooledTimeouts, as in checkConstraints,
+	// because ending it here would not drop its queued task.
+	if reenteringAttempt && !isPooled(node) {
 		if timeoutErr := woc.enforceTemplateTimeouts(ctx, nodeName, node, processedTmpl); timeoutErr != nil {
 			timedOut, _ := woc.wf.GetNodeByName(nodeName)
 			return timedOut, timeoutErr
