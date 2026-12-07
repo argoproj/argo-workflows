@@ -137,6 +137,7 @@ var poolControllerInputs = map[string]poolInput{
 	"Config.NamespaceParallelism":     notPool("controller only"),
 	"Config.ResourceRateLimit":        notPool("the controller's create rate"),
 	"Config.Persistence":              notPool("controller only"),
+	"Config.Memoization":              notPool("controller only"),
 	"Config.Links":                    notPool("UI"),
 	"Config.Columns":                  notPool("UI"),
 	"Config.WorkflowDefaults":         elsewhere("merged into the workflow, so classified by the pool package's tables"),

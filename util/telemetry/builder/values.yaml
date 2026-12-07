@@ -113,6 +113,9 @@ attributes:
   - name: RequestVerb
     displayName: verb
     description: "The verb of the request, such as `Get` or `List`"
+  - name: RequeueTrigger
+    displayName: trigger
+    description: "What requested the requeue: `completion` for a node completion, or `outdated_retry` for a reconcile skipped as outdated"
   - name: TaskResultCompleted
     displayName: completed
     description: "True if the task result is marked completed"
@@ -569,13 +572,15 @@ metrics:
     unit: "{worker}"
     type: Int64UpDownCounter
   - name: WorkflowCompletionRequeueDelay
-    description: A histogram of computed completion-triggered workflow requeue delays
+    description: A histogram of computed workflow requeue delays for node completions and outdated-reconcile retries
     extendedDescription: |
-      Records the delay requested for each completion-triggered enqueue, in seconds, when `COMPLETED_REQUEUE_TIME_MS` is enabled.
+      Records the delay requested for each completion-triggered enqueue (`trigger` is `completion`), and for each retry of a reconcile skipped as outdated, completion-triggered or not (`trigger` is `outdated_retry`), in seconds, when `COMPLETED_REQUEUE_TIME_MS` is enabled.
       The delay includes the per-workflow duty-cycle gap and is bounded by `COMPLETED_REQUEUE_TIME_MS` and `DEFAULT_REQUEUE_TIME`.
       If `DEFAULT_REQUEUE_TIME` is lower, it takes precedence.
       This is not the actual queue wait: an earlier event can advance reconciliation, and busy workers can delay it.
       Compare with `queue_latency`, `client_rate_limiter_latency` and `resource_rate_limiter_latency` to identify queueing and API throttling.
+    attributes:
+      - name: RequeueTrigger
     unit: s
     type: Float64Histogram
     defaultBuckets: [0.001, 0.01, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0]
@@ -635,7 +640,7 @@ spans:
     description: Creating the WorkflowTaskResult
     attributes:
       - name: TaskResultMarksCompleted
-    parents: [RunWaitContainer, RunMainContainer, RunSupervisorContainer, RunWorkerTask]
+    parents: [RunWaitContainer, RunMainContainer, RunResourceContainer, RunSupervisorContainer, RunWorkerTask]
   - name: CreateWorkflowPod
     description: Creating a workflow pod for a node
     parents: [Node]
@@ -672,7 +677,7 @@ spans:
     description: Patching the WorkflowTaskResult
     attributes:
       - name: TaskResultMarksCompleted
-    parents: [RunWaitContainer, RunMainContainer, RunSupervisorContainer, RunWorkerTask]
+    parents: [RunWaitContainer, RunMainContainer, RunResourceContainer, RunSupervisorContainer, RunWorkerTask]
   - name: PersistUpdates
     description: Persisting workflow status updates to Kubernetes
     parents: [Workflow]
@@ -710,6 +715,12 @@ spans:
       - name: WorkflowNamespace
   - name: RunMainContainer
     description: Run the main container of a workload
+    parents: [CreateWorkflowPod]
+    attributes:
+      - name: WorkflowName
+      - name: WorkflowNamespace
+  - name: RunResourceContainer
+    description: Run the main container of a resource template's pod (`argoexec resource`)
     parents: [CreateWorkflowPod]
     attributes:
       - name: WorkflowName
@@ -756,7 +767,7 @@ spans:
     parents: [RunWaitContainer, RunSupervisorContainer, RunWorkerTask]
   - name: StageFiles
     description: Staging script or manifest files for execution
-    parents: [RunInitContainer, RunSupervisorContainer, RunWorkerTask]
+    parents: [RunInitContainer, RunResourceContainer, RunSupervisorContainer, RunWorkerTask]
   - name: StartupCacheSync
     description: Controllers informer caches have been synchronized
     parents: [StartupController]
