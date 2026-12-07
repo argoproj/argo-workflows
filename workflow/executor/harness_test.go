@@ -3,6 +3,8 @@ package executor
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -423,14 +425,17 @@ func TestResourceContainerRole(t *testing.T) {
 	kubectlRunnerFn = func(context.Context, ...string) ([]byte, error) { return nil, nil }
 	t.Cleanup(func() { kubectlRunnerFn = original })
 
+	manifest := filepath.Join(t.TempDir(), "manifest.yaml")
+	require.NoError(t, os.WriteFile(manifest, []byte("kind: Foo"), 0o644))
 	run := func(t *testing.T, tmpl wfv1.Template) (*finalizeCountingSink, error) {
+		tmpl.Inputs.Artifacts = wfv1.Artifacts{{Name: "manifest", Path: manifest}}
 		task := Task{Config: TaskConfig{NodeID: "a", Template: tmpl}, Paths: PodPaths()}
 		ctx, h, _ := newTestHarness(t, &sliceSource{tasks: []Task{task}}, ResourceContainerRole)
 		s := &finalizeCountingSink{}
 		h.Sink = func(Task) ResultSink { return s }
 		return s, h.Run(ctx)
 	}
-	deletion := &wfv1.ResourceTemplate{Action: "delete", Manifest: "kind: Foo"}
+	deletion := &wfv1.ResourceTemplate{Action: "delete", ManifestFrom: &wfv1.ManifestFrom{Artifact: &wfv1.Artifact{Name: "manifest"}}}
 
 	t.Run("Finalizes", func(t *testing.T) {
 		s, err := run(t, wfv1.Template{Resource: deletion})
