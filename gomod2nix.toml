@@ -878,8 +878,8 @@ schema = 3
     version = "v0.73.0"
     hash = "sha256-w0duGNNwMJFbvm4Z+csRifYz68E2InRMr/SwhAkFN6M="
   [mod."go.opentelemetry.io/contrib/instrumentation/runtime"]
-    version = "v0.72.0"
-    hash = "sha256-/y2GAqSsf5Qp8J0HsW6kNZjsjch3i8BBSHy3xTee4hE="
+    version = "v0.73.0"
+    hash = "sha256-Xu7wNHA+Nt65/piL24PDwVcZWf+jYQPaDlsgMu1tefE="
   [mod."go.opentelemetry.io/contrib/propagators/envcar"]
     version = "v0.73.0"
     hash = "sha256-H9RJMvYI9krOlPIq3oqdzKMp/vxFsPiQXCbPQDfA+0c="
@@ -910,6 +910,9 @@ schema = 3
   [mod."go.opentelemetry.io/otel/metric"]
     version = "v1.48.0"
     hash = "sha256-Tt8TM+DBZKyqb4ceDC+wVpxbFd7Yb+UlhyFsdQOuPvk="
+  [mod."go.opentelemetry.io/otel/metric/x"]
+    version = "v0.70.0"
+    hash = "sha256-5BR5MLFn7Nqdn2b27Ko69rKbJsdzIiuUruN7YDxOvfs="
   [mod."go.opentelemetry.io/otel/sdk"]
     version = "v1.48.0"
     hash = "sha256-5IT9ZABG6hmZtU999LIR8/kIx2wjCwrb+nXZLPTSFeU="
