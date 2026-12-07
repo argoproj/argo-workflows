@@ -47,7 +47,7 @@ jobs:
           EOF
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version: "26"
       # Unpinned on purpose: the hosted Renovate app runs the latest release, so
       # validate with the same version. --strict also fails when Renovate wants a
       # config migration (deprecated options), not just on invalid config.

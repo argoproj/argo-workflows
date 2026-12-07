@@ -17,7 +17,7 @@
       "version": "1.27.4"
     },
     "ghcr.io/devcontainers/features/node:2": {
-      "version": "20"
+      "version": "26"
     },
     "ghcr.io/devcontainers/features/docker-in-docker:4": {},
     "ghcr.io/devcontainers/features/python:1": {}

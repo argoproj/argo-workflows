@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 ####################################################################################################
 
-FROM node:20-alpine AS argo-ui
+FROM node:26-alpine AS argo-ui
 
 RUN apk update && apk add --no-cache git
 
