@@ -126,11 +126,11 @@ func (o *Operation) dispatch(ctx context.Context, wfeb wfv1.WorkflowEventBinding
 			}
 		}
 
-		o.instanceIDService.Label(wf)
 		err = o.populateWorkflowMetadata(wf, &submit.ObjectMeta)
 		if err != nil {
 			return nil, err
 		}
+		o.instanceIDService.Label(wf)
 
 		if wf.Name == "" {
 			wf.SetName(wf.GetGenerateName() + util.RandSuffix())
