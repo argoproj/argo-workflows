@@ -25,6 +25,15 @@ func NewArtifactPluginInitCommand() *cobra.Command {
 			ctx := cmd.Context()
 			logger := logging.RequireLoggerFromContext(ctx)
 
+			// The plugin server binds its socket inside this directory, so it has to exist
+			// before the server starts. If the server wins that race, bind() fails with
+			// ENOENT, the server exits, and the load below waits out its full 120s timeout
+			// for a socket that can never appear.
+			pluginName := wfv1.ArtifactPluginName(artifactPlugin)
+			if err := os.MkdirAll(pluginName.SocketDir(), 0o755); err != nil {
+				return fmt.Errorf("failed to create artifact plugin socket directory: %w", err)
+			}
+
 			name, args := args[0], args[1:]
 			logger.WithFields(logging.Fields{"name": name, "args": args}).Debug(ctx, "starting command")
 
@@ -53,7 +62,7 @@ func NewArtifactPluginInitCommand() *cobra.Command {
 					}
 				}()
 			}()
-			err := loadArtifactPlugin(ctx, wfv1.ArtifactPluginName(artifactPlugin))
+			err := loadArtifactPlugin(ctx, pluginName)
 			if err != nil {
 				return fmt.Errorf("%+v", err)
 			}
@@ -65,9 +74,6 @@ func NewArtifactPluginInitCommand() *cobra.Command {
 }
 
 func loadArtifactPlugin(ctx context.Context, pluginName wfv1.ArtifactPluginName) error {
-	if err := os.MkdirAll(pluginName.SocketDir(), 0755); err != nil {
-		return err
-	}
 	wfExecutor := executor.Init(ctx, clientConfig, varRunArgo)
 	defer wfExecutor.HandleError(ctx)
 	defer stats.LogStats()
