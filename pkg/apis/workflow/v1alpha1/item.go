@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	jsonutil "github.com/argoproj/argo-workflows/v4/util/json"
 )
@@ -139,7 +140,10 @@ func (i *Item) UnmarshalJSON(value []byte) error {
 }
 
 func (i *Item) String() string {
-	x, err := json.Marshal(i) // this produces a normalised string, e.g. white-space
+	// The value as json.Marshal writes it, normalised (e.g. white-space).
+	// A small value is formatted on the stack.
+	var buf [64]byte
+	x, err := i.appendMarshalled(buf[:0])
 	if err != nil {
 		panic(err)
 	}
@@ -203,7 +207,28 @@ func (i *Item) GetListVal() []Item {
 
 // GetStrVal returns the Item value as a string. You MUST assert `GetType() == String` before invocation as this does not return errors.
 func (i *Item) GetStrVal() string {
+	if s, ok := plainString(i.Value); ok {
+		return s
+	}
 	val := ""
 	_ = json.Unmarshal(i.Value, &val)
 	return val
+}
+
+// plainString returns the contents of v if it is a JSON string without
+// escapes or invalid UTF-8, which is what json.Unmarshal would decode it to.
+func plainString(v []byte) (string, bool) {
+	if len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' {
+		return "", false
+	}
+	contents := v[1 : len(v)-1]
+	for _, c := range contents {
+		if c < ' ' || c == '"' || c == '\\' {
+			return "", false
+		}
+	}
+	if !utf8.Valid(contents) {
+		return "", false
+	}
+	return string(contents), true
 }
