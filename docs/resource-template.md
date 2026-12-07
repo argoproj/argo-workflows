@@ -12,3 +12,10 @@ See [Kubernetes Resources](walk-through/kubernetes-resources.md).
 | `agent` | All the Workflow's resource nodes run in one agent pod. |
 
 `mode: agent` needs more [RBAC](workflow-rbac.md#resource-templates).
+
+With `mode: agent`:
+
+- The agent pod uses the Workflow's service account. The template's `serviceAccountName` and `executor.serviceAccountName` have no effect.
+- `manifestFrom` errors the node.
+- The `{{pod.name}}` variable is not available.
+- The node's type is `ResourceAgent`, not `Pod`.

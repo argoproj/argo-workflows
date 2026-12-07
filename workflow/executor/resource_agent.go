@@ -263,7 +263,6 @@ func (w *resourceWatch) watch(ctx context.Context, key resourceKey) error {
 	return nil
 }
 
-// theory-debt: the sync timeout is the only signal that the agent may not list or watch the resource type.
 func (w *resourceWatch) waitSynced(ctx context.Context, gvr schema.GroupVersionResource, informer cache.SharedIndexInformer) error {
 	syncCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

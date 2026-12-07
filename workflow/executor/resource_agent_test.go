@@ -245,7 +245,7 @@ func TestResourceAgent_ManyTasksAtOnce(t *testing.T) {
 			return nil, err
 		}
 		obj := &unstructured.Unstructured{}
-		if err := yaml.Unmarshal(manifest, &obj.Object); err != nil {
+		if err = yaml.Unmarshal(manifest, &obj.Object); err != nil {
 			return nil, err
 		}
 		created, err := dynamicClient.Resource(gvr).Namespace("my-ns").Create(ctx, obj, metav1.CreateOptions{})

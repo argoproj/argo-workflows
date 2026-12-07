@@ -102,17 +102,18 @@ type NodeType string
 
 // Node types
 const (
-	NodeTypePod       NodeType = "Pod"
-	NodeTypeContainer NodeType = "Container"
-	NodeTypeSteps     NodeType = "Steps"
-	NodeTypeStepGroup NodeType = "StepGroup"
-	NodeTypeDAG       NodeType = "DAG"
-	NodeTypeTaskGroup NodeType = "TaskGroup"
-	NodeTypeRetry     NodeType = "Retry"
-	NodeTypeSkipped   NodeType = "Skipped"
-	NodeTypeSuspend   NodeType = "Suspend"
-	NodeTypeHTTP      NodeType = "HTTP"
-	NodeTypePlugin    NodeType = "Plugin"
+	NodeTypePod           NodeType = "Pod"
+	NodeTypeContainer     NodeType = "Container"
+	NodeTypeSteps         NodeType = "Steps"
+	NodeTypeStepGroup     NodeType = "StepGroup"
+	NodeTypeDAG           NodeType = "DAG"
+	NodeTypeTaskGroup     NodeType = "TaskGroup"
+	NodeTypeRetry         NodeType = "Retry"
+	NodeTypeSkipped       NodeType = "Skipped"
+	NodeTypeSuspend       NodeType = "Suspend"
+	NodeTypeHTTP          NodeType = "HTTP"
+	NodeTypePlugin        NodeType = "Plugin"
+	NodeTypeResourceAgent NodeType = "ResourceAgent"
 )
 
 // ArtifactGCStrategy is the strategy when to delete artifacts for GC.
@@ -2860,7 +2861,7 @@ func (n *NodeStatus) IsActiveSuspendNode() bool {
 
 // IsTaskSetNode returns whether this node uses the taskset
 func (n *NodeStatus) IsTaskSetNode() bool {
-	return n.Type == NodeTypeHTTP || n.Type == NodeTypePlugin
+	return n.Type == NodeTypeHTTP || n.Type == NodeTypePlugin || n.Type == NodeTypeResourceAgent
 }
 
 func (n NodeStatus) GetDuration() time.Duration {
@@ -3537,6 +3538,9 @@ func (tmpl *Template) GetNodeType() NodeType {
 	if tmpl.RetryStrategy != nil {
 		return NodeTypeRetry
 	}
+	if tmpl.Resource.IsAgent() {
+		return NodeTypeResourceAgent
+	}
 	switch tmpl.GetType() {
 	case TemplateTypeContainer, TemplateTypeContainerSet, TemplateTypeScript, TemplateTypeResource, TemplateTypeData:
 		return NodeTypePod
@@ -3556,6 +3560,9 @@ func (tmpl *Template) GetNodeType() NodeType {
 
 // IsPodType returns whether or not the template is a pod type
 func (tmpl *Template) IsPodType() bool {
+	if tmpl.Resource.IsAgent() {
+		return false
+	}
 	switch tmpl.GetType() {
 	case TemplateTypeContainer, TemplateTypeContainerSet, TemplateTypeScript, TemplateTypeResource, TemplateTypeData:
 		return true

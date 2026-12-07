@@ -243,6 +243,16 @@ func (woc *wfOperationCtx) reconcileTaskSet(ctx context.Context) error {
 				continue
 			}
 
+			if !taskResult.Phase.Fulfilled(nil) {
+				if node.Phase != taskResult.Phase || node.Message != taskResult.Message {
+					node.Phase = taskResult.Phase
+					node.Message = taskResult.Message
+					woc.wf.Status.Nodes.Set(ctx, nodeID, *node)
+					woc.updated = true
+				}
+				continue
+			}
+
 			node.Outputs = taskResult.Outputs.DeepCopy()
 			node.Phase = taskResult.Phase
 			node.Message = taskResult.Message
