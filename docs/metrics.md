@@ -324,6 +324,49 @@ This metric ignores the `PodInitializing` reason and does not count it.
 The `reason` attribute is the value from the Reason message before the `:` in the message.
 This is not directly controlled by the workflow controller, so it is possible for some pod pending states to be missed.
 
+#### `pool_backlog`
+
+A gauge of the number of pooled tasks waiting for a hot worker.
+A pooled task is one attempt of a node whose template runs on a hot worker pool.
+Reports, per hot worker pool, the tasks enqueued for the pool that no worker holds a claim on.
+A task a worker released, as when its pod is deleted during scale-down, counts again until another worker claims it.
+A task the controller has ended does not count, even while its worker is still stopping it.
+The controller reads it from its caches at scrape time.
+A pool is reported while it has a pooled task or a Deployment, or, when the pool controller isn't running, a pod that isn't being deleted; its series disappear once it has none of these.
+
+|  attribute  |                explanation                 |
+|-------------|--------------------------------------------|
+| `namespace` | The namespace of the hot worker pool       |
+| `pool_name` | ⚠️ The name of the hot worker pool          |
+| `pool_hash` | ⚠️ The hash identifying the hot worker pool |
+
+#### `pool_claimed_tasks`
+
+A gauge of the number of pooled tasks claimed by a hot worker and not yet completed.
+A pooled task is one attempt of a node whose template runs on a hot worker pool.
+Reports, per hot worker pool, the tasks a worker has claimed and not yet reported.
+Each worker pod runs one task at a time, so `pool_claimed_tasks / pool_ready_pods` is the pool's saturation.
+It can briefly exceed 1 while worker pods are being replaced.
+The controller reads it from its caches at scrape time, and reports it for the same pools as `pool_backlog`.
+
+|  attribute  |                explanation                 |
+|-------------|--------------------------------------------|
+| `namespace` | The namespace of the hot worker pool       |
+| `pool_name` | ⚠️ The name of the hot worker pool          |
+| `pool_hash` | ⚠️ The hash identifying the hot worker pool |
+
+#### `pool_ready_pods`
+
+A gauge of the number of ready hot worker pods in a pool.
+Reports, per hot worker pool, the worker pods that are ready and not being deleted.
+The controller reads it from its caches at scrape time, and reports it for the same pools as `pool_backlog`.
+
+|  attribute  |                explanation                 |
+|-------------|--------------------------------------------|
+| `namespace` | The namespace of the hot worker pool       |
+| `pool_name` | ⚠️ The name of the hot worker pool          |
+| `pool_hash` | ⚠️ The hash identifying the hot worker pool |
+
 #### `queue_adds_count`
 
 A counter of additions to the work queues inside the controller.
@@ -337,6 +380,7 @@ Queues:
 
 - `cron_wf_queue`: the queue of CronWorkflow updates from the cluster
 - `pod_cleanup_queue`: pods which are queued for deletion
+- `pool_queue`: hot worker pools to reconcile, created or deleted
 - `workflow_queue`: the queue of Workflow updates from the cluster
 - `workflow_ttl_queue`: workflows which are queued for deletion due to age
 - `workflow_archive_queue`: workflows which are queued for archiving
@@ -356,6 +400,7 @@ Queues:
 
 - `cron_wf_queue`: the queue of CronWorkflow updates from the cluster
 - `pod_cleanup_queue`: pods which are queued for deletion
+- `pool_queue`: hot worker pools to reconcile, created or deleted
 - `workflow_queue`: the queue of Workflow updates from the cluster
 - `workflow_ttl_queue`: workflows which are queued for deletion due to age
 - `workflow_archive_queue`: workflows which are queued for archiving
@@ -376,6 +421,7 @@ Queues:
 
 - `cron_wf_queue`: the queue of CronWorkflow updates from the cluster
 - `pod_cleanup_queue`: pods which are queued for deletion
+- `pool_queue`: hot worker pools to reconcile, created or deleted
 - `workflow_queue`: the queue of Workflow updates from the cluster
 - `workflow_ttl_queue`: workflows which are queued for deletion due to age
 - `workflow_archive_queue`: workflows which are queued for archiving
@@ -396,6 +442,7 @@ Queues:
 
 - `cron_wf_queue`: the queue of CronWorkflow updates from the cluster
 - `pod_cleanup_queue`: pods which are queued for deletion
+- `pool_queue`: hot worker pools to reconcile, created or deleted
 - `workflow_queue`: the queue of Workflow updates from the cluster
 - `workflow_ttl_queue`: workflows which are queued for deletion due to age
 - `workflow_archive_queue`: workflows which are queued for archiving
@@ -414,6 +461,7 @@ Queues:
 
 - `cron_wf_queue`: the queue of CronWorkflow updates from the cluster
 - `pod_cleanup_queue`: pods which are queued for deletion
+- `pool_queue`: hot worker pools to reconcile, created or deleted
 - `workflow_queue`: the queue of Workflow updates from the cluster
 - `workflow_ttl_queue`: workflows which are queued for deletion due to age
 - `workflow_archive_queue`: workflows which are queued for archiving
@@ -432,6 +480,7 @@ Queues:
 
 - `cron_wf_queue`: the queue of CronWorkflow updates from the cluster
 - `pod_cleanup_queue`: pods which are queued for deletion
+- `pool_queue`: hot worker pools to reconcile, created or deleted
 - `workflow_queue`: the queue of Workflow updates from the cluster
 - `workflow_ttl_queue`: workflows which are queued for deletion due to age
 - `workflow_archive_queue`: workflows which are queued for archiving
@@ -450,6 +499,7 @@ Queues:
 
 - `cron_wf_queue`: the queue of CronWorkflow updates from the cluster
 - `pod_cleanup_queue`: pods which are queued for deletion
+- `pool_queue`: hot worker pools to reconcile, created or deleted
 - `workflow_queue`: the queue of Workflow updates from the cluster
 - `workflow_ttl_queue`: workflows which are queued for deletion due to age
 - `workflow_archive_queue`: workflows which are queued for archiving
@@ -522,6 +572,7 @@ Worker Types:
 
 - `cron_wf_queue`: the queue of CronWorkflow updates from the cluster
 - `pod_cleanup_queue`: pods which are queued for deletion
+- `pool_queue`: hot worker pools to reconcile, created or deleted
 - `workflow_queue`: the queue of Workflow updates from the cluster
 - `workflow_ttl_queue`: workflows which are queued for deletion due to age
 - `workflow_archive_queue`: workflows which are queued for archiving
@@ -530,14 +581,16 @@ This and associated metrics are all directly sourced from the [client-go workque
 
 #### `workflow_completion_requeue_delay`
 
-A histogram of computed completion-triggered workflow requeue delays.
-Records the delay requested for each completion-triggered enqueue, in seconds, when `COMPLETED_REQUEUE_TIME_MS` is enabled.
+A histogram of computed workflow requeue delays for node completions and outdated-reconcile retries.
+Records the delay requested for each completion-triggered enqueue (`trigger` is `completion`), and for each retry of a reconcile skipped as outdated, completion-triggered or not (`trigger` is `outdated_retry`), in seconds, when `COMPLETED_REQUEUE_TIME_MS` is enabled.
 The delay includes the per-workflow duty-cycle gap and is bounded by `COMPLETED_REQUEUE_TIME_MS` and `DEFAULT_REQUEUE_TIME`.
 If `DEFAULT_REQUEUE_TIME` is lower, it takes precedence.
 This is not the actual queue wait: an earlier event can advance reconciliation, and busy workers can delay it.
 Compare with `queue_latency`, `client_rate_limiter_latency` and `resource_rate_limiter_latency` to identify queueing and API throttling.
 
-This metric has no attributes.
+| attribute |                                                       explanation                                                       |
+|-----------|-------------------------------------------------------------------------------------------------------------------------|
+| `trigger` | What requested the requeue: `completion` for a node completion, or `outdated_retry` for a reconcile skipped as outdated |
 
 Default bucket sizes: 0.001, 0.01, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30
 
