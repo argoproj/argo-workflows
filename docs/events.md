@@ -146,14 +146,14 @@ It builds on the preceding WorkflowEventBinding and the first Event.
 submit:
   metadata:
     annotations:
-      anAnnotation: 'event.payload.message'
-    name: 'event.payload.message + "-world"'
+      anAnnotation: 'payload.message'
+    name: 'payload.message + "-world"'
     labels:
-      someLabel: '"literal string"'
+      someLabel: '"literal-string"'
 ```
 
 With this metadata, the first Event creates a Workflow named "hello-world" instead of `my-wf-tmple-<random-suffix>`.
-The Workflow has an extra Label with the key `someLabel` and a value of "literal string".
+The Workflow has an extra Label with the key `someLabel` and a value of "literal-string".
 It also has an extra Annotation with the key `anAnnotation` and a value of "hello".
 
 Be careful when setting the name.
