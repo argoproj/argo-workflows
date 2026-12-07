@@ -9,6 +9,9 @@ Some common use cases of exit handlers are:
 - posting the pass/fail status to a web-hook result (e.g. GitHub build result)
 - resubmitting or submitting another workflow
 
+Video: [Argo Workflows: Exit Handlers](https://youtu.be/zBweu0FbRtY) (2.5 minutes).
+The video uses the retired `docker/whalesay` image and the deprecated task-level `onExit`; use the example on this page and, for a step or task, `hooks.exit` as in [`exit-handler-step-level.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/exit-handler-step-level.yaml) instead.
+
 ```yaml
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow
