@@ -5,6 +5,7 @@ package sync
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -53,7 +54,21 @@ func checkCannotAcquire(ctx context.Context, t *testing.T, syncMgr *Manager, wf 
 	assert.Contains(t, msg, "Waiting for", "wf should be waiting")
 }
 
+// dbSemaphoreWorkflow returns a workflow using the database semaphore, created age ago.
+func dbSemaphoreWorkflow(name string, age time.Duration) *wfv1.Workflow {
+	wf := wfv1.MustUnmarshalWorkflow(wfWithDatabaseSemaphore)
+	wf.CreationTimestamp = metav1.Time{Time: time.Now().Add(-age)}
+	wf.Name = name
+	return wf
+}
+
 func setupMultipleLockManagers(t *testing.T, dbType sqldb.DBType, semaphoreSize int) (context.Context, func(), *Manager, *Manager) {
+	return setupMultipleLockManagersWithExistence(t, dbType, semaphoreSize, WorkflowExistenceFunc, WorkflowExistenceFunc)
+}
+
+// setupMultipleLockManagersWithExistence is setupMultipleLockManagers with control over what each
+// controller's informer reports, which garbage collection depends on.
+func setupMultipleLockManagersWithExistence(t *testing.T, dbType sqldb.DBType, semaphoreSize int, workflowExists1, workflowExists2 WorkflowExists) (context.Context, func(), *Manager, *Manager) {
 	ctx, cancel := context.WithCancel(logging.TestContext(t.Context()))
 	// Create a database session for the semaphore
 	info, deferfn, cfg, err := createTestDBSession(ctx, t, dbType)
@@ -65,18 +80,18 @@ func setupMultipleLockManagers(t *testing.T, dbType sqldb.DBType, semaphoreSize 
 
 	// Set up the semaphore limit in the database
 	dbKey := "default/my-db-semaphore"
-	_, err = info.SessionProxy.Session().SQL().Exec("INSERT INTO sync_limit (name, sizelimit) VALUES (?, ?)", dbKey, semaphoreSize)
+	_, err = info.SessionProxy.Session(ctx).SQL().Exec("INSERT INTO sync_limit (name, sizelimit) VALUES (?, ?)", dbKey, semaphoreSize)
 	require.NoError(t, err)
 
 	// Create two sync managers with the same database session
-	syncMgr1 := createLockManager(ctx, info.SessionProxy, &cfg, func(_ context.Context, _ string) (int, error) { return 2, nil }, func(key string) {}, WorkflowExistenceFunc)
+	syncMgr1 := createLockManager(ctx, info.SessionProxy, &cfg, func(_ context.Context, _ string) (int, error) { return 2, nil }, func(key string) {}, workflowExists1)
 	require.NotNil(t, syncMgr1)
-	require.NotNil(t, syncMgr1.dbInfo.SessionProxy.Session())
+	require.NotNil(t, syncMgr1.dbInfo.SessionProxy.Session(ctx))
 	// Second controller
 	cfg.ControllerName = "test2"
-	syncMgr2 := createLockManager(ctx, info.SessionProxy, &cfg, func(_ context.Context, _ string) (int, error) { return 2, nil }, func(key string) {}, WorkflowExistenceFunc)
+	syncMgr2 := createLockManager(ctx, info.SessionProxy, &cfg, func(_ context.Context, _ string) (int, error) { return 2, nil }, func(key string) {}, workflowExists2)
 	require.NotNil(t, syncMgr2)
-	require.NotNil(t, syncMgr2.dbInfo.SessionProxy.Session())
+	require.NotNil(t, syncMgr2.dbInfo.SessionProxy.Session(ctx))
 	return ctx, deferfn2, syncMgr1, syncMgr2
 }
 
@@ -85,18 +100,10 @@ func testSyncManagersSemaphoreAcquisitionForDB(t *testing.T, dbType sqldb.DBType
 	defer deferfn()
 
 	// Create 4 workflows
-	wf01 := wfv1.MustUnmarshalWorkflow(wfWithDatabaseSemaphore)
-	wf01.CreationTimestamp = metav1.Time{Time: time.Now().Add(-4 * time.Second)}
-	wf01.Name = "wf-01"
-	wf02 := wf01.DeepCopy()
-	wf02.CreationTimestamp = metav1.Time{Time: time.Now().Add(-3 * time.Second)}
-	wf02.Name = "wf-02"
-	wf03 := wf01.DeepCopy()
-	wf03.CreationTimestamp = metav1.Time{Time: time.Now().Add(-2 * time.Second)}
-	wf03.Name = "wf-03"
-	wf04 := wf01.DeepCopy()
-	wf04.CreationTimestamp = metav1.Time{Time: time.Now().Add(-1 * time.Second)}
-	wf04.Name = "wf-04"
+	wf01 := dbSemaphoreWorkflow("wf-01", 4*time.Second)
+	wf02 := dbSemaphoreWorkflow("wf-02", 3*time.Second)
+	wf03 := dbSemaphoreWorkflow("wf-03", 2*time.Second)
+	wf04 := dbSemaphoreWorkflow("wf-04", 1*time.Second)
 
 	checkCanAcquire(ctx, t, syncMgr1, wf01)
 	checkCanAcquire(ctx, t, syncMgr2, wf02)
@@ -125,21 +132,13 @@ func testSyncManagersSemaphoreAcquisitionWithPriorityForDB(t *testing.T, dbType 
 	defer deferfn()
 
 	// Create 4 workflows
-	wf01 := wfv1.MustUnmarshalWorkflow(wfWithDatabaseSemaphore)
-	wf01.CreationTimestamp = metav1.Time{Time: time.Now().Add(-4 * time.Second)}
+	wf01 := dbSemaphoreWorkflow("wf-01", 4*time.Second)
 	wf01.Spec.Priority = new(int32(1))
-	wf01.Name = "wf-01"
-	wf02 := wf01.DeepCopy()
-	wf02.CreationTimestamp = metav1.Time{Time: time.Now().Add(-3 * time.Second)}
-	wf02.Name = "wf-02"
+	wf02 := dbSemaphoreWorkflow("wf-02", 3*time.Second)
 	wf02.Spec.Priority = new(int32(2))
-	wf03 := wf01.DeepCopy()
-	wf03.CreationTimestamp = metav1.Time{Time: time.Now().Add(-2 * time.Second)}
-	wf03.Name = "wf-03"
+	wf03 := dbSemaphoreWorkflow("wf-03", 2*time.Second)
 	wf03.Spec.Priority = new(int32(3))
-	wf04 := wf01.DeepCopy()
-	wf04.CreationTimestamp = metav1.Time{Time: time.Now().Add(-1 * time.Second)}
-	wf04.Name = "wf-04"
+	wf04 := dbSemaphoreWorkflow("wf-04", 1*time.Second)
 	wf04.Spec.Priority = new(int32(4))
 
 	// wf-01 acquires lock as first to appear
@@ -236,10 +235,116 @@ func testSyncManagersContendingForSemaphore(t *testing.T, dbType sqldb.DBType) {
 	}
 }
 
+// hasKeyFor reports whether any state key belongs to the named workflow.
+func hasKeyFor(keys []string, wfName string) bool {
+	for _, k := range keys {
+		if strings.Contains(k, wfName) {
+			return true
+		}
+	}
+	return false
+}
+
+// testGCKeepsOtherControllersPendingRowsForDB checks that one controller's queue garbage
+// collection leaves the pending rows of other controllers alone, while still collecting its
+// own. The GC lists the shared state table but validates each key against its own informer,
+// where another controller's workflows never appear, so without a controller condition on the
+// delete it evicts their queue entries every time it runs. The condition has to be narrow
+// rather than merely present: scoping the delete to the wrong controller, or to none, would
+// stop the GC collecting the stale rows it exists to collect, so both directions are asserted.
+func testGCKeepsOtherControllersPendingRowsForDB(t *testing.T, dbType sqldb.DBType) {
+	// Each controller's informer only knows about its own workflow.
+	onlyKnows := func(name string) WorkflowExists {
+		return func(key string) bool { return strings.Contains(key, name) }
+	}
+	ctx, deferfn, syncMgr1, syncMgr2 := setupMultipleLockManagersWithExistence(t, dbType, 1, onlyKnows("wf-01"), onlyKnows("wf-02"))
+	defer deferfn()
+
+	wf01 := dbSemaphoreWorkflow("wf-01", 3*time.Second)
+	wf02 := dbSemaphoreWorkflow("wf-02", 2*time.Second)
+	// wf-03 runs on test1, whose informer does not know it, so it is the stale row the
+	// garbage collection is supposed to remove.
+	wf03 := dbSemaphoreWorkflow("wf-03", 1*time.Second)
+
+	// wf-01 holds the lock on controller test1. wf-02 waits on test2, wf-03 waits on test1.
+	checkCanAcquire(ctx, t, syncMgr1, wf01)
+	checkCannotAcquire(ctx, t, syncMgr2, wf02)
+	checkCannotAcquire(ctx, t, syncMgr1, wf03)
+
+	require.Len(t, syncMgr1.syncLockMap, 1)
+	var lock semaphore
+	for _, l := range syncMgr1.syncLockMap {
+		lock = l
+	}
+
+	pending, err := lock.getCurrentPending(ctx)
+	require.NoError(t, err)
+	require.Len(t, pending, 2)
+	require.True(t, hasKeyFor(pending, "wf-02"))
+	require.True(t, hasKeyFor(pending, "wf-03"))
+
+	// test1's garbage collection sees both pending keys in the shared state table and neither
+	// in its informer, so it attempts to delete both.
+	syncMgr1.CheckWorkflowExistence(ctx)
+
+	holders, err := lock.getCurrentHolders(ctx)
+	require.NoError(t, err)
+	assert.Len(t, holders, 1, "own held row should survive garbage collection")
+	pending, err = lock.getCurrentPending(ctx)
+	require.NoError(t, err)
+	assert.True(t, hasKeyFor(pending, "wf-02"), "another controller's pending row should not be garbage collected")
+	assert.False(t, hasKeyFor(pending, "wf-03"), "own stale pending row should still be garbage collected")
+	assert.Len(t, pending, 1)
+}
+
+func TestGCKeepsOtherControllersPendingRows(t *testing.T) {
+	for _, dbType := range testDBTypes {
+		t.Run(string(dbType), func(t *testing.T) {
+			testGCKeepsOtherControllersPendingRowsForDB(t, dbType)
+		})
+	}
+}
+
 func TestSyncManagersContendingForSemaphore(t *testing.T) {
 	for _, dbType := range testDBTypes {
 		t.Run(string(dbType), func(t *testing.T) {
 			testSyncManagersContendingForSemaphore(t, dbType)
+		})
+	}
+}
+
+func TestDatabaseLockDroppedWhenUnused(t *testing.T) {
+	for _, dbType := range testDBTypes {
+		t.Run(string(dbType), func(t *testing.T) {
+			exists := func(string) bool { return true }
+			ctx, deferfn, syncMgr1, syncMgr2 := setupMultipleLockManagersWithExistence(t, dbType, 1, exists, exists)
+			defer deferfn()
+			const lockName = "default/Database/my-db-semaphore"
+
+			wf01 := dbSemaphoreWorkflow("wf-01", 2*time.Second)
+			wf02 := dbSemaphoreWorkflow("wf-02", 1*time.Second)
+
+			checkCanAcquire(ctx, t, syncMgr1, wf01)
+			checkCannotAcquire(ctx, t, syncMgr2, wf02)
+
+			// wf-02 still waits on the other controller, so neither drops the lock.
+			syncMgr1.Release(ctx, wf01, wf01.Name, wf01.Spec.Synchronization)
+			syncMgr1.CheckWorkflowExistence(ctx)
+			syncMgr2.CheckWorkflowExistence(ctx)
+			assert.Contains(t, syncMgr1.syncLockMap, lockName)
+			assert.Contains(t, syncMgr2.syncLockMap, lockName)
+
+			// wf-02 holds the lock now, then releases it.
+			checkCanAcquire(ctx, t, syncMgr2, wf02)
+			syncMgr1.CheckWorkflowExistence(ctx)
+			assert.Contains(t, syncMgr1.syncLockMap, lockName)
+			syncMgr2.Release(ctx, wf02, wf02.Name, wf02.Spec.Synchronization)
+			assert.Contains(t, syncMgr2.syncLockMap, lockName)
+
+			syncMgr1.CheckWorkflowExistence(ctx)
+			syncMgr2.CheckWorkflowExistence(ctx)
+			assert.NotContains(t, syncMgr1.syncLockMap, lockName)
+			assert.NotContains(t, syncMgr2.syncLockMap, lockName)
 		})
 	}
 }

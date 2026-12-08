@@ -22,6 +22,7 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/errors"
 	"github.com/argoproj/argo-workflows/v4/persist/sqldb"
+	"github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto"
 	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -35,9 +36,11 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/logs"
+	"github.com/argoproj/argo-workflows/v4/workflow/artifactrepositories"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/creator"
 	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
+	"github.com/argoproj/argo-workflows/v4/workflow/namespacedefaults"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
@@ -63,13 +66,14 @@ type workflowServer struct {
 	wfReflector           *cache.Reflector
 	wftmplStore           servertypes.WorkflowTemplateStore
 	cwftmplStore          servertypes.ClusterWorkflowTemplateStore
-	wfDefaults            *wfv1.Workflow
+	wfDefaults            namespacedefaults.Func
+	artifactRepositories  artifactrepositories.Interface
 }
 
 var _ Server = &workflowServer{}
 
 // NewServer returns a new Server
-func NewServer(ctx context.Context, instanceIDService instanceid.Service, offloadNodeStatusRepo sqldb.OffloadNodeStatusRepo, wfArchive sqldb.WorkflowArchive, wfClientSet versioned.Interface, wfLister store.WorkflowLister, wfStore store.WorkflowStore, wftmplStore servertypes.WorkflowTemplateStore, cwftmplStore servertypes.ClusterWorkflowTemplateStore, wfDefaults *wfv1.Workflow, namespace *string) Server {
+func NewServer(ctx context.Context, instanceIDService instanceid.Service, offloadNodeStatusRepo sqldb.OffloadNodeStatusRepo, wfArchive sqldb.WorkflowArchive, wfClientSet versioned.Interface, wfLister store.WorkflowLister, wfStore store.WorkflowStore, wftmplStore servertypes.WorkflowTemplateStore, cwftmplStore servertypes.ClusterWorkflowTemplateStore, wfDefaults namespacedefaults.Func, namespace *string, artifactRepositories artifactrepositories.Interface) Server {
 	ws := &workflowServer{
 		instanceIDService:     instanceIDService,
 		offloadNodeStatusRepo: offloadNodeStatusRepo,
@@ -79,13 +83,14 @@ func NewServer(ctx context.Context, instanceIDService instanceid.Service, offloa
 		wftmplStore:           wftmplStore,
 		cwftmplStore:          cwftmplStore,
 		wfDefaults:            wfDefaults,
+		artifactRepositories:  artifactRepositories,
 	}
 	if wfStore != nil && namespace != nil {
 		lw := &cache.ListWatch{
-			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
+			ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 				return wfClientSet.ArgoprojV1alpha1().Workflows(*namespace).List(ctx, options)
 			},
-			WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
+			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 				return wfClientSet.ArgoprojV1alpha1().Workflows(*namespace).Watch(ctx, options)
 			},
 		}
@@ -118,7 +123,12 @@ func (s *workflowServer) CreateWorkflow(ctx context.Context, req *workflowpkg.Wo
 	wftmplGetter := s.wftmplStore.Getter(ctx, req.Workflow.Namespace)
 	cwftmplGetter := s.cwftmplStore.Getter(ctx)
 
-	err := validate.Workflow(ctx, wftmplGetter, cwftmplGetter, req.Workflow, s.wfDefaults, validate.Opts{})
+	wfDefaults, err := namespacedefaults.Resolve(ctx, s.wfDefaults, req.Workflow.Namespace)
+	if err != nil {
+		return nil, sutils.ToStatusError(err, codes.Internal)
+	}
+
+	err = validate.Workflow(ctx, wftmplGetter, cwftmplGetter, req.Workflow, wfDefaults, validate.Opts{})
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
@@ -151,10 +161,7 @@ func (s *workflowServer) CreateWorkflow(ctx context.Context, req *workflowpkg.Wo
 }
 
 func (s *workflowServer) GetWorkflow(ctx context.Context, req *workflowpkg.WorkflowGetRequest) (*wfv1.Workflow, error) {
-	wfGetOption := metav1.GetOptions{}
-	if req.GetOptions != nil {
-		wfGetOption = *req.GetOptions
-	}
+	wfGetOption := *req.GetOptions.K8sOrZero()
 	wfClient := auth.GetWfClient(ctx)
 	wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, req.Name, req.Uid, wfGetOption)
 	if err != nil {
@@ -181,10 +188,7 @@ func (s *workflowServer) GetWorkflow(ctx context.Context, req *workflowpkg.Workf
 }
 
 func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.WorkflowListRequest) (*wfv1.WorkflowList, error) {
-	listOption := metav1.ListOptions{}
-	if req.ListOptions != nil {
-		listOption = *req.ListOptions
-	}
+	listOption := *req.ListOptions.K8sOrZero()
 	s.instanceIDService.With(&listOption)
 
 	options, err := sutils.BuildListOptions(listOption, req.Namespace, "", req.NameFilter, req.CreatedAfter, req.FinishedBefore)
@@ -315,19 +319,15 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, ws workflowpkg.WorkflowService_WatchWorkflowsServer) error {
 	ctx := ws.Context()
 	wfClient := auth.GetWfClient(ctx)
-	opts := &metav1.ListOptions{}
-	if req.ListOptions != nil {
-		opts = req.ListOptions
-		wfName := argoutil.RecoverWorkflowNameFromSelectorStringIfAny(opts.FieldSelector)
-		if wfName != "" {
-			// If we are using an alias (such as `@latest`) we need to dereference it.
-			// s.getWorkflow does that for us
-			wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, wfName, "", metav1.GetOptions{})
-			if err != nil {
-				return sutils.ToStatusError(err, codes.Internal)
-			}
-			opts.FieldSelector = argoutil.GenerateFieldSelectorFromWorkflowName(wf.Name)
+	opts := req.ListOptions.K8sOrZero()
+	if wfName := argoutil.RecoverWorkflowNameFromSelectorStringIfAny(opts.FieldSelector); wfName != "" {
+		// If we are using an alias (such as `@latest`) we need to dereference it.
+		// s.getWorkflow does that for us
+		wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, wfName, "", metav1.GetOptions{})
+		if err != nil {
+			return sutils.ToStatusError(err, codes.Internal)
 		}
+		opts.FieldSelector = argoutil.GenerateFieldSelectorFromWorkflowName(wf.Name)
 	}
 	s.instanceIDService.With(opts)
 	wfIf := wfClient.ArgoprojV1alpha1().Workflows(req.Namespace)
@@ -395,10 +395,7 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 func (s *workflowServer) WatchEvents(req *workflowpkg.WatchEventsRequest, ws workflowpkg.WorkflowService_WatchEventsServer) error {
 	ctx := ws.Context()
 	kubeClient := auth.GetKubeClient(ctx)
-	opts := &metav1.ListOptions{}
-	if req.ListOptions != nil {
-		opts = req.ListOptions
-	}
+	opts := req.ListOptions.K8sOrZero()
 	s.instanceIDService.With(opts)
 	eventInterface := kubeClient.CoreV1().Events(req.Namespace)
 	watch, err := eventInterface.Watch(ctx, *opts)
@@ -432,7 +429,10 @@ func (s *workflowServer) WatchEvents(req *workflowpkg.WatchEventsRequest, ws wor
 				return sutils.ToStatusError(apierr.FromObject(event.Object), codes.Internal)
 			}
 			logger.Debug(ctx, "Sending event")
-			err = ws.Send(e)
+			err = ws.Send(&workflowpkg.EventWatchEvent{
+				Type:   string(event.Type),
+				Object: k8sproto.EventFrom(e),
+			})
 			if err != nil {
 				return sutils.ToStatusError(err, codes.Internal)
 			}
@@ -549,7 +549,12 @@ func (s *workflowServer) ResubmitWorkflow(ctx context.Context, req *workflowpkg.
 	}
 	creator.LabelCreator(ctx, newWF)
 
-	created, err := util.SubmitWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), wfClient, req.Namespace, newWF, s.wfDefaults, &wfv1.SubmitOpts{})
+	wfDefaults, err := namespacedefaults.Resolve(ctx, s.wfDefaults, req.Namespace)
+	if err != nil {
+		return nil, sutils.ToStatusError(err, codes.Internal)
+	}
+
+	created, err := util.SubmitWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), wfClient, req.Namespace, newWF, wfDefaults, &wfv1.SubmitOpts{})
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
@@ -710,7 +715,19 @@ func (s *workflowServer) LintWorkflow(ctx context.Context, req *workflowpkg.Work
 	s.instanceIDService.Label(req.Workflow)
 	creator.LabelCreator(ctx, req.Workflow)
 
-	err := validate.Workflow(ctx, wftmplGetter, cwftmplGetter, req.Workflow, s.wfDefaults, validate.Opts{Lint: true})
+	// A lint request may carry the namespace on the request rather than in the workflow
+	// body, as CreateWorkflow allows. Without this the lookup would run with an empty
+	// namespace.
+	namespace := req.Workflow.Namespace
+	if namespace == "" {
+		namespace = req.Namespace
+	}
+	wfDefaults, err := namespacedefaults.Resolve(ctx, s.wfDefaults, namespace)
+	if err != nil {
+		return nil, sutils.ToStatusError(err, codes.Internal)
+	}
+
+	err = validate.Workflow(ctx, wftmplGetter, cwftmplGetter, req.Workflow, wfDefaults, validate.Opts{Lint: true})
 	if err != nil {
 		return nil, err
 	}
@@ -827,15 +844,111 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 
 	s.instanceIDService.Label(wf)
 	creator.LabelCreator(ctx, wf)
+
+	logger := logging.RequireLoggerFromContext(ctx)
+
+	// Validate SubmitOpts.Artifacts syntax up front so a malformed entry surfaces as
+	// InvalidArgument regardless of whether ApplySubmitOpts (non-templateRef path) or
+	// the templateRef branch below is the one that would consume it.
+	if req.SubmitOptions != nil && len(req.SubmitOptions.Artifacts) > 0 {
+		if _, parseErr := util.ParseArtifactOverrides(req.SubmitOptions.Artifacts); parseErr != nil {
+			return nil, sutils.ToStatusError(parseErr, codes.InvalidArgument)
+		}
+	}
+
 	err := util.ApplySubmitOpts(wf, req.SubmitOptions)
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
 
+	// Handle artifact overrides for workflowTemplateRef workflows
+	// When using workflowTemplateRef, wf.Spec.Arguments.Artifacts is empty,
+	// so we need to copy artifacts from the template and override the keys
+	if req.SubmitOptions != nil && len(req.SubmitOptions.Artifacts) > 0 && wf.Spec.WorkflowTemplateRef != nil {
+		logger.WithFields(logging.Fields{
+			"artifacts":           req.SubmitOptions.Artifacts,
+			"workflowTemplateRef": wf.Spec.WorkflowTemplateRef.Name,
+		}).Debug(ctx, "Processing artifact overrides for workflowTemplateRef")
+		var tmplArtifacts []wfv1.Artifact
+		var artifactRepositoryRef *wfv1.ArtifactRepositoryRef
+		if wf.Spec.WorkflowTemplateRef.ClusterScope {
+			cwftmpl, getErr := wfClient.ArgoprojV1alpha1().ClusterWorkflowTemplates().Get(ctx, wf.Spec.WorkflowTemplateRef.Name, metav1.GetOptions{})
+			if getErr != nil {
+				return nil, sutils.ToStatusError(fmt.Errorf("failed to get ClusterWorkflowTemplate for artifact override: %w", getErr), codes.Internal)
+			}
+			// This Get bypasses the instance-ID-filtered template store, so enforce the
+			// instance-ID boundary here to avoid copying artifact config from a template
+			// managed by a different Argo Server instance.
+			if validateErr := s.instanceIDService.Validate(cwftmpl); validateErr != nil {
+				return nil, sutils.ToStatusError(fmt.Errorf("ClusterWorkflowTemplate %q not found", wf.Spec.WorkflowTemplateRef.Name), codes.NotFound)
+			}
+			tmplArtifacts = cwftmpl.Spec.Arguments.Artifacts
+			artifactRepositoryRef = cwftmpl.Spec.ArtifactRepositoryRef
+		} else {
+			wftmpl, getErr := wfClient.ArgoprojV1alpha1().WorkflowTemplates(req.Namespace).Get(ctx, wf.Spec.WorkflowTemplateRef.Name, metav1.GetOptions{})
+			if getErr != nil {
+				return nil, sutils.ToStatusError(fmt.Errorf("failed to get WorkflowTemplate for artifact override: %w", getErr), codes.Internal)
+			}
+			if validateErr := s.instanceIDService.Validate(wftmpl); validateErr != nil {
+				return nil, sutils.ToStatusError(fmt.Errorf("WorkflowTemplate %q not found", wf.Spec.WorkflowTemplateRef.Name), codes.NotFound)
+			}
+			tmplArtifacts = wftmpl.Spec.Arguments.Artifacts
+			artifactRepositoryRef = wftmpl.Spec.ArtifactRepositoryRef
+		}
+
+		overrides, parseErr := util.ParseArtifactOverrides(req.SubmitOptions.Artifacts)
+		if parseErr != nil {
+			return nil, sutils.ToStatusError(parseErr, codes.InvalidArgument)
+		}
+
+		// Resolve the default artifact repository location for overridden artifacts that
+		// don't already have one, before handing off to the pure ApplyOverridesToTemplateArtifacts.
+		resolvedTmplArtifacts := make([]wfv1.Artifact, len(tmplArtifacts))
+		copy(resolvedTmplArtifacts, tmplArtifacts)
+		if s.artifactRepositories != nil {
+			for i := range resolvedTmplArtifacts {
+				if _, overridden := overrides[resolvedTmplArtifacts[i].Name]; !overridden || resolvedTmplArtifacts[i].HasLocation() {
+					continue
+				}
+				archiveLocation, resolveErr := sutils.ResolveArtifactLocation(ctx, s.artifactRepositories, artifactRepositoryRef, req.Namespace)
+				if resolveErr != nil {
+					logger.WithError(resolveErr).Debug(ctx, "Failed to resolve artifact repository for artifact override")
+					continue
+				}
+				if archiveLocation != nil && archiveLocation.HasLocation() {
+					resolvedTmplArtifacts[i].ArtifactLocation = *archiveLocation.DeepCopy()
+				}
+			}
+		}
+
+		appliedArtifacts, applyErr := util.ApplyOverridesToTemplateArtifacts(resolvedTmplArtifacts, overrides)
+		if applyErr != nil {
+			// applyErr is driven by the client's override input (an override naming an unknown
+			// artifact, or a key that fails SetKey), so it is InvalidArgument, not Internal.
+			return nil, sutils.ToStatusError(applyErr, codes.InvalidArgument)
+		}
+		for _, art := range appliedArtifacts {
+			key, _ := art.GetKey()
+			if validateErr := sutils.ValidateUploadedArtifactKey(req.Namespace, key); validateErr != nil {
+				return nil, sutils.ToStatusError(fmt.Errorf("invalid artifact key override for %s: %w", art.Name, validateErr), codes.InvalidArgument)
+			}
+			wf.Spec.Arguments.Artifacts = append(wf.Spec.Arguments.Artifacts, art)
+		}
+
+		logger.WithFields(logging.Fields{
+			"totalArtifacts": len(wf.Spec.Arguments.Artifacts),
+		}).Debug(ctx, "Completed artifact override processing")
+	}
+
 	wftmplGetter := s.wftmplStore.Getter(ctx, req.Namespace)
 	cwftmplGetter := s.cwftmplStore.Getter(ctx)
 
-	err = validate.Workflow(ctx, wftmplGetter, cwftmplGetter, wf, s.wfDefaults, validate.Opts{Submit: true})
+	wfDefaults, err := namespacedefaults.Resolve(ctx, s.wfDefaults, req.Namespace)
+	if err != nil {
+		return nil, sutils.ToStatusError(err, codes.Internal)
+	}
+
+	err = validate.Workflow(ctx, wftmplGetter, cwftmplGetter, wf, wfDefaults, validate.Opts{Submit: true})
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}

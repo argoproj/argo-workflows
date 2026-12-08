@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sync"
-	"time"
 
 	apiv1 "k8s.io/api/core/v1"
 
@@ -13,6 +12,12 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
+// shutdownMessage is the message of a node whose task the workflow's shutdown
+// strategy stopped, or kept from starting.
+func shutdownMessage(strategy wfv1.ShutdownStrategy) string {
+	return fmt.Sprintf("workflow shutdown with strategy: %s", strategy)
+}
+
 // applyExecutionControl will ensure a pod's execution control annotation is up-to-date
 // kills any pending and running pods (except agent pod) when workflow has reached its deadline
 func (woc *wfOperationCtx) applyExecutionControl(ctx context.Context, pod *apiv1.Pod, wfNodesLock *sync.RWMutex) {
@@ -20,16 +25,19 @@ func (woc *wfOperationCtx) applyExecutionControl(ctx context.Context, pod *apiv1
 		return
 	}
 
-	nodeID := woc.nodeID(pod)
+	// nodeID's fallback for pods without the node-id annotation resolves
+	// against Status.Nodes, so it must run under the nodes lock
 	wfNodesLock.RLock()
+	nodeID := woc.nodeID(pod)
 	node, err := woc.wf.Status.Nodes.Get(nodeID)
 	wfNodesLock.RUnlock()
 	if err != nil {
 		woc.log.WithField("nodeID", nodeID).Error(ctx, "was unable to obtain node for nodeID")
 		return
 	}
-	// node is already completed
-	if node.Fulfilled() {
+	// node is already completed, or pooled: a pooled node never has a pod of
+	// its own, so this pod isn't running its task
+	if node.Fulfilled() || isPooled(node) {
 		return
 	}
 	switch pod.Status.Phase {
@@ -47,14 +55,13 @@ func (woc *wfOperationCtx) applyExecutionControl(ctx context.Context, pod *apiv1
 					WithField("shutdownStrategy", woc.GetShutdownStrategy()).
 					Info(ctx, "Terminating pod as part of workflow shutdown")
 				woc.controller.PodController.TerminateContainers(ctx, pod.Namespace, pod.Name)
-				msg := fmt.Sprintf("workflow shutdown with strategy:  %s", woc.GetShutdownStrategy())
-				woc.handleExecutionControlError(ctx, nodeID, wfNodesLock, msg)
+				woc.handleExecutionControlError(ctx, nodeID, wfNodesLock, shutdownMessage(woc.GetShutdownStrategy()))
 				return
 			}
 		}
 		// Check if we are past the workflow deadline. If we are, and the pod is still pending
 		// then we should simply delete it and mark the pod as Failed
-		if woc.workflowDeadline != nil && time.Now().UTC().After(*woc.workflowDeadline) {
+		if woc.workflowDeadlineExceeded() {
 			// pods that are part of an onExit handler aren't subject to the deadline
 			_, onExitPod := pod.Labels[common.LabelKeyOnExit]
 			if !onExitPod {
@@ -62,7 +69,7 @@ func (woc *wfOperationCtx) applyExecutionControl(ctx context.Context, pod *apiv1
 					WithField("workflowDeadline", woc.workflowDeadline).
 					Info(ctx, "Terminating pod which has exceeded workflow deadline")
 				woc.controller.PodController.TerminateContainers(ctx, pod.Namespace, pod.Name)
-				woc.handleExecutionControlError(ctx, nodeID, wfNodesLock, "Step exceeded its deadline")
+				woc.handleExecutionControlError(ctx, nodeID, wfNodesLock, common.DeadlineExceededMessage)
 				return
 			}
 		}
@@ -121,5 +128,13 @@ func (woc *wfOperationCtx) killDaemonedChildren(ctx context.Context, nodeID stri
 		childNode.Daemoned = nil
 		woc.wf.Status.Nodes.Set(ctx, childNode.ID, childNode)
 		woc.updated = true
+		// A daemoned containerSet also has container child nodes under the pod node. They are
+		// stopped along with the pod, so complete any that have not already finished on their
+		// own; their exit codes carry no failure meaning because the controller is killing them.
+		for _, ctrNode := range woc.wf.Status.Nodes {
+			if ctrNode.BoundaryID == childNode.ID && ctrNode.Type == wfv1.NodeTypeContainer && !ctrNode.Fulfilled() {
+				woc.markNodePhase(ctx, ctrNode.Name, wfv1.NodeSucceeded)
+			}
+		}
 	}
 }

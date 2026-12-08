@@ -121,6 +121,49 @@ func (m *Metrics) AddK8sRequestTotal(ctx context.Context, val int64, requestKind
 	m.AddInt(ctx, InstrumentK8sRequestTotal.Name(), val, attribs)
 }
 
+// ObserveLocksHeld observes a value for the locks_held gauge
+// This is a helper method for use inside RegisterCallback functions
+func (m *Metrics) ObserveLocksHeld(ctx context.Context, o metric.Observer, val int64, lockType string, lockStorage string, lockName string, lockNamespace string) {
+	inst := m.GetInstrument(InstrumentLocksHeld.Name())
+	if inst == nil {
+		return
+	}
+	attribs := Attributes{
+		{Name: AttribLockType, Value: lockType},
+		{Name: AttribLockStorage, Value: lockStorage},
+		{Name: AttribLockName, Value: lockName},
+		{Name: AttribLockNamespace, Value: lockNamespace},
+	}
+	inst.ObserveInt(ctx, o, val, attribs)
+}
+
+// ObserveLocksPending observes a value for the locks_pending gauge
+// This is a helper method for use inside RegisterCallback functions
+func (m *Metrics) ObserveLocksPending(ctx context.Context, o metric.Observer, val int64, lockType string, lockStorage string, lockName string, lockNamespace string) {
+	inst := m.GetInstrument(InstrumentLocksPending.Name())
+	if inst == nil {
+		return
+	}
+	attribs := Attributes{
+		{Name: AttribLockType, Value: lockType},
+		{Name: AttribLockStorage, Value: lockStorage},
+		{Name: AttribLockName, Value: lockName},
+		{Name: AttribLockNamespace, Value: lockNamespace},
+	}
+	inst.ObserveInt(ctx, o, val, attribs)
+}
+
+// AddLocksTakenTotal adds a value to the locks_taken_total counter
+func (m *Metrics) AddLocksTakenTotal(ctx context.Context, val int64, lockType string, lockStorage string, lockName string, lockNamespace string) {
+	attribs := Attributes{
+		{Name: AttribLockType, Value: lockType},
+		{Name: AttribLockStorage, Value: lockStorage},
+		{Name: AttribLockName, Value: lockName},
+		{Name: AttribLockNamespace, Value: lockNamespace},
+	}
+	m.AddInt(ctx, InstrumentLocksTakenTotal.Name(), val, attribs)
+}
+
 // AddLogMessages adds a value to the log_messages counter
 func (m *Metrics) AddLogMessages(ctx context.Context, val int64, logLevel string) {
 	attribs := Attributes{
@@ -184,6 +227,51 @@ func (m *Metrics) AddPodsTotalCount(ctx context.Context, val int64, podPhase str
 		{Name: AttribPodNamespace, Value: podNamespace},
 	}
 	m.AddInt(ctx, InstrumentPodsTotalCount.Name(), val, attribs)
+}
+
+// ObservePoolBacklog observes a value for the pool_backlog gauge
+// This is a helper method for use inside RegisterCallback functions
+func (m *Metrics) ObservePoolBacklog(ctx context.Context, o metric.Observer, val int64, poolNamespace string, poolName string, poolHash string) {
+	inst := m.GetInstrument(InstrumentPoolBacklog.Name())
+	if inst == nil {
+		return
+	}
+	attribs := Attributes{
+		{Name: AttribPoolNamespace, Value: poolNamespace},
+		{Name: AttribPoolName, Value: poolName},
+		{Name: AttribPoolHash, Value: poolHash},
+	}
+	inst.ObserveInt(ctx, o, val, attribs)
+}
+
+// ObservePoolClaimedTasks observes a value for the pool_claimed_tasks gauge
+// This is a helper method for use inside RegisterCallback functions
+func (m *Metrics) ObservePoolClaimedTasks(ctx context.Context, o metric.Observer, val int64, poolNamespace string, poolName string, poolHash string) {
+	inst := m.GetInstrument(InstrumentPoolClaimedTasks.Name())
+	if inst == nil {
+		return
+	}
+	attribs := Attributes{
+		{Name: AttribPoolNamespace, Value: poolNamespace},
+		{Name: AttribPoolName, Value: poolName},
+		{Name: AttribPoolHash, Value: poolHash},
+	}
+	inst.ObserveInt(ctx, o, val, attribs)
+}
+
+// ObservePoolReadyPods observes a value for the pool_ready_pods gauge
+// This is a helper method for use inside RegisterCallback functions
+func (m *Metrics) ObservePoolReadyPods(ctx context.Context, o metric.Observer, val int64, poolNamespace string, poolName string, poolHash string) {
+	inst := m.GetInstrument(InstrumentPoolReadyPods.Name())
+	if inst == nil {
+		return
+	}
+	attribs := Attributes{
+		{Name: AttribPoolNamespace, Value: poolNamespace},
+		{Name: AttribPoolName, Value: poolName},
+		{Name: AttribPoolHash, Value: poolHash},
+	}
+	inst.ObserveInt(ctx, o, val, attribs)
 }
 
 // AddQueueAddsCount adds a value to the queue_adds_count counter
@@ -289,6 +377,14 @@ func (m *Metrics) AddWorkersBusyCount(ctx context.Context, val int64, workerType
 	m.AddInt(ctx, InstrumentWorkersBusyCount.Name(), val, attribs)
 }
 
+// RecordWorkflowCompletionRequeueDelay records a value to the workflow_completion_requeue_delay histogram
+func (m *Metrics) RecordWorkflowCompletionRequeueDelay(ctx context.Context, val float64, requeueTrigger string) {
+	attribs := Attributes{
+		{Name: AttribRequeueTrigger, Value: requeueTrigger},
+	}
+	m.Record(ctx, InstrumentWorkflowCompletionRequeueDelay.Name(), val, attribs)
+}
+
 // ObserveWorkflowCondition observes a value for the workflow_condition gauge
 // This is a helper method for use inside RegisterCallback functions
 func (m *Metrics) ObserveWorkflowCondition(ctx context.Context, o metric.Observer, val int64, workflowType string, workflowStatus string) {
@@ -301,6 +397,11 @@ func (m *Metrics) ObserveWorkflowCondition(ctx context.Context, o metric.Observe
 		{Name: AttribWorkflowStatus, Value: workflowStatus},
 	}
 	inst.ObserveInt(ctx, o, val, attribs)
+}
+
+// RecordWorkflowReconcileUtilization records a value to the workflow_reconcile_utilization histogram
+func (m *Metrics) RecordWorkflowReconcileUtilization(ctx context.Context, val float64) {
+	m.Record(ctx, InstrumentWorkflowReconcileUtilization.Name(), val, Attributes{})
 }
 
 // RecordWorkflowtemplateRuntime records a value to the workflowtemplate_runtime histogram

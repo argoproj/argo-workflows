@@ -13,6 +13,7 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/cmd/argo/commands/client"
 	common "github.com/argoproj/argo-workflows/v4/cmd/argo/commands/common"
+	"github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto"
 	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	cmdutil "github.com/argoproj/argo-workflows/v4/util/cmd"
@@ -107,13 +108,12 @@ func NewSubmitCommand() *cobra.Command {
 	// Only complete files with appropriate extension.
 	ctx, _, err := cmdutil.ContextWithLogger(command, string(logging.Info), string(logging.Text))
 	if err != nil {
-		logging.InitLogger().WithError(err).WithFatal().Error(ctx, "Failed to create submit logger")
-		os.Exit(1)
+		cmdutil.FatalBootstrap(string(logging.Text), err, "Failed to create submit logger")
 	}
 	logger := logging.RequireLoggerFromContext(ctx)
 	err = command.Flags().SetAnnotation("parameter-file", cobra.BashCompFilenameExt, []string{"json", "yaml", "yml"})
 	if err != nil {
-		logger.WithError(err).WithFatal().Error(ctx, "Failed to set annotation")
+		logger.WithError(err).Error(ctx, "Failed to set annotation")
 		os.Exit(1)
 	}
 	return command
@@ -245,7 +245,7 @@ func submitWorkflows(ctx context.Context, serviceClient workflowpkg.WorkflowServ
 			Namespace:     wf.Namespace,
 			Workflow:      &wf,
 			ServerDryRun:  submitOpts.ServerDryRun,
-			CreateOptions: options,
+			CreateOptions: k8sproto.CreateOptionsFrom(options),
 		})
 		if err != nil {
 			return fmt.Errorf("failed to submit workflow: %w", err)
@@ -275,7 +275,7 @@ func unmarshalWorkflows(ctx context.Context, wfBytes []byte, strict bool) []wfv1
 	if err == nil {
 		return yamlWfs
 	}
-	logging.RequireLoggerFromContext(ctx).WithError(err).WithFatal().Error(ctx, "Failed to parse workflow")
+	logging.RequireLoggerFromContext(ctx).WithError(err).Error(ctx, "Failed to parse workflow")
 	os.Exit(1)
 	return nil
 }

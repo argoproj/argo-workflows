@@ -5,19 +5,33 @@ on:
     branches:
       - 'renovate/**' # Only run on Renovate branches
       - 'dependabot/**'
-    paths:
-      - 'go.mod'
-      - 'go.sum'
+    # No paths filter: when Renovate rebases, it rebuilds the branch and drops
+    # the gomod2nix.toml commit. If main didn't change go.mod or go.sum, the
+    # rebased branch's go.mod and go.sum are the same as before the rebase, so
+    # a paths filter would skip that push and leave gomod2nix.toml stale.
 
 permissions:
   contents: write
 
+env:
+  # a workaround to disable harden runner
+  STEP_SECURITY_HARDEN_RUNNER: ${{ vars.disable_harden_runner }}
+
 jobs:
   gomod2nix:
-    runs-on: ubuntu-latest
+    # Our own commit is pushed with the app token, which starts this workflow
+    # again; skip that run.
+    if: "${{ !startsWith(github.event.head_commit.message, 'chore(nix): update gomod2nix.toml') }}"
+    runs-on: ubuntu-26.04
     env:
       HAS_APP: ${{ secrets.GOMOD2NIX_APP_ID != '' }}
     steps:
+      - name: Harden the runner (Audit all outbound calls)
+        if: ${{ vars.disable_harden_runner != 'true' }}
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - name: Generate a token
         id: generate-token
         # Pushing with GITHUB_TOKEN leaves the PR's CI runs stuck in an
@@ -25,28 +39,28 @@ jobs:
         # Skipped on forks without the app; the GITHUB_TOKEN fallback still
         # pushes, it just won't re-trigger CI.
         if: env.HAS_APP == 'true'
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.GOMOD2NIX_APP_ID }}
           private-key: ${{ secrets.GOMOD2NIX_APP_PRIVATE_KEY }}
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Use the default ref (the branch that was pushed)
           token: ${{ steps.generate-token.outputs.token || secrets.GITHUB_TOKEN }}
-      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
       - name: Install gomod2nix
         # Install from the repo's own flake, not upstream `github:nix-community/gomod2nix`.
         # The dev/nix overlay builds gomod2nix against the Go version pinned in
         # dev/nix/conf.nix (single source of truth, kept in sync with go.mod), so the
         # `go mod download` it runs uses the right toolchain. Installing upstream would
-        # pull gomod2nix's own stale nixpkgs and an older Go, failing on `go 1.26.1`.
+        # pull gomod2nix's own stale nixpkgs and an older Go, failing on `go 1.27.4`.
         run: nix profile install ./dev/nix#gomod2nix
 
       - name: Run gomod2nix
         run: gomod2nix
 
       - name: Commit and push changes
-        uses: stefanzweifel/git-auto-commit-action@4a55954c782fc1ea30b9056cd3e7a2b40ca8887d # v7.2.0
+        uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c # v7.2.1
         with:
           commit_message: "chore(nix): update gomod2nix.toml"
           file_pattern: gomod2nix.toml

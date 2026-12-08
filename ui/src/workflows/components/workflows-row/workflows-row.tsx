@@ -39,7 +39,7 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
     return (
         <div className='workflows-list__row-container'>
             <div className='row argo-table-list__row'>
-                <div className='columns small-1 workflows-list__status'>
+                <div className='columns small-1 workflows-list__status' data-testid='workflow-status'>
                     <input
                         type='checkbox'
                         className='workflows-list__status--checkbox'
@@ -97,7 +97,9 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
                             </div>
                         </div>
                     </div>
-                    <div className='columns small-1'>{isArchivedWorkflow(wf) ? 'true' : 'false'}</div>
+                    <div className='columns small-1' data-testid='workflow-archived'>
+                        {isArchivedWorkflow(wf) ? 'true' : 'false'}
+                    </div>
                     {(props.columns || []).map(column => {
                         // best not to make any assumptions and wait until this data is filled
                         const value = (column.type === 'label' ? wf?.metadata?.labels?.[column.key] : wf?.metadata?.annotations?.[column.key]) ?? 'unknown';

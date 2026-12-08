@@ -149,6 +149,69 @@ var InstrumentK8sRequestTotal = BuiltinInstrument{
 	},
 }
 
+var InstrumentLocksHeld = BuiltinInstrument{
+	name:        "locks_held",
+	description: "A gauge of the number of synchronization locks currently held",
+	unit:        "{lock}",
+	instType:    Int64ObservableGauge,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribLockType,
+		},
+		{
+			name: AttribLockStorage,
+		},
+		{
+			name: AttribLockName,
+		},
+		{
+			name: AttribLockNamespace,
+		},
+	},
+}
+
+var InstrumentLocksPending = BuiltinInstrument{
+	name:        "locks_pending",
+	description: "A gauge of the number of pending synchronization lock requests",
+	unit:        "{lock}",
+	instType:    Int64ObservableGauge,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribLockType,
+		},
+		{
+			name: AttribLockStorage,
+		},
+		{
+			name: AttribLockName,
+		},
+		{
+			name: AttribLockNamespace,
+		},
+	},
+}
+
+var InstrumentLocksTakenTotal = BuiltinInstrument{
+	name:        "locks_taken_total",
+	description: "A counter of the number of synchronization locks taken",
+	unit:        "{lock}",
+	instType:    Int64Counter,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribLockType,
+		},
+		{
+			name: AttribLockStorage,
+		},
+		{
+			name: AttribLockName,
+		},
+		{
+			name: AttribLockNamespace,
+		},
+	},
+}
+
 var InstrumentLogMessages = BuiltinInstrument{
 	name:        "log_messages",
 	description: "A count of log messages emitted by the controller by log level: `error`, `warn` and `info`",
@@ -240,6 +303,60 @@ var InstrumentPodsTotalCount = BuiltinInstrument{
 		},
 		{
 			name: AttribPodNamespace,
+		},
+	},
+}
+
+var InstrumentPoolBacklog = BuiltinInstrument{
+	name:        "pool_backlog",
+	description: "A gauge of the number of pooled tasks waiting for a hot worker",
+	unit:        "{task}",
+	instType:    Int64ObservableGauge,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribPoolNamespace,
+		},
+		{
+			name: AttribPoolName,
+		},
+		{
+			name: AttribPoolHash,
+		},
+	},
+}
+
+var InstrumentPoolClaimedTasks = BuiltinInstrument{
+	name:        "pool_claimed_tasks",
+	description: "A gauge of the number of pooled tasks claimed by a hot worker and not yet completed",
+	unit:        "{task}",
+	instType:    Int64ObservableGauge,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribPoolNamespace,
+		},
+		{
+			name: AttribPoolName,
+		},
+		{
+			name: AttribPoolHash,
+		},
+	},
+}
+
+var InstrumentPoolReadyPods = BuiltinInstrument{
+	name:        "pool_ready_pods",
+	description: "A gauge of the number of ready hot worker pods in a pool",
+	unit:        "{pod}",
+	instType:    Int64ObservableGauge,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribPoolNamespace,
+		},
+		{
+			name: AttribPoolName,
+		},
+		{
+			name: AttribPoolHash,
 		},
 	},
 }
@@ -425,6 +542,30 @@ var InstrumentWorkersBusyCount = BuiltinInstrument{
 	},
 }
 
+var InstrumentWorkflowCompletionRequeueDelay = BuiltinInstrument{
+	name:        "workflow_completion_requeue_delay",
+	description: "A histogram of computed workflow requeue delays for node completions and outdated-reconcile retries",
+	unit:        "s",
+	instType:    Float64Histogram,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribRequeueTrigger,
+		},
+	},
+	defaultBuckets: []float64{
+		0.001000,
+		0.010000,
+		0.100000,
+		0.250000,
+		0.500000,
+		1.000000,
+		2.000000,
+		5.000000,
+		10.000000,
+		30.000000,
+	},
+}
+
 var InstrumentWorkflowCondition = BuiltinInstrument{
 	name:        "workflow_condition",
 	description: "A gauge of the number of workflows with different conditions",
@@ -437,6 +578,24 @@ var InstrumentWorkflowCondition = BuiltinInstrument{
 		{
 			name: AttribWorkflowStatus,
 		},
+	},
+}
+
+var InstrumentWorkflowReconcileUtilization = BuiltinInstrument{
+	name:        "workflow_reconcile_utilization",
+	description: "A histogram of per-workflow worker utilization between reconciliations",
+	unit:        "1",
+	instType:    Float64Histogram,
+	defaultBuckets: []float64{
+		0.010000,
+		0.050000,
+		0.100000,
+		0.200000,
+		0.300000,
+		0.500000,
+		0.750000,
+		0.900000,
+		1.000000,
 	},
 }
 

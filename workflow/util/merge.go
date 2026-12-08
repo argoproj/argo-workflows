@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 // allowedUserOverrideFields lists WorkflowSpec fields that users may set when
@@ -73,7 +74,7 @@ func parseUserOverrideAllowlist(env string) ([]string, error) {
 	goName := map[string]string{}
 	t := reflect.TypeFor[wfv1.WorkflowSpec]()
 	for field := range t.Fields() {
-		name := strings.Split(field.Tag.Get("json"), ",")[0]
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		if name == "" || name == "-" {
 			name = field.Name // ponytail: fall back to Go name for any untagged field
 		}
@@ -187,71 +188,6 @@ func sanitizeArtifactGC(agc *wfv1.WorkflowLevelArtifactGC) *wfv1.WorkflowLevelAr
 	return clean
 }
 
-// MergeTo will merge one workflow (the "patch" workflow) into another (the "target" workflow.
-// If the target workflow defines a field, this take precedence over the patch.
-func MergeTo(patch, target *wfv1.Workflow) error {
-	if target == nil || patch == nil {
-		return nil
-	}
-
-	// Temporarily remove hooks and labelsFrom as they don't merge
-	patchHooks := patch.Spec.Hooks
-	patch.Spec.Hooks = nil
-	var patchLabelsFrom map[string]wfv1.LabelValueFrom
-	if patch.Spec.WorkflowMetadata != nil {
-		patchLabelsFrom = patch.Spec.WorkflowMetadata.LabelsFrom
-		patch.Spec.WorkflowMetadata.LabelsFrom = nil
-	}
-
-	patchWfBytes, err := json.Marshal(patch)
-	patch.Spec.Hooks = patchHooks
-	if len(patchLabelsFrom) != 0 {
-		patch.Spec.WorkflowMetadata.LabelsFrom = patchLabelsFrom
-	}
-	if err != nil {
-		return err
-	}
-
-	targetWfByte, err := json.Marshal(target)
-	if err != nil {
-		return err
-	}
-	var mergedWfByte []byte
-
-	mergedWfByte, err = strategicpatch.StrategicMergePatch(patchWfBytes, targetWfByte, wfv1.Workflow{})
-
-	if err != nil {
-		return err
-	}
-
-	target.Spec = wfv1.WorkflowSpec{}
-	err = json.Unmarshal(mergedWfByte, target)
-	if err != nil {
-		return err
-	}
-
-	if len(patchHooks) != 0 && target.Spec.Hooks == nil {
-		target.Spec.Hooks = make(wfv1.LifecycleHooks)
-	}
-	for name, hook := range patchHooks {
-		// If the patch hook doesn't exist in target
-		if _, ok := target.Spec.Hooks[name]; !ok {
-			target.Spec.Hooks[name] = hook
-		}
-	}
-
-	if len(patchLabelsFrom) != 0 && target.Spec.WorkflowMetadata.LabelsFrom == nil {
-		target.Spec.WorkflowMetadata.LabelsFrom = make(map[string]wfv1.LabelValueFrom)
-	}
-	for key, val := range patchLabelsFrom {
-		// If the patch labelFrom doesn't exist in target
-		if _, ok := target.Spec.WorkflowMetadata.LabelsFrom[key]; !ok {
-			target.Spec.WorkflowMetadata.LabelsFrom[key] = val
-		}
-	}
-	return nil
-}
-
 // mergeMap will merge all element from right map to left map if it is not present in left.
 func mergeMap(from, to map[string]string) {
 	for key, val := range from {
@@ -275,19 +211,11 @@ func JoinWorkflowSpec(wfSpec, wftSpec, wfDefaultSpec *wfv1.WorkflowSpec) (*wfv1.
 	if wfSpec == nil {
 		return nil, nil
 	}
-	targetWf := wfv1.Workflow{Spec: *wfSpec.DeepCopy()}
-	if wftSpec != nil {
-		err := MergeTo(&wfv1.Workflow{Spec: *wftSpec.DeepCopy()}, &targetWf)
-		if err != nil {
-			return nil, err
-		}
+	mergedSpec, err := common.MergeWorkflowSpecs(wfSpec, wftSpec, wfDefaultSpec)
+	if err != nil {
+		return nil, err
 	}
-	if wfDefaultSpec != nil {
-		err := MergeTo(&wfv1.Workflow{Spec: *wfDefaultSpec.DeepCopy()}, &targetWf)
-		if err != nil {
-			return nil, err
-		}
-	}
+	targetWf := wfv1.Workflow{Spec: *mergedSpec}
 
 	// This condition will update the workflow Spec suspend value if merged value is different.
 	// This scenario will happen when Workflow with WorkflowTemplateRef has suspend template
@@ -309,7 +237,67 @@ func JoinWorkflowSpec(wfSpec, wftSpec, wfDefaultSpec *wfv1.WorkflowSpec) (*wfv1.
 			// If none of the above conditions are met, we can safely assume that the parameter is set from the wfDefaultSpec.
 		}
 	}
+
+	// Apply the same priority logic for artifacts.
+	// Artifacts from the workflow spec should take precedence over those from the template.
+	wfArtifactsMap := artifactsToMapByName(wfSpec)
+	wftArtifactsMap := artifactsToMapByName(wftSpec)
+	for index, artifact := range targetWf.Spec.Arguments.Artifacts {
+		if art, ok := wfArtifactsMap[artifact.Name]; ok {
+			merged, err := mergeArtifactOverride(artifact, art)
+			if err != nil {
+				return nil, err
+			}
+			targetWf.Spec.Arguments.Artifacts[index] = merged
+		} else if art, ok := wftArtifactsMap[artifact.Name]; ok {
+			merged, err := mergeArtifactOverride(artifact, art)
+			if err != nil {
+				return nil, err
+			}
+			targetWf.Spec.Arguments.Artifacts[index] = merged
+		}
+		// If none of the above conditions are met, we can safely assume that the artifact is set from the wfDefaultSpec.
+	}
+
 	return &targetWf, nil
+}
+
+// mergeArtifactOverride applies override on top of base, giving override
+// precedence. If both use the same storage backend (e.g. S3), fields not set
+// on override (e.g. bucket/endpoint inherited from a lower-priority source)
+// are preserved instead of being dropped by a full overwrite. If the backend
+// differs (or either has no location configured), override fully replaces
+// base's location, since merging fields from two different backend types
+// would produce an invalid artifact with more than one location type set.
+func mergeArtifactOverride(base, override wfv1.Artifact) (wfv1.Artifact, error) {
+	baseType, baseErr := base.Get()
+	overrideType, overrideErr := override.Get()
+	// SILENT: an unconfigured location on either side is not a fatal error here;
+	// it just means there is nothing to field-merge, so fall back to a full replace.
+	//nolint:nilerr
+	if baseErr != nil || overrideErr != nil || reflect.TypeOf(baseType) != reflect.TypeOf(overrideType) {
+		return *override.DeepCopy(), nil
+	}
+
+	baseJSON, err := json.Marshal(base.ArtifactLocation)
+	if err != nil {
+		return wfv1.Artifact{}, err
+	}
+	overrideJSON, err := json.Marshal(override.ArtifactLocation)
+	if err != nil {
+		return wfv1.Artifact{}, err
+	}
+	mergedLocationJSON, err := strategicpatch.StrategicMergePatch(baseJSON, overrideJSON, wfv1.ArtifactLocation{})
+	if err != nil {
+		return wfv1.Artifact{}, err
+	}
+
+	merged := *override.DeepCopy()
+	merged.ArtifactLocation = wfv1.ArtifactLocation{}
+	if err := json.Unmarshal(mergedLocationJSON, &merged.ArtifactLocation); err != nil {
+		return wfv1.Artifact{}, err
+	}
+	return merged, nil
 }
 
 func parametersToMapByName(spec *wfv1.WorkflowSpec) map[string]wfv1.Parameter {
@@ -322,6 +310,16 @@ func parametersToMapByName(spec *wfv1.WorkflowSpec) map[string]wfv1.Parameter {
 		}
 	}
 	return parameterMap
+}
+
+func artifactsToMapByName(spec *wfv1.WorkflowSpec) map[string]wfv1.Artifact {
+	artifactMap := make(map[string]wfv1.Artifact)
+	if spec != nil {
+		for _, artifact := range spec.Arguments.Artifacts {
+			artifactMap[artifact.Name] = artifact
+		}
+	}
+	return artifactMap
 }
 
 // mergeMetadata will merge the labels and annotations into the target metadata.

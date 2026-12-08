@@ -1,8 +1,6 @@
 package commands
 
 import (
-	"os"
-
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -39,8 +37,7 @@ func NewRootCommand() *cobra.Command {
 			initConfig()
 			ctx, logger, err := cmdutil.ContextWithLogger(cmd, logLevel, logFormat)
 			if err != nil {
-				logging.InitLogger().WithError(err).WithFatal().Error(cmd.Context(), "Failed to create argoexec pre-run logger")
-				os.Exit(1)
+				cmdutil.FatalBootstrap(logFormat, err, "Failed to create argoexec pre-run logger")
 			}
 
 			// Required: argo=true field for test filtering compatibility
@@ -61,9 +58,12 @@ func NewRootCommand() *cobra.Command {
 	command.AddCommand(NewArtifactPluginSidecarCommand())
 	command.AddCommand(NewEmissaryCommand())
 	command.AddCommand(NewInitCommand())
+	command.AddCommand(NewInstallCommand())
 	command.AddCommand(NewKillCommand())
 	command.AddCommand(NewResourceCommand())
+	command.AddCommand(NewSupervisorCommand())
 	command.AddCommand(NewWaitCommand())
+	command.AddCommand(NewWorkerCommand())
 	command.AddCommand(NewDataCommand())
 	command.AddCommand(cmdutil.NewVersionCmd(CLIName))
 	command.AddCommand(artifact.NewArtifactCommand())
@@ -75,8 +75,7 @@ func NewRootCommand() *cobra.Command {
 
 	ctx, logger, err := cmdutil.ContextWithLogger(&command, logLevel, logFormat)
 	if err != nil {
-		logging.InitLogger().WithError(err).WithFatal().Error(command.Context(), "Failed to create argoexec logger")
-		os.Exit(1)
+		cmdutil.FatalBootstrap(logFormat, err, "Failed to create argoexec logger")
 	}
 
 	// Required: argo=true field for test filtering compatibility
