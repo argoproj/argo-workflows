@@ -123,6 +123,9 @@ func (s *E2ESuite) BeforeTest(string, string) {
 	s.testStartedAt = time.Now()
 }
 
+// AfterTest exits the process when a test fails, so T().Cleanup does not run
+// for a failed test. Delete an object with a fixed name before creating it,
+// or give it our label so that DeleteResources removes it.
 func (s *E2ESuite) AfterTest(suiteName, testName string) {
 	if s.T().Skipped() { // by default, we don't get good logging at test end
 		_, _ = fmt.Println(color.Ize(color.Gray, "=== SKIP: "+suiteName+"/"+testName))
@@ -179,7 +182,14 @@ func (s *E2ESuite) DeleteResources() {
 					s.CheckError(err)
 				}
 			}
-			s.CheckError(s.dynamicFor(r).DeleteCollection(ctx, metav1.DeleteOptions{GracePeriodSeconds: ptr.To(int64(2))}, metav1.ListOptions{LabelSelector: l(r)}))
+			opts := metav1.DeleteOptions{GracePeriodSeconds: ptr.To(int64(2))}
+			if r.Resource == workflow.WorkflowPlural {
+				// Foreground, so that this loop also waits for the objects a
+				// workflow owns without our labels, such as the pods of resource
+				// templates and PVCs, which can have a fixed name.
+				opts.PropagationPolicy = ptr.To(metav1.DeletePropagationForeground)
+			}
+			s.CheckError(s.dynamicFor(r).DeleteCollection(ctx, opts, metav1.ListOptions{LabelSelector: l(r)}))
 			ls, err := s.dynamicFor(r).List(ctx, metav1.ListOptions{LabelSelector: l(r)})
 			s.CheckError(err)
 			if len(ls.Items) == 0 {

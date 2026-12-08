@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -497,6 +498,14 @@ func (s *ArgoServerSuite) TestMultiCookieAuth() {
 
 func (s *ArgoServerSuite) createServiceAccount(name string) {
 	ctx := logging.TestContext(s.T().Context())
+	// A failed test exits before its cleanup runs, so a run that failed
+	// after creating them leaves them behind for the next one.
+	if err := s.KubeClient.CoreV1().Secrets(fixtures.Namespace).Delete(ctx, secrets.TokenName(name), metav1.DeleteOptions{}); !apierr.IsNotFound(err) {
+		s.Require().NoError(err)
+	}
+	if err := s.KubeClient.CoreV1().ServiceAccounts(fixtures.Namespace).Delete(ctx, name, metav1.DeleteOptions{}); !apierr.IsNotFound(err) {
+		s.Require().NoError(err)
+	}
 	_, err := s.KubeClient.CoreV1().ServiceAccounts(fixtures.Namespace).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
 	s.Require().NoError(err)
 	secret, err := s.KubeClient.CoreV1().Secrets(fixtures.Namespace).Create(ctx, secrets.NewTokenSecret(name), metav1.CreateOptions{})
