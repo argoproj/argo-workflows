@@ -32,8 +32,8 @@ schema = 3
     version = "v1.2.0"
     hash = "sha256-VOgoreEdslftsR/MyEnZAlutqvph4T57NR1mT9+APfg="
   [mod."github.com/Azure/azure-sdk-for-go/sdk/azcore"]
-    version = "v1.24.0"
-    hash = "sha256-0s+vICkaPi7MVzZffRfZM2ZJw4DcfLRXrC0aFOQ5Oeg="
+    version = "v1.24.1"
+    hash = "sha256-X+y/rJ9qhI6axwqAlC4YTpgcJoQmWRXADTcPtDtW7qE="
   [mod."github.com/Azure/azure-sdk-for-go/sdk/azidentity"]
     version = "v1.15.0"
     hash = "sha256-0zoOakmhNW8HQ1jHDQQHZ07DrozAhqSZwVvCACt0HHE="
@@ -41,8 +41,8 @@ schema = 3
     version = "v0.2.3"
     hash = "sha256-CWJLUdzbAwvZmTTRr/VTVoneIo3nOnDJyjYmhEuZnkA="
   [mod."github.com/Azure/azure-sdk-for-go/sdk/internal"]
-    version = "v1.13.0"
-    hash = "sha256-LLNsMKACy5SK5tZ+CC+jgN4eN0cGWNI/fD4bV3wkGJM="
+    version = "v1.13.1"
+    hash = "sha256-AACJfv9IPxBcSc9E0eRM3m4EymfbdYB7Fi8/us4iMz4="
   [mod."github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"]
     version = "v1.8.4"
     hash = "sha256-cLl9CtWj9HBXPcetP4evMb6FUDUEgG4Kg3ZAu8efzHM="
@@ -131,11 +131,11 @@ schema = 3
     version = "v1.7.29"
     hash = "sha256-oKFda/W6XGYwNix+Ux1Be5kolVwoMHs+xY6vrkLBKD4="
   [mod."github.com/aws/aws-sdk-go-v2/config"]
-    version = "v1.33.26"
-    hash = "sha256-YzEPK/Uh6Gh33VxXnQpuVWSjTPDnn4Jspxd+n1b1uCI="
+    version = "v1.33.27"
+    hash = "sha256-jNee6dZZpfbMom81nciZjyPWfFwm0I4MuhOLiaKcZQ8="
   [mod."github.com/aws/aws-sdk-go-v2/credentials"]
-    version = "v1.21.7"
-    hash = "sha256-dJyypqsVZFe9nsVfHcBEuNjupez8koVOlZFGRB9rKvQ="
+    version = "v1.21.8"
+    hash = "sha256-44vJVghQ5lAsOi1RNuE3E1lxtLwa/Py5/FE0aAO/piA="
   [mod."github.com/aws/aws-sdk-go-v2/feature/ec2/imds"]
     version = "v1.20.12"
     hash = "sha256-h6mB0t3mvoGRUKphug5iyx+6NOP2sabAZgCrquawmE4="
@@ -194,8 +194,8 @@ schema = 3
     version = "v1.44.8"
     hash = "sha256-d3wixN1NHnqjo5DPue36fBTo93K0tkx3wTzEMWXvDFA="
   [mod."github.com/aws/aws-sdk-go-v2/service/sts"]
-    version = "v1.54.0"
-    hash = "sha256-FhezO6+8YWn24Gb66IBEkd4kIm2YORsz9sRngzTU9+g="
+    version = "v1.55.0"
+    hash = "sha256-kII3Z26/FIH4Z4oMGYb3MPdOhQv6f3A4EUP10de1/j4="
   [mod."github.com/aws/smithy-go"]
     version = "v1.28.13"
     hash = "sha256-iCQobaq8HYoxGTYAZEijTAscPsSfXoKd7w8PIus8/2M="
@@ -425,8 +425,8 @@ schema = 3
     version = "v1.3.2"
     hash = "sha256-pogILFrrk+cAtb0ulqn9+gRZJ7sGnnLLdtqITvxvG6c="
   [mod."github.com/golang-jwt/jwt/v5"]
-    version = "v5.3.1"
-    hash = "sha256-h7AszH+3YWL3IV0+miY9vbtU0gM/2RpuASSGAYAgWcA="
+    version = "v5.4.0"
+    hash = "sha256-kwc+FYbdmir9L9octyn+cQq6AFt2ldGV+cO5AuCAuD4="
   [mod."github.com/golang/groupcache"]
     version = "v0.0.0-20241129210726-2c02b8208cf8"
     hash = "sha256-AdLZ3dJLe/yduoNvZiXugZxNfmwJjNQyQGsIdzYzH74="
