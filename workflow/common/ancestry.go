@@ -9,6 +9,7 @@ import (
 	"time"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/util/template"
 )
 
 type DagContext interface {
@@ -31,8 +32,16 @@ const (
 )
 
 var (
+	// namePlaceholder matches the internal placeholder token that validation
+	// substitutes for {{...}} in a task name (e.g. "__argo__internal__placeholder-42").
+	// It contains underscores, so without this a dynamic task name is split apart
+	// when a depends expression is parsed. These tokens only exist during
+	// validation, so runtime parsing is unchanged.
+	namePlaceholder = regexp.QuoteMeta(template.PlaceholderPrefix) + `\d+`
+	nameStart       = `(?:[a-zA-Z0-9]|` + namePlaceholder + `)`
+	nameChar        = `(?:[-a-zA-Z0-9]|` + namePlaceholder + `)`
 	// TODO: This should use validate.workflowFieldNameFmt, but we can't import it here because an import cycle would be created
-	taskNameRegex = regexp.MustCompile(`([a-zA-Z0-9][-a-zA-Z0-9]*?\.[A-Z][a-zA-Z]+)|([a-zA-Z0-9][-a-zA-Z0-9]*)`)
+	taskNameRegex = regexp.MustCompile(`(` + nameStart + nameChar + `*?\.[A-Z][a-zA-Z]+)|(` + nameStart + nameChar + `*)`)
 )
 
 type DependencyType int

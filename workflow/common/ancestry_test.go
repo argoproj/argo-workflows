@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/util/template"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -294,4 +295,23 @@ func TestParseDepends(t *testing.T) {
 		ExpandDependency("dep", &wfv1.ContinueOn{Failed: true}, func(name string) string { return name }))
 	assert.Equal(t, "(X.Succeeded || X.Skipped || X.Daemoned)",
 		ExpandDependency("dep", nil, func(string) string { return "X" }))
+}
+
+// A task name that had {{...}} in it holds a validation placeholder, which has
+// underscores. It must stay in one piece when a depends expression is parsed.
+func TestParseDependsWithPlaceholderInTaskName(t *testing.T) {
+	name := "deploy-per-app-" + template.NewPlaceholder(7)
+
+	refs, err := ParseDepends(name)
+	require.NoError(t, err)
+	require.Len(t, refs, 1)
+	assert.Equal(t, name, refs[0].Task)
+	assert.Empty(t, refs[0].Result)
+
+	refs, err = ParseDepends("(" + name + ".Succeeded || other." + string(TaskResultFailed) + ")")
+	require.NoError(t, err)
+	require.Len(t, refs, 2)
+	assert.Equal(t, name, refs[0].Task)
+	assert.Equal(t, TaskResultSucceeded, refs[0].Result)
+	assert.Equal(t, "other", refs[1].Task)
 }

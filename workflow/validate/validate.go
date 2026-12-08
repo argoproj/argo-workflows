@@ -1088,7 +1088,7 @@ func (tctx *templateValidationCtx) validateSteps(ctx context.Context, scope map[
 			if ok {
 				return errors.Errorf(errors.CodeBadRequest, "templates.%s.steps[%d].name '%s' is not unique", tmpl.Name, i, step.Name)
 			}
-			if errs := isValidStepName(step.Name); len(errs) != 0 {
+			if errs := isValidNameWithPlaceholders(step.Name); len(errs) != 0 {
 				return errors.Errorf(errors.CodeBadRequest, "templates.%s.steps[%d].name '%s' is invalid: %s", tmpl.Name, i, step.Name, strings.Join(errs, ";"))
 			}
 			stepNames[step.Name] = true
@@ -1390,13 +1390,12 @@ func validateWorkflowFieldNames(slice any) error {
 			return errors.Errorf(errors.CodeBadRequest, "[%d].name is required", i)
 		}
 		var errs []string
-		t := reflect.TypeOf(item)
-		switch t {
-		case reflect.TypeFor[wfv1.Parameter](), reflect.TypeFor[wfv1.Artifact]():
+		switch item.(type) {
+		case wfv1.Parameter, wfv1.Artifact:
 			errs = isValidParamOrArtifactName(name)
-		case reflect.TypeFor[wfv1.DAGTask]():
+		case wfv1.DAGTask:
 			// DAG task names may contain internal placeholder tokens from ProcessArgs substitution
-			errs = isValidStepName(name)
+			errs = isValidNameWithPlaceholders(name)
 		default:
 			errs = isValidWorkflowFieldName(name)
 		}
@@ -1743,14 +1742,17 @@ func isValidWorkflowFieldName(name string) []string {
 	return errs
 }
 
-// isValidStepName validates a step name that may contain internal placeholder
-// tokens from ProcessArgs substitution (e.g. "run-__argo__internal__placeholder-12").
+// isValidNameWithPlaceholders validates a step or DAG task name that may contain
+// internal placeholder tokens from ProcessArgs substitution (e.g.
+// "run-__argo__internal__placeholder-12"). Steps got this in #15896. DAG tasks
+// were left out on purpose in #15991, and are covered here for #17704.
 // It replaces every placeholder fragment with a short valid sentinel ("x") and
 // then runs the normal field-name check on the sanitized result. This ensures
 // the literal parts of the name (the "skeleton") are still validated while
 // tolerating the placeholder tokens that will be resolved at runtime.
 // See https://github.com/argoproj/argo-workflows/issues/15896
-func isValidStepName(name string) []string {
+// and https://github.com/argoproj/argo-workflows/issues/17704
+func isValidNameWithPlaceholders(name string) []string {
 	sanitized := placeholderFragmentRegex.ReplaceAllString(name, "x")
 	return isValidWorkflowFieldName(sanitized)
 }
