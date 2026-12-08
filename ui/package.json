@@ -40,7 +40,7 @@
         "react-router": "^4.3.1",
         "react-router-dom": "^4.2.2",
         "remark-breaks": "^4.0.0",
-        "remark-gfm": "^3.0.0",
+        "remark-gfm": "^4.0.0",
         "rxjs": "^7.8.1",
         "superagent": "^10.2.3",
         "xterm": "^5.0.0",
