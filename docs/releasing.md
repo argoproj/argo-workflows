@@ -7,49 +7,24 @@ Release managers must be Approvers on the Argo Workflows sub-project.
 ## Patch Releases
 
 Patch releases are for bug fixes and are released from an existing release branch.
-Using the `cherry-pick` comment you can cherry-pick PRs from `main` to the release branch in advance of the release.
-This is recommended to ensure that each PR is tested before it is published, and makes the process of releasing a new patch version much easier.
-All members of the Argo project can cherry-pick fixes to release branches using this mechanism.
+Please make sure that all patch releases (e.g. `v4.1.5`) are released from their associated minor release branches (e.g. `release-4.1`) to work well with our versioned website.
 
-Manually raising cherry-pick PRs against a release branch is also acceptable, and can be done by anyone.
+Fixes reach the release branch ahead of the release through the cherry-pick bot: label a PR on `main` with `cherry-pick/x.y` and the bot opens a backport PR against `release-x.y`.
+When a cherry-pick fails, the fix needs a manual backport PR.
+See [Backporting Fixes](backporting-fixes.md) for both processes.
+Backporting each fix as its own PR means it passes CI before it is published.
 
-### Manually Cherry-Picking Fixes for patch releases
-
-✋ Before you start, make sure you have created a release branch (e.g. `release-3.3`) and it's passing CI.
-Please make sure that all patch releases (e.g. `v3.3.5`) should be released from their associated minor release branches (e.g. `release-3.3`) to work well with our versioned website.
-
-Then get a list of commits you may want to cherry-pick:
+Before you release, get any open backport PRs that should be in the release merged, and check that failed cherry-picks have a manual backport:
 
 ```bash
-./hack/cherry-pick.sh release-3.3 "fix"
-./hack/cherry-pick.sh release-3.3 "chore(deps)"
-./hack/cherry-pick.sh release-3.3 "build"
-./hack/cherry-pick.sh release-3.3 "ci"
+gh pr list --repo argoproj/argo-workflows --base release-4.1
 ```
 
-To automatically cherry-pick, run the following:
-
-```bash
-./hack/cherry-pick.sh release-3.3 "fix" false
-```
-
-Then look for "failed to cherry-pick" in the log to find commits that fail to be cherry-picked and decide if a manual patch is necessary.
-
-Ignore:
+Don't backport:
 
 * Fixes for features only on `main`.
 * Dependency upgrades, unless they fix known security issues.
 * Build or CI improvements, unless the release pipeline is blocked without them.
-
-Cherry-pick the first commit.
-Run `make test` locally before pushing.
-If the build timeouts the build caches may have gone, try re-running.
-
-Don't cherry-pick another commit until the CI passes.
-It is harder to find the cause of a new failed build if the last build failed too.
-
-Cherry-picking commits one-by-one and then waiting for the CI will take a long time.
-Instead, cherry-pick each commit then run `make test` locally before pushing.
 
 ## Feature releases
 
@@ -91,6 +66,12 @@ Set the new branch as the "Default version".
 Close the release candidate GitHub issue and unpin it, and create a new issue for patches to this branch.
 
 Update `/renovate.json` with just the live branches being renovated.
+
+Create the `cherry-pick/x.y` label for the new release branch, so that the cherry-pick bot can backport to it:
+
+```bash
+gh label create cherry-pick/4.2 --repo argoproj/argo-workflows
+```
 
 ### Expire old branches
 

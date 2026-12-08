@@ -310,6 +310,7 @@ nav:
       - artifact-plugin.md
       - static-code-analysis.md
       - stress-testing.md
+      - backporting-fixes.md
       - releasing.md
       - survey-data-privacy.md
   - Roadmap: roadmap.md
