@@ -14,7 +14,7 @@ These commands install the CLI and the production manifest. To try Argo Workflow
 
 #### Mac / Linux
 
-Available via `curl`. The block detects your OS and architecture, downloads the binary and the checksums, verifies the download, unzips it, installs it into your path and removes the downloaded files. Each step from the verification on runs only if the one before it succeeds. If you are root, leave out `sudo`.
+Available via `curl`. The block detects your OS and architecture, downloads the binary and the checksums, verifies the download, unzips it, installs it into your path and removes the downloaded files, then prints the installed version. Each step from the first download on runs only if the one before it succeeds. If you are root, leave out `sudo`.
 
 ```bash
 ARGO_OS="darwin"
@@ -28,19 +28,17 @@ case "$ARGO_ARCH" in
   aarch64) ARGO_ARCH="arm64" ;;
 esac
 
-curl -sLO "https://github.com/argoproj/argo-workflows/releases/download/$version/argo-$ARGO_OS-$ARGO_ARCH.gz"
-curl -sLO "https://github.com/argoproj/argo-workflows/releases/download/$version/argo-workflows-cli-checksums.txt"
-
-if command -v shasum >/dev/null; then
-  grep "argo-$ARGO_OS-$ARGO_ARCH.gz" argo-workflows-cli-checksums.txt | shasum -a 256 -c -
-else
-  grep "argo-$ARGO_OS-$ARGO_ARCH.gz" argo-workflows-cli-checksums.txt | sha256sum -c -
-fi &&
-  gunzip "argo-$ARGO_OS-$ARGO_ARCH.gz" &&
+curl -fsSLO "https://github.com/argoproj/argo-workflows/releases/download/$version/argo-$ARGO_OS-$ARGO_ARCH.gz" &&
+  curl -fsSLO "https://github.com/argoproj/argo-workflows/releases/download/$version/argo-workflows-cli-checksums.txt" &&
+  if command -v shasum >/dev/null; then
+    grep "argo-$ARGO_OS-$ARGO_ARCH.gz" argo-workflows-cli-checksums.txt | shasum -a 256 -c -
+  else
+    grep "argo-$ARGO_OS-$ARGO_ARCH.gz" argo-workflows-cli-checksums.txt | sha256sum -c -
+  fi &&
+  gunzip -f "argo-$ARGO_OS-$ARGO_ARCH.gz" &&
   sudo install -m 0755 "argo-$ARGO_OS-$ARGO_ARCH" /usr/local/bin/argo &&
-  rm "argo-$ARGO_OS-$ARGO_ARCH" argo-workflows-cli-checksums.txt
-
-argo version
+  rm "argo-$ARGO_OS-$ARGO_ARCH" argo-workflows-cli-checksums.txt &&
+  argo version
 ```
 
 ### Controller and Server
