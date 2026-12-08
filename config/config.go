@@ -125,6 +125,10 @@ type Config struct {
 	// Synchronization via databases config
 	Synchronization *SyncConfig `json:"synchronization,omitempty"`
 
+	// Memoization configures memoization cache storage. When set, cache entries are stored in a
+	// database instead of ConfigMaps. ConfigMap-based caching remains the default when omitted.
+	Memoization *MemoizationConfig `json:"memoization,omitempty"`
+
 	// ArtifactDrivers lists artifact driver plugins we can use
 	ArtifactDrivers []ArtifactDriver `json:"artifactDrivers,omitempty"`
 
@@ -146,11 +150,10 @@ type Config struct {
 	// addition to its existing post-main work.
 	InitlessPod *InitlessPodConfig `json:"initlessPod,omitempty"`
 
-	// HotWorkers configures hot workers, which will run container and script
-	// templates that set `pool` on pools of long-lived worker pods instead of a
-	// pod for each run.
-	// EXPERIMENTAL and not yet functional: leave it off. See
-	// [#16530](https://github.com/argoproj/argo-workflows/issues/16530).
+	// HotWorkers runs container and script templates that set `pool` on pools of
+	// long-lived worker pods instead of a pod for each run. Off by default.
+	// EXPERIMENTAL: may change in incompatible ways.
+	// See [Hot Workers](https://argo-workflows.readthedocs.io/en/latest/hot-workers/) for more details.
 	HotWorkers *HotWorkersConfig `json:"hotWorkers,omitempty"`
 }
 
@@ -176,11 +179,15 @@ func (c *InitlessPodConfig) IsEnabled() bool {
 // controller starts and when it reads the changed configmap, so the controller
 // doesn't run until you fix the setting.
 //
-// EXPERIMENTAL and not yet functional — off by default, and may change in
-// incompatible ways. See Config.HotWorkers.
+// EXPERIMENTAL: off by default, and may change in incompatible ways. See
+// Config.HotWorkers.
 type HotWorkersConfig struct {
-	// Enabled turns hot workers on. Default is false; leave it off until hot
-	// workers are functional.
+	// Enabled turns hot workers on. Default is false, which fails any node
+	// whose template sets `pool`. Enabling it needs the optional hot workers
+	// RBAC component (manifests/components/hot-workers), which lets the
+	// controller manage Deployments. The workflow controller reads it only
+	// when it starts, so restart the controller after changing it. Turning it
+	// off while pooled tasks are queued or running isn't supported.
 	Enabled bool `json:"enabled,omitempty"`
 
 	// LeaseSlackSeconds is how long past a claimed task's deadline the controller
@@ -519,6 +526,17 @@ type SyncConfig struct {
 	// SemaphoreLimitCacheSeconds specifies the duration in seconds before the workflow controller will re-fetch the limit
 	// for a semaphore from its associated data source. Defaults to 0 seconds (re-fetch every time the semaphore is checked).
 	SemaphoreLimitCacheSeconds *int64 `json:"semaphoreLimitCacheSeconds,omitempty"`
+}
+
+// MemoizationConfig contains memoization cache configuration for database-backed storage.
+// When configured, cache entries are stored in the specified database table instead of ConfigMaps.
+type MemoizationConfig struct {
+	DBConfig
+	// TableName is the name of the table to use for memoization cache entries.
+	// Defaults to "cache_entries"; use at most 48 lowercase letters, digits or underscores, starting with a letter.
+	TableName string `json:"tableName,omitempty"`
+	// SkipMigration skips schema migrations by the leader, including after memoization configuration changes.
+	SkipMigration bool `json:"skipMigration,omitempty"`
 }
 
 // ConnectionPool contains database connection pool settings

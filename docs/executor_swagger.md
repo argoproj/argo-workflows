@@ -67,7 +67,8 @@ Status: OK
 ### <span id="a-w-s-elastic-block-store-volume-source"></span> AWSElasticBlockStoreVolumeSource
 
 
-> An AWS EBS disk must exist before mounting to a container. The disk
+> Represents a Persistent Disk resource in AWS.
+An AWS EBS disk must exist before mounting to a container. The disk
 must also be in the same AWS zone as the kubelet. An AWS EBS disk
 can only be mounted as read/write once. AWS EBS volumes support
 ownership management and SELinux relabeling.
@@ -95,6 +96,8 @@ ownership management and SELinux relabeling.
 
 
 
+> Affinity is a group of affinity scheduling rules.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -108,6 +111,7 @@ ownership management and SELinux relabeling.
 ### <span id="amount"></span> Amount
 
 
+> Amount represent a numeric amount.
   
 
 
@@ -117,7 +121,8 @@ ownership management and SELinux relabeling.
 ### <span id="any-string"></span> AnyString
 
 
-> It will unmarshall int64, int32, float64, float32, boolean, a plain string and represents it as string.
+> AnyString is a string type whose JSON type is just string.
+It will unmarshall int64, int32, float64, float32, boolean, a plain string and represents it as string.
 It will marshall back to string - marshalling is not symmetric.
   
 
@@ -125,13 +130,14 @@ It will marshall back to string - marshalling is not symmetric.
 
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| AnyString | string| string | | It will unmarshall int64, int32, float64, float32, boolean, a plain string and represents it as string.</br>It will marshall back to string - marshalling is not symmetric. |  |
+| AnyString | string| string | | AnyString is a string type whose JSON type is just string. It will unmarshall int64, int32, float64, float32, boolean, a plain string and represents it as string.</br>It will marshall back to string - marshalling is not symmetric.|  |
 
 
 
 ### <span id="app-armor-profile"></span> AppArmorProfile
 
 
+> AppArmorProfile defines a pod or container's AppArmor settings.
   
 
 
@@ -264,16 +270,19 @@ It will marshall back to string - marshalling is not symmetric.
 
   
 
+> ArtifactGCStrategy is the strategy when to delete artifacts for GC.
+
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| ArtifactGCStrategy | string| string | |  |  |
+| ArtifactGCStrategy | string| string | | ArtifactGCStrategy is the strategy when to delete artifacts for GC. |  |
 
 
 
 ### <span id="artifact-location"></span> ArtifactLocation
 
 
-> It is used as single artifact in the context of inputs/outputs (e.g. outputs.artifacts.artname).
+> ArtifactLocation describes a location for a single or multiple artifacts.
+It is used as single artifact in the context of inputs/outputs (e.g. outputs.artifacts.artname).
 It is also used to describe the location of multiple artifacts such as the archive location
 of a single workflow step, which the executor will use as a default location to store its files.
   
@@ -436,6 +445,8 @@ of a single workflow step, which the executor will use as a default location to 
 
 
 
+> AzureDisk represents an Azure Data Disk mount on the host and bind mount to the pod.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -455,6 +466,8 @@ of a single workflow step, which the executor will use as a default location to 
   
 
 
+
+> AzureFile represents an Azure File Service mount on the host and bind mount to the pod.
 
 **Properties**
 
@@ -553,6 +566,8 @@ of a single workflow step, which the executor will use as a default location to 
 
 
 
+> Adds and removes POSIX capabilities from running containers.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -603,7 +618,8 @@ Cephfs volumes do not support ownership management or SELinux relabeling.
 ### <span id="cinder-volume-source"></span> CinderVolumeSource
 
 
-> A Cinder volume must exist before mounting to a container.
+> Represents a cinder volume resource in Openstack.
+A Cinder volume must exist before mounting to a container.
 The volume must also be in the same region as the kubelet.
 Cinder volumes support ownership management and SELinux relabeling.
   
@@ -663,14 +679,18 @@ filesystem.
 | optional | boolean| `bool` |  | | If true, don't block pod startup if the referenced ClusterTrustBundle(s)</br>aren't available.  If using name, then the named ClusterTrustBundle is</br>allowed not to exist.  If using signerName, then the combination of</br>signerName and labelSelector is allowed to match zero</br>ClusterTrustBundles. </br>*Optional.*|  |
 | path | string| `string` |  | | Relative path from the volume root to write the bundle. |  |
 | signerName | string| `string` |  | | Select all ClusterTrustBundles that match this signer name.</br>Mutually-exclusive with name.  The contents of all selected</br>ClusterTrustBundles will be unified and deduplicated. </br>*Optional.*|  |
+| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 
 
 
 ### <span id="config-map-env-source"></span> ConfigMapEnvSource
 
 
-> The contents of the target ConfigMap's Data field will represent the
+> ConfigMapEnvSource selects a ConfigMap to populate the environment
+variables with.
+The contents of the target ConfigMap's Data field will represent the
 key-value pairs as environment variables.
+Keys in the BinaryData field are not currently propagated to container env vars.
   
 
 
@@ -689,6 +709,7 @@ key-value pairs as environment variables.
 ### <span id="config-map-key-selector"></span> ConfigMapKeySelector
 
 
+> Selects a key from a ConfigMap.
   
 
 
@@ -699,7 +720,7 @@ key-value pairs as environment variables.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| key | string| `string` |  | | The key to select. |  |
+| key | string| `string` |  | | The key to select from the ConfigMap's Data field.</br>Keys in the BinaryData field are not currently propagated to container env vars. |  |
 | name | string| `string` |  | | Name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
 | optional | boolean| `bool` |  | | Specify whether the ConfigMap or its key must be defined </br>*Optional.*|  |
 
@@ -708,7 +729,8 @@ key-value pairs as environment variables.
 ### <span id="config-map-projection"></span> ConfigMapProjection
 
 
-> The contents of the target ConfigMap's Data field will be presented in a
+> Adapts a ConfigMap into a projected volume.
+The contents of the target ConfigMap's Data field will be presented in a
 projected volume as files using the keys in the Data field as the file names,
 unless the items element is populated with specific mappings of keys to paths.
 Note that this is identical to a configmap volume source without the default
@@ -732,7 +754,8 @@ mode.
 ### <span id="config-map-volume-source"></span> ConfigMapVolumeSource
 
 
-> The contents of the target ConfigMap's Data field will be presented in a
+> Adapts a ConfigMap into a volume.
+The contents of the target ConfigMap's Data field will be presented in a
 volume as files using the keys in the Data field as the file names, unless
 the items element is populated with specific mappings of keys to paths.
 ConfigMap volumes support ownership management and SELinux relabeling.
@@ -747,6 +770,7 @@ ConfigMap volumes support ownership management and SELinux relabeling.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | defaultMode | int32 (formatted integer)| `int32` |  | | defaultMode is optional: mode bits used to set permissions on created files by default.</br>Must be an octal value between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values for mode bits.</br>Defaults to 0644.</br>Directories within the path are not affected by this setting.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
+| defaultUser | int64 (formatted integer)| `int64` |  | | defaultUser is Optional: The owner UID of the created files by default.</br>The defaultUser field is only used as a fallback when the item-level user field is unset.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 | items | [][KeyToPath](#key-to-path)| `[]*KeyToPath` |  | | items if unspecified, each key-value pair in the Data field of the referenced</br>ConfigMap will be projected into the volume as a file whose name is the</br>key and content is the value. If specified, the listed keys will be</br>projected into the specified paths, and unlisted keys will not be</br>present. If a key is specified which is not present in the ConfigMap,</br>the volume setup will error unless it is marked optional. Paths must be</br>relative and may not contain the '..' path or start with '..'. </br>*Optional.*|  |
 | name | string| `string` |  | | Name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
 | optional | boolean| `bool` |  | | optional specify whether the ConfigMap or its keys must be defined </br>*Optional.*|  |
@@ -759,6 +783,8 @@ ConfigMap volumes support ownership management and SELinux relabeling.
   
 
 
+
+> A single application container that you want to run within a pod.
 
 **Properties**
 
@@ -839,6 +865,8 @@ ConfigMap volumes support ownership management and SELinux relabeling.
 
 
 
+> ContainerPort represents a network port in a single container.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -858,6 +886,8 @@ ConfigMap volumes support ownership management and SELinux relabeling.
 
 
 
+> ContainerResizePolicy represents resource resize policy for the container.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -870,14 +900,15 @@ ConfigMap volumes support ownership management and SELinux relabeling.
 ### <span id="container-restart-policy"></span> ContainerRestartPolicy
 
 
-> The only allowed values are "Always", "Never", and "OnFailure".
+> ContainerRestartPolicy is the restart policy for a single container.
+The only allowed values are "Always", "Never", and "OnFailure".
   
 
 
 
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| ContainerRestartPolicy | string| string | | The only allowed values are "Always", "Never", and "OnFailure". |  |
+| ContainerRestartPolicy | string| string | | ContainerRestartPolicy is the restart policy for a single container. The only allowed values are "Always", "Never", and "OnFailure".|  |
 
 
 
@@ -887,6 +918,8 @@ ConfigMap volumes support ownership management and SELinux relabeling.
   
 
 
+
+> ContainerRestartRule describes how a container exit is handled.
 
 **Properties**
 
@@ -986,7 +1019,8 @@ to take for the exit codes.
 ### <span id="continue-on"></span> ContinueOn
 
 
-> It can be specified if the workflow should continue when the pod errors, fails or both.
+> ContinueOn defines if a workflow should continue even if a task or step fails/errors.
+It can be specified if the workflow should continue when the pod errors, fails or both.
   
 
 
@@ -1130,7 +1164,8 @@ Note: CEL validation cannot check withItems (Schemaless) or inline (PreserveUnkn
 ### <span id="downward-api-projection"></span> DownwardAPIProjection
 
 
-> Note that this is identical to a downwardAPI volume source without the default
+> Represents downward API info for projecting into a projected volume.
+Note that this is identical to a downwardAPI volume source without the default
 mode.
   
 
@@ -1164,13 +1199,15 @@ mode.
 | mode | int32 (formatted integer)| `int32` |  | | Optional: mode bits used to set permissions on this file, must be an octal value</br>between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values for mode bits.</br>If not specified, the volume defaultMode will be used.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
 | path | string| `string` |  | | Required: Path is  the relative path name of the file to be created. Must not be absolute or contain the '..' path. Must be utf-8 encoded. The first item of the relative path must not start with '..' |  |
 | resourceFieldRef | [ResourceFieldSelector](#resource-field-selector)| `ResourceFieldSelector` |  | |  |  |
+| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 
 
 
 ### <span id="downward-api-volume-source"></span> DownwardAPIVolumeSource
 
 
-> Downward API volumes support ownership management and SELinux relabeling.
+> DownwardAPIVolumeSource represents a volume containing downward API info.
+Downward API volumes support ownership management and SELinux relabeling.
   
 
 
@@ -1182,6 +1219,7 @@ mode.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | defaultMode | int32 (formatted integer)| `int32` |  | | Optional: mode bits to use on created files by default. Must be a</br>Optional: mode bits used to set permissions on created files by default.</br>Must be an octal value between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values for mode bits.</br>Defaults to 0644.</br>Directories within the path are not affected by this setting.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
+| defaultUser | int64 (formatted integer)| `int64` |  | | defaultUser is Optional: The owner UID of the created files by default.</br>The defaultUser field is only used as a fallback when the item-level user field is unset.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 | items | [][DownwardAPIVolumeFile](#downward-api-volume-file)| `[]*DownwardAPIVolumeFile` |  | | Items is a list of downward API volume file </br>*Optional.*|  |
 
 
@@ -1201,7 +1239,8 @@ can be used as map keys in json.
 ### <span id="empty-dir-volume-source"></span> EmptyDirVolumeSource
 
 
-> Empty directory volumes support ownership management and SELinux relabeling.
+> Represents an empty directory for a pod.
+Empty directory volumes support ownership management and SELinux relabeling.
   
 
 
@@ -1213,6 +1252,7 @@ can be used as map keys in json.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | medium | [StorageMedium](#storage-medium)| `StorageMedium` |  | |  |  |
+| mode | int32 (formatted integer)| `int32` |  | | mode specifies the permission bits for the emptyDir directory, in numeric</br>notation (e.g., 0755, 01777). Must be a value between 0000 and 01777.</br>If not specified, defaults to 0777.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup. If fsGroup is specified, the fsGroup permissions</br>will override the mode specified here.</br>This field has no effect on Windows.</br>This field is alpha and requires EmptyDirVolumeMode featuregate to be enabled. </br>*Optional.*|  |
 | sizeLimit | [Quantity](#quantity)| `Quantity` |  | |  |  |
 
 
@@ -1244,6 +1284,8 @@ can be used as map keys in json.
 
 
 
+> EnvVar represents an environment variable present in a Container.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -1260,6 +1302,8 @@ can be used as map keys in json.
   
 
 
+
+> EnvVarSource represents a source for the value of an EnvVar.
 
 **Properties**
 
@@ -1280,6 +1324,8 @@ can be used as map keys in json.
 
 
 
+> Represents an ephemeral volume that is handled by a normal storage driver.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -1294,6 +1340,8 @@ can be used as map keys in json.
   
 
 
+
+> ExecAction describes a "run in container" action.
 
 **Properties**
 
@@ -1342,6 +1390,8 @@ can be used as map keys in json.
 
 
 
+> ExecutorConfig holds configurations of an executor container.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -1353,7 +1403,8 @@ can be used as map keys in json.
 ### <span id="f-c-volume-source"></span> FCVolumeSource
 
 
-> Fibre Channel volumes can only be mounted as read/write once.
+> Represents a Fibre Channel volume.
+Fibre Channel volumes can only be mounted as read/write once.
 Fibre Channel volumes support ownership management and SELinux relabeling.
   
 
@@ -1376,7 +1427,8 @@ Fibre Channel volumes support ownership management and SELinux relabeling.
 ### <span id="fields-v1"></span> FieldsV1
 
 
-> Each key is either a '.' representing the field itself, and will always map to an empty set,
+> FieldsV1 stores a set of fields in a data structure like a Trie, in JSON format.
+Each key is either a '.' representing the field itself, and will always map to an empty set,
 or a string representing a sub-field or item. The string will follow one of these four formats:
 'f:<name>', where <name> is the name of a field in a struct, or key in a map
 'v:<value>', where <value> is the exact json formatted value of a list item
@@ -1385,6 +1437,7 @@ or a string representing a sub-field or item. The string will follow one of thes
 If a key maps to an empty Fields value, the field that key represents is part of the set.
 
 The exact format is defined in sigs.k8s.io/structured-merge-diff
+
   
 
 
@@ -1394,6 +1447,7 @@ The exact format is defined in sigs.k8s.io/structured-merge-diff
 ### <span id="file-key-selector"></span> FileKeySelector
 
 
+> FileKeySelector selects a key of the env file.
   
 
 
@@ -1437,7 +1491,8 @@ provisioned/attached using an exec based plugin.
 ### <span id="flocker-volume-source"></span> FlockerVolumeSource
 
 
-> One and only one of datasetName and datasetUUID should be set.
+> Represents a Flocker volume mounted by the Flocker agent.
+One and only one of datasetName and datasetUUID should be set.
 Flocker volumes do not support ownership management or SELinux relabeling.
   
 
@@ -1457,7 +1512,8 @@ Flocker volumes do not support ownership management or SELinux relabeling.
 ### <span id="g-c-e-persistent-disk-volume-source"></span> GCEPersistentDiskVolumeSource
 
 
-> A GCE PD must exist before mounting to a container. The disk must
+> Represents a Persistent Disk resource in Google Compute Engine.
+A GCE PD must exist before mounting to a container. The disk must
 also be in the same GCE project and zone as the kubelet. A GCE PD
 can only be mounted as read/write once or read-only many times. GCE
 PDs support ownership management and SELinux relabeling.
@@ -1505,12 +1561,29 @@ PDs support ownership management and SELinux relabeling.
 
 
 
+> GRPCAction specifies an action involving a GRPC service.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
+| mode | [GRPCProbeMode](#g-rpc-probe-mode)| `GRPCProbeMode` |  | |  |  |
 | port | int32 (formatted integer)| `int32` |  | | Port number of the gRPC service. Number must be in the range 1 to 65535. |  |
 | service | string| `string` |  | | Service is the name of the service to place in the gRPC HealthCheckRequest</br>(see https://github.com/grpc/grpc/blob/master/doc/health-checking.md).</br>If this is not specified, the default behavior is defined by gRPC. </br>*Optional; Default value: "".*|  |
+
+
+
+### <span id="g-rpc-probe-mode"></span> GRPCProbeMode
+
+
+> GRPCProbeMode describes the connection mode for a gRPC probe.
+  
+
+
+
+| Name | Type | Go type | Default | Description | Example |
+|------|------|---------| ------- |-------------|---------|
+| GRPCProbeMode | string| string | | GRPCProbeMode describes the connection mode for a gRPC probe. |  |
 
 
 
@@ -1537,13 +1610,14 @@ PDs support ownership management and SELinux relabeling.
 ### <span id="gauge-operation"></span> GaugeOperation
 
 
+> A GaugeOperation is the set of operations that can be used in a gauge metric.
   
 
 
 
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| GaugeOperation | string| string | |  </br>*Allowed values: Set, Add, Sub.*|  |
+| GaugeOperation | string| string | | A GaugeOperation is the set of operations that can be used in a gauge metric. </br>*Allowed values: Set, Add, Sub.*|  |
 
 
 
@@ -1579,7 +1653,10 @@ PDs support ownership management and SELinux relabeling.
 ### <span id="git-repo-volume-source"></span> GitRepoVolumeSource
 
 
-> DEPRECATED: GitRepo is deprecated. To provision a container with a git repo, mount an
+> Represents a volume that is populated with the contents of a git repository.
+Git repo volumes do not support ownership management.
+Git repo volumes support SELinux relabeling.
+DEPRECATED: GitRepo is deprecated. To provision a container with a git repo, mount an
 EmptyDir into an InitContainer that clones the repo using git, then mount the EmptyDir
 into the Pod's container.
   
@@ -1601,7 +1678,8 @@ into the Pod's container.
 ### <span id="glusterfs-volume-source"></span> GlusterfsVolumeSource
 
 
-> Glusterfs volumes do not support ownership management or SELinux relabeling.
+> Represents a Glusterfs mount that lasts the lifetime of a pod.
+Glusterfs volumes do not support ownership management or SELinux relabeling.
   
 
 
@@ -1713,6 +1791,8 @@ into the Pod's container.
 
 
 
+> HTTPBodySource contains the source of the HTTP body.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -1728,6 +1808,8 @@ into the Pod's container.
 
 
 
+> HTTPGetAction describes an action based on HTTP Get requests.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -1736,6 +1818,7 @@ into the Pod's container.
 | httpHeaders | [][HTTPHeader](#http-header)| `[]*HTTPHeader` |  | | Custom headers to set in the request. HTTP allows repeated headers. </br>*Optional.*|  |
 | path | string| `string` |  | | Path to access on the HTTP server. </br>*Optional.*|  |
 | port | [IntOrString](#int-or-string)| `IntOrString` |  | |  |  |
+| protocol | [HTTPProtocol](#http-protocol)| `HTTPProtocol` |  | |  |  |
 | scheme | [URIScheme](#uri-scheme)| `URIScheme` |  | |  |  |
 
 
@@ -1778,6 +1861,21 @@ into the Pod's container.
   
 
 [][HTTPHeader](#http-header)
+
+### <span id="http-protocol"></span> HTTPProtocol
+
+
+> HTTPProtocol selects the wire protocol for the HTTP probe,
+independently of the URI scheme.
+  
+
+
+
+| Name | Type | Go type | Default | Description | Example |
+|------|------|---------| ------- |-------------|---------|
+| HTTPProtocol | string| string | | HTTPProtocol selects the wire protocol for the HTTP probe, independently of the URI scheme.|  |
+
+
 
 ### <span id="header"></span> Header
 
@@ -1853,7 +1951,8 @@ pod's hosts file.
 ### <span id="host-path-volume-source"></span> HostPathVolumeSource
 
 
-> Host path volumes do not support ownership management or SELinux relabeling.
+> Represents a host path mapped into a pod.
+Host path volumes do not support ownership management or SELinux relabeling.
   
 
 
@@ -1872,7 +1971,8 @@ pod's hosts file.
 ### <span id="i-s-c-s-i-volume-source"></span> ISCSIVolumeSource
 
 
-> ISCSI volumes can only be mounted as read/write once.
+> Represents an ISCSI disk.
+ISCSI volumes can only be mounted as read/write once.
 ISCSI volumes support ownership management and SELinux relabeling.
   
 
@@ -1905,6 +2005,8 @@ ISCSI volumes support ownership management and SELinux relabeling.
 
 
 
+> ImageVolumeSource represents a image volume resource.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -1936,6 +2038,11 @@ ISCSI volumes support ownership management and SELinux relabeling.
 ### <span id="int-or-string"></span> IntOrString
 
 
+> IntOrString is a type that can hold an int32 or a string.  When used in
+JSON or YAML marshalling and unmarshalling, it produces or consumes the
+inner type.  This allows you to have, for example, a JSON field that can
+accept a name or number.
+TODO: Rename to Int32OrString
 
 
   
@@ -1957,6 +2064,8 @@ ISCSI volumes support ownership management and SELinux relabeling.
 ### <span id="item"></span> Item
 
 
+> Item expands a single workflow step into multiple parallel steps
+The value of Item can be a map, string, bool, or number
   
 
 
@@ -1970,6 +2079,8 @@ ISCSI volumes support ownership management and SELinux relabeling.
 
 
 
+> Maps a string key to a path within a volume.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -1977,6 +2088,7 @@ ISCSI volumes support ownership management and SELinux relabeling.
 | key | string| `string` |  | | key is the key to project. |  |
 | mode | int32 (formatted integer)| `int32` |  | | mode is Optional: mode bits used to set permissions on this file.</br>Must be an octal value between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values for mode bits.</br>If not specified, the volume defaultMode will be used.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
 | path | string| `string` |  | | path is the relative path of the file to map the key to.</br>May not be an absolute path.</br>May not contain the path element '..'.</br>May not start with the string '..'. |  |
+| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 
 
 
@@ -2006,9 +2118,11 @@ label selector matches no objects.
 
   
 
+> A label selector operator is the set of operators that can be used in a selector requirement.
+
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| LabelSelectorOperator | string| string | |  |  |
+| LabelSelectorOperator | string| string | | A label selector operator is the set of operators that can be used in a selector requirement. |  |
 
 
 
@@ -2105,7 +2219,9 @@ hook. One and only one of the fields, except TCPSocket must be specified.
 ### <span id="local-object-reference"></span> LocalObjectReference
 
 
-> New uses of this type are discouraged because of difficulty describing its usage when embedded in APIs.
+> LocalObjectReference contains enough information to let you locate the
+referenced object inside the same namespace.
+New uses of this type are discouraged because of difficulty describing its usage when embedded in APIs.
 1. Invalid usage help.  It is impossible to add specific help for individual usage.  In most embedded usages, there are particular
 restrictions like, "must refer only to types A and B" or "UID not honored" or "name must be restricted".
 Those cannot be well described when embedded.
@@ -2157,11 +2273,15 @@ that the fieldset applies to.
 ### <span id="managed-fields-operation-type"></span> ManagedFieldsOperationType
 
 
+> ManagedFieldsOperationType is the type of operation which lead to a ManagedFieldsEntry being created.
+
   
+
+
 
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| ManagedFieldsOperationType | string| string | |  |  |
+| ManagedFieldsOperationType | string| string | | ManagedFieldsOperationType is the type of operation which lead to a ManagedFieldsEntry being created. |  |
 
 
 
@@ -2187,6 +2307,8 @@ that the fieldset applies to.
 
 
 
+> Memoize enables caching for the Outputs of the template.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -2203,6 +2325,8 @@ that the fieldset applies to.
   
 
 
+
+> Metadata is pod metadata.
 
 **Properties**
 
@@ -2253,13 +2377,14 @@ that the fieldset applies to.
 ### <span id="mount-propagation-mode"></span> MountPropagationMode
 
 
+> MountPropagationMode describes mount propagation.
   
 
 
 
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| MountPropagationMode | string| string | |  |  |
+| MountPropagationMode | string| string | | MountPropagationMode describes mount propagation. |  |
 
 
 
@@ -2286,7 +2411,8 @@ that the fieldset applies to.
 ### <span id="n-f-s-volume-source"></span> NFSVolumeSource
 
 
-> NFS volumes do not support ownership management or SELinux relabeling.
+> Represents an NFS mount that lasts the lifetime of a pod.
+NFS volumes do not support ownership management or SELinux relabeling.
   
 
 
@@ -2310,6 +2436,8 @@ that the fieldset applies to.
 
 
 
+> Node affinity is a group of node affinity scheduling rules.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -2324,9 +2452,11 @@ that the fieldset applies to.
 
   
 
+> NodePhase is a label for the condition of a node at the current time.
+
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| NodePhase | string| string | |  |  |
+| NodePhase | string| string | | NodePhase is a label for the condition of a node at the current time. |  |
 
 
 
@@ -2466,6 +2596,8 @@ save/load the directory appropriately.
 
 
 
+> OAuth2EndpointParam is an optional field that should be sent in the OAuth request.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -2523,6 +2655,7 @@ save/load the directory appropriately.
 ### <span id="object-field-selector"></span> ObjectFieldSelector
 
 
+> ObjectFieldSelector selects an APIVersioned field of an object.
   
 
 
@@ -2605,6 +2738,8 @@ be cluster-scoped, so there is no namespace field.
 
 
   
+
+> ParallelSteps is a list of workflow steps that run in parallel.
 
 `any`
 
@@ -2709,7 +2844,8 @@ PersistentVolumeClaim objects as part of an EphemeralVolumeSource.
 ### <span id="persistent-volume-claim-volume-source"></span> PersistentVolumeClaimVolumeSource
 
 
-> This volume finds the bound PV and mounts that volume for the pod. A
+> PersistentVolumeClaimVolumeSource references the user's PVC in the same namespace.
+This volume finds the bound PV and mounts that volume for the pod. A
 PersistentVolumeClaimVolumeSource is, essentially, a wrapper around another
 type of volume that is owned by someone else (the system).
   
@@ -2730,13 +2866,14 @@ type of volume that is owned by someone else (the system).
 ### <span id="persistent-volume-mode"></span> PersistentVolumeMode
 
 
+> PersistentVolumeMode describes how a volume is intended to be consumed, either Block or Filesystem.
   
 
 
 
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| PersistentVolumeMode | string| string | |  |  |
+| PersistentVolumeMode | string| string | | PersistentVolumeMode describes how a volume is intended to be consumed, either Block or Filesystem. |  |
 
 
 
@@ -2746,6 +2883,8 @@ type of volume that is owned by someone else (the system).
   
 
 
+
+> Represents a Photon Controller persistent disk resource.
 
 **Properties**
 
@@ -2794,6 +2933,8 @@ type of volume that is owned by someone else (the system).
 
 
 
+> Pod affinity is a group of inter pod affinity scheduling rules.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -2838,6 +2979,8 @@ a pod of the set of pods is running
 
 
 
+> Pod anti affinity is a group of inter pod anti affinity scheduling rules.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -2868,6 +3011,7 @@ pod filesystem.
 | keyType | string| `string` |  | | The type of keypair Kubelet will generate for the pod.</br>Valid values are "RSA3072", "RSA4096", "ECDSAP256", "ECDSAP384",</br>"ECDSAP521", and "ED25519".|  |
 | maxExpirationSeconds | int32 (formatted integer)| `int32` |  | | maxExpirationSeconds is the maximum lifetime permitted for the</br>certificate.</br>Kubelet copies this value verbatim into the PodCertificateRequests it</br>generates for this projection.</br>If omitted, kube-apiserver will set it to 86400(24 hours). kube-apiserver</br>will reject values shorter than 3600 (1 hour).  The maximum allowable</br>value is 7862400 (91 days).</br>The signer implementation is then free to issue a certificate with any</br>lifetime *shorter* than MaxExpirationSeconds, but no shorter than 3600</br>seconds (1 hour).  This constraint is enforced by kube-apiserver.</br>`kubernetes.io` signers will never issue certificates with a lifetime</br>longer than 24 hours.</br>*Optional.*|  |
 | signerName | string| `string` |  | | Kubelet's generated CSRs will be addressed to this signer.|  |
+| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 | userAnnotations | map of string| `map[string]string` |  | | userAnnotations allow pod authors to pass additional information to</br>the signer implementation.  Kubernetes does not restrict or validate this</br>metadata in any way.</br>These values are copied verbatim into the `spec.unverifiedUserAnnotations` field of</br>the PodCertificateRequest objects that Kubelet creates.</br>Entries are subject to the same validation as object metadata annotations,</br>with the addition that all keys must be domain-prefixed. No restrictions</br>are placed on values, except an overall size limitation on the entire field.</br>Signers should document the keys and values they support. Signers should</br>deny requests that contain keys they do not recognize. |  |
 
 
@@ -2890,8 +3034,19 @@ when volume is mounted.
 ### <span id="pod-resource-claim"></span> PodResourceClaim
 
 
-> It adds a name to it that uniquely identifies the ResourceClaim inside the Pod.
+> PodResourceClaim references exactly one ResourceClaim, either directly
+or by naming a ResourceClaimTemplate which is then turned into a ResourceClaim
+for the pod.
+It adds a name to it that uniquely identifies the ResourceClaim inside the Pod.
 Containers that need access to the ResourceClaim reference it with this name.
+
+When the DRAWorkloadResourceClaims feature gate is enabled and this Pod
+belongs to a PodGroup, a PodResourceClaim is matched to a
+PodGroupResourceClaim if all of their fields are equal (Name,
+ResourceClaimName, and ResourceClaimTemplateName). A matched claim references
+a single ResourceClaim shared across all Pods in the PodGroup, reserved for
+the PodGroup in ResourceClaimStatus.ReservedFor rather than for individual
+Pods.
   
 
 
@@ -2904,7 +3059,7 @@ Containers that need access to the ResourceClaim reference it with this name.
 |------|------|---------|:--------:| ------- |-------------|---------|
 | name | string| `string` |  | | Name uniquely identifies this resource claim inside the pod.</br>This must be a DNS_LABEL. |  |
 | resourceClaimName | string| `string` |  | | ResourceClaimName is the name of a ResourceClaim object in the same</br>namespace as this pod.</br>Exactly one of ResourceClaimName and ResourceClaimTemplateName must</br>be set. |  |
-| resourceClaimTemplateName | string| `string` |  | | ResourceClaimTemplateName is the name of a ResourceClaimTemplate</br>object in the same namespace as this pod.</br>The template will be used to create a new ResourceClaim, which will</br>be bound to this pod. When this pod is deleted, the ResourceClaim</br>will also be deleted. The pod name and resource name, along with a</br>generated component, will be used to form a unique name for the</br>ResourceClaim, which will be recorded in pod.status.resourceClaimStatuses.</br>This field is immutable and no changes will be made to the</br>corresponding ResourceClaim by the control plane after creating the</br>ResourceClaim.</br>Exactly one of ResourceClaimName and ResourceClaimTemplateName must</br>be set. |  |
+| resourceClaimTemplateName | string| `string` |  | | ResourceClaimTemplateName is the name of a ResourceClaimTemplate</br>object in the same namespace as this pod.</br>The template will be used to create a new ResourceClaim, which will</br>be bound to this pod. When this pod is deleted, the ResourceClaim</br>will also be deleted. The pod name and resource name, along with a</br>generated component, will be used to form a unique name for the</br>ResourceClaim, which will be recorded in pod.status.resourceClaimStatuses.</br>When the DRAWorkloadResourceClaims feature gate is enabled and the pod</br>belongs to a PodGroup that defines a PodGroupResourceClaim with the same</br>Name and ResourceClaimTemplateName, this PodResourceClaim resolves to the</br>ResourceClaim generated for the PodGroup. All pods in the group that</br>define an equivalent PodResourceClaim matching the</br>PodGroupResourceClaim's Name and ResourceClaimTemplateName share the same</br>generated ResourceClaim. ResourceClaims generated for a PodGroup are</br>owned by the PodGroup and their lifecycles are tied to the PodGroup</br>instead of any individual pod.</br>This field is immutable and no changes will be made to the</br>corresponding ResourceClaim by the control plane after creating the</br>ResourceClaim.</br>Exactly one of ResourceClaimName and ResourceClaimTemplateName must</br>be set. |  |
 
 
 
@@ -2913,16 +3068,19 @@ Containers that need access to the ResourceClaim reference it with this name.
 
   
 
+> PodSELinuxChangePolicy defines how the container's SELinux label is applied to all volumes used by the Pod.
+
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| PodSELinuxChangePolicy | string| string | |  |  |
+| PodSELinuxChangePolicy | string| string | | PodSELinuxChangePolicy defines how the container's SELinux label is applied to all volumes used by the Pod. |  |
 
 
 
 ### <span id="pod-security-context"></span> PodSecurityContext
 
 
-> Some fields are also present in container.securityContext.  Field values of
+> PodSecurityContext holds pod-level security attributes and common container settings.
+Some fields are also present in container.securityContext.  Field values of
 container.securityContext take precedence over field values of PodSecurityContext.
   
 
@@ -2977,6 +3135,8 @@ worker pods, one task at a time per worker pod, instead of a pod per task.
   
 
 
+
+> PortworxVolumeSource represents a Portworx volume resource.
 
 **Properties**
 
@@ -3054,9 +3214,11 @@ alive or ready to receive traffic.
 
   
 
+> Progress in N/M format. N is number of task complete. M is number of tasks.
+
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| Progress | string| string | |  |  |
+| Progress | string| string | | Progress in N/M format. N is number of task complete. M is number of tasks. |  |
 
 
 
@@ -3075,6 +3237,7 @@ alive or ready to receive traffic.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | defaultMode | int32 (formatted integer)| `int32` |  | | defaultMode are the mode bits used to set permissions on created files by default.</br>Must be an octal value between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values for mode bits.</br>Directories within the path are not affected by this setting.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
+| defaultUser | int64 (formatted integer)| `int64` |  | | defaultUser is Optional: The owner UID of the created files by default.</br>The defaultUser field is only used as a fallback when the item-level user field is unset.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 | sources | [][VolumeProjection](#volume-projection)| `[]*VolumeProjection` |  | | sources is the list of volume projections. Each entry in this list</br>handles one source. </br>*Optional.*|  |
 
 
@@ -3106,13 +3269,14 @@ alive or ready to receive traffic.
 ### <span id="protocol"></span> Protocol
 
 
+> Protocol defines network protocols supported for things like container ports.
   
 
 
 
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| Protocol | string| string | |  |  |
+| Protocol | string| string | | Protocol defines network protocols supported for things like container ports. |  |
 
 
 
@@ -3133,7 +3297,10 @@ alive or ready to receive traffic.
 ### <span id="quantity"></span> Quantity
 
 
-> The serialization format is:
+> Quantity is a fixed-point representation of a number.
+It provides convenient marshaling/unmarshaling in JSON and YAML,
+in addition to String() and AsInt64() accessors.
+The serialization format is:
 
 ```
 <quantity>        ::= <signedNumber><suffix>
@@ -3204,7 +3371,8 @@ cause implementors to also use a fixed point implementation.
 ### <span id="quobyte-volume-source"></span> QuobyteVolumeSource
 
 
-> Quobyte volumes do not support ownership management or SELinux relabeling.
+> Represents a Quobyte mount that lasts the lifetime of a pod.
+Quobyte volumes do not support ownership management or SELinux relabeling.
   
 
 
@@ -3227,7 +3395,8 @@ cause implementors to also use a fixed point implementation.
 ### <span id="r-b-d-volume-source"></span> RBDVolumeSource
 
 
-> RBD volumes support ownership management and SELinux relabeling.
+> Represents a Rados Block Device mount that lasts the lifetime of a pod.
+RBD volumes support ownership management and SELinux relabeling.
   
 
 
@@ -3272,9 +3441,11 @@ cause implementors to also use a fixed point implementation.
 
   
 
+> RecursiveReadOnlyMode describes recursive-readonly mode.
+
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| RecursiveReadOnlyMode | string| string | |  |  |
+| RecursiveReadOnlyMode | string| string | | RecursiveReadOnlyMode describes recursive-readonly mode. |  |
 
 
 
@@ -3284,6 +3455,8 @@ cause implementors to also use a fixed point implementation.
   
 
 
+
+> ResourceClaim references one entry in PodSpec.ResourceClaims.
 
 **Properties**
 
@@ -3319,6 +3492,8 @@ cause implementors to also use a fixed point implementation.
 
   
 
+> ResourceList is a set of (resource name, quantity) pairs.
+
 [ResourceList](#resource-list)
 
 ### <span id="resource-name"></span> ResourceName
@@ -3326,9 +3501,11 @@ cause implementors to also use a fixed point implementation.
 
   
 
+> ResourceName is the name identifying various resources in a ResourceList.
+
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| ResourceName | string| string | |  |  |
+| ResourceName | string| string | | ResourceName is the name identifying various resources in a ResourceList. |  |
 
 
 
@@ -3338,6 +3515,8 @@ cause implementors to also use a fixed point implementation.
   
 
 
+
+> ResourceRequirements describes the compute resource requirements.
 
 **Properties**
 
@@ -3354,9 +3533,11 @@ cause implementors to also use a fixed point implementation.
 
   
 
+> ResourceResizeRestartPolicy specifies how to handle container resource resize.
+
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| ResourceResizeRestartPolicy | string| string | |  |  |
+| ResourceResizeRestartPolicy | string| string | | ResourceResizeRestartPolicy specifies how to handle container resource resize. |  |
 
 
 
@@ -3392,6 +3573,8 @@ cause implementors to also use a fixed point implementation.
 
 
 
+> RetryAffinity prevents running steps on the same host.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -3403,7 +3586,8 @@ cause implementors to also use a fixed point implementation.
 ### <span id="retry-node-anti-affinity"></span> RetryNodeAntiAffinity
 
 
-> In order to prevent running steps on the same host, it uses "kubernetes.io/hostname".
+> RetryNodeAntiAffinity is a placeholder for future expansion, only empty nodeAntiAffinity is allowed.
+In order to prevent running steps on the same host, it uses "kubernetes.io/hostname".
   
 
 
@@ -3413,13 +3597,14 @@ cause implementors to also use a fixed point implementation.
 ### <span id="retry-policy"></span> RetryPolicy
 
 
+> RetryPolicy defines the policy for retrying workflow steps.
   
 
 
 
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| RetryPolicy | string| string | |  </br>*Allowed values: Always, OnFailure, OnError, OnTransientError.*|  |
+| RetryPolicy | string| string | | RetryPolicy defines the policy for retrying workflow steps. </br>*Allowed values: Always, OnFailure, OnError, OnTransientError.*|  |
 
 
 
@@ -3591,7 +3776,8 @@ cause implementors to also use a fixed point implementation.
 ### <span id="seccomp-profile"></span> SeccompProfile
 
 
-> Only one profile source may be set.
+> SeccompProfile defines a pod/container's seccomp profile settings.
+Only one profile source may be set.
   
 
 
@@ -3610,20 +3796,23 @@ cause implementors to also use a fixed point implementation.
 ### <span id="seccomp-profile-type"></span> SeccompProfileType
 
 
+> SeccompProfileType defines the supported seccomp profile types.
   
 
 
 
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| SeccompProfileType | string| string | |  |  |
+| SeccompProfileType | string| string | | SeccompProfileType defines the supported seccomp profile types. |  |
 
 
 
 ### <span id="secret-env-source"></span> SecretEnvSource
 
 
-> The contents of the target Secret's Data field will represent the
+> SecretEnvSource selects a Secret to populate the environment
+variables with.
+The contents of the target Secret's Data field will represent the
 key-value pairs as environment variables.
   
 
@@ -3643,6 +3832,7 @@ key-value pairs as environment variables.
 ### <span id="secret-key-selector"></span> SecretKeySelector
 
 
+> SecretKeySelector selects a key of a Secret.
   
 
 
@@ -3662,7 +3852,8 @@ key-value pairs as environment variables.
 ### <span id="secret-projection"></span> SecretProjection
 
 
-> The contents of the target Secret's Data field will be presented in a
+> Adapts a secret into a projected volume.
+The contents of the target Secret's Data field will be presented in a
 projected volume as files using the keys in the Data field as the file names.
 Note that this is identical to a secret volume source without the default
 mode.
@@ -3685,7 +3876,8 @@ mode.
 ### <span id="secret-volume-source"></span> SecretVolumeSource
 
 
-> The contents of the target Secret's Data field will be presented in a volume
+> Adapts a Secret into a volume.
+The contents of the target Secret's Data field will be presented in a volume
 as files using the keys in the Data field as the file names.
 Secret volumes support ownership management and SELinux relabeling.
   
@@ -3699,6 +3891,7 @@ Secret volumes support ownership management and SELinux relabeling.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | defaultMode | int32 (formatted integer)| `int32` |  | | defaultMode is Optional: mode bits used to set permissions on created files by default.</br>Must be an octal value between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values</br>for mode bits. Defaults to 0644.</br>Directories within the path are not affected by this setting.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
+| defaultUser | int64 (formatted integer)| `int64` |  | | defaultUser is Optional: The owner UID of the created files by default.</br>The defaultUser field is only used as a fallback when the item-level user field is unset.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 | items | [][KeyToPath](#key-to-path)| `[]*KeyToPath` |  | | items If unspecified, each key-value pair in the Data field of the referenced</br>Secret will be projected into the volume as a file whose name is the</br>key and content is the value. If specified, the listed keys will be</br>projected into the specified paths, and unlisted keys will not be</br>present. If a key is specified which is not present in the Secret,</br>the volume setup will error unless it is marked optional. Paths must be</br>relative and may not contain the '..' path or start with '..'. </br>*Optional.*|  |
 | optional | boolean| `bool` |  | | optional field specify whether the Secret or its keys must be defined </br>*Optional.*|  |
 | secretName | string| `string` |  | | secretName is the name of the secret in the pod's namespace to use.</br>More info: https://kubernetes.io/docs/concepts/storage/volumes#secret </br>*Optional.*|  |
@@ -3708,7 +3901,8 @@ Secret volumes support ownership management and SELinux relabeling.
 ### <span id="security-context"></span> SecurityContext
 
 
-> Some fields are present in both SecurityContext and PodSecurityContext.  When both
+> SecurityContext holds security configuration that will be applied to a container.
+Some fields are present in both SecurityContext and PodSecurityContext.  When both
 are set, the values in SecurityContext take precedence.
   
 
@@ -3796,6 +3990,7 @@ otherwise).
 | audience | string| `string` |  | | audience is the intended audience of the token. A recipient of a token</br>must identify itself with an identifier specified in the audience of the</br>token, and otherwise should reject the token. The audience defaults to the</br>identifier of the apiserver. </br>*Optional.*|  |
 | expirationSeconds | int64 (formatted integer)| `int64` |  | | expirationSeconds is the requested duration of validity of the service</br>account token. As the token approaches expiration, the kubelet volume</br>plugin will proactively rotate the service account token. The kubelet will</br>start trying to rotate the token if the token is older than 80 percent of</br>its time to live or if the token is older than 24 hours.Defaults to 1 hour</br>and must be at least 10 minutes. </br>*Optional.*|  |
 | path | string| `string` |  | | path is the path relative to the mount point of the file to project the</br>token into. |  |
+| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 
 
 
@@ -3820,6 +4015,8 @@ otherwise).
 
 
 
+> SleepAction describes a "sleep" action.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -3833,9 +4030,11 @@ otherwise).
 
   
 
+> StorageMedium defines ways that storage can be allocated to a volume.
+
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| StorageMedium | string| string | |  |  |
+| StorageMedium | string| string | | StorageMedium defines ways that storage can be allocated to a volume. |  |
 
 
 
@@ -3845,6 +4044,8 @@ otherwise).
   
 
 
+
+> Represents a StorageOS persistent volume resource.
 
 **Properties**
 
@@ -3877,6 +4078,8 @@ of the first container processes are calculated.
 
 
   
+
+> SuppliedValueFrom is a placeholder for a value to be filled in directly, either through the CLI, API, etc.
 
 `any`
 
@@ -4068,6 +4271,8 @@ of the first container processes are calculated.
 
 
 
+> TemplateRef is a reference of template resource.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -4081,13 +4286,14 @@ of the first container processes are calculated.
 ### <span id="termination-message-policy"></span> TerminationMessagePolicy
 
 
+> TerminationMessagePolicy describes how termination messages are retrieved from a container.
   
 
 
 
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| TerminationMessagePolicy | string| string | |  |  |
+| TerminationMessagePolicy | string| string | | TerminationMessagePolicy describes how termination messages are retrieved from a container. |  |
 
 
 
@@ -4117,13 +4323,14 @@ the triple <key,value,effect> using the matching operator <operator>.
 ### <span id="toleration-operator"></span> TolerationOperator
 
 
+> A toleration operator is the set of operators that can be used in a toleration.
   
 
 
 
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| TolerationOperator | string| string | |  |  |
+| TolerationOperator | string| string | | A toleration operator is the set of operators that can be used in a toleration. |  |
 
 
 
@@ -4154,16 +4361,20 @@ the triple <key,value,effect> using the matching operator <operator>.
 
   
 
+> Type represents the stored type of IntOrString.
+
 | Name | Type | Go type | Default | Description | Example |
 |------|------|---------| ------- |-------------|---------|
-| Type | int64 (formatted integer)| int64 | |  |  |
+| Type | int64 (formatted integer)| int64 | | Type represents the stored type of IntOrString. |  |
 
 
 
 ### <span id="typed-local-object-reference"></span> TypedLocalObjectReference
 
 
-> New uses of this type are discouraged because of difficulty describing its usage when embedded in APIs.
+> TypedLocalObjectReference contains enough information to let you locate the
+typed referenced object inside the same namespace.
+New uses of this type are discouraged because of difficulty describing its usage when embedded in APIs.
 1. Invalid usage help.  It is impossible to add specific help for individual usage.  In most embedded usages, there are particular
 restrictions like, "must refer only to types A and B" or "UID not honored" or "name must be restricted".
 Those cannot be well described when embedded.
@@ -4250,6 +4461,8 @@ intent and helps make sure that UIDs and names do not get conflated.
 
 
 
+> UserContainer is a container specified by a user.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -4316,6 +4529,8 @@ intent and helps make sure that UIDs and names do not get conflated.
 
 
 
+> Volume represents a named volume in a pod that may be accessed by any container in the pod.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -4361,6 +4576,8 @@ intent and helps make sure that UIDs and names do not get conflated.
 
 
 
+> volumeDevice describes a mapping of a raw block device within a container.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -4377,11 +4594,14 @@ intent and helps make sure that UIDs and names do not get conflated.
 
 
 
+> VolumeMount describes a mounting of a Volume within a container.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| mountPath | string| `string` |  | | Path within the container at which the volume should be mounted.  Must</br>not contain ':'. |  |
+| bindMountOptions | []string| `[]string` |  | | bindMountOptions is the list of additional bind mount options to apply when</br>mounting this volume into the container. Allowed values are noexec,</br>nodev, and nosuid. These are Linux mount options and have no effect on</br>Windows nodes.</br>This field is not supported with image volumes.</br>This is an alpha field and requires enabling the VolumeBindMountOptions feature gate. </br>*Optional.*|  |
+| mountPath | string| `string` |  | | Path within the container at which the volume should be mounted. |  |
 | mountPropagation | [MountPropagationMode](#mount-propagation-mode)| `MountPropagationMode` |  | |  |  |
 | name | string| `string` |  | | This must match the Name of a Volume. |  |
 | readOnly | boolean| `bool` |  | | Mounted read-only if true, read-write otherwise (false or unspecified).</br>Defaults to false. </br>*Optional.*|  |
@@ -4394,7 +4614,8 @@ intent and helps make sure that UIDs and names do not get conflated.
 ### <span id="volume-projection"></span> VolumeProjection
 
 
-> Exactly one of these fields must be set.
+> Projection that may be projected along with other supported volume types.
+Exactly one of these fields must be set.
   
 
 
@@ -4421,6 +4642,8 @@ intent and helps make sure that UIDs and names do not get conflated.
 
 
 
+> VolumeResourceRequirements describes the storage resource requirements for a volume.
+
 **Properties**
 
 | Name | Type | Go type | Required | Default | Description | Example |
@@ -4436,6 +4659,8 @@ intent and helps make sure that UIDs and names do not get conflated.
   
 
 
+
+> Represents a vSphere volume resource.
 
 **Properties**
 
@@ -4473,6 +4698,8 @@ intent and helps make sure that UIDs and names do not get conflated.
   
 
 
+
+> WindowsSecurityContextOptions contain Windows-specific options and credentials.
 
 **Properties**
 

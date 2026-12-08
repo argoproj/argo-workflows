@@ -46,7 +46,8 @@ Use the version selector to view the tested Kubernetes versions for a specific A
 
 ### Notes on Compatibility
 
-Argo versions may be compatible with newer and older Kubernetes versions, but only two minor versions are tested.
+CI tests each Argo Workflows version on the oldest and the newest Kubernetes version listed above, and Argo Workflows supports the minor versions between them.
+Other Kubernetes versions may work, but CI doesn't test them.
 
 Note that Kubernetes [is backward compatible with clients](https://github.com/kubernetes/client-go/tree/aa7909e7d7c0661792ba21b9e882f3cd6ad0ce53?tab=readme-ov-file#compatibility-client-go---kubernetes-clusters), so newer k8s versions are generally supported.
 The caveats with newer k8s versions are possible changes to experimental APIs and unused new features.

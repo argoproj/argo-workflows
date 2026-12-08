@@ -878,10 +878,10 @@ type Template struct {
 	// +optional
 	ResourceClaims []apiv1.PodResourceClaim `json:"resourceClaims,omitempty" protobuf:"bytes,47,rep,name=resourceClaims"`
 
-	// Pool is reserved for hot workers, which will run a template's tasks on a
-	// pool of long-lived worker pods instead of a pod per task.
-	// EXPERIMENTAL and not yet functional. See
-	// https://github.com/argoproj/argo-workflows/issues/16530
+	// Pool runs this template's tasks on a pool of long-lived worker pods
+	// instead of a pod per task. Only container and script templates can be pooled.
+	// Experimental: it needs hotWorkers.enabled in the workflow controller configmap when the controller starts, and without it the template's nodes fail.
+	// See https://argo-workflows.readthedocs.io/en/latest/hot-workers/
 	// +optional
 	Pool *Pool `json:"pool,omitempty" protobuf:"bytes,48,opt,name=pool"`
 }
@@ -4294,6 +4294,8 @@ type MemoizationStatus struct {
 	Key string `json:"key" protobuf:"bytes,2,opt,name=key"`
 	// Cache is the name of the cache that was used
 	CacheName string `json:"cacheName" protobuf:"bytes,3,opt,name=cacheName"`
+	// MaxAge is the resolved maximum age used when saving this node's cache entry.
+	MaxAge string `json:"maxAge,omitempty" protobuf:"bytes,4,opt,name=maxAge"`
 }
 
 // Cache is the configuration for the type of cache to be used
