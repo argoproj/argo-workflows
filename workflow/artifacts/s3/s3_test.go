@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/minio/minio-go/v7"
@@ -802,8 +804,19 @@ func TestNewClientInvalidTrustedCA(t *testing.T) {
 	require.NoError(t, err)
 }
 
+const mib = 1024 * 1024
+
+func sparseFile(t *testing.T, size int64) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "artifact")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	require.NoError(t, f.Truncate(size))
+	require.NoError(t, f.Close())
+	return path
+}
+
 func TestUploadPartSize(t *testing.T) {
-	const mib = 1024 * 1024
 	tests := map[string]struct {
 		envPartSizeMiB string
 		fileSize       int64
@@ -813,20 +826,15 @@ func TestUploadPartSize(t *testing.T) {
 		"valid env part size is used":                   {envPartSizeMiB: "32", fileSize: 64 * mib, expected: 32 * mib},
 		"env part size larger than the file falls back": {envPartSizeMiB: "64", fileSize: 20 * mib, expected: 16 * mib},
 		"env part size below the minimum falls back":    {envPartSizeMiB: "3", fileSize: 20 * mib, expected: 16 * mib},
+		"env part size above the maximum falls back":    {envPartSizeMiB: "6000", fileSize: 20 * mib, expected: 16 * mib},
 		"invalid env part size falls back":              {envPartSizeMiB: "abc", fileSize: 20 * mib, expected: 16 * mib},
 		"empty file has no parts":                       {fileSize: 0, expected: 0},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(common.EnvVarS3UploadPartSizeMiB, tc.envPartSizeMiB)
-			path := filepath.Join(t.TempDir(), "artifact")
-			f, err := os.Create(path)
-			require.NoError(t, err)
-			require.NoError(t, f.Truncate(tc.fileSize))
-			require.NoError(t, f.Close())
-
 			s := &s3client{ctx: logging.TestContext(t.Context())}
-			partSize, err := s.uploadPartSize(path)
+			partSize, err := s.uploadPartSize(sparseFile(t, tc.fileSize))
 			require.NoError(t, err)
 			assert.Equal(t, tc.expected, partSize)
 		})
@@ -840,28 +848,35 @@ func TestUploadPartSizeMissingFile(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-func TestOptimalPartSize(t *testing.T) {
-	const mib = 1024 * 1024
-	const tib = 1024 * 1024 * mib
-	tests := map[string]struct {
-		fileSize int64
-		expected uint64
-		wantErr  bool
-	}{
-		"file over 156 GiB gets larger parts":        {fileSize: 200 * 1024 * mib, expected: 32 * mib},
-		"file over 5 TiB is not capped at 5 TiB":     {fileSize: 6 * tib, expected: 640 * mib},
-		"file over the maximum object size is error": {fileSize: 49 * tib, wantErr: true},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			s := &s3client{ctx: logging.TestContext(t.Context())}
-			partSize, err := s.optimalPartSize(tc.fileSize)
-			if tc.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.expected, partSize)
-		})
-	}
+func TestPutFileUploadsPartsSizedFromTheFile(t *testing.T) {
+	t.Setenv(common.EnvVarS3UploadPartSizeMiB, "")
+	var parts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		query := r.URL.Query()
+		switch {
+		case r.Method == http.MethodPost && query.Has("uploads"):
+			_, _ = io.WriteString(w, `<InitiateMultipartUploadResult><Bucket>bucket</Bucket><Key>key</Key><UploadId>upload</UploadId></InitiateMultipartUploadResult>`)
+		case r.Method == http.MethodPut && query.Has("partNumber"):
+			parts.Add(1)
+			w.Header().Set("ETag", `"etag"`)
+		case r.Method == http.MethodPost && query.Has("uploadId"):
+			_, _ = io.WriteString(w, `<CompleteMultipartUploadResult><Bucket>bucket</Bucket><Key>key</Key><ETag>"etag"</ETag></CompleteMultipartUploadResult>`)
+		default:
+			http.Error(w, "unexpected request", http.StatusNotImplemented)
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewClient(logging.TestContext(t.Context()), ClientOpts{
+		Endpoint:        strings.TrimPrefix(server.URL, "http://"),
+		AddressingStyle: PathStyle,
+		Region:          "us-east-1",
+		AccessKey:       "key",
+		SecretKey:       "secret",
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, client.PutFile("bucket", "key", sparseFile(t, 33*mib)))
+	assert.Equal(t, int32(3), parts.Load())
 }

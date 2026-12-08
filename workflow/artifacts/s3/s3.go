@@ -659,7 +659,8 @@ func (s *s3client) PutFile(bucket, key, path string) error {
 	return nil
 }
 
-// A zero part size would make ConcurrentStreamParts buffer NumThreads parts sized for a 5 TiB object.
+// uploadPartSize returns the part size from the env var when it is valid for this file,
+// otherwise the part size computed from the file size.
 func (s *s3client) uploadPartSize(path string) (uint64, error) {
 	partSizeMiB := s.getFromEnvS3UploadPartSizeMiB()
 	if partSizeMiB > 0 {
@@ -676,11 +677,9 @@ func (s *s3client) uploadPartSize(path string) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return s.optimalPartSize(fileInfo.Size())
-}
-
-func (s *s3client) optimalPartSize(fileSize int64) (uint64, error) {
-	_, partSize, _, err := minio.OptimalPartInfo(fileSize, 0)
+	// minio-go v7.4.1 plans ConcurrentStreamParts uploads for an unknown size (5 TiB) when PartSize is 0.
+	// minio/minio-go#2330 plans them from the declared size; drop this fallback once go.mod includes it.
+	_, partSize, _, err := minio.OptimalPartInfo(fileInfo.Size(), 0)
 	if err != nil {
 		return 0, err
 	}
