@@ -221,6 +221,7 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 			continue
 		}
 		// Mark task result as completed if it has no chance to be completed, we use phase here to avoid caring about the sync status.
+		rescue := false
 		if label == "false" && old.Phase.Completed() {
 			podExist := woc.nodePodExist(*old)
 			if (!podExist && recentlyDeleted(ctx, old)) || recentlyCompleted(ctx, old) {
@@ -239,7 +240,7 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 			// missing-pod path and keep the historical completed-node rescue.
 			if podExist || old.Completed() {
 				woc.log.WithField("nodeID", nodeID).Info(ctx, "Marking task result as completed because it has no chance to be completed.")
-				woc.wf.Status.MarkTaskResultComplete(ctx, nodeID)
+				rescue = true
 			}
 		}
 		newNode := old.DeepCopy()
@@ -261,6 +262,12 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 				Debug(ctx, "task-result changed")
 			woc.wf.Status.Nodes.Set(ctx, nodeID, *newNode)
 			woc.updated = true
+		}
+		if rescue {
+			// Mark after the merge: newNode is rebuilt from the pre-mark
+			// snapshot, so a result carrying outputs or progress would store
+			// TaskResultSynced=false again and undo the rescue.
+			woc.wf.Status.MarkTaskResultComplete(ctx, nodeID)
 		}
 		span.End()
 	}

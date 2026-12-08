@@ -1875,7 +1875,10 @@ func (woc *wfOperationCtx) assessNodeStatus(ctx context.Context, pod *apiv1.Pod,
 		updated.Message = ""
 	}
 
-	if updated.Fulfilled() && updated.FinishedAt.IsZero() {
+	// A node whose task result has not synced is not fulfilled, but its pod
+	// still finished: record the pod's finish time on the completed phase too,
+	// so the task-result timeout is measured from a real timestamp.
+	if (updated.Fulfilled() || updated.Phase.Completed()) && updated.FinishedAt.IsZero() {
 		updated.FinishedAt = getLatestFinishedAt(pod)
 		updated.ResourcesDuration = resource.DurationForPod(pod)
 	}
