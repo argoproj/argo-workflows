@@ -221,8 +221,9 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 			continue
 		}
 		// Mark task result as completed if it has no chance to be completed, we use phase here to avoid caring about the sync status.
-		if label == "false" && old.Completed() {
-			if (!woc.nodePodExist(*old) && recentlyDeleted(ctx, old)) || recentlyCompleted(ctx, old) {
+		if label == "false" && old.Phase.Completed() {
+			podExist := woc.nodePodExist(*old)
+			if (!podExist && recentlyDeleted(ctx, old)) || recentlyCompleted(ctx, old) {
 				woc.log.WithField("nodeID", nodeID).Debug(ctx, "Wait for marking task result as completed because pod is recently deleted.")
 				// If the pod was deleted, then it is possible that the controller never get another informer message about it.
 				// In this case, the workflow will only be requeued after the resync period (20m). This means
@@ -231,8 +232,15 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 				span.End()
 				continue
 			}
-			woc.log.WithField("nodeID", nodeID).Info(ctx, "Marking task result as completed because pod has been deleted for a while.")
-			woc.wf.Status.MarkTaskResultComplete(ctx, nodeID)
+			// A pod node whose pod is gone is completed by pod reconciliation's
+			// missing-pod path ("pod deleted") instead; this rescue completes a
+			// pod node only while its pod is still around, i.e. when the task
+			// result timed out. Daemon and legacy-completion nodes have no
+			// missing-pod path and keep the historical completed-node rescue.
+			if podExist || old.Completed() {
+				woc.log.WithField("nodeID", nodeID).Info(ctx, "Marking task result as completed because it has no chance to be completed.")
+				woc.wf.Status.MarkTaskResultComplete(ctx, nodeID)
+			}
 		}
 		newNode := old.DeepCopy()
 		if result.Outputs.HasOutputs() {
