@@ -3,6 +3,8 @@
 Clean up kubebuilder and other annotations in generated swagger markdown.
 
 Converts annotations to human-readable text in a "Validation" section.
+Given the swagger.yml the markdown was generated from, also puts each type's
+title (the first sentence of its comment) back in front of its description.
 """
 
 import re
@@ -87,7 +89,9 @@ def parse_annotations(text):
         r'\+structType=[^|<\s]+',
         r'\+protobuf[^|<]*',
         r'\+union\b',
-        r'\+k8s:[^|<\s]+',
+        # Kubernetes markers can take parenthesised arguments with spaces and
+        # chain further markers, for example +k8s:alpha(since: "1.37")=+k8s:enum
+        r'\+k8s:(?:[^|<\s(]+|\([^)]*\))+',
     ]
 
     for pattern in patterns_to_remove:
@@ -182,8 +186,86 @@ def process_line(line):
     return line
 
 
-def process_markdown(content):
+def read_titles(swagger_path):
+    """Return {definition name: title} from a go-swagger swagger.yml.
+
+    go-swagger moves the first sentence of a type's comment into "title", which
+    `swagger generate markdown` doesn't render. Only the few YAML forms
+    go-swagger writes for a definition's title are handled, to avoid a PyYAML
+    dependency.
+    """
+    titles = {}
+    with open(swagger_path, 'r', encoding='utf-8') as f:
+        lines = f.read().split('\n')
+    in_definitions = False
+    name = None
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if line == '':
+            continue  # blank lines inside block scalars
+        if not line.startswith(' '):
+            in_definitions = line == 'definitions:'
+            continue
+        if not in_definitions:
+            continue
+        m = re.match(r'^    (\S[^:]*):$', line)
+        if m:
+            name = m.group(1)
+            continue
+        m = re.match(r'^        title: (.*)$', line)
+        if not m or name is None:
+            continue
+        value = m.group(1)
+        if value in ('|-', '|'):
+            block = []
+            while i < len(lines) and (lines[i].startswith(' ' * 12) or lines[i] == ''):
+                block.append(lines[i][12:])
+                i += 1
+            value = '\n'.join(block).rstrip('\n')
+        elif value.startswith("'") and value.endswith("'"):
+            value = value[1:-1].replace("''", "'")
+        elif value.startswith('"') and value.endswith('"'):
+            value = value[1:-1].replace('\\"', '"')
+        titles[name] = value
+    return titles
+
+
+def add_titles(content, titles):
+    """Put each definition's title back in front of its description."""
+    lines = content.split('\n')
+    out = []
+    section = None  # definition whose title still has to go in its "> " description
+    alias = None  # definition whose title still has to go in its own table row
+    for line in lines:
+        m = re.match(r'^### <span id="[^"]*"></span> (\S+)$', line)
+        if m:
+            section = alias = m.group(1) if m.group(1) in titles else None
+            out.append(line)
+            continue
+        if section and line.strip():
+            title = titles[section]
+            if line.startswith('> '):
+                line = '> ' + title + '\n' + line[2:]
+            else:
+                out.extend(['> ' + title, ''])
+            section = None
+        if alias and line.startswith('| ' + alias + ' |'):
+            cells = line.split('|')
+            # | Name | Type | Go type | Default | Description | Example |
+            if len(cells) == 8:
+                cells[5] = ' ' + titles[alias].replace('\n', ' ') + ' ' + cells[5].strip()
+                line = '|'.join(cells)
+            alias = None
+        out.append(line)
+    return '\n'.join(out)
+
+
+def process_markdown(content, titles=None):
     """Process the entire markdown content."""
+    if titles:
+        content = add_titles(content, titles)
     lines = content.split('\n')
     processed_lines = []
 
@@ -204,16 +286,17 @@ def process_markdown(content):
 
 
 def main():
-    if len(sys.argv) != 2:
-        print(f"Usage: {sys.argv[0]} <markdown_file>", file=sys.stderr)
+    if len(sys.argv) not in (2, 3):
+        print(f"Usage: {sys.argv[0]} <markdown_file> [swagger.yml]", file=sys.stderr)
         sys.exit(1)
 
     filepath = sys.argv[1]
+    titles = read_titles(sys.argv[2]) if len(sys.argv) == 3 else None
 
     with open(filepath, 'r', encoding='utf-8') as f:
         content = f.read()
 
-    processed = process_markdown(content)
+    processed = process_markdown(content, titles)
 
     with open(filepath, 'w', encoding='utf-8') as f:
         f.write(processed)
