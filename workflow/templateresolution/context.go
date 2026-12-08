@@ -340,3 +340,48 @@ func WrapClusterWorkflowTemplateLister(lister listers.ClusterWorkflowTemplateLis
 func (w *clusterWorkflowTemplateListerWrapper) Get(ctx context.Context, name string) (*wfv1.ClusterWorkflowTemplate, error) {
 	return w.lister.Get(name)
 }
+
+type workflowTemplateListerWithFallback struct {
+	lister   listers.WorkflowTemplateNamespaceLister
+	fallback WorkflowTemplateNamespacedGetter
+}
+
+// WrapWorkflowTemplateListerWithFallback reads WorkflowTemplates from the informer cache and
+// only calls the fallback getter when the cache does not have the template yet, so a template
+// created just before the workflow is still found.
+func WrapWorkflowTemplateListerWithFallback(lister listers.WorkflowTemplateNamespaceLister, fallback WorkflowTemplateNamespacedGetter) WorkflowTemplateNamespacedGetter {
+	return &workflowTemplateListerWithFallback{lister: lister, fallback: fallback}
+}
+
+func (w *workflowTemplateListerWithFallback) Get(ctx context.Context, name string) (*wfv1.WorkflowTemplate, error) {
+	wftmpl, err := w.lister.Get(name)
+	if apierr.IsNotFound(err) {
+		return w.fallback.Get(ctx, name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return wftmpl.DeepCopy(), nil
+}
+
+type clusterWorkflowTemplateListerWithFallback struct {
+	lister   listers.ClusterWorkflowTemplateLister
+	fallback ClusterWorkflowTemplateGetter
+}
+
+// WrapClusterWorkflowTemplateListerWithFallback is the ClusterWorkflowTemplate counterpart of
+// WrapWorkflowTemplateListerWithFallback.
+func WrapClusterWorkflowTemplateListerWithFallback(lister listers.ClusterWorkflowTemplateLister, fallback ClusterWorkflowTemplateGetter) ClusterWorkflowTemplateGetter {
+	return &clusterWorkflowTemplateListerWithFallback{lister: lister, fallback: fallback}
+}
+
+func (w *clusterWorkflowTemplateListerWithFallback) Get(ctx context.Context, name string) (*wfv1.ClusterWorkflowTemplate, error) {
+	cwftmpl, err := w.lister.Get(name)
+	if apierr.IsNotFound(err) {
+		return w.fallback.Get(ctx, name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return cwftmpl.DeepCopy(), nil
+}
