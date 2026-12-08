@@ -130,6 +130,13 @@ var (
 		we.FinalizeOutput(ctx)
 		return nil
 	}}
+	// finalizeResourceOutput leaves the result to the wait container when the template archives its logs.
+	finalizeResourceOutput = Stage{Name: "finalize-resource-output", Run: func(ctx context.Context, we *WorkflowExecutor) error {
+		if we.resourceContainerReportsLast() {
+			we.FinalizeOutput(ctx)
+		}
+		return nil
+	}}
 	// completePoolTask completes a pool pod's task's claim, or stops the
 	// worker if it can't.
 	completePoolTask = Stage{Name: "complete-pool-task", Run: func(ctx context.Context, we *WorkflowExecutor) error {

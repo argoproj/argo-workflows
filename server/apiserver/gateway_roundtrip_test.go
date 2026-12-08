@@ -88,7 +88,7 @@ func (s *fakeWorkflowServer) WorkflowLogs(req *workflowpkg.WorkflowLogRequest, w
 func (s *fakeWorkflowServer) ListWorkflows(_ context.Context, req *workflowpkg.WorkflowListRequest) (*wfv1.WorkflowList, error) {
 	o := req.GetListOptions().K8s()
 	return &wfv1.WorkflowList{Items: wfv1.Workflows{{ObjectMeta: metav1.ObjectMeta{
-		Name: fmt.Sprintf("selector=%s limit=%d match=%s", o.LabelSelector, o.Limit, o.ResourceVersionMatch),
+		Name: fmt.Sprintf("selector=%s limit=%d match=%s shard=%s", o.LabelSelector, o.Limit, o.ResourceVersionMatch, o.ShardSelector),
 	}}}}, nil
 }
 
@@ -266,9 +266,9 @@ func TestGatewayRoundtrip_QueryParamsPopulateK8sOptions(t *testing.T) {
 		{
 			name:       "list options",
 			method:     http.MethodGet,
-			path:       "/api/v1/workflows/argo?listOptions.labelSelector=a%3Db&listOptions.limit=3&listOptions.resourceVersionMatch=Exact",
+			path:       "/api/v1/workflows/argo?listOptions.labelSelector=a%3Db&listOptions.limit=3&listOptions.resourceVersionMatch=Exact&listOptions.shardSelector=shard-a",
 			wantStatus: http.StatusOK,
-			wantBody:   "selector=a=b limit=3 match=Exact",
+			wantBody:   "selector=a=b limit=3 match=Exact shard=shard-a",
 		},
 		{
 			// The DeleteOptions then travel over gRPC. Kubernetes tags the

@@ -294,6 +294,12 @@ jobs:
             profile: minimal
             use-api: false
             initless: true
+          - test: test-sqldbmemoize
+            profile: mysql
+            use-api: false
+          - test: test-sqldbmemoize
+            profile: postgres
+            use-api: false
           - test: test-functional
             profile: minimal
             use-api: false
@@ -572,7 +578,7 @@ jobs:
         run: git diff --exit-code
       # lint GH Actions
       - name: Ensure GH Actions are pinned to SHAs
-        uses: zgosalvez/github-actions-ensure-sha-pinned-actions@76ed8a4c86957c2d27d44bab47f172193149d926 # v5.0.11
+        uses: zgosalvez/github-actions-ensure-sha-pinned-actions@b1c29001515a670b71d489c8165e7ce1c27fd27a # v5.0.12
 
   ui:
     # the e2e-ui job covers the UI's behaviour; this only checks it builds and

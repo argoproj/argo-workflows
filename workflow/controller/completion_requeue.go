@@ -95,14 +95,29 @@ func workflowOwnerUID(refs []metav1.OwnerReference) types.UID {
 // enqueueNodeCompletion enqueues a workflow whose node has just completed. With
 // COMPLETED_REQUEUE_TIME_MS unset it behaves like any other event (AddRateLimited);
 // otherwise it waits the duty-cycled completion delay for the owning workflow.
-// The workqueue coalesces pending keys and serializes work per key, and
-// processNextItem still rejects stale workflow versions with a rate-limited retry.
+// The workqueue coalesces pending keys and serializes work per key. If the
+// informer is still behind the controller's last write, processNextItem skips the
+// reconcile and retries it once the informer catches up (see skipOutdated), with
+// a rate-limited retry as the fallback.
 func (wfc *WorkflowController) enqueueNodeCompletion(ctx context.Context, key string, owners []metav1.OwnerReference) {
 	if wfc.minCompletionRequeueDelay == nil {
 		wfc.wfQueue.AddRateLimited(key)
 		return
 	}
-	delay := wfc.completionRequeueDelay(workflowOwnerUID(owners), time.Now())
-	wfc.metrics.RecordWorkflowCompletionRequeueDelay(ctx, delay.Seconds())
+	wfc.enqueueAfterCompletionDelay(ctx, key, workflowOwnerUID(owners), requeueTriggerCompletion)
+}
+
+// Values of the trigger attribute of workflow_completion_requeue_delay.
+const (
+	requeueTriggerCompletion    = "completion"
+	requeueTriggerOutdatedRetry = "outdated_retry"
+)
+
+// enqueueAfterCompletionDelay enqueues a key after the workflow's duty-cycled
+// completion delay and records that delay with what triggered it. The caller must
+// have enabled the floor.
+func (wfc *WorkflowController) enqueueAfterCompletionDelay(ctx context.Context, key string, uid types.UID, trigger string) {
+	delay := wfc.completionRequeueDelay(uid, time.Now())
+	wfc.metrics.RecordWorkflowCompletionRequeueDelay(ctx, delay.Seconds(), trigger)
 	wfc.wfQueue.AddAfter(key, delay)
 }

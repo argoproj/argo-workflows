@@ -201,7 +201,7 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		wfc.recordHotWorkers()
 		_ = wfc.registerPoolGauges()
 		wfc.wftmplInformer = informerFactory.Argoproj().V1alpha1().WorkflowTemplates()
-		_ = wfc.addWorkflowInformerHandlers(ctx)
+		_, _ = wfc.addWorkflowInformerHandlers(ctx)
 		wfc.PodController = pod.NewController(ctx, &wfc.Config, wfc.restConfig, "", wfc.kubeclientset, wfc.wfInformer, wfc.metrics,
 			wfc.enqueueWfFromPodLabel)
 
@@ -1334,6 +1334,7 @@ func TestControllerConfigMapInformer(t *testing.T) {
 		kubeclientset:    fake.NewClientset(),
 		configController: cc,
 	}
+	controller.cacheFactory = controllercache.NewCacheFactory(controller.kubeclientset, "default")
 	allowSelfSubjectAccessReviews(controller.kubeclientset.(*fake.Clientset))
 
 	cm := &apiv1.ConfigMap{
