@@ -1135,15 +1135,10 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 		logger.WithFields(logging.Fields{"workflow": un.GetName(), "namespace": un.GetNamespace(), "key": key}).
 			Info(ctx, "Workflow processing has been postponed due to max parallelism limit")
 		if phase == wfv1.WorkflowUnknown {
-			// Only this branch mutates and persists the workflow, so only it needs the typed
-			// object and the deep copy newWorkflowOperationCtx makes: that copy becomes
-			// woc.orig, the pristine baseline persistUpdates diffs against to build its merge
-			// patch. It runs only until the workflow has been successfully marked Pending; if
-			// persistUpdates fails the stored phase stays Unknown and it runs again on the
-			// next requeue.
-			wf, err := util.FromUnstructured(un)
-			if err != nil {
-				wfc.markWorkflowUnmarshalFailed(ctx, wf, err, key, logger)
+			// Only this branch mutates and persists the workflow, so only it needs the typed object.
+			// It runs until the workflow has been persisted as Pending.
+			wf, converted := wfc.typedWorkflow(ctx, un, key)
+			if !converted {
 				return true
 			}
 			woc := newWorkflowOperationCtx(ctx, wf, wfc)
@@ -1154,9 +1149,8 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 		return true
 	}
 
-	wf, err := util.FromUnstructured(un)
-	if err != nil {
-		wfc.markWorkflowUnmarshalFailed(ctx, wf, err, key, logger)
+	wf, ok := wfc.typedWorkflow(ctx, un, key)
+	if !ok {
 		return true
 	}
 
@@ -1173,7 +1167,7 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 		}
 	}()
 
-	err = wfc.hydrator.Hydrate(ctx, woc.wf)
+	err := wfc.hydrator.Hydrate(ctx, woc.wf)
 	if err != nil {
 		woc.log.WithError(err).Error(ctx, "hydration failed")
 		ctx = woc.markWorkflowError(ctx, err)
@@ -1294,14 +1288,18 @@ func nestedString(un *unstructured.Unstructured, fields ...string) string {
 	return value
 }
 
-// markWorkflowUnmarshalFailed marks a workflow that cannot be converted to a typed object
-// as failed, so it does not sit in the queue forever.
-func (wfc *WorkflowController) markWorkflowUnmarshalFailed(ctx context.Context, wf *wfv1.Workflow, err error, key string, logger logging.Logger) {
-	logger.WithField("key", key).WithError(err).Warn(ctx, "Failed to unmarshal key to workflow object")
+// typedWorkflow converts un to a Workflow, marking the workflow failed when it cannot be converted.
+func (wfc *WorkflowController) typedWorkflow(ctx context.Context, un *unstructured.Unstructured, key string) (*wfv1.Workflow, bool) {
+	wf, err := util.FromUnstructured(un)
+	if err == nil {
+		return wf, true
+	}
+	logging.RequireLoggerFromContext(ctx).WithField("key", key).WithError(err).Warn(ctx, "Failed to unmarshal key to workflow object")
 	woc := newWorkflowOperationCtx(ctx, wf, wfc)
 	ctx = logging.WithLogger(ctx, woc.log)
 	woc.markWorkflowFailed(ctx, fmt.Sprintf("cannot unmarshall spec: %s", err.Error()))
 	woc.persistUpdates(ctx)
+	return nil, false
 }
 
 func reconciliationNeeded(wf metav1.Object) bool {
