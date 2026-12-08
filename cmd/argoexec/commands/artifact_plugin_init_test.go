@@ -25,7 +25,8 @@ func TestStartPluginServer_ForwardsSIGTERM(t *testing.T) {
 	defer cancel()
 
 	stop, err := startPluginServer(ctx, "sh", []string{"-c",
-		`trap 'touch "$1"; exit 0' TERM; touch "$0"; while true; do sleep 0.1; done`,
+		// The loop ends by itself, so a failed run does not leave the shell behind.
+		`trap 'touch "$1"; exit 0' TERM; touch "$0"; i=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done`,
 		ready, terminated}, "init-artifact-test", false)
 	require.NoError(t, err)
 	defer stop()
