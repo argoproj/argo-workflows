@@ -382,12 +382,6 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	} else {
 		woc.workflowDeadline = woc.getWorkflowDeadline()
 		podReconciliationCompleted, podReconcErr := woc.podReconciliation(reconcileCtx)
-		// Merge the results the agent reported in the WorkflowTaskSet for HTTP
-		// and plugin nodes, as pod reconciliation does for pods: before
-		// reconcileTemplate, so the nodes that depend on them start in this
-		// operation, and before deadline or shutdown handling fails unfinished
-		// nodes, so a result that has arrived wins, during shutdown too.
-		woc.taskSetResultReconciliation(reconcileCtx)
 		if podReconcErr == nil {
 			// Execution control has been applied to the nodes with created pods after pod reconciliation.
 			// However, pending and suspended nodes do not have created pods, and taskset nodes use the agent pod.
@@ -396,6 +390,13 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			woc.endPooledTasksOnShutdownOrDeadline(reconcileCtx)
 			woc.failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(reconcileCtx)
 		}
+		// Merge the results the agent reported in the WorkflowTaskSet for HTTP
+		// and plugin nodes before reconcileTemplate, so the nodes that depend
+		// on them start in this operation. It runs after deadline and shutdown
+		// handling: HTTP and plugin nodes have no shutdown or deadline guard of
+		// their own, so a node failed there must not complete and start its
+		// dependants.
+		woc.taskSetResultReconciliation(reconcileCtx)
 		woc.exportCompletedNodes(ctx)
 		woc.finishMergedTaskSetNodes(ctx)
 

@@ -179,9 +179,9 @@ func (woc *wfOperationCtx) checkAgentTaskSetName() error {
 }
 
 // taskSetResultReconciliation merges the agent's results for HTTP and plugin
-// nodes into the workflow. operate calls it right after pod reconciliation and
-// before reconcileTemplate, so the reconcile that sees a node complete also
-// starts the nodes that depend on it.
+// nodes into the workflow. operate calls it after pod reconciliation and the
+// deadline and shutdown handling, and before reconcileTemplate, so the
+// reconcile that sees a node complete also starts the nodes that depend on it.
 func (woc *wfOperationCtx) taskSetResultReconciliation(ctx context.Context) {
 	if err := woc.mergeTaskSetResults(ctx); err != nil {
 		woc.log.WithError(err).Error(ctx, "error merging workflowtaskset results")
@@ -343,8 +343,9 @@ func (woc *wfOperationCtx) createTaskSet(ctx context.Context) error {
 
 // finishMergedTaskSetNodes finishes the nodes mergeTaskSetResults completed in
 // this operation (handleNodeFulfilled releases their locks and emits their
-// completion metrics). operate calls it after exportCompletedNodes, so their
-// outputs are exported in completion order with the pods', and before any
+// completion metrics). operate calls it after exportCompletedNodes, which
+// exports their outputs with the pods' in FinishedAt order (the merge sets a
+// merged node's FinishedAt to the time of the merge), and before any
 // return that would stop reconcileTemplate from reaching them, such as a
 // suspended workflow: the next operation sees them already fulfilled and would
 // not finish them.

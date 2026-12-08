@@ -561,6 +561,19 @@ func r4GlobalOut(value string) *wfv1.Outputs {
 	return &wfv1.Outputs{Parameters: []wfv1.Parameter{{Name: "p", GlobalName: "g", Value: wfv1.AnyStringPtr(value)}}}
 }
 
+// r4GlobalHTTPTemplate is an HTTP template, http, exporting its response body
+// as the workflow's global parameter g, like produce does from its pod.
+const r4GlobalHTTPTemplate = `
+  - name: http
+    http:
+      url: http://example.com
+    outputs:
+      parameters:
+      - name: p
+        globalName: g
+        valueFrom:
+          expression: "response.body"`
+
 const r4GlobalTemplates = `
   - name: produce
     container:
