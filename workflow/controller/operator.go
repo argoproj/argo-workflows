@@ -4397,8 +4397,13 @@ func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context
 	// Perform one-time workflow validation
 	if woc.wf.Status.Phase == wfv1.WorkflowUnknown {
 		validateOpts := validate.Opts{}
-		wftmplGetter := templateresolution.WrapWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(woc.wf.Namespace))
-		cwftmplGetter := templateresolution.WrapClusterWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
+		wftmplGetter := templateresolution.WrapWorkflowTemplateListerWithFallback(
+			woc.controller.wftmplInformer.Lister().WorkflowTemplates(woc.wf.Namespace),
+			templateresolution.WrapWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(woc.wf.Namespace)))
+		var cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter = templateresolution.WrapClusterWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
+		if woc.controller.cwftmplInformer != nil {
+			cwftmplGetter = templateresolution.WrapClusterWorkflowTemplateListerWithFallback(woc.controller.cwftmplInformer.Lister(), cwftmplGetter)
+		}
 
 		// validate.Workflow treats the defaults' workflowMetadata labels and annotations as
 		// valid sources for {{workflow.labels.x}}, so it needs the namespace layer too or a
