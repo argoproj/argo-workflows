@@ -499,26 +499,37 @@ func TestTaskSetResultMergedAfterDeadline(t *testing.T) {
 }
 
 // A task set result that matches no node makes the merge fail. The error is
-// logged, and the HTTP and plugin nodes started in the same operation are still
-// handed to the agent.
+// logged, and the unfinished HTTP and plugin nodes are still handed to the
+// agent.
 func TestTaskSetMergeErrorDoesNotBlockDispatch(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wf := wfv1.MustUnmarshalWorkflow(taskSetChainWf)
 	cancel, controller := newController(ctx, wf, defaultServiceAccount)
 	t.Cleanup(cancel)
-	taskSets := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace)
-	_, err := taskSets.Create(ctx, &wfv1.WorkflowTaskSet{
-		ObjectMeta: v1.ObjectMeta{Name: wf.Name, Namespace: wf.Namespace},
-	}, v1.CreateOptions{})
-	require.NoError(t, err)
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{"no-such-node": {Phase: wfv1.NodeSucceeded}})
-	require.Error(t, woc.mergeTaskSetResults(ctx), "the result for no node makes the merge fail")
-
+	// The first operation starts the workflow and dispatches the driver; it
+	// does not merge results, so the merge error needs a second operation.
 	woc.operate(ctx)
 	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
 	require.NotNil(t, driver)
+	runAgentPod(ctx, t, woc)
+
+	// Take the driver out of the task set so that only the second operation
+	// can put it back.
+	taskSets := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace)
 	ts, err := taskSets.Get(ctx, wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	require.Contains(t, ts.Spec.Tasks, driver.ID)
+	ts.Spec.Tasks = nil
+	_, err = taskSets.Update(ctx, ts, v1.UpdateOptions{})
+	require.NoError(t, err)
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{"no-such-node": {Phase: wfv1.NodeSucceeded}})
+
+	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
+	require.Error(t, woc.mergeTaskSetResults(ctx), "the result for no node makes the merge fail")
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.NodePending, woc.wf.Status.Nodes[driver.ID].Phase)
+	ts, err = taskSets.Get(ctx, wf.Name, v1.GetOptions{})
 	require.NoError(t, err)
 	assert.Contains(t, ts.Spec.Tasks, driver.ID, "the driver is dispatched despite the merge error")
 }
