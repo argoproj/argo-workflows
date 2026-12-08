@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,9 +18,9 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
 )
 
-// retryFixture builds a retry node with `children` fulfilled children in `childPhase`,
-// and returns the parent node plus the child ids, ready for processNodeRetries.
-func retryFixture(t *testing.T, children int, childPhase wfv1.NodePhase) (*wfOperationCtx, *wfv1.NodeStatus, []string) {
+// retryFixture builds a retry node with `children` failed children, and returns
+// the parent node plus the child ids, ready for processNodeRetries.
+func retryFixture(t *testing.T, children int) (*wfOperationCtx, *wfv1.NodeStatus, []string) {
 	t.Helper()
 	cancel, controller := newController(logging.TestContext(t.Context()))
 	t.Cleanup(cancel)
@@ -37,7 +38,7 @@ func retryFixture(t *testing.T, children int, childPhase wfv1.NodePhase) (*wfOpe
 		childName := fmt.Sprintf("%s(%d)", nodeName, i)
 		_, child := woc.initializeNode(ctx, childName, wfv1.NodeTypePod, "", &wfv1.WorkflowStep{}, "", wfv1.NodeRunning, &wfv1.NodeFlag{Retried: true}, true)
 		woc.addChildNode(ctx, nodeName, childName)
-		woc.markNodePhase(ctx, childName, childPhase)
+		woc.markNodePhase(ctx, childName, wfv1.NodeFailed)
 		childIDs = append(childIDs, child.ID)
 	}
 	n, err := woc.wf.GetNodeByName(nodeName)
@@ -49,26 +50,26 @@ func retryFixture(t *testing.T, children int, childPhase wfv1.NodePhase) (*wfOpe
 // budget. This is the requirement from #16856 that the counter report the reason the
 // retry did not happen rather than whichever check the controller evaluated first.
 func TestRetryStop_LimitExhausted(t *testing.T) {
-	woc, node, childIDs := retryFixture(t, 4, wfv1.NodeFailed)
+	woc, node, childIDs := retryFixture(t, 4)
 	lastChild, err := woc.wf.Status.Nodes.Get(childIDs[len(childIDs)-1])
 	require.NoError(t, err)
 
 	strategy := wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("2"), RetryPolicy: wfv1.RetryPolicyOnFailure}
-	stop, message, err := woc.retryStop(logging.TestContext(t.Context()), node, lastChild, childIDs, strategy)
+	verdict, err := woc.retryStop(logging.TestContext(t.Context()), node, lastChild, childIDs, strategy)
 	require.NoError(t, err)
-	assert.True(t, stop, "limit is already exhausted")
-	assert.Equal(t, "No more retries left", message)
+	assert.True(t, verdict.stop, "limit is already exhausted")
+	assert.Equal(t, "No more retries left", verdict.message)
 }
 
 func TestRetryStop_NothingStopsIt(t *testing.T) {
-	woc, node, childIDs := retryFixture(t, 1, wfv1.NodeFailed)
+	woc, node, childIDs := retryFixture(t, 1)
 	lastChild, err := woc.wf.Status.Nodes.Get(childIDs[len(childIDs)-1])
 	require.NoError(t, err)
 
 	strategy := wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("5"), RetryPolicy: wfv1.RetryPolicyOnFailure}
-	stop, _, err := woc.retryStop(logging.TestContext(t.Context()), node, lastChild, childIDs, strategy)
+	verdict, err := woc.retryStop(logging.TestContext(t.Context()), node, lastChild, childIDs, strategy)
 	require.NoError(t, err)
-	assert.False(t, stop)
+	assert.False(t, verdict.stop)
 }
 
 // TestRetryStrategyTerminatedCounted drives the two backoff.maxDuration branches of
@@ -100,7 +101,7 @@ func TestRetryStrategyTerminatedCounted(t *testing.T) {
 		} {
 			t.Run(branch.name+"/"+tc.name, func(t *testing.T) {
 				ctx := logging.TestContext(t.Context())
-				woc, node, childIDs := retryFixture(t, tc.children, wfv1.NodeFailed)
+				woc, node, childIDs := retryFixture(t, tc.children)
 				now := time.Now()
 				for i, id := range childIDs {
 					child, err := woc.wf.Status.Nodes.Get(id)
@@ -132,5 +133,61 @@ func TestRetryStrategyTerminatedCounted(t *testing.T) {
 				assert.Equal(t, tc.want, count)
 			})
 		}
+	}
+}
+
+// TestRetryDurationStopLogsOneReason checks that when the duration budget and
+// the limit have both run out, the controller logs only the duration reason,
+// which is the one the node's message gives, and that with no budget it logs
+// the limit's. The duration branches ask
+// retryStop whether it would have stopped the retry anyway, and that question
+// must not log an answer of its own.
+func TestRetryDurationStopLogsOneReason(t *testing.T) {
+	reasons := []string{
+		"Max duration limit exceeded. Failing...",
+		"Backoff would exceed max duration limit. Failing...",
+		"No more retries left. Failing...",
+		"Node not set to be retried",
+		"retryStrategy.expression evaluated to false. Failing...",
+	}
+	for _, branch := range []struct {
+		name      string
+		backoff   *wfv1.Backoff
+		startedAt time.Duration
+		want      string
+	}{
+		{"MaxDurationExceeded", &wfv1.Backoff{Duration: "1s", MaxDuration: "1m"}, time.Hour, "Max duration limit exceeded. Failing..."},
+		{"BackoffWouldExceedMaxDuration", &wfv1.Backoff{Duration: "2h", MaxDuration: "1h"}, 0, "Backoff would exceed max duration limit. Failing..."},
+		// With no budget, the limit is the reason, and processNodeRetries logs it.
+		{"NoBudget", nil, 0, "No more retries left. Failing..."},
+	} {
+		t.Run(branch.name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			woc, node, childIDs := retryFixture(t, 4)
+			hook := logging.NewTestHook()
+			woc.log = logging.NewTestLogger(logging.Info, logging.Text, hook)
+			now := time.Now()
+			for i, id := range childIDs {
+				child, err := woc.wf.Status.Nodes.Get(id)
+				require.NoError(t, err)
+				if i == 0 {
+					child.StartedAt = metav1.NewTime(now.Add(-branch.startedAt))
+				}
+				child.FinishedAt = metav1.NewTime(now)
+				woc.wf.Status.Nodes.Set(ctx, id, *child)
+			}
+			strategy := wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("2"), RetryPolicy: wfv1.RetryPolicyOnFailure, Backoff: branch.backoff}
+
+			_, _, err := woc.processNodeRetries(ctx, node, strategy, &executeTemplateOpts{})
+			require.NoError(t, err)
+
+			var logged []string
+			for _, e := range hook.AllEntries() {
+				if slices.Contains(reasons, e.Msg) {
+					logged = append(logged, e.Msg)
+				}
+			}
+			assert.Equal(t, []string{branch.want}, logged)
+		})
 	}
 }
