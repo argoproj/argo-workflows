@@ -389,14 +389,14 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			// Pooled nodes have no pods of their own either; their tasks are shut down through their pools.
 			woc.endPooledTasksOnShutdownOrDeadline(reconcileCtx)
 			woc.failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(reconcileCtx)
+			// Merge the results the agent reported in the WorkflowTaskSet for
+			// HTTP and plugin nodes before reconcileTemplate, so the nodes that
+			// depend on them start in this operation. It runs only after the
+			// deadline and shutdown handling: HTTP and plugin nodes have no
+			// shutdown or deadline guard of their own, so a node failed there
+			// must not complete and start its dependants.
+			woc.taskSetResultReconciliation(reconcileCtx)
 		}
-		// Merge the results the agent reported in the WorkflowTaskSet for HTTP
-		// and plugin nodes before reconcileTemplate, so the nodes that depend
-		// on them start in this operation. It runs after deadline and shutdown
-		// handling: HTTP and plugin nodes have no shutdown or deadline guard of
-		// their own, so a node failed there must not complete and start its
-		// dependants.
-		woc.taskSetResultReconciliation(reconcileCtx)
 		woc.exportCompletedNodes(ctx)
 		woc.finishMergedTaskSetNodes(ctx)
 

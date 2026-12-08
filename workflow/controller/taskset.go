@@ -179,8 +179,9 @@ func (woc *wfOperationCtx) checkAgentTaskSetName() error {
 }
 
 // taskSetResultReconciliation merges the agent's results for HTTP and plugin
-// nodes into the workflow. operate calls it after pod reconciliation and the
-// deadline and shutdown handling, and before reconcileTemplate, so the
+// nodes into the workflow. operate calls it only when pod reconciliation
+// succeeds, after the deadline and shutdown handling, and before
+// reconcileTemplate, so the
 // reconcile that sees a node complete also starts the nodes that depend on it.
 func (woc *wfOperationCtx) taskSetResultReconciliation(ctx context.Context) {
 	if err := woc.mergeTaskSetResults(ctx); err != nil {

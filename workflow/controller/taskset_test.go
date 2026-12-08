@@ -475,6 +475,23 @@ func TestTaskSetResultNotMergedOnShutdown(t *testing.T) {
 	}
 }
 
+// When pod reconciliation fails, the shutdown handling does not run, so a
+// result is not merged either: it could complete a node shutdown should fail.
+func TestTaskSetResultNotMergedWhenPodReconciliationFails(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	woc, driverID := dispatchTaskSetChain(ctx, t, func(wf *wfv1.Workflow) {
+		wf.Spec.Shutdown = wfv1.ShutdownStrategyStop
+	})
+	// An object that is not a pod in the pod informer makes listing the
+	// workflow's pods fail.
+	require.NoError(t, woc.controller.PodController.TestingPodInformer().GetIndexer().Add(&apiv1.ConfigMap{
+		ObjectMeta: v1.ObjectMeta{Name: "not-a-pod", Namespace: woc.wf.Namespace, Labels: map[string]string{common.LabelKeyWorkflow: woc.wf.Name}},
+	}))
+	woc.operate(ctx)
+	assert.False(t, woc.wf.Status.Nodes[driverID].Fulfilled(), "the result is not merged")
+	assert.Nil(t, woc.wf.Status.Nodes.FindByDisplayName("component"), "the dependant does not start")
+}
+
 // A result that arrives once the workflow has passed its deadline does not
 // complete the node: the deadline fails it before results are merged, and a
 // dependant never starts.
