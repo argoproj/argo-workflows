@@ -12,6 +12,8 @@ import (
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/util/variables"
+	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
@@ -388,6 +390,38 @@ spec:
 `)
 			_, consumer := runUntilPod(ctx, t, controller, wf, tc.consumer, func(*wfv1.NodeStatus) apiv1.PodPhase { return apiv1.PodSucceeded })
 			assert.Equal(t, []string{"xx", "xx"}, consumer.Spec.Containers[1].Args)
+		})
+	}
+}
+
+// TestNodeRefPodNamePooled checks that a pooled node's podName is the worker
+// pod holding its task, or "" when no worker holds it, the same as
+// `{{workflow.failures}}` gives. A pooled node has no pod of its own, so the
+// name of one would be a pod that never existed.
+func TestNodeRefPodNamePooled(t *testing.T) {
+	released := pooledTask(wfv1.PooledTaskClaimed)
+	released.Release(metav1.Now())
+	for _, tc := range []struct {
+		name string
+		task *wfv1.PooledTaskStatus
+		want string
+	}{
+		{"Enqueued", pooledTask(wfv1.PooledTaskEnqueued), ""},
+		{"Claimed", pooledTask(wfv1.PooledTaskClaimed), "work-0123456789-abcde"},
+		{"Interrupted", pooledTask(wfv1.PooledTaskInterrupted), "work-0123456789-abcde"},
+		{"Released", released, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, woc := newPooledNodesWoc(t, "main", wfv1.NodeStatus{Name: pooledChild, Phase: wfv1.NodeRunning, PooledTask: tc.task})
+			node, err := woc.wf.GetNodeByName(pooledChild)
+			require.NoError(t, err)
+			for key, ref := range map[string]varkeys.NodeRefKeys{"steps.a.podName": varkeys.StepsNodeRef, "tasks.a.podName": varkeys.TasksNodeRef} {
+				scope := &wfScope{scope: variables.NewScope()}
+				woc.buildLocalScope(scope, ref, "a", node)
+				got, ok := scope.scope.AsAnyMap()[key]
+				require.True(t, ok, "%s is set", key)
+				assert.Equal(t, tc.want, got, key)
+			}
 		})
 	}
 }
