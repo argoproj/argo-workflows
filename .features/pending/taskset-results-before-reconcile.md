@@ -1,8 +1,13 @@
-Description: Start dependants of HTTP and plugin nodes in the reconcile that merges their result
+Description: HTTP and plugin steps no longer delay the steps that follow them
 Authors: [ricCap](https://github.com/ricCap)
 Component: General
 Issues: 17244
 
-The controller merges HTTP and executor-plugin results before it starts ready nodes, as it does for pod nodes.
-The reconcile that completes such a node also starts any nodes that the result makes ready to run, rather than leaving them to the next reconcile.
-A result the agent has already reported is merged even when the workflow is being stopped or terminated or has passed its deadline, as a pod node's result is, rather than the node being failed.
+When an HTTP or executor-plugin step finishes, the steps that depend on it now start straight away.
+Previously they started only on the controller's next pass over the workflow, which could be up to `DEFAULT_REQUEUE_TIME` (10 seconds by default) later.
+Container steps already worked this way.
+The difference is largest in workflows that chain plugin steps and container steps, where every link in the chain used to wait.
+
+The result of an HTTP or plugin step is now also kept when it has already arrived and the workflow is then stopped, terminated or passes its deadline.
+Previously the step was marked failed even though it had finished.
+Container steps already behaved this way.
