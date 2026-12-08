@@ -23,31 +23,16 @@ It then comments on the original PR with a link to the backport PR.
 An Approver must review and merge the backport PR once its CI passes.
 
 If the cherry-pick fails, usually because of a merge conflict, the bot comments on the original PR with a link to the workflow logs.
-You then need to backport the fix manually.
+A maintainer then backports the fix manually, as described below.
 
 ## Manual Process
 
-To create a backport PR by hand:
+When the bot cannot cherry-pick a fix, a maintainer backports it by hand.
+How they do the cherry-pick and resolve the conflicts is up to them.
 
-```bash
-git fetch upstream
-git checkout -b backport-my-fix-to-x.y upstream/release-x.y
-git cherry-pick <commit hash of your fix on main>
-# Resolve any merge conflicts, then run `git cherry-pick --continue`
-git push origin backport-my-fix-to-x.y
-```
+Open the backport PR against `release-x.y` and give it the title the bot would have used:
 
-Open a PR against `release-x.y`, titled `<original title> (cherry-pick #<PR number> for x.y)`.
+`<original title> (cherry-pick #<PR number> for x.y)`
 
-If you backport to more than one release, cherry-pick the resolved commit from your first backport rather than resolving the same conflicts again from `main`:
-
-```bash
-git rev-parse HEAD
-# Note the commit hash
-git checkout -b backport-my-fix-to-x.<y-1> upstream/release-x.<y-1>
-git cherry-pick <commit hash from the previous backport>
-# Resolve any merge conflicts, then run `git cherry-pick --continue`
-git push origin backport-my-fix-to-x.<y-1>
-```
-
-Then open a PR against `release-x.<y-1>`.
+For example, `fix(server): stop workflow log requests without logOptions from panicking (cherry-pick #17760 for 4.1)`.
+Keeping manual and bot backports in one format keeps them easy to find and makes the release notes consistent.

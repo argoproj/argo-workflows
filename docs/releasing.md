@@ -56,7 +56,7 @@ Update these three items ([`new-features.md`](new-features.md), [`upgrading.md`]
 
 There should be no changes between the final release candidate and the actual release.
 For the final release you should create a tag at the same place as the final release candidate.
-You must also create a `release/<version>` branch from that same point.
+You must also create a `release-x.y` branch (for example `release-4.2`) from that same point.
 
 Ensure you've run `make docs` and that docs/tested-kubernetes-versions.md is updated with some versions.
 This must be done on the new branch (otherwise it won't generate a file) but can be pushed after the release is generated.
