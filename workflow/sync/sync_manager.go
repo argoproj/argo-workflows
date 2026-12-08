@@ -65,7 +65,7 @@ const (
 func NewLockManager(ctx context.Context, kubectlConfig kubernetes.Interface, namespace string, config *config.SyncConfig, getSyncLimit GetSyncLimit, nextWorkflow NextWorkflow, workflowExists WorkflowExists, ensureDBConnection bool) (*Manager, error) {
 	var sessionProxy *sqldb.SessionProxy
 	var err error
-	if config != nil && ensureDBConnection {
+	if config != nil && ensureDBConnection && (config.PostgreSQL != nil || config.MySQL != nil) {
 		sessionProxy, err = sqldb.NewSessionProxy(ctx, sqldb.SessionProxyConfig{KubectlConfig: kubectlConfig, Namespace: namespace, DBConfig: config.DBConfig})
 		if err != nil {
 			return nil, err
