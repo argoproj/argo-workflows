@@ -34,16 +34,17 @@
           toolVersions = {
             kubeauto = "0.0.7";
             mockery = "3.8.1";
-            controllerTools = "0.18.0";
+            # renovate: datasource=go depName=sigs.k8s.io/controller-tools
+            controllerTools = "0.23.0";
             # renovate: datasource=go depName=k8s.io/code-generator
-            codeGenerator = "0.35.4";
+            codeGenerator = "0.37.2";
             # renovate: datasource=go depName=google.golang.org/protobuf
             protocGenGo = "1.36.12";
             # renovate: datasource=go depName=google.golang.org/grpc/cmd/protoc-gen-go-grpc
             protocGenGoGrpc = "1.6.2";
             # renovate: datasource=go depName=github.com/grpc-ecosystem/grpc-gateway/v2
             grpcGateway = "2.34.0";
-            kubeOpenapi = "0.0.0-20220124234850-424119656bbf";
+            kubeOpenapi = "0.0.0-20260821135717-be32def86098";
             goSwagger = "0.33.1";
             goimports = "0.35.0";
             gotestsum = "1.12.3";
@@ -301,9 +302,9 @@
                 owner = "kubernetes-sigs";
                 repo = "controller-tools";
                 rev = "v${version}";
-                sha256 = "sha256-zrh6GWFivs1fqkvaN6MSiYoCuPbiTQ6mJz4d69Wb7lo=";
+                sha256 = "sha256-BvFMLjxC5iZk9gmTgMA6ZFBHXwGzi35sz63uVB0A+xs=";
               };
-              vendorHash = "sha256-criu2UyNkGaVQnIxrjzIU4D389DbCcjG/kn3kfoD5yE=";
+              vendorHash = "sha256-eGp5KRangcOwvAEFDJrKBFZGLqB4tqK2AiltFlG4hM0=";
             });
 
             k8sio-tools = pkgs.buildGoModule rec {
@@ -314,9 +315,9 @@
                 owner = "kubernetes";
                 repo = "code-generator";
                 rev = "v${version}";
-                sha256 = "sha256-rbwVqLeXE42gQPm53YAmz1BbSVQsMVe6BzGiIquGjYk=";
+                sha256 = "sha256-5c72/ySGNA1FtU0LVn4GyFvkIMUfD/FRtBgG5QrLqK4=";
               };
-              vendorHash = "sha256-H+ujA7hpzGqbRP+BuqNALg+RzwnB2vaS9Vf7kHOeHKg=";
+              vendorHash = "sha256-ZeeY4CLIwZ77pKK2yX2LoE83ij4Sp0Bs2u3xTIZOHsg=";
               doCheck = false;
             };
 
@@ -365,11 +366,11 @@
               src = pkgs.fetchFromGitHub {
                 owner = "kubernetes";
                 repo = "kube-openapi";
-                rev = "424119656bbf";
-                hash = "sha256-rkI7r75euOv9c0QpGpLTfatFq5S3npynmKKNlflAHug=";
+                rev = "be32def86098";
+                hash = "sha256-qOHlpI97/0PLP1qF1RwogcorySTVb2uotOOfeZjfN6w=";
               };
               subPackages = [ "cmd/openapi-gen" ];
-              vendorHash = "sha256-2PETLn3oDGIsyUQS7cY0XGTdMZvr7LCCc9fcltP0L80=";
+              vendorHash = "sha256-N1jTUaAY16/cFIlyNLMrVwir4eitc3ULIH3T4cVd2hg=";
               doCheck = false;
             };
 
