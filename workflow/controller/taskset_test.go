@@ -492,34 +492,83 @@ func TestTaskSetResultNotMergedAfterDeadline(t *testing.T) {
 	assert.Equal(t, wfv1.WorkflowFailed, woc.wf.Status.Phase)
 }
 
-// A task set result that matches no node makes the merge fail. The error is
-// logged, and the unfinished HTTP and plugin nodes are still handed to the
-// agent.
-func TestTaskSetMergeErrorDoesNotBlockDispatch(t *testing.T) {
+// A task set result for a node the workflow does not have is skipped, and the
+// other results are still merged.
+func TestTaskSetResultForUnknownNodeSkipped(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	// The first operation starts the workflow and dispatches the driver; it
-	// does not merge results, so the merge error needs a second operation.
 	woc := startTaskSetWorkflow(ctx, t, taskSetChainWf)
-	wf, controller := woc.wf, woc.controller
 	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
 	require.NotNil(t, driver)
+	woc = reportTaskSetResults(ctx, t, woc, map[string]wfv1.NodeResult{
+		"no-such-node": {Phase: wfv1.NodeSucceeded},
+		driver.ID:      {Phase: wfv1.NodeSucceeded},
+	}, nil)
+	require.NoError(t, woc.mergeTaskSetResults(ctx))
+	assert.Equal(t, wfv1.NodeSucceeded, woc.wf.Status.Nodes[driver.ID].Phase)
+	assert.NotContains(t, woc.wf.Status.Nodes, "no-such-node")
+}
 
-	// Take the driver out of the task set so that only the second operation
-	// can put it back.
-	taskSets := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace)
-	ts, err := taskSets.Get(ctx, wf.Name, v1.GetOptions{})
-	require.NoError(t, err)
-	require.Contains(t, ts.Spec.Tasks, driver.ID)
-	ts.Spec.Tasks = nil
-	_, err = taskSets.Update(ctx, ts, v1.UpdateOptions{})
-	require.NoError(t, err)
-	woc = reportTaskSetResults(ctx, t, woc, map[string]wfv1.NodeResult{"no-such-node": {Phase: wfv1.NodeSucceeded}}, nil)
-	require.Error(t, woc.mergeTaskSetResults(ctx), "the result for no node makes the merge fail")
+// When the operation that completes a pod node and dispatches its HTTP
+// dependant fails to save the workflow, the agent may report the dependant's
+// result before the workflow has the node. The next operation completes the
+// pod node again and creates the dependant again, with the same ID, and its
+// result is then merged, so the workflow completes.
+func TestTaskSetResultRecoversFromFailedWorkflowUpdate(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	woc := startTaskSetWorkflow(ctx, t, `
+metadata:
+  name: taskset-update-fails
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: driver
+        template: pod
+      - name: component
+        template: http
+        depends: driver
+  - name: pod
+    container:
+      image: alpine
+  - name: http
+    http:
+      url: http://localhost
+`)
+	controller := woc.controller
+	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
+	require.NotNil(t, driver)
+	r4SetPodsPhase(t, ctx, woc, apiv1.PodSucceeded, r4PodForNode(driver.Name))
+
+	failUpdate := true
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failUpdate {
+			return true, nil, apierr.NewInternalError(errors.New("connection reset by peer"))
+		}
+		return false, nil, nil
+	})
+	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
 	woc.operate(ctx)
-	assert.Equal(t, wfv1.NodePending, woc.wf.Status.Nodes[driver.ID].Phase)
-	ts, err = taskSets.Get(ctx, wf.Name, v1.GetOptions{})
+	require.True(t, woc.reapplyFailed, "the workflow update failed")
+	component := woc.wf.Status.Nodes.FindByDisplayName("component")
+	require.NotNil(t, component)
+	r4SetPodsPhase(t, ctx, woc, apiv1.PodRunning, r4AgentPod(woc))
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{component.ID: {Phase: wfv1.NodeSucceeded}})
+	failUpdate = false
+
+	workflows := controller.wfclientset.ArgoprojV1alpha1().Workflows(woc.wf.Namespace)
+	stored, err := workflows.Get(ctx, woc.wf.Name, v1.GetOptions{})
 	require.NoError(t, err)
-	assert.Contains(t, ts.Spec.Tasks, driver.ID, "the driver is dispatched despite the merge error")
+	require.NotContains(t, stored.Status.Nodes, component.ID, "the stored workflow does not have the dependant")
+	for i := 0; i < 3 && !stored.Status.Phase.Completed(); i++ {
+		newWorkflowOperationCtx(ctx, stored, controller).operate(ctx)
+		stored, err = workflows.Get(ctx, woc.wf.Name, v1.GetOptions{})
+		require.NoError(t, err)
+	}
+	assert.Equal(t, wfv1.NodeSucceeded, stored.Status.Nodes[component.ID].Phase)
+	assert.Equal(t, wfv1.WorkflowSucceeded, stored.Status.Phase)
 }
 
 // A workflow labelled completed is not processed further, so a stale task set

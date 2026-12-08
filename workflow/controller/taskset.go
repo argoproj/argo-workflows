@@ -237,9 +237,9 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 }
 
 // mergeTaskSetResults copies the results the agent has reported in the
-// WorkflowTaskSet onto their nodes. A node it completes is finished after
-// exportCompletedNodes has exported its globalName outputs in completion
-// order, by finishMergedTaskSetNodes.
+// WorkflowTaskSet onto their nodes. A node it completes is finished, by
+// finishMergedTaskSetNodes, after exportCompletedNodes has exported its
+// globalName outputs.
 func (woc *wfOperationCtx) mergeTaskSetResults(ctx context.Context) error {
 	workflowTaskSet, err := woc.getWorkflowTaskSet()
 	if err != nil {
@@ -251,9 +251,12 @@ func (woc *wfOperationCtx) mergeTaskSetResults(ctx context.Context) error {
 		for nodeID, taskResult := range workflowTaskSet.Status.Nodes {
 			node, err := woc.wf.Status.Nodes.Get(nodeID)
 			if err != nil {
-				woc.log.Warn(ctx, "returning but assumed validity before")
-				woc.log.WithField("nodeID", nodeID).Error(ctx, "was unable to obtain node for nodeID")
-				return err
+				// No node yet: the operation that created and dispatched it
+				// failed to save the workflow, and the next one has not created
+				// it again. Merge the other results; this one is merged once the
+				// node exists.
+				woc.log.WithField("nodeID", nodeID).Warn(ctx, "skipping a TaskSet result for a node the workflow does not have")
+				continue
 			}
 			// A node already finished, e.g. errored because the agent pod
 			// failed, must not be overwritten by a stale result.
