@@ -123,8 +123,13 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 		// If any of the node's children need an HTTP reconciliation, the parent node will also need one
 		childNodeName, err := woc.wf.Status.Nodes.GetName(child)
 		if err != nil {
-			woc.log.WithField("nodeID", child).WithFatal().Error(ctx, "was unable to get child node name for nodeID")
-			panic("unable to obtain child node name")
+			// A child ID can be linked before its node is created: e.g. a DAG task is connected via
+			// connectDependencies, then executeTemplate returns ErrDeadlineExceeded (MAX_OPERATION_TIME)
+			// before initializing the node. Node IDs are deterministic, so the node is created on the
+			// next reconcile. A node that does not exist cannot be a TaskSet node, so skip it rather
+			// than crashing the controller.
+			woc.log.WithField("nodeID", child).Warn(ctx, "was unable to get child node name, skipping")
+			continue
 		}
 		if woc.nodeRequiresTaskSetReconciliation(ctx, childNodeName) {
 			return true
