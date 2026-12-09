@@ -4,6 +4,7 @@ import * as React from 'react';
 import {GraphViewer} from '../../shared/components/editors/graph-viewer';
 import {MetadataEditor} from '../../shared/components/editors/metadata-editor';
 import {WorkflowParametersEditor} from '../../shared/components/editors/workflow-parameters-editor';
+import {Notice} from '../../shared/components/notice';
 import {ObjectEditor} from '../../shared/components/object-editor';
 import type {Lang} from '../../shared/components/object-parser';
 import {Workflow} from '../../shared/models';
@@ -14,7 +15,7 @@ export function WorkflowEditor({
     onError,
     onChange,
     onLangChange,
-    workflow,
+    workflow: value,
     serialization,
     lang
 }: {
@@ -27,6 +28,9 @@ export function WorkflowEditor({
     onLangChange: (lang: Lang) => void;
     selectedTabKey?: string;
 }) {
+    const workflow = value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
+    const templateRef = workflow?.spec?.workflowTemplateRef;
+    const canPreviewGraph = workflow?.spec && (workflow.metadata || (templateRef?.clusterScope && templateRef.name));
     return (
         <Tabs
             key='tabs'
@@ -40,7 +44,7 @@ export function WorkflowEditor({
                     content: (
                         <ObjectEditor
                             type='io.argoproj.workflow.v1alpha1.Workflow'
-                            value={workflow || {}}
+                            value={workflow}
                             text={serialization}
                             lang={lang}
                             onLangChange={onLangChange}
@@ -61,7 +65,11 @@ export function WorkflowEditor({
                 {
                     key: 'graph',
                     title: 'Graph',
-                    content: workflow?.spec && workflow?.metadata && <GraphViewer workflowDefinition={workflow} />
+                    content: canPreviewGraph ? (
+                        <GraphViewer workflowDefinition={workflow} />
+                    ) : (
+                        <Notice>Enter workflow metadata and spec in the Manifest tab to view the graph.</Notice>
+                    )
                 }
             ]}
         />

@@ -9,8 +9,7 @@ export const Button = ({
     title,
     outline,
     icon,
-    className,
-    disabled
+    className
 }: {
     onClick: MouseEventHandler;
     children?: ReactNode;
@@ -18,13 +17,11 @@ export const Button = ({
     outline?: boolean;
     icon?: Icon;
     className?: string;
-    disabled?: boolean;
 }) => (
     <button
         style={{marginBottom: 2, marginRight: 2}}
         className={'argo-button ' + (!outline ? 'argo-button--base' : 'argo-button--base-o') + ' ' + (className || '')}
         title={title}
-        disabled={disabled}
         onClick={onClick}>
         {icon && <i className={'fa fa-' + icon} />} {children}
     </button>
