@@ -281,13 +281,18 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 			woc.wf.Status.Nodes.Set(ctx, nodeID, *newNode)
 			woc.updated = true
 		}
-		if rescue && !old.Completed() {
+		if rescue && (!old.Completed() || woc.wf.Status.IsTaskResultIncomplete(nodeID)) {
 			// Mark after the merge: newNode is rebuilt from the pre-mark
 			// snapshot, so a result carrying outputs or progress would store
-			// TaskResultSynced=false again and undo the rescue. A node the
+			// TaskResultSynced=false again and undo the rescue. The mark runs
+			// while the completion is still not recorded: the node's sync
+			// flag, or a legacy completion-map entry — a workflow persisted
+			// by an older controller keeps its sync state in that map, and a
+			// false entry there keeps TaskResultsInProgress() true, so
+			// markWorkflowPhase refuses to complete the workflow. A node the
 			// controller already completed stays as it is — re-marking it
 			// every pass would be a no-op write — while a mark that changes
-			// the flag must persist even when it is the pass's only change.
+			// the state must persist even when it is the pass's only change.
 			woc.wf.Status.MarkTaskResultComplete(ctx, nodeID)
 			woc.updated = true
 		}

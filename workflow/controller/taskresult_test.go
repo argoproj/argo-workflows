@@ -265,3 +265,61 @@ func TestTaskResultTimeout_RescuedPodDeleted(t *testing.T) {
 	assert.True(t, a.Fulfilled(), "a rescued node must remain synced, got synced=%v", a.TaskResultSynced)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, "B is still running")
 }
+
+// TestTaskResultTimeout_LegacyCompletionMap: a workflow persisted by an
+// older controller keeps its task-result sync state in the legacy
+// TaskResultsCompletionStatus map instead of the node's TaskResultSynced
+// flag: MarkTaskResultIncomplete and MarkTaskResultComplete write the map
+// and leave the flag alone when the map exists. The timeout rescue must
+// complete the entry there as well — a false entry keeps
+// TaskResultsInProgress() true, and markWorkflowPhase then refuses to
+// complete the workflow, so it stays Running for ever.
+//
+// The state below is what such a workflow looks like once its node has
+// finished: the phase is completed, the map still says the result never
+// completed, and the flag is unset. Before the rescue was narrowed to
+// "not old.Completed()", the mark was skipped for exactly this node — its
+// phase is completed, so old.Completed() is true — and the map entry stayed
+// false.
+func TestTaskResultTimeout_LegacyCompletionMap(t *testing.T) {
+	t.Setenv("RECENTLY_STARTED_POD_DURATION", "0s")
+	t.Setenv("RECENTLY_DELETED_POD_DURATION", "0s")
+	t.Setenv("TASK_RESULT_TIMEOUT_DURATION", "0s")
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(r4C28DAG)
+	require.NoError(t, validate.Workflow(ctx, nil, nil, wf.DeepCopy(), nil, validate.Opts{}))
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+
+	woc := r4Operate(t, ctx, controller, wf)
+	makePodsPhase(ctx, woc, apiv1.PodRunning, r4IncompleteTaskResult(ctx, t))
+	woc = r4Operate(t, ctx, controller, woc.wf)
+	makePodsPhase(ctx, woc, apiv1.PodFailed, withTerminatedContainers)
+	woc = r4Operate(t, ctx, controller, woc.wf)
+
+	a := woc.wf.Status.Nodes.FindByDisplayName("A")
+	require.NotNil(t, a)
+	require.Equal(t, wfv1.NodeFailed, a.Phase)
+
+	// The legacy shape: the map holds the sync state, the flag is unset, and
+	// the entry still says the result never completed.
+	node := woc.wf.Status.Nodes[a.ID]
+	node.TaskResultSynced = nil
+	node.FinishedAt = metav1.NewTime(time.Now().Add(-time.Hour))
+	woc.wf.Status.Nodes[a.ID] = node
+	woc.wf.Status.TaskResultsCompletionStatus = map[string]bool{a.ID: false}
+	updated, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(woc.wf.Namespace).Update(ctx, woc.wf, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	woc.wf = updated
+
+	woc = r4Operate(t, ctx, controller, woc.wf)
+	dumpNodes(t, "after task-result timeout with a legacy completion map", woc.wf)
+
+	require.NotNil(t, woc.wf.Status.TaskResultsCompletionStatus)
+	assert.True(t, woc.wf.Status.TaskResultsCompletionStatus[a.ID],
+		"the timeout rescue must complete the legacy completion-map entry")
+	assert.False(t, woc.wf.Status.TaskResultsInProgress(),
+		"a false completion-map entry keeps the workflow from ever completing")
+	assert.True(t, woc.wf.Status.Phase.Completed(),
+		"the workflow must complete, got %s", woc.wf.Status.Phase)
+}
