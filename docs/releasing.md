@@ -18,7 +18,11 @@ Before you release, get any open backport PRs that should be in the release merg
 
 ```bash
 gh pr list --repo argoproj/argo-workflows --base release-4.1
+gh run list --repo argoproj/argo-workflows --workflow cherry-pick.yml --status failure
 ```
+
+Each failed run is named after the original PR.
+One run covers all of a PR's `cherry-pick/x.y` labels, so check the bot's comments on that PR to see which release failed and whether it already has a manual backport.
 
 Don't backport:
 

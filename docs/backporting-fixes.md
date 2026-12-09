@@ -4,7 +4,7 @@ After your PR is merged into `main`, you may want to backport it to earlier rele
 You can backport a PR when:
 
 * It is merged into `main`.
-* It is a bug fix, or a dependency upgrade that fixes a known security issue.
+* It is a bug fix, a docs fix, a CI fix the release pipeline needs, or a dependency upgrade that fixes a known security issue.
 * It does not introduce breaking changes.
 * It targets a [supported release](releases.md#supported-versions).
 
@@ -23,12 +23,12 @@ It then comments on the original PR with a link to the backport PR.
 An Approver must review and merge the backport PR once its CI passes.
 
 If the cherry-pick fails, usually because of a merge conflict, the bot comments on the original PR with a link to the workflow logs.
-A maintainer then backports the fix manually, as described below.
+The fix then needs a manual backport, as described below.
 
 ## Manual Process
 
-When the bot cannot cherry-pick a fix, a maintainer backports it by hand.
-How they do the cherry-pick and resolve the conflicts is up to them.
+When the bot cannot cherry-pick a fix, anyone can backport it by hand, usually the PR's author or the maintainer who merged it.
+How you do the cherry-pick and resolve the conflicts is up to you.
 
 Open the backport PR against `release-x.y` and give it the title the bot would have used:
 
