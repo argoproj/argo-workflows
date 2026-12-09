@@ -860,6 +860,9 @@ func FormulateResubmitWorkflow(ctx context.Context, wf *wfv1.Workflow, memoized 
 			markSubtree(wf.Status.Nodes, id, plan.toDelete)
 		}
 	}
+	if err = refuseActorRerun(wf, plan); err != nil {
+		return nil, err
+	}
 
 	// Apply the plan under the new workflow name. Node IDs are derived from node
 	// names, which start with the workflow name, so every name, ID and
@@ -877,8 +880,8 @@ func FormulateResubmitWorkflow(ctx context.Context, wf *wfv1.Workflow, memoized 
 		node.Name = rename(node.Name)
 		node.StartedAt = now
 		node.FinishedAt = now
-		if node.Type == wfv1.NodeTypePod {
-			// A completed pod is memoized: it keeps its phase and outputs but
+		if node.Type == wfv1.NodeTypePod || node.Type == wfv1.NodeTypeActor {
+			// A completed pod or actor step is memoized: it keeps its phase and outputs but
 			// becomes a placeholder that points at the pod of the original
 			// workflow rather than expecting one here. A failed pod is only
 			// still here because the workflow carried on past it, through
@@ -888,6 +891,8 @@ func FormulateResubmitWorkflow(ctx context.Context, wf *wfv1.Workflow, memoized 
 			// A pooled task's ledger, like a pod, belongs to the original
 			// workflow: the placeholder isn't pooled.
 			node.PooledTask = nil
+			// So does an actor step's task: the placeholder has no actor.
+			node.ActorTask = nil
 			if node.FailedOrError() {
 				node.Message = fmt.Sprintf("original pod: %s: %s", node.ID, node.Message)
 			} else {
@@ -1535,6 +1540,9 @@ func FormulateRetryWorkflow(ctx context.Context, wf *wfv1.Workflow, restartSucce
 
 	plan, err := planReset(ctx, wf, restartSuccessful, nodeFieldSelector, len(parameters) > 0)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err = refuseActorRerun(wf, plan); err != nil {
 		return nil, nil, err
 	}
 	applyResetPlan(ctx, wf, newWf, plan, nil, nil)
