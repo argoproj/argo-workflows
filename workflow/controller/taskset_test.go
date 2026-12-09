@@ -106,7 +106,8 @@ func TestCreateTaskSetLeavesAPooledTaskSet(t *testing.T) {
 	// Nor does removing the finished tasks' status, which would also label
 	// the TaskSet completed.
 	woc.wf.Status.Phase = wfv1.WorkflowError
-	require.ErrorIs(t, woc.removeCompletedTaskSetStatus(ctx, woc.wf.Status.Nodes), errPooledTaskSetName)
+	_, rmErr := woc.removeCompletedTaskSetStatus(ctx, woc.wf.Status.Nodes)
+	require.ErrorIs(t, rmErr, errPooledTaskSetName)
 	got, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, v1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, pooled.Spec.Tasks, got.Spec.Tasks)
@@ -152,7 +153,7 @@ func TestRemoveCompletedTaskSetStatus(t *testing.T) {
 		_, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets("default").Create(ctx, &ts, v1.CreateOptions{})
 		require.NoError(t, err)
 		woc := newWorkflowOperationCtx(ctx, wf, controller)
-		err = woc.removeCompletedTaskSetStatus(ctx, woc.wf.Status.Nodes)
+		_, err = woc.removeCompletedTaskSetStatus(ctx, woc.wf.Status.Nodes)
 		require.NoError(t, err)
 		tslist, err := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets("default").List(ctx, v1.ListOptions{})
 		require.NoError(t, err)
@@ -177,7 +178,7 @@ func TestNonHTTPTemplateScenario(t *testing.T) {
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
 	t.Run("removeCompletedTaskSetStatus", func(t *testing.T) {
 		woc.operate(ctx)
-		err := woc.removeCompletedTaskSetStatus(ctx, woc.wf.Status.Nodes)
+		_, err := woc.removeCompletedTaskSetStatus(ctx, woc.wf.Status.Nodes)
 		require.NoError(t, err)
 	})
 }

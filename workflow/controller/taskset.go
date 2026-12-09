@@ -123,12 +123,22 @@ func (woc *wfOperationCtx) hasTaskSetNodes() bool {
 	})
 }
 
-func (woc *wfOperationCtx) removeCompletedTaskSetStatus(ctx context.Context, nodes wfv1.Nodes) error {
+// removeCompletedTaskSetStatus removes the status and task of every fulfilled
+// task set node. It returns the task set as it was before the removal, so a
+// failed workflow update can put the removed entries back.
+func (woc *wfOperationCtx) removeCompletedTaskSetStatus(ctx context.Context, nodes wfv1.Nodes) (*wfv1.WorkflowTaskSet, error) {
 	// Avoid sending empty patches when there are no completed taskset nodes to remove.
 	if !nodes.Any(func(node wfv1.NodeStatus) bool {
 		return node.IsTaskSetNode() && node.Fulfilled()
 	}) {
-		return nil
+		return nil, nil
+	}
+	removed, err := woc.getWorkflowTaskSet()
+	if err != nil {
+		return nil, err
+	}
+	if removed != nil {
+		removed = removed.DeepCopy()
 	}
 	tasksPatch, nodesPatch := woc.getDeleteTaskAndNodePatch(nodes)
 	if woc.wf.Status.Fulfilled() {
@@ -139,9 +149,34 @@ func (woc *wfOperationCtx) removeCompletedTaskSetStatus(ctx context.Context, nod
 		}
 	}
 	if err := woc.mergePatchTaskSet(ctx, nodesPatch, "status"); err != nil {
-		return err
+		return removed, err
 	}
-	return woc.mergePatchTaskSet(ctx, tasksPatch)
+	return removed, woc.mergePatchTaskSet(ctx, tasksPatch)
+}
+
+// restoreTaskSetEntries puts back the task set entries removed before a
+// workflow update that failed. The agent runs each task once, so a result
+// dropped here would never be re-merged and its node would stay pending
+// forever.
+func (woc *wfOperationCtx) restoreTaskSetEntries(ctx context.Context, removed *wfv1.WorkflowTaskSet) {
+	if removed == nil || (len(removed.Spec.Tasks) == 0 && len(removed.Status.Nodes) == 0) {
+		return
+	}
+	tasksPatch := map[string]any{
+		"metadata": metav1.ObjectMeta{
+			Labels: map[string]string{
+				common.LabelKeyCompleted: "false",
+			},
+		},
+		"spec": wfv1.WorkflowTaskSetSpec{Tasks: removed.Spec.Tasks},
+	}
+	if err := woc.mergePatchTaskSet(ctx, tasksPatch); err != nil {
+		woc.log.WithError(err).Warn(ctx, "failed to restore removed taskset tasks")
+	}
+	nodesPatch := map[string]any{"status": wfv1.WorkflowTaskSetStatus{Nodes: removed.Status.Nodes}}
+	if err := woc.mergePatchTaskSet(ctx, nodesPatch, "status"); err != nil {
+		woc.log.WithError(err).Warn(ctx, "failed to restore removed taskset status")
+	}
 }
 
 func (woc *wfOperationCtx) getWorkflowTaskSet() (*wfv1.WorkflowTaskSet, error) {

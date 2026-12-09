@@ -883,14 +883,18 @@ func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 		}
 	}
 
-	// Remove completed taskset status before update workflow.
-	err = woc.removeCompletedTaskSetStatus(ctx, nodes)
+	// Remove completed taskset status before updating the workflow, so the task
+	// set is clean by the time this update's phases are visible. If the update
+	// fails the removed entries are restored: the agent runs each node once, so
+	// a result dropped here would leave its node pending forever.
+	removed, err := woc.removeCompletedTaskSetStatus(ctx, nodes)
 	if err != nil {
 		woc.log.WithError(err).Warn(ctx, "error updating taskset")
 	}
 
 	if wf, err := wfClient.Update(ctx, woc.wf, metav1.UpdateOptions{}); err != nil {
 		woc.log.WithField("error", err).WithField("reason", apierr.ReasonForError(err)).Info(ctx, "Error updating workflow")
+		woc.restoreTaskSetEntries(ctx, removed)
 		if argokubeerr.IsRequestEntityTooLargeErr(err) {
 			woc.persistWorkflowSizeLimitErr(ctx, wfClient, err)
 			return
@@ -904,6 +908,7 @@ func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 		woc.log.Info(ctx, "Re-applying updates on latest version and retrying update")
 		wf, err = woc.reapplyUpdate(ctx, wfClient, nodes)
 		if err != nil {
+			woc.restoreTaskSetEntries(ctx, removed)
 			woc.markInMemoryReapplyFailed()
 			woc.log.WithError(err).Info(ctx, "Failed to re-apply update")
 			return
