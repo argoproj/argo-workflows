@@ -64,11 +64,12 @@
       "enabled": false
     },
     {
-      "description": "Use conservative lock file updates on release branches",
+      "description": "Use conservative lock file updates for npm on release branches; in-range-only on exact pins (Go modules, Docker tags, actions) would block every non-security update",
       "matchBaseBranches": [
         "release-4.0",
         "release-4.1"
       ],
+      "matchManagers": ["npm"],
       "rangeStrategy": "in-range-only"
     },
     {
