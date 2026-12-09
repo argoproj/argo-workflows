@@ -725,6 +725,7 @@ func (woc *wfOperationCtx) dispatchActorTask(ctx context.Context, node *wfv1.Nod
 	updated.ActorTask = &wfv1.ActorTaskStatus{
 		ActorName:    actorName,
 		DispatchedAt: metav1.Now(),
+		Deadline:     actorTaskDeadline(woc.workflowDeadline, tmpl, node, opts, time.Now()),
 	}
 	updated.Message = ""
 	woc.wf.Status.Nodes.Set(ctx, node.ID, *updated)
@@ -753,9 +754,16 @@ func (woc *wfOperationCtx) offerActorTask(ctx context.Context, node *wfv1.NodeSt
 	if err != nil {
 		return err
 	}
+	var scope string
+	if idx := woc.actorRecordIndex(node.ActorTask.ActorName); idx >= 0 {
+		scope = woc.wf.Status.Actors[idx].Scope
+	}
 	task := wfv1.ActorTask{
 		ActorName:           node.ActorTask.ActorName,
+		Scope:               scope,
 		IncludeScriptOutput: includeScriptOutput,
+		Deadline:            node.ActorTask.Deadline,
+		GracePeriod:         &metav1.Duration{Duration: woc.actorSettings.gracePeriod},
 		TraceContext:        traceContext(ctx),
 	}
 	// As for a pod, progress is reported only when both ticks are set.
@@ -851,6 +859,7 @@ func (woc *wfOperationCtx) reconcileActors(ctx context.Context) {
 	if len(woc.wf.Status.Actors) == 0 {
 		return
 	}
+	woc.backstopActorTasks(ctx)
 	woc.pollActors(ctx)
 	woc.endActorSteps(ctx)
 }
@@ -1038,10 +1047,4 @@ func (woc *wfOperationCtx) actorResultFinal(node *wfv1.NodeStatus) bool {
 	}
 	result, ok := obj.(*wfv1.WorkflowTaskResult)
 	return ok && outputsFinalized(result) && result.Phase.Fulfilled(nil)
-}
-
-// actorTaskHandedOut reports whether the actor node's task was handed out:
-// its executor may be running it.
-func actorTaskHandedOut(node *wfv1.NodeStatus) bool {
-	return node.Type == wfv1.NodeTypeActor && node.ActorTask != nil && node.ActorTask.TaskResultUID != ""
 }

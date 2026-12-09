@@ -1603,7 +1603,8 @@ func (woc *wfOperationCtx) failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(ct
 		}
 		// Only fail nodes that are not part of exit handler if we are "Stopping" or all pods if we are "Terminating"
 		if woc.GetShutdownStrategy().Enabled() && !woc.GetShutdownStrategy().ShouldExecute(node.IsPartOfExitHandler(ctx, nodes)) {
-			// fail suspended nodes or taskset nodes when shutting down
+			// fail suspended nodes or taskset nodes when shutting down; an
+			// actor node's failure interrupts its task
 			if node.IsActiveSuspendNode() || node.IsTaskSetNode() {
 				message := fmt.Sprintf("Stopped with strategy '%s'", woc.GetShutdownStrategy())
 				woc.markNodePhase(ctx, node.Name, wfv1.NodeFailed, message)
@@ -1632,7 +1633,7 @@ func (woc *wfOperationCtx) failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(ct
 
 		// fail pending and suspended nodes that are not part of exit handler when exceeding deadline
 		deadlineExceeded := woc.workflowDeadlineExceeded()
-		if deadlineExceeded && !node.IsPartOfExitHandler(ctx, nodes) && (node.Phase == wfv1.NodePending || node.IsActiveSuspendNode()) {
+		if deadlineExceeded && !node.IsPartOfExitHandler(ctx, nodes) && (node.Phase == wfv1.NodePending || node.IsActiveSuspendNode() || node.Type == wfv1.NodeTypeActor) {
 			woc.markNodePhase(ctx, node.Name, wfv1.NodeFailed, common.DeadlineExceededMessage)
 			continue
 		}
