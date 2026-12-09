@@ -194,9 +194,17 @@ func (we *WorkflowExecutor) createPoolTask() error {
 // pod's main container would have been given for it, beyond what the pool
 // pod's main container has for every task.
 func (we *WorkflowExecutor) poolTaskSpec() (poolpod.TaskSpec, error) {
+	return we.mainTaskSpec("a pool", we.poolTask.imageCommand)
+}
+
+// mainTaskSpec is the command and env a pod's main container would have
+// been given for the task, beyond what the process running it has for
+// every task, with imageCommand run when the template has no command.
+// runner names what runs it, for the error about a template it can't run.
+func (we *WorkflowExecutor) mainTaskSpec(runner string, imageCommand []string) (poolpod.TaskSpec, error) {
 	c := mainContainer(&we.Template)
 	if c == nil {
-		return poolpod.TaskSpec{}, fmt.Errorf("a pool runs only container and script templates, not a %s template", strings.ToLower(string(we.Template.GetType())))
+		return poolpod.TaskSpec{}, fmt.Errorf("%s runs only container and script templates, not a %s template", runner, strings.ToLower(string(we.Template.GetType())))
 	}
 	spec := poolpod.TaskSpec{
 		NodeID:              we.nodeID,
@@ -206,10 +214,11 @@ func (we *WorkflowExecutor) poolTaskSpec() (poolpod.TaskSpec, error) {
 		IncludeScriptOutput: we.IncludeScriptOutput,
 	}
 	if len(c.Command) == 0 {
-		spec.ImageCommand = slices.Clone(we.poolTask.imageCommand)
+		spec.ImageCommand = slices.Clone(imageCommand)
 	}
 	// valueFrom entries are the pool pod's: the kubelet resolved them into
-	// main's own env when the pod started.
+	// main's own env when the pod started. The controller refuses them
+	// for an actor.
 	for _, e := range c.Env {
 		if e.ValueFrom == nil {
 			spec.Env = append(spec.Env, poolpod.EnvVar{Name: e.Name, Value: e.Value})

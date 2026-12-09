@@ -153,6 +153,31 @@ var (
 		Finally: []Stage{completePoolTask, removePoolTask, wipeEmptyDirs},
 	}
 
+	// ActorRole is an actor's executor (`argoexec actor`), for each task it
+	// pulls from argo-agent: it prepares the task in directories of its
+	// own, runs the task's command as its child until it exits, its
+	// deadline passes or it is interrupted, collects its outputs and
+	// writes its result through argo-agent, then removes the task's
+	// directories. A task whose preparation failed has nothing collected.
+	// EXPERIMENTAL and not yet functional.
+	ActorRole = Role{
+		Name:   "actor",
+		Layout: LayoutActor,
+		// The span a hot worker's task has: an actor's task is the same
+		// unit of work, run by another long-lived process.
+		StartSpan: func(we *WorkflowExecutor, ctx context.Context) (context.Context, trace.Span) {
+			return we.Tracing.StartRunWorkerTask(ctx, we.WorkflowName(), we.Namespace)
+		},
+		Run: func(ctx, bgCtx context.Context, we *WorkflowExecutor) error {
+			if err := we.Prepare(ctx); err != nil {
+				we.AddError(ctx, err)
+				return err
+			}
+			return we.runActorTask(ctx, bgCtx)
+		},
+		Finally: []Stage{finalizeOutput, removeActorTask},
+	}
+
 	// AgentRole runs one HTTP or plugin task in the agent: call the
 	// endpoint or plugin and report the result. The agent runs one harness
 	// per task worker, all sharing the task set's source.
