@@ -129,6 +129,10 @@ type wfOperationCtx struct {
 	execWf *wfv1.Workflow
 
 	taskSet map[string]wfv1.Template
+	// mergedTaskSetNodes holds the HTTP and plugin nodes mergeTaskSetResults
+	// completed in this operation, with the template each was dispatched
+	// with, for finishMergedTaskSetNodes.
+	mergedTaskSetNodes map[string]wfv1.Template
 
 	// unpersistedPooledTaskSets are the pooled TaskSets the ledgers of a
 	// status this operation couldn't persist recorded
@@ -195,6 +199,7 @@ func newWorkflowOperationCtx(ctx context.Context, wf *wfv1.Workflow, wfc *Workfl
 		preExecutionNodeStatuses: make(map[string]wfv1.NodeStatus),
 		finishedNodes:            make(map[string]bool),
 		exportedNodes:            make(map[string]bool),
+		mergedTaskSetNodes:       make(map[string]wfv1.Template),
 		taskSet:                  make(map[string]wfv1.Template),
 		currentStackDepth:        0,
 	}
@@ -281,8 +286,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	woc.addArtifactGCFinalizer(reconcileCtx)
 
 	// Populate the phase of all the nodes prior to execution, before task
-	// results are merged: a node whose task result syncs now completes in
-	// this operation (handleNodeFulfilled, exportCompletedNodes).
+	// results and WorkflowTaskSet results are merged: a node whose task result
+	// syncs, or whose HTTP or plugin result the agent reported, now completes
+	// in this operation (handleNodeFulfilled, exportCompletedNodes).
 	for _, node := range woc.wf.Status.Nodes {
 		woc.preExecutionNodeStatuses[node.ID] = *node.DeepCopy()
 	}
@@ -383,8 +389,16 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			// Pooled nodes have no pods of their own either; their tasks are shut down through their pools.
 			woc.endPooledTasksOnShutdownOrDeadline(reconcileCtx)
 			woc.failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(reconcileCtx)
+			// Merge the results the agent reported in the WorkflowTaskSet for
+			// HTTP and plugin nodes before reconcileTemplate, so the nodes that
+			// depend on them start in this operation. It runs only after the
+			// deadline and shutdown handling: HTTP and plugin nodes have no
+			// shutdown or deadline guard of their own, so a node failed there
+			// must not complete and start its dependants.
+			woc.taskSetResultReconciliation(reconcileCtx)
 		}
 		woc.exportCompletedNodes(ctx)
+		woc.finishMergedTaskSetNodes(ctx)
 
 		if podReconcErr != nil {
 			woc.log.WithError(podReconcErr).WithField("workflow", woc.wf.ObjectMeta.Name).Error(reconcileCtx, "workflow timeout")
@@ -521,7 +535,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		// transition" every reconcile until the workflow completes.
 		woc.markNodeError(ctx, node.Name, err)
 	}
-	// Reconcile TaskSet and Agent for HTTP/Plugin templates when is not shutdown
+	// Hand the unfinished HTTP/Plugin nodes this operation visited to the
+	// agent, unless shutting down. Their results were merged before
+	// reconcileTemplate.
 	if !woc.execWf.Spec.Shutdown.Enabled() {
 		woc.taskSetReconciliation(ctx)
 	}
@@ -2648,7 +2664,8 @@ func (woc *wfOperationCtx) emitNodeMetrics(ctx context.Context, node *wfv1.NodeS
 }
 
 // exportCompletedNodes exports the globalName outputs of the nodes found
-// fulfilled since the last operation (pods, by pod reconciliation), in the
+// fulfilled since the last operation (pods by pod reconciliation, HTTP and
+// plugin nodes by mergeTaskSetResults), in the
 // order they finished, before any template of this operation is processed:
 // a template substitutes the workflow's globals when it is processed, so a
 // task it dispatches in this operation must see them. handleNodeFulfilled
