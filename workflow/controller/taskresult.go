@@ -204,6 +204,12 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 			span.End()
 			continue
 		}
+		nodeID := result.Name
+		old, err := woc.wf.Status.Nodes.Get(nodeID)
+		if err != nil {
+			span.End()
+			continue
+		}
 		// If the task result is completed, set the state to true.
 		switch label {
 		case "true":
@@ -211,15 +217,27 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 			woc.wf.Status.MarkTaskResultComplete(ctx, resultName)
 		case "false":
 			woc.log.WithField("resultName", resultName).Debug(ctx, "Marking task result incomplete")
-			woc.wf.Status.MarkTaskResultIncomplete(ctx, resultName)
+			// A result the controller already completed — via the timeout
+			// rescue below, pod assessment, or a terminal-phase fix-up —
+			// keeps the "false" label until the workflow ends: the
+			// executor's final write is exactly what never arrived. The
+			// stale label must not un-sync the node: it would un-fulfill a
+			// finished task and let pod reconciliation's missing-pod path
+			// turn a rescued Failed node into "pod deleted" Error once its
+			// pod is gone.
+			if !old.Completed() {
+				woc.wf.Status.MarkTaskResultIncomplete(ctx, resultName)
+			}
 		}
-
-		nodeID := result.Name
-		old, err := woc.wf.Status.Nodes.Get(nodeID)
+		// old is re-read after the marks: the merge below stores a copy of
+		// it over the node, and a pre-mark snapshot would undo the flag the
+		// switch just set or cleared.
+		old, err = woc.wf.Status.Nodes.Get(nodeID)
 		if err != nil {
 			span.End()
 			continue
 		}
+
 		// Mark task result as completed if it has no chance to be completed, we use phase here to avoid caring about the sync status.
 		rescue := false
 		if label == "false" && old.Phase.Completed() {
@@ -263,11 +281,15 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 			woc.wf.Status.Nodes.Set(ctx, nodeID, *newNode)
 			woc.updated = true
 		}
-		if rescue {
+		if rescue && !old.Completed() {
 			// Mark after the merge: newNode is rebuilt from the pre-mark
 			// snapshot, so a result carrying outputs or progress would store
-			// TaskResultSynced=false again and undo the rescue.
+			// TaskResultSynced=false again and undo the rescue. A node the
+			// controller already completed stays as it is — re-marking it
+			// every pass would be a no-op write — while a mark that changes
+			// the flag must persist even when it is the pass's only change.
 			woc.wf.Status.MarkTaskResultComplete(ctx, nodeID)
+			woc.updated = true
 		}
 		span.End()
 	}

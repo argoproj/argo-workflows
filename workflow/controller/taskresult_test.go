@@ -168,3 +168,100 @@ func withTerminatedContainers(pod *apiv1.Pod, _ *wfOperationCtx) {
 		})
 	}
 }
+
+const r4TwoTaskDAG = `
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: r4-two-task-dag
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: A
+        template: work
+      - name: B
+        template: work
+  - name: work
+    container:
+      image: alpine
+      command: [sh, -c, "exit 1"]
+`
+
+// TestTaskResultTimeout_RescuedPodDeleted: the timeout rescue has completed
+// A's result — A is Failed but synced — and pod GC then deletes A's pod
+// while B keeps the workflow running. A's WorkflowTaskResult keeps its
+// "false" label until the workflow ends (the executor's final write never
+// came; that is why the rescue fired), so on the next reconcile the
+// incomplete mark must not clear A's sync flag again. Before this fix it
+// did: the rescue's podExist||old.Completed() guard then failed because the
+// flag had just been cleared, and pod reconciliation's missing-pod path
+// turned the rescued Failed node into Error "pod deleted" — which also
+// flips a depends: A.Failed dependent to Omitted, since the DAG evaluator
+// treats Error differently from Failed.
+func TestTaskResultTimeout_RescuedPodDeleted(t *testing.T) {
+	t.Setenv("RECENTLY_STARTED_POD_DURATION", "0s")
+	t.Setenv("RECENTLY_DELETED_POD_DURATION", "0s")
+	t.Setenv("TASK_RESULT_TIMEOUT_DURATION", "0s")
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(r4TwoTaskDAG)
+	require.NoError(t, validate.Workflow(ctx, nil, nil, wf.DeepCopy(), nil, validate.Opts{}))
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+
+	woc := r4Operate(t, ctx, controller, wf)
+	makePodsPhase(ctx, woc, apiv1.PodRunning, r4IncompleteTaskResult(ctx, t))
+	woc = r4Operate(t, ctx, controller, woc.wf)
+
+	// A's pod fails; B's keeps running.
+	setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if node.DisplayName == "A" {
+			return apiv1.PodFailed
+		}
+		return ""
+	}, withTerminatedContainers)
+	woc = r4Operate(t, ctx, controller, woc.wf)
+
+	a := woc.wf.Status.Nodes.FindByDisplayName("A")
+	require.NotNil(t, a)
+	require.Equal(t, wfv1.NodeFailed, a.Phase)
+	require.False(t, a.Fulfilled(), "A must be unsynced: its task result is incomplete")
+	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, "B is still running")
+
+	// TASK_RESULT_TIMEOUT_DURATION=0s means the timeout has already elapsed;
+	// the pod is still present, so the rescue completes A's result.
+	woc = r4Operate(t, ctx, controller, woc.wf)
+	a = woc.wf.Status.Nodes.FindByDisplayName("A")
+	require.NotNil(t, a)
+	require.Equal(t, wfv1.NodeFailed, a.Phase)
+	require.True(t, a.Fulfilled(), "the timeout rescue must complete A's result, got synced=%v", a.TaskResultSynced)
+	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, "B is still running")
+
+	// Pod GC deletes A's pod (podGC: OnPodCompletion) while B runs on.
+	deleted := false
+	for _, obj := range woc.controller.PodController.TestingPodInformer().GetStore().List() {
+		pod := obj.(*apiv1.Pod)
+		if woc.nodeID(pod) != a.ID {
+			continue
+		}
+		require.NoError(t, woc.controller.kubeclientset.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{}))
+		require.NoError(t, woc.controller.PodController.TestingPodInformer().GetStore().Delete(obj))
+		deleted = true
+	}
+	require.True(t, deleted, "A's pod must exist to be deleted")
+
+	// The stale "false" label must not un-complete the rescued node: A stays
+	// Failed and fulfilled instead of becoming Error "pod deleted".
+	for range 3 {
+		woc = r4Operate(t, ctx, controller, woc.wf)
+	}
+	dumpNodes(t, "after rescued pod deleted", woc.wf)
+	a = woc.wf.Status.Nodes.FindByDisplayName("A")
+	require.NotNil(t, a)
+	assert.Equal(t, wfv1.NodeFailed, a.Phase, "a rescued node must remain Failed until the workflow completes")
+	assert.True(t, a.Fulfilled(), "a rescued node must remain synced, got synced=%v", a.TaskResultSynced)
+	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, "B is still running")
+}
