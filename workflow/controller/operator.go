@@ -137,9 +137,10 @@ type wfOperationCtx struct {
 	// actorDispatch holds, beside taskSet, the hand-out settings of the actor
 	// nodes this operation offers to argo-agent (spec.actorDispatch).
 	actorDispatch map[string]wfv1.ActorTask
-	// actorAgentNeeded is set when an actor node waits for argo-agent, which
-	// must then exist although no task is offered yet.
-	actorAgentNeeded bool
+	// actorAgent is set when an actor node waits for argo-agent, which must
+	// then exist, and serve actors as it says, although no task is offered
+	// yet.
+	actorAgent *actors.AgentInfo
 	// deferredActorSteps are the new actor nodes that start using their
 	// actors once this operation has linked them into the node graph.
 	deferredActorSteps []deferredActorStep

@@ -118,3 +118,12 @@ rules:
       - create
       - get
       - delete
+  # Actor steps: the controller creates the namespace's headless Service
+  # argo-agents if it is missing, and never changes or deletes it.
+  - apiGroups:
+      - ""
+    resources:
+      - services
+    verbs:
+      - get
+      - create

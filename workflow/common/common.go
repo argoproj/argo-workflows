@@ -142,6 +142,9 @@ const (
 	LabelKeyTaskSetUID = workflow.WorkflowFullName + "/task-set-uid"
 	// LabelKeyInterrupt is a label the controller applies to a pooled WorkflowTaskResult to tell its worker to stop the task.
 	LabelKeyInterrupt = workflow.WorkflowFullName + "/interrupt"
+	// LabelKeyActorAgent is set to "true" on an agent pod that serves actors:
+	// the namespace's headless Service argo-agents selects it.
+	LabelKeyActorAgent = workflow.WorkflowFullName + "/actor-agent"
 
 	// LabelKeyCronWorkflowCompleted is a label applied to the cron workflow when the configured stopping condition is achieved
 	LabelKeyCronWorkflowCompleted = workflow.CronWorkflowFullName + "/completed"

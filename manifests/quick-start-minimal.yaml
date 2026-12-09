@@ -198779,6 +198779,9 @@ metadata:
       This is the minimum recommended permissions needed if you want to use the agent, e.g. for HTTP or plugin templates.
 
       If <= v3.2 you must replace `workflowtasksets/status` with `patch workflowtasksets`.
+
+      Actor templates (EXPERIMENTAL and not yet functional) also need `get` on workflowtasksets, the workflowtaskresults
+      rules, and `get` on the Secret that holds the artifact repository's S3 access keys.
   name: agent
 rules:
 - apiGroups:
@@ -198786,6 +198789,7 @@ rules:
   resources:
   - workflowtasksets
   verbs:
+  - get
   - list
   - watch
 - apiGroups:
@@ -198794,6 +198798,24 @@ rules:
   - workflowtasksets/status
   verbs:
   - patch
+- apiGroups:
+  - argoproj.io
+  resources:
+  - workflowtaskresults
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - patch
+- apiGroups:
+  - ""
+  resourceNames:
+  - my-minio-cred
+  resources:
+  - secrets
+  verbs:
+  - get
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -199125,6 +199147,13 @@ rules:
   - create
   - get
   - delete
+- apiGroups:
+  - ""
+  resources:
+  - services
+  verbs:
+  - get
+  - create
 - apiGroups:
   - ""
   resourceNames:

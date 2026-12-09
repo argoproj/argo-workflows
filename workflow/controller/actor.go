@@ -16,6 +16,7 @@ import (
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -85,6 +86,9 @@ type ActorSettings struct {
 	crashPollInterval time.Duration
 	gracePeriod       time.Duration
 	backstopSlack     time.Duration
+	// SignedURLLifetime is the longest an actor step's pre-signed artifact
+	// URL stays valid. Zero takes argo-agent's default, 6h.
+	SignedURLLifetime time.Duration
 }
 
 func (s ActorSettings) withDefaults() ActorSettings {
@@ -464,6 +468,11 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 	case err != nil:
 		return woc.errorActorNode(ctx, node, err.Error()), nil
 	}
+	if message, svcErr := woc.ensureActorAgentService(ctx); svcErr != nil {
+		return woc.requeueIfTransientErr(ctx, svcErr, node.Name)
+	} else if message != "" {
+		return woc.errorActorNode(ctx, node, message), nil
+	}
 
 	if a.ForkFrom != "" && woc.lastKeyedActorIndex(a.ForkFrom) < 0 {
 		return woc.errorActorNode(ctx, node, fmt.Sprintf("actor key %q does not exist: no step has created it", a.ForkFrom)), nil
@@ -489,7 +498,12 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 		return woc.errorActorNode(ctx, node, message), nil
 	}
 
-	woc.actorAgentNeeded = true
+	woc.actorAgent = &info
+	if pod, podErr := woc.controller.PodController.GetPod(woc.wf.Namespace, woc.getAgentPodName()); podErr == nil && pod != nil && !agentServesActors(pod) {
+		// It is never replaced, as that would run its HTTP and plugin tasks
+		// again.
+		return woc.errorActorNode(ctx, node, "the workflow's argo-agent was created while actor templates were not available, so it does not serve actors; use argo resubmit to run the workflow again"), nil
+	}
 	if ready, reason := woc.agentReady(); !ready {
 		message := "waiting for argo-agent to be ready"
 		if reason != "" {
@@ -647,7 +661,7 @@ func (woc *wfOperationCtx) actorEgress(info actors.AgentInfo, tmpl *wfv1.Templat
 		Host:        actors.AgentHost(actorAgentKey(woc.wf.UID), woc.wf.Namespace, info.ClusterDomain),
 		Port:        actors.AgentPort,
 		Mode:        actors.EgressHTTP,
-		JWTAudience: info.AudiencePrefix + string(woc.wf.UID),
+		JWTAudience: woc.actorAudience(info),
 	}}
 	add := func(bucket wfv1.S3Bucket) {
 		rule := actors.S3EgressRule(bucket)
@@ -666,26 +680,68 @@ func (woc *wfOperationCtx) actorEgress(info actors.AgentInfo, tmpl *wfv1.Templat
 	return rules
 }
 
-// checkActorAgentService returns the node message for an actor step in a
-// namespace without the headless Service argo-agents, through which actors
-// reach argo-agent. A Service found is not looked up again for
-// actorServiceCheckInterval. It cannot tell a Service with the wrong
-// selector.
-func (woc *wfOperationCtx) checkActorAgentService(ctx context.Context) (string, error) {
+// actorAudience is the JWT audience of the workflow's argo-agent, so a token
+// for one workflow's argo-agent is refused by another's.
+func (woc *wfOperationCtx) actorAudience(info actors.AgentInfo) string {
+	return info.AudiencePrefix + string(woc.wf.UID)
+}
+
+// ensureActorAgentService makes sure the namespace has the headless Service
+// argo-agents, through which actors reach argo-agent, and creates it if it
+// does not. It returns the node message if the controller may not create
+// it. A Service found is not looked up again for actorServiceCheckInterval.
+// An existing Service is used as it is, so one made by an administrator is
+// never changed; the controller never deletes it, as every workflow in the
+// namespace shares it.
+func (woc *wfOperationCtx) ensureActorAgentService(ctx context.Context) (string, error) {
 	h := &woc.controller.actorRuntime
 	now := time.Now()
 	if h.serviceFound(woc.wf.Namespace, now) {
 		return "", nil
 	}
-	_, err := woc.controller.kubeclientset.CoreV1().Services(woc.wf.Namespace).Get(ctx, actors.AgentService, metav1.GetOptions{})
+	services := woc.controller.kubeclientset.CoreV1().Services(woc.wf.Namespace)
+	_, err := services.Get(ctx, actors.AgentService, metav1.GetOptions{})
+	if apierr.IsNotFound(err) {
+		_, err = services.Create(ctx, actorAgentService(woc.wf.Namespace), metav1.CreateOptions{})
+		if err == nil {
+			woc.log.WithField("service", actors.AgentService).Info(ctx, "Created the headless Service through which actors reach argo-agent")
+		}
+		if apierr.IsAlreadyExists(err) {
+			err = nil
+		}
+	}
 	switch {
-	case apierr.IsNotFound(err):
-		return fmt.Sprintf("actor steps in namespace %q need the headless Service %s; apply it from the actors install manifest", woc.wf.Namespace, actors.AgentService), nil
+	case apierr.IsForbidden(err):
+		return fmt.Sprintf("actor steps in namespace %q need the headless Service %s, which the workflow controller may not create: %v", woc.wf.Namespace, actors.AgentService, err), nil
 	case err != nil:
 		return "", err
 	}
 	h.setServiceFound(woc.wf.Namespace, now)
 	return "", nil
+}
+
+// actorAgentService is the headless Service argo-agents. It selects the
+// namespace's argo-agent pods that serve actors and gives each its own DNS
+// name, <agent key>.argo-agents.<namespace>.svc, from the hostname and
+// subdomain the controller sets on the pod.
+func actorAgentService(namespace string) *apiv1.Service {
+	return &apiv1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      actors.AgentService,
+			Namespace: namespace,
+			Labels:    map[string]string{common.LabelKeyComponent: "agent"},
+		},
+		Spec: apiv1.ServiceSpec{
+			ClusterIP: apiv1.ClusterIPNone,
+			Selector:  map[string]string{common.LabelKeyActorAgent: "true"},
+			Ports: []apiv1.ServicePort{{
+				Name:       "actors",
+				Port:       actors.AgentPort,
+				TargetPort: intstr.FromInt32(actors.AgentPort),
+				Protocol:   apiv1.ProtocolTCP,
+			}},
+		},
+	}
 }
 
 // agentReady reports whether the workflow's argo-agent pod is running and

@@ -110,7 +110,7 @@ func newActorHarness(t *testing.T, manifest string, options ...any) *actorHarnes
 }
 
 // createAgentService creates the namespace's headless Service that makes
-// argo-agent reachable, which the actors install manifest holds.
+// argo-agent reachable, as the controller would.
 func createAgentService(t *testing.T, controller *WorkflowController, namespace string) {
 	t.Helper()
 	_, err := controller.kubeclientset.CoreV1().Services(namespace).Create(t.Context(), &apiv1.Service{ObjectMeta: metav1.ObjectMeta{Name: actors.AgentService, Namespace: namespace}}, metav1.CreateOptions{})

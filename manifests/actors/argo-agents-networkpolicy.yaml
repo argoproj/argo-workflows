@@ -1,0 +1,27 @@
+# Optional, recommended: admits only Agent Substrate's egress gateway pods to
+# the actor port of the namespace's argo-agent pods, so a leaked actor token
+# cannot be replayed from another pod. It needs a CNI that enforces
+# NetworkPolicy. The gateway's namespace and pod labels are those of Agent
+# Substrate v1.0.0's default gateway; change them for another gateway. Apply
+# it once per namespace mapped in actors.substrate.atespaces. Beta.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: argo-agents
+spec:
+  podSelector:
+    matchLabels:
+      workflows.argoproj.io/actor-agent: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ate-system
+          podSelector:
+            matchLabels:
+              app: atenet-egress
+      ports:
+        - port: 8080
+          protocol: TCP
