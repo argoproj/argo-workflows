@@ -77,6 +77,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/tracing"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 	"github.com/argoproj/argo-workflows/v4/workflow/util/plugin"
+	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
 
 const maxAllowedStackDepth = 100
@@ -111,6 +112,8 @@ type WorkflowController struct {
 	artifactRepositories artifactrepositories.Interface
 	// get namespace-level workflow defaults
 	namespaceDefaults namespacedefaults.Interface
+	// validation options derived from Config, set by updateConfig
+	validateOpts validate.Opts
 	// get images
 	entrypoint entrypoint.Interface
 

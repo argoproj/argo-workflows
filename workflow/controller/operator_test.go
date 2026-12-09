@@ -42,6 +42,7 @@ import (
 	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/sync"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
+	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
 
 // TestOperateWorkflowPanicRecover ensures we can recover from unexpected panics
@@ -4147,6 +4148,22 @@ func TestUnsuppliedArgValue(t *testing.T) {
 	woc.operate(ctx)
 	assert.Equal(t, woc.wf.Status.Conditions[0].Status, metav1.ConditionStatus("True"))
 	assert.Equal(t, "invalid spec: spec.arguments.missing.value or spec.arguments.missing.valueFrom is required", woc.wf.Status.Message)
+}
+
+// TestUnsuppliedArgValueWithConfiguredValidateOpts checks that the operator validates with the
+// controller's validation options: Lint set there allows the unsupplied argument value.
+func TestUnsuppliedArgValueWithConfiguredValidateOpts(t *testing.T) {
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/operator/unsupplied-arg-value.yaml")
+	cancel, controller := newController(logging.TestContext(t.Context()), wf)
+	defer cancel()
+	controller.validateOpts = validate.Opts{Lint: true}
+
+	ctx := logging.TestContext(t.Context())
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	// Validation passes, so the operator gets as far as setting the global parameters.
+	assert.NotContains(t, woc.wf.Status.Message, "invalid spec")
+	assert.Contains(t, woc.wf.Status.Message, "failed to set global parameters")
 }
 
 // TestSuppliedArgValue ensures that supplied workflow parameters are correctly set in the global parameters

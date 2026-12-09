@@ -22,6 +22,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/indexes"
 	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 	"github.com/argoproj/argo-workflows/v4/workflow/namespacedefaults"
+	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
 
 var (
@@ -91,6 +92,9 @@ func (wfc *WorkflowController) updateConfig(ctx context.Context) error {
 		}
 		return wfc.typedConfigMapInformer.GetIndexer()
 	}, indexes.ConfigMapLabelsIndex)
+	// Validation options that depend on the configuration are derived here; call sites copy
+	// them and set their own per-call flags.
+	wfc.validateOpts = validate.Opts{}
 	wfc.offloadNodeStatusRepo = persist.ExplosiveOffloadNodeStatusRepo
 	wfc.wfArchive = persist.NullWorkflowArchive
 	wfc.archiveLabelSelector = labels.Everything()
