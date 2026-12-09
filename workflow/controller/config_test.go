@@ -27,6 +27,23 @@ func TestUpdateConfigRejectsInvalidHotWorkers(t *testing.T) {
 	require.EqualError(t, controller.updateConfig(ctx), "hotWorkers.releaseReserveSeconds (30) must be less than hotWorkers.terminationGracePeriodSeconds (30)")
 }
 
+func TestUpdateConfigRefusesActors(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx)
+	defer cancel()
+
+	controller.Config.Actors = &config.ActorsConfig{}
+	require.EqualError(t, controller.updateConfig(ctx), "actors.substrate is required", "an invalid config is refused for what is wrong with it")
+	controller.Config.Actors = &config.ActorsConfig{Substrate: &config.SubstrateConfig{
+		Address:       "api.ate-system.svc:443",
+		CAFile:        "/ca.pem",
+		TokenFile:     "/token",
+		Issuer:        config.SubstrateIssuer{URL: "https://idp.ate-system.svc", TrustBundle: config.SubstrateTrustBundle{SignerName: "signer"}},
+		ExecutorImage: "argoexec@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}}
+	require.EqualError(t, controller.updateConfig(ctx), "actors is not implemented yet in this version")
+}
+
 func memoBackend(t *testing.T, c *WorkflowController) memodb.MemoizationDB {
 	t.Helper()
 	var result memodb.MemoizationDB

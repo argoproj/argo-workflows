@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"golang.org/x/time/rate"
@@ -82,6 +83,14 @@ func (wfc *WorkflowController) updateConfig(ctx context.Context) error {
 	}
 	if err := wfc.Config.HotWorkers.Validate(); err != nil {
 		return err
+	}
+	if err := wfc.Config.Actors.Validate(); err != nil {
+		return err
+	}
+	// Actor templates are being built behind this gate: nothing may use the
+	// runtime until the feature is complete.
+	if wfc.Config.Actors != nil {
+		return errors.New("actors is not implemented yet in this version")
 	}
 	logger.Info(ctx, "Configuration updated")
 	wfc.warnHotWorkersFlagChange(ctx)

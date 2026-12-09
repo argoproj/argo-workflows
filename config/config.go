@@ -155,6 +155,12 @@ type Config struct {
 	// EXPERIMENTAL: may change in incompatible ways.
 	// See [Hot Workers](https://argo-workflows.readthedocs.io/en/latest/hot-workers/) for more details.
 	HotWorkers *HotWorkersConfig `json:"hotWorkers,omitempty"`
+
+	// Actors runs the steps of actor templates in long-lived Agent Substrate
+	// actors, which keep their memory, processes and files between steps,
+	// instead of in pods. EXPERIMENTAL and not yet functional: the workflow
+	// controller refuses to start while it is set.
+	Actors *ActorsConfig `json:"actors,omitempty"`
 }
 
 // InitlessPodConfig configures the init-less pod layout.

@@ -1,0 +1,36 @@
+package substrate
+
+import (
+	"slices"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
+)
+
+// transientCodes are the gRPC codes worth retrying with backoff:
+//   - ResourceExhausted: no worker has room for the actor (ResumeActor),
+//     which Agent Substrate returns at once instead of queueing the call.
+//   - Unavailable: the control API, or a worker it needs, cannot be reached.
+//   - Aborted: a concurrent update won, or the worker went away; Agent
+//     Substrate says to retry.
+//   - DeadlineExceeded: the call took longer than its context allowed.
+var transientCodes = []codes.Code{codes.ResourceExhausted, codes.Unavailable, codes.Aborted, codes.DeadlineExceeded}
+
+// classify wraps an error from the control API as actors.Transient if it is
+// worth retrying, and returns any other error unchanged.
+func classify(err error) error {
+	if err == nil {
+		return nil
+	}
+	if slices.Contains(transientCodes, status.Code(err)) {
+		return actors.Transient(err)
+	}
+	return err
+}
+
+// isCode reports whether err is a gRPC error with the given code.
+func isCode(err error, code codes.Code) bool {
+	return err != nil && status.Code(err) == code
+}

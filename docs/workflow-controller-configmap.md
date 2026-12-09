@@ -104,6 +104,7 @@ Config contains the root of the configuration settings for the workflow controll
 | `DisableAgentPodCreation`  | `bool`                                                                                                      | DisableAgentPodCreation disables the creation of agent pods for HTTP and Plugin templates. This is useful when external agents are responsible for executing these templates and the controller should not create agent pods. Note: when this is set to true, HTTP templates will not be reconciled and the controller will not attempt to create agent pods for them.                                                                                                                                                                                                                                                                                                                                                                                      |
 | `InitlessPod`              | [`InitlessPodConfig`](#initlesspodconfig)                                                                   | InitlessPod configures an opt-in pod layout that omits the argoexec init container. The argoexec binary is delivered to the main container via a Kubernetes image volume (KEP-4639 — Beta in K8s 1.33 behind a feature gate, GA in 1.36), and a new `supervisor` container replaces `wait`, taking on pre-main responsibilities (template write, script staging, input artifact download, readiness signaling) in addition to its existing post-main work.                                                                                                                                                                                                                                                                                                  |
 | `HotWorkers`               | [`HotWorkersConfig`](#hotworkersconfig)                                                                     | HotWorkers runs container and script templates that set `pool` on pools of long-lived worker pods instead of a pod for each run. Off by default. EXPERIMENTAL: may change in incompatible ways. See [Hot Workers](https://argo-workflows.readthedocs.io/en/latest/hot-workers/) for more details.                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `Actors`                   | [`ActorsConfig`](#actorsconfig)                                                                             | Actors runs the steps of actor templates in long-lived Agent Substrate actors, which keep their memory, processes and files between steps, instead of in pods. EXPERIMENTAL and not yet functional: the workflow controller refuses to start while it is set.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ## NodeEvents
 
@@ -489,3 +490,99 @@ HotWorkersConfig configures pools of long-lived worker pods for templates that s
 | `DefaultRetentionSeconds`       | `int64`    | DefaultRetentionSeconds is how long a pool is kept once no task uses it, for templates whose pool doesn't set retentionSeconds. It must be at least 1, although a template's retentionSeconds can be 0. Default is 600.                                                                                                                                                                                                                |
 | `TerminationGracePeriodSeconds` | `int64`    | TerminationGracePeriodSeconds is the worker pods' termination grace period. It must be greater than releaseReserveSeconds. Default is 30.                                                                                                                                                                                                                                                                                              |
 | `ReleaseReserveSeconds`         | `int64`    | ReleaseReserveSeconds is how long before the end of the grace period a worker that is being stopped stops its running task, so it can hand the task back for another worker. It must be at least 3, to leave time for main to kill the task's processes (SIGTERM, then SIGKILL after half the reserve), for the worker to notice main has stopped and to delete its claim, and less than terminationGracePeriodSeconds. Default is 10. |
+
+## ActorsConfig
+
+ActorsConfig configures actor templates: steps that run in long-lived Agent Substrate actors, which keep their memory, processes and files between steps, instead of in pods. EXPERIMENTAL and not yet functional: the workflow controller refuses to start while `actors` is set. Every key may change in incompatible ways.
+
+### Fields
+
+|     Field Name      |                                                 Field Type                                                 |                                                                           Description                                                                            |
+|---------------------|------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `Substrate`         | [`SubstrateConfig`](#substrateconfig)                                                                      | Substrate connects the workflow controller to the Agent Substrate that runs the actors.                                                                          |
+| `Limits`            | [`ActorLimits`](#actorlimits)                                                                              | Limits sizes actors.                                                                                                                                             |
+| `CrashPollInterval` | [`metav1.Duration`](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.32/#duration-v1-meta) | CrashPollInterval is how often the workflow controller asks Agent Substrate whether the actor of a running step crashed. It must be at least 1s. Default is 10s. |
+
+## SubstrateConfig
+
+SubstrateConfig connects the workflow controller to Agent Substrate's control API and says how actors are made. EXPERIMENTAL and not yet functional. See Config.Actors.
+
+### Fields
+
+|   Field Name    |                                                 Field Type                                                 |                                                                                                                                                                                                                       Description                                                                                                                                                                                                                       |
+|-----------------|------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `Address`       | `string`                                                                                                   | Address is the host and port of Agent Substrate's control API, for example `api.ate-system.svc:443`. Required.                                                                                                                                                                                                                                                                                                                                          |
+| `ServerName`    | `string`                                                                                                   | ServerName is the name the control API's TLS certificate must carry. Default is the host of Address.                                                                                                                                                                                                                                                                                                                                                    |
+| `CAFile`        | `string`                                                                                                   | CAFile is the PEM file of the certificate authorities that issue the control API's TLS certificate. Required.                                                                                                                                                                                                                                                                                                                                           |
+| `TokenFile`     | `string`                                                                                                   | TokenFile holds the token the workflow controller presents to the control API: a projected ServiceAccount token with audience `api.ate-system.svc`. It is read again for every call, so a rotated token is picked up. Required.                                                                                                                                                                                                                         |
+| `CallTimeout`   | [`metav1.Duration`](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.32/#duration-v1-meta) | CallTimeout is the longest the workflow controller waits for an answer to a call to the control API, so an Agent Substrate that cannot be reached, or does not answer, holds up a workflow only that long: the actor step then stays Pending and is retried with backoff. A call that waits for a snapshot to be stored, to fork or checkpoint an actor, may take up to 10m instead. It must be more than 0 and at most 1m. Default is 10s.             |
+| `Issuer`        | [`SubstrateIssuer`](#substrateissuer)                                                                      | Issuer is the issuer of the JWTs that name actors, which argo-agent verifies. Required.                                                                                                                                                                                                                                                                                                                                                                 |
+| `Gateway`       | [`SubstrateGateway`](#substrategateway)                                                                    | Gateway selects Agent Substrate's egress gateway pods, which carry the actors' requests to argo-agent: argo-agent's actor port admits only them. Required.                                                                                                                                                                                                                                                                                              |
+| `ExecutorImage` | `string`                                                                                                   | ExecutorImage is the argoexec image mounted into every actor to run its steps. It must be pinned by digest, for example `quay.io/argoproj/argoexec:v4.2.0@sha256:<digest>`: Agent Substrate requires it, because changing the image invalidates snapshots. Required.                                                                                                                                                                                    |
+| `AgentPort`     | `int32`                                                                                                    | AgentPort is the port argo-agent listens on for actors. Default is 8080.                                                                                                                                                                                                                                                                                                                                                                                |
+| `ClusterDomain` | `string`                                                                                                   | ClusterDomain is the cluster's DNS domain, which actors reach argo-agent under, as `<agent>.<namespace>.svc.<clusterDomain>`. Default is `cluster.local`.                                                                                                                                                                                                                                                                                               |
+| `Namespaces`    | `Map<string,`[`SubstrateNamespace`](#substratenamespace)`>`                                                | Namespaces maps each Kubernetes namespace whose workflows may run actor steps to the Agent Substrate atespace its actors live in. Namespaces not listed cannot run actor steps. Several namespaces may share an atespace, but Agent Substrate then does not isolate them from each other, and an atespace must never be shared with another user of the same Agent Substrate. The `"*"` key and `{{namespace}}` in an atespace are not implemented yet. |
+
+## SubstrateIssuer
+
+SubstrateIssuer is the issuer of the JWTs that name actors. EXPERIMENTAL and not yet functional. See Config.Actors.
+
+### Fields
+
+|  Field Name   |                   Field Type                    |                                  Description                                   |
+|---------------|-------------------------------------------------|--------------------------------------------------------------------------------|
+| `URL`         | `string`                                        | URL identifies the issuer, for example `https://idp.ate-system.svc`. Required. |
+| `TrustBundle` | [`SubstrateTrustBundle`](#substratetrustbundle) | TrustBundle holds the certificate authority of the issuer.                     |
+
+## SubstrateTrustBundle
+
+SubstrateTrustBundle names the ClusterTrustBundle that holds the issuer's certificate authority. EXPERIMENTAL and not yet functional. See Config.Actors.
+
+### Fields
+
+|  Field Name  | Field Type |                                                  Description                                                   |
+|--------------|------------|----------------------------------------------------------------------------------------------------------------|
+| `SignerName` | `string`   | SignerName is the ClusterTrustBundle signer name, for example `servicedns.podcert.ate.dev/identity`. Required. |
+
+## SubstrateGateway
+
+SubstrateGateway selects Agent Substrate's egress gateway pods. EXPERIMENTAL and not yet functional. See Config.Actors.
+
+### Fields
+
+|  Field Name   |      Field Type      |                                             Description                                              |
+|---------------|----------------------|------------------------------------------------------------------------------------------------------|
+| `Namespace`   | `string`             | Namespace is the namespace of the egress gateway pods, for example `ate-system`. Required.           |
+| `PodSelector` | `Map<string,string>` | PodSelector holds the labels of the egress gateway pods, for example `app: atenet-egress`. Required. |
+
+## SubstrateNamespace
+
+SubstrateNamespace is where a namespace's actors live in Agent Substrate. EXPERIMENTAL and not yet functional. See Config.Actors.
+
+### Fields
+
+|    Field Name    |      Field Type      |                                                                                             Description                                                                                              |
+|------------------|----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `Atespace`       | `string`             | Atespace is the Agent Substrate atespace the namespace's actors are created in. It must exist, and the workflow controller must be its editor. Never reuse the name of a deleted atespace. Required. |
+| `WorkerSelector` | `Map<string,string>` | WorkerSelector selects, by label, the Agent Substrate worker pools that run the namespace's actors. Unset, any pool may run them.                                                                    |
+
+## ActorLimits
+
+ActorLimits sizes actors. Default applies to every namespace, and an entry in Namespaces overrides it key by key. EXPERIMENTAL and not yet functional. See Config.Actors.
+
+### Fields
+
+| Field Name |     Field Type      |          Description          |
+|------------|---------------------|-------------------------------|
+| `CPU`      | `resource.Quantity` | CPU is the actor's CPU.       |
+| `Memory`   | `resource.Quantity` | Memory is the actor's memory. |
+
+## ActorNamespaceLimits
+
+ActorLimit is the size an actor gets when its template sets none, and the largest size it may ask for. EXPERIMENTAL and not yet functional. See Config.Actors.
+
+### Fields
+
+| Field Name |        Field Type         |                          Description                           |
+|------------|---------------------------|----------------------------------------------------------------|
+| `Max`      | [`ActorSize`](#actorsize) | Max overrides actors.limits.max, key by key, in the namespace. |
