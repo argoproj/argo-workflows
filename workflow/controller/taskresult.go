@@ -7,6 +7,7 @@ import (
 
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/tools/cache"
 
@@ -79,8 +80,9 @@ func (wfc *WorkflowController) taskResultEventHandlers(ctx context.Context) cach
 }
 
 // onWorkflowTaskResultUpdate enqueues the result's workflow. If this update
-// finalizes the outputs and the node's pod has already finished, it uses the
-// completion delay; otherwise the normal rate-limited delay.
+// finalizes the outputs and the node's pod has already finished, or the node
+// is an Actor node, it uses the completion delay; otherwise the normal
+// rate-limited delay.
 func (wfc *WorkflowController) onWorkflowTaskResultUpdate(ctx context.Context, old, result *wfv1.WorkflowTaskResult) {
 	key := result.Namespace + "/" + result.Labels[common.LabelKeyWorkflow]
 	if wfc.nodeCompletedByTaskResultUpdate(old, result) {
@@ -126,17 +128,23 @@ func (wfc *WorkflowController) podOutputsFinalized(pod *apiv1.Pod) bool {
 }
 
 // nodeCompletedByTaskResultUpdate reports whether this TaskResult update just
-// finalized the outputs while the node's pod has already finished. If the pod is
-// gone (evicted, or deleted outside Argo) it returns false.
+// finalized the outputs while the node's pod has already finished, or for an
+// Actor node, which has no pod and completes from its finalized outputs alone.
+// If the pod is gone (evicted, or deleted outside Argo) it returns false.
 func (wfc *WorkflowController) nodeCompletedByTaskResultUpdate(old, result *wfv1.WorkflowTaskResult) bool {
-	if wfc.PodController == nil {
-		return false
-	}
 	justFinalized := !outputsFinalized(old) && outputsFinalized(result)
 	if !justFinalized {
 		return false
 	}
-	// The TaskResult is named after the node ID.
+	return wfc.nodePodFinished(result) || wfc.isActorNode(result)
+}
+
+// nodePodFinished reports whether the pod of the result's node has finished.
+// The TaskResult is named after the node ID.
+func (wfc *WorkflowController) nodePodFinished(result *wfv1.WorkflowTaskResult) bool {
+	if wfc.PodController == nil {
+		return false
+	}
 	objs, err := wfc.PodController.GetPodsByIndex(indexes.NodeIDIndex, result.Namespace+"/"+result.Name)
 	if err != nil {
 		return false
@@ -147,6 +155,27 @@ func (wfc *WorkflowController) nodeCompletedByTaskResultUpdate(old, result *wfv1
 		}
 	}
 	return false
+}
+
+// isActorNode reports whether the result's node is an Actor node in the
+// workflow informer's copy of its workflow. It returns false when that is not
+// known, for example when the node status is offloaded, so the result falls
+// back to the normal delay.
+func (wfc *WorkflowController) isActorNode(result *wfv1.WorkflowTaskResult) bool {
+	workflowName := result.Labels[common.LabelKeyWorkflow]
+	if wfc.wfInformer == nil || workflowName == "" {
+		return false
+	}
+	obj, exists, err := wfc.wfInformer.GetIndexer().GetByKey(result.Namespace + "/" + workflowName)
+	if err != nil || !exists {
+		return false
+	}
+	un, ok := obj.(*unstructured.Unstructured)
+	if !ok {
+		return false
+	}
+	nodeType, _, _ := unstructured.NestedString(un.Object, "status", "nodes", result.Name, "type")
+	return nodeType == string(wfv1.NodeTypeActor)
 }
 
 // podFinished reports whether a pod reached Succeeded or Failed. A pod deleted
