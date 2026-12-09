@@ -39,7 +39,9 @@ func (woc *wfOperationCtx) isAgentPod(pod *apiv1.Pod) bool {
 
 func (woc *wfOperationCtx) reconcileAgentPod(ctx context.Context) error {
 	woc.log.Info(ctx, "reconcileAgentPod")
-	if len(woc.taskSet) == 0 {
+	// An actor node waits for argo-agent before its actor is resumed, so the
+	// agent pod must exist before its task is offered.
+	if len(woc.taskSet) == 0 && !woc.actorAgentNeeded {
 		return nil
 	}
 	pod, err := woc.createAgentPod(ctx)

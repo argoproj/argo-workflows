@@ -1,0 +1,1010 @@
+package controller
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	apiv1 "k8s.io/api/core/v1"
+	apierr "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/argoproj/argo-workflows/v4/config"
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	wfutil "github.com/argoproj/argo-workflows/v4/workflow/util"
+)
+
+// An actor node runs its template's command in an actor (workflow/actors)
+// instead of a pod, and is handed out through the workflow's WorkflowTaskSet,
+// as HTTP and plugin nodes are. Its life:
+//
+//  1. The node is created Pending, and stays Pending until argo-agent hands
+//     its task out, so pendingTimeout bounds every wait before that.
+//  2. The actor's record in status.actors is written, and persisted, before
+//     the actor is started, so no actor exists without a record. Every
+//     runtime call for the actor names the atespace recorded there.
+//  3. Once argo-agent is ready, Runtime.Start makes the actor exist and run:
+//     it creates, forks or resumes it. A transient runtime error leaves the
+//     node Pending with backoff.
+//  4. The task is offered: the template, as the executor runs it, in
+//     spec.tasks, and its hand-out settings in spec.actorDispatch, both keyed
+//     by node ID. NodeStatus.actorTask records it.
+//  5. argo-agent creates the node's WorkflowTaskResult when it hands the task
+//     out, which makes the node Running, and the executor completes it, which
+//     gives the node its phase.
+//  6. While the task is out, the actor is polled for crashes at most every
+//     10s.
+//  7. When the step ends, its own actor (one without a key) is deleted and
+//     its record dropped, and a keyed actor suspended, so an idle actor uses
+//     no compute.
+//
+// When the workflow finishes, or is deleted, every actor it is responsible
+// for is deleted and its actors finalizer removed (actor_cleanup.go).
+//
+// Each operation makes at most actorCallBudget runtime calls, and none after
+// one fails transiently, so an unreachable or slow runtime holds a worker
+// for little longer than one call.
+//
+// EXPERIMENTAL and not yet functional: validation refuses every actor
+// template. See https://github.com/argoproj/argo-workflows/issues/00000
+
+const (
+	// actorRuntimeNotConfiguredMessage is check E1, run again for each actor
+	// node in case the runtime was removed while the workflow ran.
+	actorRuntimeNotConfiguredMessage = "actor templates are not available: the workflow controller has no actor runtime configured (actors.substrate in workflow-controller-configmap)"
+	// actorStartPollInterval is how soon a node whose actor is coming up, or
+	// waits for argo-agent, is looked at again.
+	actorStartPollInterval = 2 * time.Second
+	// actorCallBudget is the most runtime calls one operation makes.
+	actorCallBudget = 30
+	// actorServiceCheckInterval is how long the namespace's argo-agents
+	// Service, once found, is not looked up again.
+	actorServiceCheckInterval = 5 * time.Minute
+)
+
+// ActorSettings tune how the controller runs actor steps.
+// EXPERIMENTAL and not yet functional.
+type ActorSettings struct {
+
+	// crashPollInterval is how often the actor of a step whose task is out
+	// is polled for a crash, gracePeriod how long an interrupted step has to
+	// stop before it is killed, and backstopSlack how much longer a task that
+	// should have ended is waited for. All are fixed; tests shorten them.
+	crashPollInterval time.Duration
+	gracePeriod       time.Duration
+	backstopSlack     time.Duration
+}
+
+func (s ActorSettings) withDefaults() ActorSettings {
+	if s.crashPollInterval <= 0 {
+		s.crashPollInterval = 10 * time.Second
+	}
+	if s.gracePeriod <= 0 {
+		s.gracePeriod = 30 * time.Second
+	}
+	if s.backstopSlack <= 0 {
+		s.backstopSlack = 30 * time.Second
+	}
+	return s
+}
+
+// actorRuntimeHolder is the controller's actor runtime, which configuration
+// reloads replace, the times each actor was last polled, and when each
+// namespace's argo-agents Service was last found.
+type actorRuntimeHolder struct {
+	mu       sync.RWMutex
+	runtime  actors.Runtime
+	settings ActorSettings
+	polledAt map[string]time.Time
+	services map[string]time.Time
+}
+
+// SetActorRuntime makes the controller run actor steps with rt, or, with a
+// nil rt, refuse them (check E1). Each workflow operation uses the runtime
+// set when it started.
+// EXPERIMENTAL and not yet functional.
+func (wfc *WorkflowController) SetActorRuntime(rt actors.Runtime, settings ActorSettings) {
+	h := &wfc.actorRuntime
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.runtime = rt
+	h.settings = settings.withDefaults()
+}
+
+func (h *actorRuntimeHolder) get() (actors.Runtime, ActorSettings) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.runtime, h.settings.withDefaults()
+}
+
+// pollDue reports whether the actor ref is due a poll, at most every
+// interval, and if so records the poll as made now. Otherwise it returns
+// how long until it is due.
+func (h *actorRuntimeHolder) pollDue(ref actors.ActorRef, interval time.Duration, now time.Time) (bool, time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if last, ok := h.polledAt[ref.String()]; ok && now.Sub(last) < interval {
+		return false, interval - now.Sub(last)
+	}
+	if h.polledAt == nil {
+		h.polledAt = map[string]time.Time{}
+	}
+	h.polledAt[ref.String()] = now
+	return true, 0
+}
+
+// forget drops what is remembered of a deleted actor.
+func (h *actorRuntimeHolder) forget(ref actors.ActorRef) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.polledAt, ref.String())
+}
+
+// serviceFound reports whether the namespace's argo-agents Service was found
+// in the last actorServiceCheckInterval, and records found as of now.
+func (h *actorRuntimeHolder) serviceFound(namespace string, now time.Time) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	at, ok := h.services[namespace]
+	return ok && now.Sub(at) < actorServiceCheckInterval
+}
+
+func (h *actorRuntimeHolder) setServiceFound(namespace string, now time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.services == nil {
+		h.services = map[string]time.Time{}
+	}
+	h.services[namespace] = now
+}
+
+// budgetedRuntime is the runtime one operation calls: once it has made
+// actorCallBudget calls, or one failed transiently, every further call
+// fails transiently without reaching the runtime, so the nodes wait with
+// backoff. Agent makes no call, so is not counted.
+type budgetedRuntime struct {
+	actors.Runtime
+	left    int
+	stopped error
+}
+
+func newBudgetedRuntime(rt actors.Runtime) actors.Runtime {
+	if rt == nil {
+		return nil
+	}
+	return &budgetedRuntime{Runtime: rt, left: actorCallBudget}
+}
+
+func (b *budgetedRuntime) take() error {
+	if b.stopped == nil && b.left <= 0 {
+		b.stopped = actors.Transient(errors.New("this operation made its most actor runtime calls; the rest wait for the next one"))
+	}
+	if b.stopped != nil {
+		return b.stopped
+	}
+	b.left--
+	return nil
+}
+
+func (b *budgetedRuntime) note(err error) error {
+	if b.stopped == nil && actors.IsTransient(err) {
+		b.stopped = actors.Transient(fmt.Errorf("an actor runtime call failed in this operation, so the rest wait for the next one: %w", err))
+	}
+	return err
+}
+
+func (b *budgetedRuntime) Start(ctx context.Context, req actors.StartRequest) (actors.StartResult, error) {
+	if err := b.take(); err != nil {
+		return actors.StartResult{}, err
+	}
+	res, err := b.Runtime.Start(ctx, req)
+	return res, b.note(err)
+}
+
+func (b *budgetedRuntime) Suspend(ctx context.Context, ref actors.ActorRef) error {
+	if err := b.take(); err != nil {
+		return err
+	}
+	return b.note(b.Runtime.Suspend(ctx, ref))
+}
+
+func (b *budgetedRuntime) Checkpoint(ctx context.Context, ref actors.ActorRef) (int64, bool, error) {
+	if err := b.take(); err != nil {
+		return 0, false, err
+	}
+	gen, stored, err := b.Runtime.Checkpoint(ctx, ref)
+	return gen, stored, b.note(err)
+}
+
+func (b *budgetedRuntime) Revert(ctx context.Context, req actors.RevertRequest) error {
+	if err := b.take(); err != nil {
+		return err
+	}
+	return b.note(b.Runtime.Revert(ctx, req))
+}
+
+func (b *budgetedRuntime) Delete(ctx context.Context, ref actors.ActorRef) error {
+	if err := b.take(); err != nil {
+		return err
+	}
+	return b.note(b.Runtime.Delete(ctx, ref))
+}
+
+func (b *budgetedRuntime) Status(ctx context.Context, ref actors.ActorRef) (actors.Status, error) {
+	if err := b.take(); err != nil {
+		return actors.Status{}, err
+	}
+	st, err := b.Runtime.Status(ctx, ref)
+	return st, b.note(err)
+}
+
+// actorAgentKey names the workflow's argo-agent for its actors: every actor
+// of the workflow is named "<agent key>-<suffix>", and the executor reaches
+// argo-agent at "<agent key>.argo-agents.<namespace>.svc.<cluster domain>".
+// It is derived from the workflow UID, has no hyphen, and starts with a
+// letter, as a DNS label must.
+func actorAgentKey(uid types.UID) string {
+	sum := sha256.Sum256([]byte(uid))
+	return "a" + hex.EncodeToString(sum[:])[:15]
+}
+
+// actorNameSuffix is the suffix of an actor name made from seed.
+func actorNameSuffix(seed string) string {
+	sum := sha256.Sum256([]byte(seed))
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+// ownActorName is the name of the actor of the node nodeID's own: one of a
+// step without a key, used by that node only.
+func (woc *wfOperationCtx) ownActorName(nodeID string) string {
+	return actorAgentKey(woc.wf.UID) + "-" + actorNameSuffix("node/"+nodeID)
+}
+
+// newKeyedActorName is a new name for an actor of key: each creation of an
+// actor gets a name never used before in the workflow, since a deleted name
+// may still be in use while its deletion finishes. Records of keyed actors
+// are never dropped, so their count numbers the creations.
+func (woc *wfOperationCtx) newKeyedActorName(key string) string {
+	n := 0
+	for _, a := range woc.wf.Status.Actors {
+		if a.Key == key {
+			n++
+		}
+	}
+	return actorAgentKey(woc.wf.UID) + "-" + actorNameSuffix("key/"+key+"/"+strconv.Itoa(n))
+}
+
+// actorRef is the runtime reference of the actor recorded as rec, in its
+// recorded atespace.
+func (woc *wfOperationCtx) actorRef(rec *wfv1.ActorStatus) actors.ActorRef {
+	return actors.ActorRef{Namespace: woc.wf.Namespace, Scope: rec.Scope, Name: rec.Name}
+}
+
+// actorRecordIndex is the index of the record of the actor named name in
+// status.actors, or -1.
+func (woc *wfOperationCtx) actorRecordIndex(name string) int {
+	return slices.IndexFunc(woc.wf.Status.Actors, func(a wfv1.ActorStatus) bool { return a.Name == name })
+}
+
+// currentKeyedActorIndex is the index of the current record of key: the last
+// one not deleted, or -1. Earlier records of the key are actors deleted and
+// created again under new names.
+func (woc *wfOperationCtx) currentKeyedActorIndex(key string) int {
+	for i, a := range slices.Backward(woc.wf.Status.Actors) {
+		if a.Key == key && a.State != wfv1.ActorDeleted {
+			return i
+		}
+	}
+	return -1
+}
+
+// keyedActorRan reports whether an actor of key has run a step, so is never
+// created again (X5).
+func (woc *wfOperationCtx) keyedActorRan(key string) bool {
+	return slices.ContainsFunc(woc.wf.Status.Actors, func(a wfv1.ActorStatus) bool { return a.Key == key && a.StepCount > 0 })
+}
+
+// actorInUse reports whether the record's actor is in use by its last node:
+// that node has started using it and the actor has not been settled since.
+func actorInUse(rec *wfv1.ActorStatus) bool {
+	return rec.State == wfv1.ActorCreating || rec.State == wfv1.ActorRunning
+}
+
+// addActorRecord appends rec to status.actors.
+func (woc *wfOperationCtx) addActorRecord(rec wfv1.ActorStatus) int {
+	woc.wf.Status.Actors = append(woc.wf.Status.Actors, rec)
+	woc.updated = true
+	return len(woc.wf.Status.Actors) - 1
+}
+
+// dropActorRecord removes the record of the deleted actor named name: a
+// one-off actor's name stays on its node's actorTask.
+func (woc *wfOperationCtx) dropActorRecord(name string) {
+	woc.wf.Status.Actors = slices.DeleteFunc(woc.wf.Status.Actors, func(a wfv1.ActorStatus) bool { return a.Name == name })
+	woc.updated = true
+}
+
+// actorKeyDescription names the actor of key, or the node's own actor, in a
+// node message.
+func actorKeyDescription(key string) string {
+	if key == "" {
+		return "actor"
+	}
+	return fmt.Sprintf("actor key %q", key)
+}
+
+// actorMissingMessage is X5.
+func actorMissingMessage(key string) string {
+	return fmt.Sprintf("%s has run and is now missing; it is not created again", actorKeyDescription(key))
+}
+
+// actorAtespaceChangedMessage says why the controller makes no runtime call
+// for the actor rec: its namespace is now mapped to another atespace than
+// the one recorded for it.
+func (woc *wfOperationCtx) actorAtespaceChangedMessage(rec *wfv1.ActorStatus, mapped string) string {
+	return fmt.Sprintf("actor %s was created in atespace %q, but namespace %q is now mapped to %q; restore the mapping, or remove the %s finalizer to leave the actor", rec.Name, rec.Scope, woc.wf.Namespace, mapped, common.FinalizerActors)
+}
+
+// executeActor runs the actor node nodeName, whose processed template tmpl is
+// an actor template.
+func (woc *wfOperationCtx) executeActor(ctx context.Context, nodeName string, templateScope string, tmpl *wfv1.Template, orgTmpl wfv1.TemplateReferenceHolder, opts *executeTemplateOpts) (*wfv1.NodeStatus, error) {
+	node, err := woc.wf.GetNodeByName(nodeName)
+	if err != nil {
+		_, node = woc.initializeExecutableNode(ctx, nodeName, wfv1.NodeTypeActor, templateScope, tmpl, orgTmpl, opts.boundaryID, wfv1.NodePending, opts.nodeFlag, true)
+	}
+	if node.Fulfilled() {
+		return node, nil
+	}
+	if node.ActorTask != nil {
+		// Its task is offered again until argo-agent hands it out, in case
+		// the write that offered it failed.
+		if node.Phase == wfv1.NodePending {
+			if err := woc.offerActorTask(ctx, node, tmpl, opts); err != nil {
+				return node, err
+			}
+		}
+		return node, nil
+	}
+	return woc.startActorStep(ctx, node, tmpl, opts)
+}
+
+// errorActorNode ends the unstarted actor node Error with message.
+func (woc *wfOperationCtx) errorActorNode(ctx context.Context, node *wfv1.NodeStatus, message string) *wfv1.NodeStatus {
+	woc.log.WithFields(logging.Fields{"nodeID": node.ID, "message": message}).Info(ctx, "Actor step failed")
+	return woc.markNodePhase(ctx, node.Name, wfv1.NodeError, message)
+}
+
+// waitActorNode leaves the node Pending with message, and looks at it again
+// after wait.
+func (woc *wfOperationCtx) waitActorNode(ctx context.Context, node *wfv1.NodeStatus, message string, wait time.Duration) *wfv1.NodeStatus {
+	woc.requeueAfter(wait)
+	return woc.markNodePhase(ctx, node.Name, wfv1.NodePending, message)
+}
+
+// startActorStep makes the actor of the Pending node exist and run, and once
+// it runs offers the node's task to argo-agent.
+func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeStatus, tmpl *wfv1.Template, opts *executeTemplateOpts) (*wfv1.NodeStatus, error) {
+	rt := woc.actorRuntime
+	a := tmpl.Actor
+	switch {
+	case rt == nil:
+		return woc.errorActorNode(ctx, node, actorRuntimeNotConfiguredMessage), nil
+	case woc.wf.DeletionTimestamp != nil:
+		return woc.errorActorNode(ctx, node, "the workflow is being deleted, so no actor is started"), nil
+	case !woc.GetShutdownStrategy().ShouldExecute(opts.onExitTemplate):
+		woc.markNodeFailedOnShutdown(ctx, node.Name, shutdownMessage(woc.GetShutdownStrategy()))
+		return node, nil
+	case a.Image != "" && config.CheckImageDigest(a.Image) != nil:
+		// X1: a parameterised image, checked once resolved.
+		//nolint:nilerr // X1 fails the node, not the operation
+		return woc.errorActorNode(ctx, node, fmt.Sprintf("templates.%s.actor.image %q must be pinned by digest, for example %s@sha256:<digest>", tmpl.Name, a.Image, a.Image)), nil
+	}
+
+	info, err := rt.Agent(ctx, woc.wf.Namespace)
+	switch {
+	case actors.IsTransient(err):
+		return woc.requeueIfTransientErr(ctx, err, node.Name)
+	case errors.Is(err, actors.ErrAtespaceNotFound):
+		// E2, at run time: the namespace map changed since submit.
+		return woc.errorActorNode(ctx, node, fmt.Sprintf("actor templates are not available in namespace %q: it is not mapped to an atespace in actors.substrate.atespaces", woc.wf.Namespace)), nil
+	case err != nil:
+		return woc.errorActorNode(ctx, node, err.Error()), nil
+	}
+
+	idx, created, refusal := woc.actorFor(node, a, info.Scope)
+	if refusal != "" {
+		return woc.errorActorNode(ctx, node, refusal), nil
+	}
+	if created {
+		// The record is persisted before the actor is started.
+		return woc.waitActorNode(ctx, node, "recording the actor before starting it", 0), nil
+	}
+	rec := &woc.wf.Status.Actors[idx]
+	if a.Image != "" && rec.Image != "" && a.Image != rec.Image {
+		return woc.errorActorNode(ctx, node, fmt.Sprintf("%s was created from image %s, not %s: an actor's image never changes", actorKeyDescription(rec.Key), rec.Image, a.Image)), nil
+	}
+	if rec.Scope != info.Scope {
+		message := woc.actorAtespaceChangedMessage(rec, info.Scope)
+		woc.eventRecorder.Event(woc.wf, apiv1.EventTypeWarning, "ActorAtespaceChanged", message)
+		return woc.errorActorNode(ctx, node, message), nil
+	}
+
+	woc.actorAgentNeeded = true
+	if ready, reason := woc.agentReady(); !ready {
+		message := "waiting for argo-agent to be ready"
+		if reason != "" {
+			message += ": " + reason
+		}
+		return woc.waitActorNode(ctx, node, message, actorStartPollInterval), nil
+	}
+
+	req := actors.StartRequest{
+		Actor:     woc.actorRef(rec),
+		Image:     a.Image,
+		Resources: actorResources(a),
+		Egress:    woc.actorEgress(info, tmpl),
+		// An actor that has run a step is never created again (X5).
+		RequireExisting: rec.StepCount > 0,
+	}
+	if a.ForkFrom != "" && rec.StepCount == 0 {
+		src := woc.currentKeyedActorIndex(a.ForkFrom)
+		switch {
+		case src < 0 && woc.keyedActorRan(a.ForkFrom):
+			return woc.errorActorNode(ctx, node, actorMissingMessage(a.ForkFrom)), nil
+		case src < 0:
+			return woc.errorActorNode(ctx, node, fmt.Sprintf("actor key %q does not exist: no step has created it", a.ForkFrom)), nil
+		}
+		req.ForkFrom = woc.wf.Status.Actors[src].Name
+	}
+
+	// The node uses the actor from now on, before it is started, so the
+	// actor is settled if the node ends before its task is out.
+	if rec.LastNodeID != node.ID || !actorInUse(rec) {
+		rec.LastNodeID = node.ID
+		if rec.State != wfv1.ActorCreating {
+			rec.State = wfv1.ActorRunning
+		}
+		woc.updated = true
+	}
+	res, err := rt.Start(ctx, req)
+	switch {
+	case actors.IsTransient(err):
+		return woc.requeueIfTransientErr(ctx, err, node.Name)
+	case errors.Is(err, actors.ErrAtespaceNotFound):
+		// X2
+		return woc.errorActorNode(ctx, node, fmt.Sprintf("atespace %q for namespace %q does not exist", rec.Scope, woc.wf.Namespace)), nil
+	case errors.Is(err, actors.ErrNotFound) && req.RequireExisting:
+		// X5
+		rec.State = wfv1.ActorDeleted
+		return woc.errorActorNode(ctx, node, actorMissingMessage(rec.Key)), nil
+	case errors.Is(err, actors.ErrNotFound):
+		return woc.errorActorNode(ctx, node, fmt.Sprintf("%s does not exist: no step has created it", actorKeyDescription(rec.Key))), nil
+	case errors.Is(err, actors.ErrSourceUnusable):
+		return woc.errorActorNode(ctx, node, fmt.Sprintf("cannot fork actor key %q: %v", a.ForkFrom, err)), nil
+	case errors.Is(err, actors.ErrCrashed):
+		// X6
+		rec.State = wfv1.ActorCrashed
+		return woc.errorActorNode(ctx, node, "actor crashed: "+err.Error()), nil
+	case err != nil:
+		return woc.errorActorNode(ctx, node, err.Error()), nil
+	case !res.Ready:
+		message := res.Message
+		if message == "" {
+			message = "waiting for the actor to start"
+		}
+		return woc.waitActorNode(ctx, node, message, actorStartPollInterval), nil
+	}
+
+	rec.State = wfv1.ActorRunning
+	rec.StepCount++
+	woc.updated = true
+	return woc.dispatchActorTask(ctx, node, tmpl, opts, rec.Name)
+}
+
+// actorFor finds or creates the record of the actor the node runs in, at
+// atespace. It returns the record's index, whether it was created in this
+// operation, or a refusal for the node.
+func (woc *wfOperationCtx) actorFor(node *wfv1.NodeStatus, a *wfv1.ActorTemplate, atespace string) (idx int, created bool, refusal string) {
+	if a.Key == "" {
+		name := woc.ownActorName(node.ID)
+		if idx := woc.actorRecordIndex(name); idx >= 0 {
+			return idx, false, ""
+		}
+		return woc.addActorRecord(wfv1.ActorStatus{Name: name, Scope: atespace, State: wfv1.ActorCreating, LastNodeID: node.ID, Image: a.Image, Resources: woc.newActorResources(a)}), true, ""
+	}
+	if idx := woc.currentKeyedActorIndex(a.Key); idx >= 0 {
+		return idx, false, ""
+	}
+	switch {
+	case woc.keyedActorRan(a.Key):
+		// X5
+		return -1, false, actorMissingMessage(a.Key)
+	case a.Image == "" && a.ForkFrom == "":
+		return -1, false, fmt.Sprintf("actor key %q does not exist: no step has created it", a.Key)
+	}
+	return woc.addActorRecord(wfv1.ActorStatus{Name: woc.newKeyedActorName(a.Key), Key: a.Key, Scope: atespace, State: wfv1.ActorCreating, LastNodeID: node.ID, Image: woc.newActorImage(a), Resources: woc.newActorResources(a)}), true, ""
+}
+
+// newActorImage is the image of the actor the template creates: its own, or
+// the image of the actor it forks.
+func (woc *wfOperationCtx) newActorImage(a *wfv1.ActorTemplate) string {
+	if a.ForkFrom != "" {
+		if src := woc.lastKeyedActorIndex(a.ForkFrom); src >= 0 {
+			return woc.wf.Status.Actors[src].Image
+		}
+	}
+	return a.Image
+}
+
+// newActorResources is the size of the actor the template creates: its own
+// from its image, with the namespace's defaults (actors.limits) for what it
+// does not set, as the runtime creates it, or the size of the actor it
+// forks.
+func (woc *wfOperationCtx) newActorResources(a *wfv1.ActorTemplate) *wfv1.ActorResources {
+	if a.ForkFrom != "" {
+		if src := woc.lastKeyedActorIndex(a.ForkFrom); src >= 0 {
+			return woc.wf.Status.Actors[src].Resources.DeepCopy()
+		}
+		return nil
+	}
+	size := actorResources(a)
+	var limits config.ActorLimits
+	if c := woc.controller.Config.Actors; c != nil {
+		limits = c.Limits
+	}
+	defaults := limits.For(woc.wf.Namespace)
+	if size.CPU.IsZero() {
+		size.CPU = *defaults.Default.CPU
+	}
+	if size.Memory.IsZero() {
+		size.Memory = *defaults.Default.Memory
+	}
+	return &wfv1.ActorResources{CPU: size.CPU, Memory: size.Memory}
+}
+
+// actorResources is the size of an actor created from the template's image:
+// its limits, else its requests. Zero values take the runtime's defaults.
+func actorResources(a *wfv1.ActorTemplate) actors.Resources {
+	var r actors.Resources
+	for _, list := range []apiv1.ResourceList{a.Resources.Requests, a.Resources.Limits} {
+		if q, ok := list[apiv1.ResourceCPU]; ok {
+			r.CPU = q
+		}
+		if q, ok := list[apiv1.ResourceMemory]; ok {
+			r.Memory = q
+		}
+	}
+	return r
+}
+
+// actorEgress is the egress an actor of the workflow is created with: the
+// workflow's argo-agent, with an actor JWT for the workflow's audience in
+// place of the Authorization header, the S3 store of the artifact
+// repository, and the S3 stores tmpl's own artifacts name. A shared actor's
+// egress is fixed when it is created.
+func (woc *wfOperationCtx) actorEgress(info actors.AgentInfo, tmpl *wfv1.Template) []actors.EgressRule {
+	rules := []actors.EgressRule{{
+		Host:        actors.AgentHost(actorAgentKey(woc.wf.UID), woc.wf.Namespace, info.ClusterDomain),
+		Port:        actors.AgentPort,
+		Mode:        actors.EgressHTTP,
+		JWTAudience: info.AudiencePrefix + string(woc.wf.UID),
+	}}
+	add := func(bucket wfv1.S3Bucket) {
+		rule := actors.S3EgressRule(bucket)
+		if !slices.ContainsFunc(rules, func(r actors.EgressRule) bool { return r.Host == rule.Host }) {
+			rules = append(rules, rule)
+		}
+	}
+	if repo := woc.artifactRepository; repo != nil && repo.S3 != nil {
+		add(repo.S3.S3Bucket)
+	}
+	for _, art := range append(slices.Clone(tmpl.Inputs.Artifacts), tmpl.Outputs.Artifacts...) {
+		if art.S3 != nil && art.S3.Endpoint != "" {
+			add(art.S3.S3Bucket)
+		}
+	}
+	return rules
+}
+
+// checkActorAgentService returns the node message for an actor step in a
+// namespace without the headless Service argo-agents, through which actors
+// reach argo-agent. A Service found is not looked up again for
+// actorServiceCheckInterval. It cannot tell a Service with the wrong
+// selector.
+func (woc *wfOperationCtx) checkActorAgentService(ctx context.Context) (string, error) {
+	h := &woc.controller.actorRuntime
+	now := time.Now()
+	if h.serviceFound(woc.wf.Namespace, now) {
+		return "", nil
+	}
+	_, err := woc.controller.kubeclientset.CoreV1().Services(woc.wf.Namespace).Get(ctx, actors.AgentService, metav1.GetOptions{})
+	switch {
+	case apierr.IsNotFound(err):
+		return fmt.Sprintf("actor steps in namespace %q need the headless Service %s; apply it from the actors install manifest", woc.wf.Namespace, actors.AgentService), nil
+	case err != nil:
+		return "", err
+	}
+	h.setServiceFound(woc.wf.Namespace, now)
+	return "", nil
+}
+
+// agentReady reports whether the workflow's argo-agent pod is running and
+// ready, as an actor is resumed only then: its executor calls
+// argo-agent at once. If not, it returns why the pod is waiting, if it says.
+func (woc *wfOperationCtx) agentReady() (bool, string) {
+	pod, err := woc.controller.PodController.GetPod(woc.wf.Namespace, woc.getAgentPodName())
+	if err != nil || pod == nil {
+		return false, ""
+	}
+	if pod.Status.Phase == apiv1.PodRunning {
+		for _, c := range pod.Status.Conditions {
+			if c.Type == apiv1.PodReady && c.Status == apiv1.ConditionTrue {
+				return true, ""
+			}
+		}
+	}
+	for _, s := range append(slices.Clone(pod.Status.InitContainerStatuses), pod.Status.ContainerStatuses...) {
+		if w := s.State.Waiting; w != nil && w.Reason != "" {
+			if w.Message != "" {
+				return false, w.Reason + ": " + w.Message
+			}
+			return false, w.Reason
+		}
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Status != apiv1.ConditionTrue && c.Message != "" {
+			return false, c.Message
+		}
+	}
+	return false, ""
+}
+
+// dispatchActorTask records the node's task as handed to the running actor
+// actorName, and offers it to argo-agent.
+func (woc *wfOperationCtx) dispatchActorTask(ctx context.Context, node *wfv1.NodeStatus, tmpl *wfv1.Template, opts *executeTemplateOpts, actorName string) (*wfv1.NodeStatus, error) {
+	updated := node.DeepCopy()
+	updated.ActorTask = &wfv1.ActorTaskStatus{
+		ActorName:    actorName,
+		DispatchedAt: metav1.Now(),
+	}
+	updated.Message = ""
+	woc.wf.Status.Nodes.Set(ctx, node.ID, *updated)
+	woc.updated = true
+	// A handed-out actor task counts toward spec.parallelism within this
+	// operation, as a created pod does.
+	woc.activePods++
+	woc.log.WithFields(logging.Fields{"nodeID": node.ID, "actor": actorName}).Info(ctx, "Offering actor task")
+	if err := woc.offerActorTask(ctx, updated, tmpl, opts); err != nil {
+		return updated, err
+	}
+	return updated, nil
+}
+
+// offerActorTask adds the dispatched node's task to the WorkflowTaskSet this
+// operation writes: the template as the executor runs it in spec.tasks, and
+// its hand-out settings in spec.actorDispatch.
+func (woc *wfOperationCtx) offerActorTask(ctx context.Context, node *wfv1.NodeStatus, tmpl *wfv1.Template, opts *executeTemplateOpts) error {
+	ctx = woc.controller.tracing.ContextWithNode(ctx, woc.wf.Name, woc.wf.Namespace, node.ID)
+	taskName := wfutil.GeneratePodName(woc.wf.Name, node.Name, tmpl.Name, node.ID, wfutil.GetPodNameVersion())
+	executorTmpl, err := woc.actorExecutorTemplate(ctx, tmpl, taskName)
+	if err != nil {
+		return err
+	}
+	includeScriptOutput, err := woc.includeScriptOutput(ctx, node.Name, opts.boundaryID)
+	if err != nil {
+		return err
+	}
+	task := wfv1.ActorTask{
+		ActorName:           node.ActorTask.ActorName,
+		IncludeScriptOutput: includeScriptOutput,
+		TraceContext:        traceContext(ctx),
+	}
+	// As for a pod, progress is reported only when both ticks are set.
+	if woc.controller.progressPatchTickDuration != 0 && woc.controller.progressFileTickDuration != 0 {
+		task.ProgressPatchTickDuration = &metav1.Duration{Duration: woc.controller.progressPatchTickDuration}
+		task.ProgressFileTickDuration = &metav1.Duration{Duration: woc.controller.progressFileTickDuration}
+	}
+	woc.taskSet[node.ID] = *executorTmpl
+	woc.actorDispatch[node.ID] = task
+	return nil
+}
+
+// actorExecutorTemplate is the actor template tmpl as the executor in the
+// actor runs it: a container template, or a script template when it has a
+// source, carrying its archive location, substituted as a pooled task's is
+// with taskName as its task name.
+func (woc *wfOperationCtx) actorExecutorTemplate(ctx context.Context, tmpl *wfv1.Template, taskName string) (*wfv1.Template, error) {
+	t := tmpl.DeepCopy()
+	a := t.Actor
+	t.Actor = nil
+	c := apiv1.Container{
+		Name:       common.MainContainerName,
+		Image:      a.Image,
+		Command:    a.Command,
+		Args:       a.Args,
+		WorkingDir: a.WorkingDir,
+		Env:        a.Env,
+	}
+	if a.Source != "" {
+		t.Script = &wfv1.ScriptTemplate{Container: c, Source: a.Source}
+	} else {
+		t.Container = &c
+	}
+	// Actor step logs are not archived (archiveLogs is refused for them).
+	addArchiveLocation(ctx, t, woc.artifactRepository, false)
+	return substituteTaskParams(ctx, t, woc.globalParams(), taskName)
+}
+
+// reconcileActorResult applies result to its node if it is an actor node's,
+// and reports whether it was. Only the result whose UID the node's task
+// recorded first applies: argo-agent creates it when it hands the task out,
+// which makes the node Running, and once the executor has written its
+// outputs, the node takes its phase and message. A result for a node that
+// has ended, such as one a stop failed, is ignored.
+func (woc *wfOperationCtx) reconcileActorResult(ctx context.Context, result *wfv1.WorkflowTaskResult) bool {
+	node, err := woc.wf.Status.Nodes.Get(result.Name)
+	if err != nil || node.Type != wfv1.NodeTypeActor {
+		return false
+	}
+	task := node.ActorTask
+	if node.Fulfilled() || task == nil {
+		return true
+	}
+	if task.TaskResultUID != "" && task.TaskResultUID != result.UID {
+		return true
+	}
+	updated := node.DeepCopy()
+	if task.TaskResultUID == "" {
+		updated.ActorTask.TaskResultUID = result.UID
+	}
+	if result.Outputs.HasOutputs() {
+		updated.Outputs = result.Outputs.DeepCopy()
+	}
+	if result.Progress.IsValid() {
+		updated.Progress = result.Progress
+	}
+	if updated.Phase == wfv1.NodePending {
+		updated.Phase = wfv1.NodeRunning
+		updated.Message = ""
+	}
+	woc.wf.Status.Nodes.Set(ctx, node.ID, *updated)
+	woc.updated = true
+	if outputsFinalized(result) && result.Phase.Fulfilled(nil) {
+		phase, message := woc.actorResultPhase(updated, result)
+		woc.markNodePhase(ctx, node.Name, phase, message)
+		// TODO(actors): once util/resource.DurationForActor lands (E3), set
+		// node.ResourcesDuration = resource.DurationForActor(<actor size after
+		// defaults>, node.ActorTask.DispatchedAt, node.FinishedAt) here.
+	}
+	return true
+}
+
+// actorResultPhase is the phase and message the node, whose task's result
+// is final, ends with.
+func (woc *wfOperationCtx) actorResultPhase(_ *wfv1.NodeStatus, result *wfv1.WorkflowTaskResult) (wfv1.NodePhase, string) {
+	return result.Phase, result.Message
+}
+
+// reconcileActors polls the actors of the actor nodes whose tasks are out,
+// ends the nodes of tasks that are overdue, and settles the actors of the
+// actor steps that have ended.
+func (woc *wfOperationCtx) reconcileActors(ctx context.Context) {
+	if len(woc.wf.Status.Actors) == 0 {
+		return
+	}
+	woc.pollActors(ctx)
+	woc.endActorSteps(ctx)
+}
+
+// pollActors polls, at most every crash poll interval, the actor of each
+// unended actor node whose task is out, as the runtime has no watch. A
+// crashed actor fails its node Error (X6), and an actor that has gone fails
+// it too (X5): it is never created again. Without a runtime, which was
+// removed while the workflow ran, the nodes fail with E1 rather than hang.
+func (woc *wfOperationCtx) pollActors(ctx context.Context) {
+	rt := woc.actorRuntime
+	now := time.Now()
+	interval := woc.actorSettings.crashPollInterval
+	for _, node := range woc.wf.Status.Nodes {
+		if node.Type != wfv1.NodeTypeActor || node.Fulfilled() || node.ActorTask == nil {
+			continue
+		}
+		if rt == nil {
+			woc.endActorNode(ctx, &node, wfv1.NodeError, actorRuntimeNotConfiguredMessage)
+			continue
+		}
+		idx := woc.actorRecordIndex(node.ActorTask.ActorName)
+		if idx < 0 {
+			continue
+		}
+		rec := &woc.wf.Status.Actors[idx]
+		ref := woc.actorRef(rec)
+		due, wait := woc.controller.actorRuntime.pollDue(ref, interval, now)
+		if !due {
+			woc.requeueAfter(wait)
+			continue
+		}
+		woc.requeueAfter(interval)
+		status, err := rt.Status(ctx, ref)
+		switch {
+		case errors.Is(err, actors.ErrNotFound):
+			rec.State = wfv1.ActorDeleted
+			woc.updated = true
+			woc.endActorNode(ctx, &node, wfv1.NodeError, actorMissingMessage(rec.Key))
+		case err != nil:
+			woc.log.WithFields(logging.Fields{"nodeID": node.ID, "actor": rec.Name}).WithError(err).Warn(ctx, "Failed to poll an actor")
+		case status.State == actors.StateCrashed:
+			// Nothing is left to interrupt: endActorStep settles the actor
+			// without waiting.
+			woc.actorsCrashed = append(woc.actorsCrashed, rec.Name)
+			woc.endActorNode(ctx, &node, wfv1.NodeError, woc.actorCrashMessage(ctx, &node, status.Reason))
+		}
+	}
+}
+
+// actorCrashMessage is the message of the node whose actor crashed (X6),
+// with why the node is not retried when its retry policy doesn't retry an
+// Error.
+func (woc *wfOperationCtx) actorCrashMessage(ctx context.Context, node *wfv1.NodeStatus, reason string) string {
+	message := "actor crashed: " + reason
+	if parent := woc.retryParent(node); parent != nil {
+		if tmpl, err := woc.GetNodeTemplate(ctx, parent); err == nil && tmpl != nil {
+			if rs := woc.retryStrategy(tmpl); rs != nil {
+				if policy := rs.RetryPolicyActual(); policy == wfv1.RetryPolicyOnFailure {
+					message += fmt.Sprintf("; not retried because retryPolicy is %s", policy)
+				}
+			}
+		}
+	}
+	return message
+}
+
+// retryParent is the Retry node the node is an attempt of, or nil.
+func (woc *wfOperationCtx) retryParent(node *wfv1.NodeStatus) *wfv1.NodeStatus {
+	if !woc.isRetryAttempt(node) {
+		return nil
+	}
+	parent, err := woc.wf.GetNodeByName(node.Name[:strings.LastIndexByte(node.Name, '(')])
+	if err != nil {
+		return nil
+	}
+	return parent
+}
+
+// endActorNode ends the unended actor node with phase and message: no
+// result of its task applies after this, and its actorDispatch entry leaves
+// the task set, which interrupts the task if it is out.
+func (woc *wfOperationCtx) endActorNode(ctx context.Context, node *wfv1.NodeStatus, phase wfv1.NodePhase, message string) {
+	woc.log.WithFields(logging.Fields{"nodeID": node.ID, "phase": phase, "message": message}).Info(ctx, "Ending actor step")
+	woc.markNodePhase(ctx, node.Name, phase, message)
+}
+
+// endActorSteps settles the actor of every actor step that has ended while
+// using it: an own actor is deleted, and a keyed actor suspended. An actor
+// the runtime fails to settle stays in use, and is settled at a later
+// reconcile.
+func (woc *wfOperationCtx) endActorSteps(ctx context.Context) {
+	if woc.actorRuntime == nil {
+		return
+	}
+	for _, name := range woc.actorNamesInUse() {
+		idx := woc.actorRecordIndex(name)
+		if idx < 0 {
+			continue
+		}
+		rec := &woc.wf.Status.Actors[idx]
+		node, err := woc.wf.Status.Nodes.Get(rec.LastNodeID)
+		if err != nil || !node.Fulfilled() {
+			continue
+		}
+		woc.endActorStep(ctx, rec, node)
+	}
+}
+
+// actorNamesInUse are the names of the actors in use by a node, which
+// endActorStep may drop from status.actors as it goes.
+func (woc *wfOperationCtx) actorNamesInUse() []string {
+	var names []string
+	for _, rec := range woc.wf.Status.Actors {
+		if actorInUse(&rec) && rec.LastNodeID != "" {
+			names = append(names, rec.Name)
+		}
+	}
+	return names
+}
+
+// endActorStep settles rec, the actor of the ended node: it restores one the
+// node's retryStrategy holds a checkpoint of, deletes an own actor, or one
+// created for the node that never ran a step, and suspends a keyed one,
+// which records whether it crashed or has gone. A step ended while its task
+// was out, other than by its own result, had its task interrupted: its actor
+// is settled only after the grace period, so the task can stop.
+func (woc *wfOperationCtx) endActorStep(ctx context.Context, rec *wfv1.ActorStatus, node *wfv1.NodeStatus) {
+	if wait := woc.actorGraceLeft(node); wait > 0 && !slices.Contains(woc.actorsCrashed, rec.Name) {
+		woc.requeueAfter(wait)
+		return
+	}
+	rt := woc.actorRuntime
+	ref := woc.actorRef(rec)
+	log := woc.log.WithFields(logging.Fields{"nodeID": node.ID, "actor": rec.Name, "key": rec.Key})
+	if rec.Key == "" || rec.StepCount == 0 {
+		if err := rt.Delete(ctx, ref); err != nil {
+			log.WithError(err).Warn(ctx, "Failed to delete an actor; trying again later")
+			woc.requeue()
+			return
+		}
+		woc.controller.actorRuntime.forget(ref)
+		rec.State = wfv1.ActorDeleted
+		woc.updated = true
+		log.Info(ctx, "Deleted the actor of an ended step")
+		if rec.Key == "" {
+			woc.dropActorRecord(rec.Name)
+		}
+		return
+	}
+	err := rt.Suspend(ctx, ref)
+	switch {
+	case err == nil:
+		rec.State = wfv1.ActorSuspended
+	case errors.Is(err, actors.ErrCrashed):
+		rec.State = wfv1.ActorCrashed
+	case errors.Is(err, actors.ErrNotFound):
+		rec.State = wfv1.ActorDeleted
+	default:
+		log.WithError(err).Warn(ctx, "Failed to suspend an actor; trying again later")
+		woc.requeue()
+		return
+	}
+	woc.updated = true
+	log.WithField("state", rec.State).Info(ctx, "Settled the actor of an ended step")
+}
+
+// actorGraceLeft is how long the actor of the ended node stays busy, if its
+// task was interrupted: until the executor reports, or until the backstop,
+// the grace period plus backstopSlack from when the node ended, if its task
+// was handed out. It is 0 otherwise.
+func (woc *wfOperationCtx) actorGraceLeft(node *wfv1.NodeStatus) time.Duration {
+	if !actorTaskHandedOut(node) || node.FinishedAt.IsZero() || woc.actorResultFinal(node) {
+		return 0
+	}
+	return time.Until(node.FinishedAt.Add(woc.actorSettings.gracePeriod + woc.actorSettings.backstopSlack))
+}
+
+// actorResultFinal reports whether the node's task result, as cached, is
+// final: the executor reported the step's end, so nothing is left to stop.
+func (woc *wfOperationCtx) actorResultFinal(node *wfv1.NodeStatus) bool {
+	obj, exists, err := woc.controller.taskResultInformer.GetStore().GetByKey(woc.wf.Namespace + "/" + node.ID)
+	if err != nil || !exists {
+		return false
+	}
+	result, ok := obj.(*wfv1.WorkflowTaskResult)
+	return ok && outputsFinalized(result) && result.Phase.Fulfilled(nil)
+}
+
+// lastKeyedActorIndex is the index of the last record of key, whatever its
+// state, or -1.
+func (woc *wfOperationCtx) lastKeyedActorIndex(key string) int {
+	for i, a := range slices.Backward(woc.wf.Status.Actors) {
+		if a.Key == key {
+			return i
+		}
+	}
+	return -1
+}
+
+// actorTaskHandedOut reports whether the actor node's task was handed out:
+// its executor may be running it.
+func actorTaskHandedOut(node *wfv1.NodeStatus) bool {
+	return node.Type == wfv1.NodeTypeActor && node.ActorTask != nil && node.ActorTask.TaskResultUID != ""
+}

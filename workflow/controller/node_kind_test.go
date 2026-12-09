@@ -92,7 +92,8 @@ func TestNodeKindReconciliationNeeded(t *testing.T) {
 
 // TestNodeKindDeleteTaskAndNodePatch pins the patches that remove the
 // finished HTTP and plugin tasks from the WorkflowTaskSet: exactly their
-// spec.tasks and status.nodes entries, and nothing else.
+// spec.tasks and status.nodes entries, and nothing else. A finished actor
+// task's spec.actorDispatch entry goes too.
 func TestNodeKindDeleteTaskAndNodePatch(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	cancel, controller := newController(ctx)
@@ -109,6 +110,14 @@ func TestNodeKindDeleteTaskAndNodePatch(t *testing.T) {
 	tasksPatch, nodesPatch := woc.getDeleteTaskAndNodePatch(nodes)
 	deleted := map[string]any{"http-done": nil, "plugin-failed": nil}
 	assert.Equal(t, map[string]any{"spec": map[string]any{"tasks": deleted}}, tasksPatch)
+	assert.Equal(t, map[string]any{"status": map[string]any{"nodes": deleted}}, nodesPatch)
+
+	// A finished actor node's hand-out settings are deleted with its task.
+	nodes["actor-done"] = wfv1.NodeStatus{ID: "actor-done", Type: wfv1.NodeTypeActor, Phase: wfv1.NodeSucceeded}
+	nodes["actor-running"] = wfv1.NodeStatus{ID: "actor-running", Type: wfv1.NodeTypeActor, Phase: wfv1.NodeRunning}
+	tasksPatch, nodesPatch = woc.getDeleteTaskAndNodePatch(nodes)
+	deleted["actor-done"] = nil
+	assert.Equal(t, map[string]any{"spec": map[string]any{"tasks": deleted, "actorDispatch": map[string]any{"actor-done": nil}}}, tasksPatch)
 	assert.Equal(t, map[string]any{"status": map[string]any{"nodes": deleted}}, nodesPatch)
 }
 

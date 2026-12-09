@@ -56,6 +56,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/variables"
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	waitutil "github.com/argoproj/argo-workflows/v4/util/wait"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/dag"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/estimation"
@@ -133,10 +134,23 @@ type wfOperationCtx struct {
 	execWf *wfv1.Workflow
 
 	taskSet map[string]wfv1.Template
+	// actorDispatch holds, beside taskSet, the hand-out settings of the actor
+	// nodes this operation offers to argo-agent (spec.actorDispatch).
+	actorDispatch map[string]wfv1.ActorTask
+	// actorAgentNeeded is set when an actor node waits for argo-agent, which
+	// must then exist although no task is offered yet.
+	actorAgentNeeded bool
+	// actorRuntime and actorSettings are the controller's actor runtime as
+	// this operation started; actorRuntime is nil when none is configured.
+	actorRuntime  actors.Runtime
+	actorSettings ActorSettings
 
 	// actorDecodeErr is the strict decoding of the actor templates of a
 	// workflow at its first reconcile (validate.StrictActorTemplates).
 	actorDecodeErr error
+	// actorsCrashed are the actors this operation found crashed: their
+	// steps' tasks need no grace period to stop.
+	actorsCrashed []string
 	// mergedTaskSetNodes holds the HTTP and plugin nodes mergeTaskSetResults
 	// completed in this operation, with the template each was dispatched
 	// with, for finishMergedTaskSetNodes.
@@ -209,10 +223,13 @@ func newWorkflowOperationCtx(ctx context.Context, wf *wfv1.Workflow, wfc *Workfl
 		exportedNodes:            make(map[string]bool),
 		mergedTaskSetNodes:       make(map[string]wfv1.Template),
 		taskSet:                  make(map[string]wfv1.Template),
+		actorDispatch:            make(map[string]wfv1.ActorTask),
 		currentStackDepth:        0,
 	}
 	if wfc != nil {
 		woc.eventRecorder = wfc.eventRecorderManager.Get(ctx, wf.Namespace)
+		rt, settings := wfc.actorRuntime.get()
+		woc.actorRuntime, woc.actorSettings = newBudgetedRuntime(rt), settings
 	}
 
 	if woc.wf.Status.Nodes == nil {
@@ -397,6 +414,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			// Pooled nodes have no pods of their own either; their tasks are shut down through their pools.
 			woc.endPooledTasksOnShutdownOrDeadline(reconcileCtx)
 			woc.failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(reconcileCtx)
+			// Actor nodes have no pods either: their actors are polled, and the
+			// actors of the steps that finished are suspended or deleted.
+			woc.reconcileActors(reconcileCtx)
 			// Merge the results the agent reported in the WorkflowTaskSet for
 			// HTTP and plugin nodes before reconcileTemplate, so the nodes that
 			// depend on them start in this operation. It runs only after the
@@ -543,6 +563,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		// transition" every reconcile until the workflow completes.
 		woc.markNodeError(ctx, node.Name, err)
 	}
+	// The actors of the actor steps this operation finished are suspended or
+	// deleted now, rather than at the next reconcile.
+	woc.endActorSteps(ctx)
 	// Hand the unfinished HTTP/Plugin nodes this operation visited to the
 	// agent, unless shutting down. Their results were merged before
 	// reconcileTemplate.
@@ -2611,6 +2634,8 @@ func (woc *wfOperationCtx) executeProcessedTemplate(ctx context.Context, nodeNam
 			dispatchNode = woc.executePluginTemplate(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
 		case wfv1.TemplateTypeSuspend:
 			dispatchNode, dispatchErr = woc.executeSuspend(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
+		case wfv1.TemplateTypeActor:
+			dispatchNode, dispatchErr = woc.executeActor(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
 		default:
 			return nil, fmt.Errorf("unsupported type %s in executeProcessedTemplate", tmpl.GetType())
 		}
@@ -3470,7 +3495,7 @@ func (woc *wfOperationCtx) getOutboundNodes(ctx context.Context, nodeID string) 
 		woc.log.WithPanic().WithField("nodeID", nodeID).Error(ctx, "was unable to obtain node")
 	}
 	switch node.Type {
-	case wfv1.NodeTypeSkipped, wfv1.NodeTypeSuspend, wfv1.NodeTypeHTTP, wfv1.NodeTypePlugin:
+	case wfv1.NodeTypeSkipped, wfv1.NodeTypeSuspend, wfv1.NodeTypeHTTP, wfv1.NodeTypePlugin, wfv1.NodeTypeActor:
 		return []string{node.ID}
 	case wfv1.NodeTypePod:
 

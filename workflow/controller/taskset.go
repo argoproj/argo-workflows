@@ -60,18 +60,23 @@ func (woc *wfOperationCtx) mergePatchTaskSet(ctx context.Context, patch any, sub
 
 func (woc *wfOperationCtx) getDeleteTaskAndNodePatch(nodes wfv1.Nodes) (tasksPatch map[string]any, nodesPatch map[string]any) {
 	deletedNode := make(map[string]any)
+	deletedDispatch := make(map[string]any)
 	for _, node := range nodes {
 		if node.IsTaskSetNode() && node.Fulfilled() {
 			deletedNode[node.ID] = nil
+			if node.Type == wfv1.NodeTypeActor {
+				deletedDispatch[node.ID] = nil
+			}
 		}
 	}
 
-	// Delete the completed Tasks and nodes status
-	tasksPatch = map[string]any{
-		"spec": map[string]any{
-			"tasks": deletedNode,
-		},
+	// Delete the completed Tasks, the hand-out settings of the actor ones,
+	// and nodes status
+	spec := map[string]any{"tasks": deletedNode}
+	if len(deletedDispatch) > 0 {
+		spec["actorDispatch"] = deletedDispatch
 	}
+	tasksPatch = map[string]any{"spec": spec}
 	nodesPatch = map[string]any{
 		"status": map[string]any{
 			"nodes": deletedNode,
@@ -315,7 +320,8 @@ func (woc *wfOperationCtx) createTaskSet(ctx context.Context) error {
 			},
 		},
 		Spec: wfv1.WorkflowTaskSetSpec{
-			Tasks: woc.taskSet,
+			Tasks:         woc.taskSet,
+			ActorDispatch: woc.actorDispatch,
 		},
 	}
 	woc.log.Debug(ctx, "creating new taskset")
@@ -330,7 +336,7 @@ func (woc *wfOperationCtx) createTaskSet(ctx context.Context) error {
 					common.LabelKeyCompleted: strconv.FormatBool(woc.wf.Status.Fulfilled()),
 				},
 			},
-			"spec": wfv1.WorkflowTaskSetSpec{Tasks: woc.taskSet},
+			"spec": wfv1.WorkflowTaskSetSpec{Tasks: woc.taskSet, ActorDispatch: woc.actorDispatch},
 		}
 		// patch the new templates into taskset
 		err = woc.mergePatchTaskSet(ctx, spec)

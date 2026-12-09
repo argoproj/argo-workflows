@@ -241,6 +241,9 @@ type WorkflowController struct {
 	// informer had not yet seen the controller's last write, so they run again
 	// after the duty-cycled completion delay once it catches up.
 	outdatedRetries outdatedRetries
+
+	// actorRuntime runs actor steps; see SetActorRuntime.
+	actorRuntime actorRuntimeHolder
 }
 
 const (

@@ -1,0 +1,611 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	apiv1 "k8s.io/api/core/v1"
+	apierr "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors/fake"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
+)
+
+// The actor tests run workflows whose status says they are already Running:
+// until actor templates are implemented, validation, which the controller
+// runs once on a new workflow, refuses them.
+
+const (
+	actorImage      = "my/agent@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	otherActorImage = "my/other@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+)
+
+// actorWorkflow is a workflow named actors running main, with the templates
+// given, already Running.
+func actorWorkflow(templates string) string {
+	return `
+metadata:
+  name: actors
+  namespace: default
+  uid: actors-uid
+spec:
+  entrypoint: main
+  templates:
+` + templates + `
+status:
+  phase: Running
+  startedAt: "2026-12-09T00:00:00Z"
+`
+}
+
+// keyedSteps runs create, then join, in the actor of key s.
+var keyedSteps = actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+    - - name: join
+        template: join
+  - name: create
+    actor:
+      key: s
+      image: ` + actorImage + `
+      command: [sh, -c, "echo create"]
+  - name: join
+    actor:
+      key: s
+      command: [sh, -c, "echo join"]
+`)
+
+type actorHarness struct {
+	t          *testing.T
+	controller *WorkflowController
+	rt         *fake.Runtime
+	wf         *wfv1.Workflow
+	woc        *wfOperationCtx
+}
+
+// newActorHarness starts a controller with the fake runtime, which maps the
+// namespace default to the atespace argo-default, and stores the workflow.
+// Each option is a func(*fake.Runtime, *ActorSettings) that configures them,
+// or another object to store, such as a WorkflowTemplate.
+func newActorHarness(t *testing.T, manifest string, options ...any) *actorHarness {
+	t.Helper()
+	wf := wfv1.MustUnmarshalWorkflow(manifest)
+	ctx := logging.TestContext(t.Context())
+	objects := []any{wf, defaultServiceAccount}
+	var configure []func(*fake.Runtime, *ActorSettings)
+	for _, o := range options {
+		if c, ok := o.(func(*fake.Runtime, *ActorSettings)); ok {
+			configure = append(configure, c)
+		} else {
+			objects = append(objects, o)
+		}
+	}
+	cancel, controller := newController(ctx, objects...)
+	t.Cleanup(cancel)
+	rt := fake.New()
+	rt.AddNamespace("default", "argo-default")
+	settings := ActorSettings{crashPollInterval: time.Nanosecond}
+	for _, c := range configure {
+		c(rt, &settings)
+	}
+	controller.SetActorRuntime(rt, settings)
+	createAgentService(t, controller, wf.Namespace)
+	return &actorHarness{t: t, controller: controller, rt: rt, wf: wf}
+}
+
+// createAgentService creates the namespace's headless Service that makes
+// argo-agent reachable, which the actors install manifest holds.
+func createAgentService(t *testing.T, controller *WorkflowController, namespace string) {
+	t.Helper()
+	_, err := controller.kubeclientset.CoreV1().Services(namespace).Create(t.Context(), &apiv1.Service{ObjectMeta: metav1.ObjectMeta{Name: actors.AgentService, Namespace: namespace}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+}
+
+func (h *actorHarness) ctx() context.Context {
+	return logging.TestContext(h.t.Context())
+}
+
+// reconcile runs one operation on the workflow as stored.
+func (h *actorHarness) reconcile() {
+	h.t.Helper()
+	stored, err := h.controller.wfclientset.ArgoprojV1alpha1().Workflows(h.wf.Namespace).Get(h.ctx(), h.wf.Name, metav1.GetOptions{})
+	require.NoError(h.t, err)
+	h.woc = newWorkflowOperationCtx(h.ctx(), stored, h.controller)
+	h.woc.operate(h.ctx())
+}
+
+// stored is the workflow as stored.
+func (h *actorHarness) stored() *wfv1.Workflow {
+	h.t.Helper()
+	stored, err := h.controller.wfclientset.ArgoprojV1alpha1().Workflows(h.wf.Namespace).Get(h.ctx(), h.wf.Name, metav1.GetOptions{})
+	require.NoError(h.t, err)
+	return stored
+}
+
+// node is the stored workflow's node of display name name.
+func (h *actorHarness) node(name string) *wfv1.NodeStatus {
+	h.t.Helper()
+	node := h.stored().Status.Nodes.FindByDisplayName(name)
+	require.NotNil(h.t, node, "node %s", name)
+	return node
+}
+
+// readyAgent makes the workflow's argo-agent pod Running and ready.
+func (h *actorHarness) readyAgent() {
+	h.t.Helper()
+	readyAgentPod(h.ctx(), h.t, h.woc)
+}
+
+// readyAgentPod makes the argo-agent pod of woc's workflow Running and
+// ready.
+func readyAgentPod(ctx context.Context, t *testing.T, woc *wfOperationCtx) {
+	t.Helper()
+	pods := woc.controller.kubeclientset.CoreV1().Pods(woc.wf.Namespace)
+	pod, err := pods.Get(ctx, woc.getAgentPodName(), metav1.GetOptions{})
+	require.NoError(t, err)
+	pod.Status.Phase = apiv1.PodRunning
+	pod.Status.Conditions = []apiv1.PodCondition{{Type: apiv1.PodReady, Status: apiv1.ConditionTrue}}
+	updated, err := pods.Update(ctx, pod, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	waitForInformer(ctx, woc.controller.PodController.TestingPodInformer(), updated, func(obj any) bool {
+		return obj.(*apiv1.Pod).Status.Phase == apiv1.PodRunning
+	})
+}
+
+// dispatch reconciles until the node's task is offered, making argo-agent
+// ready when it is waited for.
+func (h *actorHarness) dispatch(name string) *wfv1.NodeStatus {
+	h.t.Helper()
+	for range 6 {
+		h.reconcile()
+		node := h.stored().Status.Nodes.FindByDisplayName(name)
+		if node != nil && (node.ActorTask != nil || node.Fulfilled()) {
+			return node
+		}
+		if node != nil && strings.HasPrefix(node.Message, "waiting for argo-agent to be ready") {
+			h.readyAgent()
+		}
+	}
+	require.FailNow(h.t, "node not dispatched", name)
+	return nil
+}
+
+// writeResult writes the result argo-agent and the executor write for the
+// node's task.
+func (h *actorHarness) writeResult(nodeID string, completed bool, result wfv1.NodeResult) {
+	h.t.Helper()
+	results := h.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults(h.wf.Namespace)
+	r := &wfv1.WorkflowTaskResult{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      nodeID,
+			Namespace: h.wf.Namespace,
+			UID:       types.UID("result-" + nodeID),
+			Labels: map[string]string{
+				common.LabelKeyWorkflow:               h.wf.Name,
+				common.LabelKeyReportOutputsCompleted: "false",
+			},
+		},
+		NodeResult: result,
+	}
+	if completed {
+		r.Labels[common.LabelKeyReportOutputsCompleted] = "true"
+	}
+	existing, err := results.Get(h.ctx(), nodeID, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		r.ResourceVersion = existing.ResourceVersion
+		r.Labels = existing.Labels
+		if completed {
+			r.Labels[common.LabelKeyReportOutputsCompleted] = "true"
+		}
+		r, err = results.Update(h.ctx(), r, metav1.UpdateOptions{})
+	case apierr.IsNotFound(err):
+		r, err = results.Create(h.ctx(), r, metav1.CreateOptions{})
+	}
+	require.NoError(h.t, err)
+	waitForInformer(h.ctx(), h.controller.taskResultInformer, r, func(obj any) bool {
+		cached := obj.(*wfv1.WorkflowTaskResult)
+		return cached.Labels[common.LabelKeyReportOutputsCompleted] == r.Labels[common.LabelKeyReportOutputsCompleted] && cached.Phase == r.Phase
+	})
+}
+
+// handOut creates the node's task result, as argo-agent does when it hands
+// the task out.
+func (h *actorHarness) handOut(nodeID string) {
+	h.t.Helper()
+	h.writeResult(nodeID, false, wfv1.NodeResult{})
+}
+
+// complete completes the node's task result.
+func (h *actorHarness) complete(nodeID string, phase wfv1.NodePhase, message string) {
+	h.t.Helper()
+	h.writeResult(nodeID, true, wfv1.NodeResult{Phase: phase, Message: message, Outputs: &wfv1.Outputs{ExitCode: new("0")}})
+}
+
+// runStep dispatches the node's task, hands it out, completes it
+// successfully, and reconciles once more.
+func (h *actorHarness) runStep(name string) *wfv1.NodeStatus {
+	h.t.Helper()
+	node := h.dispatch(name)
+	require.NotNil(h.t, node.ActorTask, "node %s: %s", name, node.Message)
+	h.handOut(node.ID)
+	h.complete(node.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	return h.node(name)
+}
+
+// taskSet is the workflow's WorkflowTaskSet as stored.
+func (h *actorHarness) taskSet() *wfv1.WorkflowTaskSet {
+	h.t.Helper()
+	ts, err := h.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(h.wf.Namespace).Get(h.ctx(), h.wf.Name, metav1.GetOptions{})
+	require.NoError(h.t, err)
+	return ts
+}
+
+// actor is the stored record of the actor named name.
+func (h *actorHarness) actor(name string) wfv1.ActorStatus {
+	h.t.Helper()
+	actors := h.stored().Status.Actors
+	i := slices.IndexFunc(actors, func(a wfv1.ActorStatus) bool { return a.Name == name })
+	require.GreaterOrEqual(h.t, i, 0, "actor %s", name)
+	return actors[i]
+}
+
+func (h *actorHarness) ref(name string) actors.ActorRef {
+	return actors.ActorRef{Namespace: h.wf.Namespace, Name: name}
+}
+
+func TestActorRuntimeNotConfigured(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	h.controller.SetActorRuntime(nil, ActorSettings{})
+	h.reconcile()
+	node := h.node("create")
+	assert.Equal(t, wfv1.NodeError, node.Phase)
+	assert.Equal(t, actorRuntimeNotConfiguredMessage, node.Message)
+	assert.Empty(t, h.stored().Status.Actors)
+}
+
+func TestActorKeyedLifecycle(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+
+	h.reconcile()
+	create := h.node("create")
+	assert.Equal(t, wfv1.NodePending, create.Phase)
+	assert.Equal(t, "recording the actor before starting it", create.Message)
+	wf := h.stored()
+	require.Len(t, wf.Status.Actors, 1)
+	rec := wf.Status.Actors[0]
+	assert.Equal(t, "s", rec.Key)
+	assert.Equal(t, "argo-default", rec.Scope)
+	assert.Equal(t, wfv1.ActorCreating, rec.State)
+	assert.Contains(t, wf.Finalizers, common.FinalizerActors)
+	assert.Empty(t, h.rt.Actors("default"), "the record is written before the actor is started")
+
+	h.reconcile()
+	create = h.node("create")
+	assert.Equal(t, wfv1.NodePending, create.Phase)
+	assert.Equal(t, "waiting for argo-agent to be ready", create.Message)
+	assert.Empty(t, h.rt.Actors("default"))
+
+	h.readyAgent()
+	h.reconcile()
+	create = h.node("create")
+	assert.Equal(t, wfv1.NodePending, create.Phase, "Pending until argo-agent hands the task out")
+	require.NotNil(t, create.ActorTask)
+	assert.Equal(t, rec.Name, create.ActorTask.ActorName)
+	assert.Equal(t, []string{rec.Name}, h.rt.Actors("default"))
+	assert.Equal(t, wfv1.ActorRunning, h.actor(rec.Name).State)
+	assert.Equal(t, int32(1), h.actor(rec.Name).StepCount)
+	assert.Equal(t, create.ID, h.actor(rec.Name).LastNodeID)
+	egress := h.rt.Egress(h.ref(rec.Name))
+	require.NotEmpty(t, egress)
+	assert.Equal(t, actorAgentKey("actors-uid")+".argo-agents.default.svc.cluster.local", egress[0].Host)
+	assert.Equal(t, "argo-agent:actors-uid", egress[0].JWTAudience)
+
+	ts := h.taskSet()
+	require.Contains(t, ts.Spec.Tasks, create.ID)
+	task := ts.Spec.Tasks[create.ID]
+	assert.Nil(t, task.Actor)
+	require.NotNil(t, task.Container)
+	assert.Equal(t, []string{"sh", "-c", "echo create"}, task.Container.Command)
+	require.Contains(t, ts.Spec.ActorDispatch, create.ID)
+	assert.Equal(t, rec.Name, ts.Spec.ActorDispatch[create.ID].ActorName)
+
+	h.handOut(create.ID)
+	h.reconcile()
+	create = h.node("create")
+	assert.Equal(t, wfv1.NodeRunning, create.Phase)
+	assert.Equal(t, types.UID("result-"+create.ID), create.ActorTask.TaskResultUID)
+
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	create = h.node("create")
+	assert.Equal(t, wfv1.NodeSucceeded, create.Phase)
+	assert.Equal(t, "0", *create.Outputs.ExitCode)
+	status, err := h.rt.Status(h.ctx(), h.ref(rec.Name))
+	require.NoError(t, err)
+	assert.Equal(t, actors.StateRunning, status.State, "the next step's join resumes the actor in the same operation")
+	ts = h.taskSet()
+	assert.NotContains(t, ts.Spec.Tasks, create.ID, "a finished task leaves the task set")
+	assert.NotContains(t, ts.Spec.ActorDispatch, create.ID)
+
+	join := h.node("join")
+	require.NotNil(t, join.ActorTask, join.Message)
+	nextGroup := h.stored().Status.Nodes.FindByDisplayName("[1]")
+	require.NotNil(t, nextGroup)
+	assert.Contains(t, h.node("create").Children, nextGroup.ID, "an actor node is its own outbound node, so the next steps hang off it")
+	assert.Equal(t, rec.Name, join.ActorTask.ActorName, "the join runs in the actor its key's creator made")
+	assert.Equal(t, int32(2), h.actor(rec.Name).StepCount)
+	h.handOut(join.ID)
+	h.complete(join.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	assert.Equal(t, wfv1.NodeSucceeded, h.node("join").Phase)
+	assert.Equal(t, wfv1.ActorSuspended, h.actor(rec.Name).State, "an idle keyed actor is suspended")
+	status, err = h.rt.Status(h.ctx(), h.ref(rec.Name))
+	require.NoError(t, err)
+	assert.Equal(t, actors.StateSuspended, status.State)
+	assert.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
+
+	assert.True(t, reconciliationNeeded(h.stored()), "a completed workflow holding the actors finalizer is reconciled")
+	h.reconcile()
+	wf = h.stored()
+	assert.NotContains(t, wf.Finalizers, common.FinalizerActors)
+	assert.Equal(t, wfv1.ActorDeleted, wf.Status.Actors[0].State)
+	assert.Empty(t, h.rt.Actors("default"), "actorGC OnWorkflowCompletion deletes the actors")
+	assert.False(t, reconciliationNeeded(wf))
+}
+
+func TestActorOwnActorDeletedAtStepEnd(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: lint
+        template: lint
+    - - name: after
+        template: lint
+  - name: lint
+    actor:
+      image: `+actorImage+`
+      source: echo hi
+      command: [sh]
+`))
+	lint := h.dispatch("lint")
+	require.NotNil(t, lint.ActorTask)
+	name := lint.ActorTask.ActorName
+	assert.Equal(t, h.woc.ownActorName(lint.ID), name)
+	assert.Empty(t, h.actor(name).Key)
+	task := h.taskSet().Spec.Tasks[lint.ID]
+	require.NotNil(t, task.Script, "an actor with a source runs as a script")
+	assert.Equal(t, "echo hi", task.Script.Source)
+
+	h.handOut(lint.ID)
+	h.complete(lint.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	assert.NotContains(t, h.rt.Actors("default"), name, "an own actor is deleted when its step ends")
+	assert.False(t, slices.ContainsFunc(h.stored().Status.Actors, func(a wfv1.ActorStatus) bool { return a.Name == name }), "and its record dropped")
+	after := h.dispatch("after")
+	require.NotNil(t, after.ActorTask, after.Message)
+	assert.NotEqual(t, name, after.ActorTask.ActorName, "each step without a key gets its own actor")
+}
+
+func TestActorKeyNeverCreated(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    actor:
+      key: s
+      command: [true]
+`))
+	h.reconcile()
+	node := h.node("actors")
+	assert.Equal(t, wfv1.NodeError, node.Phase)
+	assert.Equal(t, `actor key "s" does not exist: no step has created it`, node.Message)
+}
+
+func TestActorImageMismatch(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+    - - name: other
+        template: other
+  - name: create
+    actor:
+      key: s
+      image: `+actorImage+`
+      command: [true]
+  - name: other
+    actor:
+      key: s
+      image: `+otherActorImage+`
+      command: [true]
+`))
+	h.runStep("create")
+	other := h.node("other")
+	assert.Equal(t, wfv1.NodeError, other.Phase)
+	assert.Equal(t, `actor key "s" was created from image `+actorImage+`, not `+otherActorImage+`: an actor's image never changes`, other.Message)
+	assert.Equal(t, actorImage, h.stored().Status.Actors[0].Image, "recorded when the actor is created")
+}
+
+func TestActorImageWithoutDigest(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    inputs:
+      parameters:
+      - name: image
+        value: alpine:3.24
+    actor:
+      image: "{{inputs.parameters.image}}"
+      command: [true]
+`))
+	h.reconcile()
+	node := h.node("actors")
+	assert.Equal(t, wfv1.NodeError, node.Phase)
+	assert.Equal(t, `templates.main.actor.image "alpine:3.24" must be pinned by digest, for example alpine:3.24@sha256:<digest>`, node.Message)
+}
+
+// TestActorNamespaceNotMapped checks E2 at run time: the namespace map
+// changed since the workflow was submitted.
+func TestActorNamespaceNotMapped(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	h.controller.SetActorRuntime(fake.New(), ActorSettings{})
+	h.reconcile()
+	node := h.node("create")
+	assert.Equal(t, wfv1.NodeError, node.Phase)
+	assert.Equal(t, `actor templates are not available in namespace "default": it is not mapped to an atespace in actors.substrate.atespaces`, node.Message)
+}
+
+// TestActorAtespaceMissing checks X2: the namespace is mapped to an
+// atespace that does not exist.
+func TestActorAtespaceMissing(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	h.reconcile()
+	h.reconcile()
+	h.readyAgent()
+	h.rt.FailNext(fake.OpStart, fmt.Errorf("atespace %q does not exist: %w", "argo-default", actors.ErrAtespaceNotFound))
+	h.reconcile()
+	create := h.node("create")
+	assert.Equal(t, wfv1.NodeError, create.Phase)
+	assert.Equal(t, `atespace "argo-default" for namespace "default" does not exist`, create.Message)
+}
+
+func TestActorTransientStartError(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	h.reconcile()
+	h.reconcile()
+	h.readyAgent()
+	h.rt.FailNext(fake.OpStart, actors.Transient(errors.New("no worker has room for the actor")))
+	h.reconcile()
+	create := h.node("create")
+	assert.Equal(t, wfv1.NodePending, create.Phase)
+	assert.Contains(t, create.Message, "no worker has room for the actor")
+	assert.Nil(t, create.ActorTask)
+
+	h.reconcile()
+	assert.NotNil(t, h.node("create").ActorTask, "the next reconcile starts the actor")
+}
+
+func TestActorStartNotReady(t *testing.T) {
+	h := newActorHarness(t, keyedSteps, func(rt *fake.Runtime, _ *ActorSettings) { rt.SetStartDelay(1) })
+	h.reconcile()
+	h.reconcile()
+	h.readyAgent()
+	h.reconcile()
+	create := h.node("create")
+	assert.Equal(t, wfv1.NodePending, create.Phase)
+	assert.Equal(t, "waiting for the actor to be created", create.Message)
+	h.reconcile()
+	assert.NotNil(t, h.node("create").ActorTask)
+}
+
+func TestActorCrash(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	require.NoError(t, h.rt.Crash(h.ref(create.ActorTask.ActorName), "OOMKilled"))
+	h.reconcile()
+	create = h.node("create")
+	assert.Equal(t, wfv1.NodeError, create.Phase)
+	assert.Equal(t, "actor crashed: OOMKilled", create.Message)
+	assert.Equal(t, wfv1.ActorCrashed, h.actor(create.ActorTask.ActorName).State)
+}
+
+func TestActorMissingAfterItRan(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	h.rt.Remove(h.ref(create.ActorTask.ActorName))
+	h.reconcile()
+	create = h.node("create")
+	assert.Equal(t, wfv1.NodeError, create.Phase)
+	assert.Equal(t, `actor key "s" has run and is now missing; it is not created again`, create.Message)
+}
+
+func TestActorFork(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+    - - name: explore
+        template: explore
+  - name: create
+    actor:
+      key: s
+      image: `+actorImage+`
+      command: [true]
+  - name: explore
+    actor:
+      forkFrom: s
+      command: [true]
+`))
+	create := h.runStep("create")
+	source := create.ActorTask.ActorName
+	explore := h.dispatch("explore")
+	require.NotNil(t, explore.ActorTask, explore.Message)
+	fork := explore.ActorTask.ActorName
+	assert.NotEqual(t, source, fork)
+	_, err := h.rt.Status(h.ctx(), h.ref(fork))
+	require.NoError(t, err)
+	assert.NotEmpty(t, h.rt.Tags("default"), "the fork is a copy of the source, through a fork tag")
+	h.handOut(explore.ID)
+	h.complete(explore.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	assert.Equal(t, []string{source}, h.rt.Actors("default"), "a fork without a key is deleted when its step ends")
+	assert.Empty(t, h.rt.Tags("default"), "and its fork tag with it")
+}
+
+func TestActorStepFailsOnShutdownBeforeStart(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	h.reconcile()
+	wf := h.stored()
+	wf.Spec.Shutdown = wfv1.ShutdownStrategyStop
+	_, err := h.controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Update(h.ctx(), wf, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	h.reconcile()
+	assert.Equal(t, wfv1.NodeFailed, h.node("create").Phase)
+	assert.Empty(t, h.rt.Actors("default"))
+	assert.Equal(t, wfv1.ActorDeleted, h.stored().Status.Actors[0].State, "an actor recorded for a step that never ran is deleted")
+}
+
+func TestActorFinalizerWithoutRuntime(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	h.runStep("create")
+	h.runStep("join")
+	require.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
+	h.controller.SetActorRuntime(nil, ActorSettings{})
+	h.reconcile()
+	assert.Contains(t, h.stored().Finalizers, common.FinalizerActors, "the finalizer stays while the actors can't be deleted")
+	assert.Len(t, h.rt.Actors("default"), 1)
+}
+
+func TestActorTaskSetNode(t *testing.T) {
+	assert.True(t, (&wfv1.NodeStatus{Type: wfv1.NodeTypeActor}).IsTaskSetNode())
+}
+
+func TestActorStepFails(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	h.complete(create.ID, wfv1.NodeFailed, "main: Error (exit code 1)")
+	h.reconcile()
+	create = h.node("create")
+	assert.Equal(t, wfv1.NodeFailed, create.Phase)
+	assert.Equal(t, "main: Error (exit code 1)", create.Message)
+	assert.Equal(t, wfv1.ActorSuspended, h.actor(create.ActorTask.ActorName).State, "the actor of a failed step is suspended like any other")
+	assert.Equal(t, wfv1.WorkflowFailed, h.stored().Status.Phase)
+}

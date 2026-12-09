@@ -2903,8 +2903,10 @@ func (n *NodeStatus) IsActiveSuspendNode() bool {
 }
 
 // IsTaskSetNode returns whether this node uses the taskset
+// IsTaskSetNode reports whether the node's task is handed out through the
+// workflow's WorkflowTaskSet: an HTTP, plugin or actor node.
 func (n *NodeStatus) IsTaskSetNode() bool {
-	return n.Type == NodeTypeHTTP || n.Type == NodeTypePlugin
+	return n.Type == NodeTypeHTTP || n.Type == NodeTypePlugin || n.Type == NodeTypeActor
 }
 
 func (n NodeStatus) GetDuration() time.Duration {

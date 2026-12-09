@@ -204,6 +204,12 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 			span.End()
 			continue
 		}
+		// An actor node's result is fenced by its task's record, and gives
+		// the node its phase.
+		if woc.reconcileActorResult(ctx, result) {
+			span.End()
+			continue
+		}
 		// If the task result is completed, set the state to true.
 		switch label {
 		case "true":
