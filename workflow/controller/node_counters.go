@@ -8,14 +8,15 @@ type counter func(wfv1.NodeStatus) bool
 
 func (woc *wfOperationCtx) getActivePodsCounter(boundaryID string) counter {
 	return func(node wfv1.NodeStatus) bool {
-		return node.Type == wfv1.NodeTypePod &&
+		return (node.Type == wfv1.NodeTypePod || node.Type == wfv1.NodeTypeActor) &&
 			// Only count pods that match the provided boundaryID, or all if no boundaryID was provided
 			(boundaryID == "" || node.BoundaryID == boundaryID) &&
 			// Only count Running or Pending pods
 			(node.Phase == wfv1.NodePending || node.Phase == wfv1.NodeRunning) &&
 			// Only count pods that are NOT waiting for a lock
 			(node.SynchronizationStatus == nil || node.SynchronizationStatus.Waiting == "") &&
-			// Only count nodes with a backing execution: a created pod or an enqueued pooled task.
+			// Only count nodes with a backing execution: a created pod, an
+			// enqueued pooled task or a task handed to an actor.
 			woc.nodeHasExecution(node)
 	}
 }
@@ -23,8 +24,8 @@ func (woc *wfOperationCtx) getActivePodsCounter(boundaryID string) counter {
 func getActiveChildrenCounter(boundaryID string) counter {
 	return func(node wfv1.NodeStatus) bool {
 		return node.BoundaryID == boundaryID &&
-			// Only count Pods, Steps, or DAGs
-			(node.Type == wfv1.NodeTypePod || node.Type == wfv1.NodeTypeSteps || node.Type == wfv1.NodeTypeDAG) &&
+			// Only count Pods, Actors, Steps, or DAGs
+			isCountedChildType(node.Type) &&
 			// Only count Running or Pending nodes
 			(node.Phase == wfv1.NodePending || node.Phase == wfv1.NodeRunning)
 	}
@@ -33,11 +34,21 @@ func getActiveChildrenCounter(boundaryID string) counter {
 func getUnsuccessfulChildrenCounter(boundaryID string) counter {
 	return func(node wfv1.NodeStatus) bool {
 		return node.BoundaryID == boundaryID &&
-			// Only count Pods, Steps, or DAGs
-			(node.Type == wfv1.NodeTypePod || node.Type == wfv1.NodeTypeSteps || node.Type == wfv1.NodeTypeDAG) &&
+			// Only count Pods, Actors, Steps, or DAGs
+			isCountedChildType(node.Type) &&
 			// Only count Failed or Errored nodes
 			(node.Phase == wfv1.NodeFailed || node.Phase == wfv1.NodeError)
 	}
+}
+
+// isCountedChildType reports whether nodes of type t count towards a
+// template's parallelism and failFast.
+func isCountedChildType(t wfv1.NodeType) bool {
+	switch t {
+	case wfv1.NodeTypePod, wfv1.NodeTypeActor, wfv1.NodeTypeSteps, wfv1.NodeTypeDAG:
+		return true
+	}
+	return false
 }
 
 func (woc *wfOperationCtx) getActivePods(boundaryID string) int64 {
@@ -64,8 +75,12 @@ func isPooled(node *wfv1.NodeStatus) bool {
 }
 
 // nodeHasExecution reports whether node's task has been handed to something
-// that runs it: its pod has been created, or it has been enqueued for a pool.
+// that runs it: its pod has been created, it has been enqueued for a pool, or
+// it has been handed to an actor. An Actor node never has a pod.
 func (woc *wfOperationCtx) nodeHasExecution(node wfv1.NodeStatus) bool {
+	if node.Type == wfv1.NodeTypeActor {
+		return node.ActorTask != nil
+	}
 	return isPooled(&node) || woc.nodePodExist(node)
 }
 

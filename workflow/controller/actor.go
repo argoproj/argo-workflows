@@ -20,6 +20,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/util/resource"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	wfutil "github.com/argoproj/argo-workflows/v4/workflow/util"
@@ -837,19 +838,32 @@ func (woc *wfOperationCtx) reconcileActorResult(ctx context.Context, result *wfv
 	woc.wf.Status.Nodes.Set(ctx, node.ID, *updated)
 	woc.updated = true
 	if outputsFinalized(result) && result.Phase.Fulfilled(nil) {
-		phase, message := woc.actorResultPhase(updated, result)
-		woc.markNodePhase(ctx, node.Name, phase, message)
-		// TODO(actors): once util/resource.DurationForActor lands (E3), set
-		// node.ResourcesDuration = resource.DurationForActor(<actor size after
-		// defaults>, node.ActorTask.DispatchedAt, node.FinishedAt) here.
+		woc.endActorNode(ctx, updated, result.Phase, result.Message)
 	}
 	return true
 }
 
-// actorResultPhase is the phase and message the node, whose task's result
-// is final, ends with.
-func (woc *wfOperationCtx) actorResultPhase(_ *wfv1.NodeStatus, result *wfv1.WorkflowTaskResult) (wfv1.NodePhase, string) {
-	return result.Phase, result.Message
+// setActorResourcesDuration sets the resources duration of the actor node,
+// which has ended after its task was handed out: its actor's size, recorded
+// when it was created, times the time from hand-out to the end of the step.
+func (woc *wfOperationCtx) setActorResourcesDuration(ctx context.Context, nodeID string) {
+	node, err := woc.wf.Status.Nodes.Get(nodeID)
+	if err != nil || node.ActorTask == nil || !node.Fulfilled() {
+		return
+	}
+	idx := woc.actorRecordIndex(node.ActorTask.ActorName)
+	if idx < 0 || woc.wf.Status.Actors[idx].Resources == nil {
+		return
+	}
+	size := woc.wf.Status.Actors[idx].Resources
+	finishedAt := node.FinishedAt.Time
+	if finishedAt.IsZero() {
+		finishedAt = time.Now()
+	}
+	updated := node.DeepCopy()
+	updated.ResourcesDuration = resource.DurationForActor(apiv1.ResourceRequirements{Limits: apiv1.ResourceList{apiv1.ResourceCPU: size.CPU, apiv1.ResourceMemory: size.Memory}}, node.ActorTask.DispatchedAt.Time, finishedAt)
+	woc.wf.Status.Nodes.Set(ctx, node.ID, *updated)
+	woc.updated = true
 }
 
 // reconcileActors polls the actors of the actor nodes whose tasks are out,
@@ -945,6 +959,7 @@ func (woc *wfOperationCtx) retryParent(node *wfv1.NodeStatus) *wfv1.NodeStatus {
 func (woc *wfOperationCtx) endActorNode(ctx context.Context, node *wfv1.NodeStatus, phase wfv1.NodePhase, message string) {
 	woc.log.WithFields(logging.Fields{"nodeID": node.ID, "phase": phase, "message": message}).Info(ctx, "Ending actor step")
 	woc.markNodePhase(ctx, node.Name, phase, message)
+	woc.setActorResourcesDuration(ctx, node.ID)
 }
 
 // endActorSteps settles the actor of every actor step that has ended while

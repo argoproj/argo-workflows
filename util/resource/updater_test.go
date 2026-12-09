@@ -40,3 +40,30 @@ status:
 	assert.Equal(t, wfv1.ResourcesDuration{"x": 3}, wf.Status.Nodes["root"].ResourcesDuration)
 	assert.Equal(t, wfv1.ResourcesDuration{"x": 3}, wf.Status.ResourcesDuration)
 }
+
+func TestUpdaterActorNodes(t *testing.T) {
+	wf := &wfv1.Workflow{}
+	ctx := logging.TestContext(t.Context())
+	wfv1.MustUnmarshal(`
+status:
+  nodes:
+    root:
+      phase: Succeeded
+      type: Steps
+      children: [actor, pod]
+    actor:
+      phase: Succeeded
+      type: Actor
+      resourcesDuration:
+        cpu: 3
+    pod:
+      phase: Succeeded
+      type: Pod
+      resourcesDuration:
+        cpu: 1
+`, wf)
+	UpdateResourceDurations(ctx, wf)
+	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 3}, wf.Status.Nodes["actor"].ResourcesDuration)
+	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 4}, wf.Status.Nodes["root"].ResourcesDuration)
+	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 4}, wf.Status.ResourcesDuration)
+}

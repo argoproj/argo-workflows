@@ -13,9 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 	apiv1 "k8s.io/api/core/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
+	apiresource "k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
@@ -608,4 +610,195 @@ func TestActorStepFails(t *testing.T) {
 	assert.Equal(t, "main: Error (exit code 1)", create.Message)
 	assert.Equal(t, wfv1.ActorSuspended, h.actor(create.ActorTask.ActorName).State, "the actor of a failed step is suspended like any other")
 	assert.Equal(t, wfv1.WorkflowFailed, h.stored().Status.Phase)
+}
+
+func TestActorResourcesDuration(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+    - - name: join
+        template: join
+    - - name: explore
+        template: explore
+    - - name: own
+        template: own
+  - name: create
+    actor:
+      key: s
+      image: `+actorImage+`
+      command: [true]
+      resources:
+        limits:
+          cpu: "2"
+          memory: 4Gi
+  - name: join
+    actor:
+      key: s
+      command: [true]
+  - name: explore
+    actor:
+      forkFrom: s
+      command: [true]
+  - name: own
+    actor:
+      image: `+actorImage+`
+      command: [true]
+      resources:
+        requests:
+          cpu: 500m
+`))
+	defaultMemory := apiresource.MustParse("2Gi")
+	h.controller.Config.Actors = &config.ActorsConfig{Limits: config.ActorLimits{Default: config.ActorSize{Memory: &defaultMemory}}}
+	for _, name := range []string{"create", "join", "explore", "own"} {
+		node := h.runStep(name)
+		require.Equal(t, wfv1.NodeSucceeded, node.Phase, "%s: %s", name, node.Message)
+		assert.Contains(t, node.ResourcesDuration, apiv1.ResourceCPU, "%s: an actor step has its own resources duration", name)
+	}
+
+	// The size is recorded when the actor is: a key's actor keeps it, and a
+	// fork takes its source's.
+	size := func(name string) (string, string) {
+		r := h.woc.newActorResources(h.woc.wf.GetTemplateByName(name).Actor)
+		if name == "join" {
+			r = h.actor(h.node("create").ActorTask.ActorName).Resources
+		}
+		return r.CPU.String(), r.Memory.String()
+	}
+	for name, want := range map[string][2]string{
+		"create":  {"2", "4Gi"},
+		"join":    {"2", "4Gi"},    // the size of the step that created the key's actor
+		"explore": {"2", "4Gi"},    // a fork is the size of its source
+		"own":     {"500m", "2Gi"}, // the namespace's default size for what is not set
+	} {
+		cpu, memory := size(name)
+		assert.Equal(t, want, [2]string{cpu, memory}, name)
+	}
+
+	// The duration is the size times the time from hand-out to the step's end.
+	create := h.node("create")
+	create.ActorTask.DispatchedAt = metav1.NewTime(create.FinishedAt.Add(-100 * time.Second))
+	h.woc.wf.Status.Nodes.Set(h.ctx(), create.ID, *create)
+	h.woc.setActorResourcesDuration(h.ctx(), create.ID)
+	got, err := h.woc.wf.Status.Nodes.Get(create.ID)
+	require.NoError(t, err)
+	assert.Equal(t, wfv1.NewResourceDuration(200*time.Second), got.ResourcesDuration[apiv1.ResourceCPU], "2 CPUs for 100s")
+	assert.Equal(t, wfv1.NewResourceDuration(4096*time.Second), got.ResourcesDuration[apiv1.ResourceMemory], "4Gi for 100s, in units of 100Mi")
+}
+
+// X5 for a later joiner: an actor that ran a step and is gone is not
+// created again, though no step is running in it.
+func TestActorMissingForLaterJoiner(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	create := h.runStep("create")
+	require.Equal(t, wfv1.NodeSucceeded, create.Phase)
+	h.rt.Remove(h.ref(create.ActorTask.ActorName))
+	join := h.dispatch("join")
+	assert.Equal(t, wfv1.NodeError, join.Phase)
+	assert.Equal(t, `actor key "s" has run and is now missing; it is not created again`, join.Message)
+	assert.Empty(t, h.rt.Actors("default"), "not created again")
+}
+
+// While Agent Substrate is unreachable, an operation stops calling it after
+// the first transient error, so a workflow with many actor steps holds a
+// worker for one call timeout at most, and its pod steps run as usual.
+func TestActorUnreachableSubstrateAtScale(t *testing.T) {
+	const steps = 25
+	var tasks strings.Builder
+	for i := range steps {
+		fmt.Fprintf(&tasks, "      - {name: a%d, template: own}\n", i)
+	}
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    dag:
+      tasks:
+      - {name: pod, template: pod}
+`+tasks.String()+`
+  - name: pod
+    container:
+      image: argoproj/argosay:v2
+  - name: own
+    actor:
+      image: `+actorImage+`
+      command: [true]
+`))
+	unavailable := make([]error, 10*steps)
+	for i := range unavailable {
+		unavailable[i] = actors.Transient(errors.New("rpc error: code = Unavailable desc = connection refused"))
+	}
+	h.rt.FailNext(fake.OpStart, unavailable...)
+	h.reconcile() // records the actors
+	for range 3 {
+		// As the kubelet would, once argo-agent's pod is created.
+		h.readyAgentIfCreated()
+		before := countCalls(h.rt, fake.OpStart)
+		h.reconcile()
+		assert.LessOrEqual(t, countCalls(h.rt, fake.OpStart)-before, 1, "one failed call stops the operation's calls")
+	}
+	for i := range steps {
+		assert.Equal(t, wfv1.NodePending, h.node(fmt.Sprintf("a%d", i)).Phase)
+	}
+	makePodsPhase(h.ctx(), h.woc, apiv1.PodSucceeded)
+	h.reconcile()
+	assert.Equal(t, wfv1.NodeSucceeded, h.node("pod").Phase, "the pod step runs as usual")
+	assert.Equal(t, wfv1.WorkflowRunning, h.stored().Status.Phase)
+}
+
+// A workflow with more actor steps ready than the per-operation budget
+// starts them over several operations.
+func TestActorCallBudget(t *testing.T) {
+	const steps = actorCallBudget + 5
+	var tasks strings.Builder
+	for i := range steps {
+		fmt.Fprintf(&tasks, "      - {name: a%d, template: own}\n", i)
+	}
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    dag:
+      tasks:
+`+tasks.String()+`
+  - name: own
+    actor:
+      image: `+actorImage+`
+      command: [true]
+`), func(_ *fake.Runtime, s *ActorSettings) {
+		// Polled every operation, the running actors' crash polls would
+		// spend the budget the waiting starts need.
+		s.crashPollInterval = time.Hour
+	})
+	h.reconcile()
+	h.readyAgentIfCreated()
+	before := len(h.rt.Calls())
+	h.reconcile()
+	assert.LessOrEqual(t, len(h.rt.Calls())-before, actorCallBudget+steps, "Agent calls aside, at most the budget")
+	assert.LessOrEqual(t, countCalls(h.rt, fake.OpStart), actorCallBudget)
+	for range 4 {
+		// As the kubelet would, once argo-agent's pod is created.
+		h.readyAgentIfCreated()
+		h.reconcile()
+	}
+	for i := range steps {
+		assert.NotNil(t, h.node(fmt.Sprintf("a%d", i)).ActorTask, "a%d is offered in a later operation", i)
+	}
+}
+
+// readyAgentIfCreated makes argo-agent ready if the last operation created
+// it.
+func (h *actorHarness) readyAgentIfCreated() {
+	h.t.Helper()
+	if _, err := h.controller.kubeclientset.CoreV1().Pods(h.wf.Namespace).Get(h.ctx(), h.woc.getAgentPodName(), metav1.GetOptions{}); err == nil {
+		h.readyAgent()
+	}
+}
+
+// countCalls counts the runtime calls of op.
+func countCalls(rt *fake.Runtime, op fake.Op) int {
+	n := 0
+	for _, c := range rt.Calls() {
+		if c.Op == op {
+			n++
+		}
+	}
+	return n
 }
