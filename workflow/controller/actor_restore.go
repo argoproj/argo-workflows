@@ -1,0 +1,234 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
+)
+
+// A keyed actor step with a retryStrategy restarts every failed attempt from
+// the actor as it was before attempt 1 (design.md sections 3.4 and 7.5):
+//
+//   - An actor that existed before attempt 1 is checkpointed then: a
+//     synchronous suspend, polled on later operations only if the snapshot
+//     is not stored yet. The checkpoint's generation is recorded on its record, and the
+//     task is offered only once that record is persisted. After each failed
+//     attempt, the final one included, the actor is reverted to that
+//     checkpoint, after checking it is still the actor's durable snapshot; if
+//     it isn't, the step fails without further attempts (RM2), and the actor
+//     is left as the failure left it.
+//   - An actor created by attempt 1, from its image or by forking, has no
+//     checkpoint (an empty ID): after a failed attempt it is deleted, and, if
+//     the step is retried, created again under a new name. A fork is
+//     created again from its source, which the ordering rule keeps unchanged
+//     until the step ends. After the final attempt the key is reset, so a
+//     later step creates it afresh.
+//
+// A step's own actor, and a one-off fork, are new for every attempt, so need
+// neither. retryStrategy {limit: 0} is a retryStrategy like any other.
+//
+// EXPERIMENTAL and not yet functional. See
+// https://github.com/argoproj/argo-workflows/issues/00000
+
+// actorCheckpointMessage is the message of a node waiting for its actor's
+// checkpoint.
+const actorCheckpointMessage = "checkpointing actor before step"
+
+// actorRetryParent is the Retry node of the actor node if it has a
+// retryStrategy, which restarts it from a checkpoint, or nil.
+func (woc *wfOperationCtx) actorRetryParent(ctx context.Context, node *wfv1.NodeStatus) *wfv1.NodeStatus {
+	parent := woc.retryParent(node)
+	if parent == nil {
+		return nil
+	}
+	if tmpl, err := woc.GetNodeTemplate(ctx, parent); err == nil && tmpl != nil && woc.retryStrategy(tmpl) == nil {
+		return nil
+	}
+	return parent
+}
+
+// actorCheckpointFor reports whether rec holds a checkpoint taken for the
+// Retry node parent.
+func actorCheckpointFor(rec *wfv1.ActorStatus, parent *wfv1.NodeStatus) bool {
+	return parent != nil && rec.Checkpoint != nil && rec.Checkpoint.NodeID == parent.ID
+}
+
+// checkpointActor records the base the attempts of the node's Retry node
+// restart from, before attempt 1 uses rec: a checkpoint of an actor that
+// has run steps, or, for one this step creates, none. It returns a message
+// to wait with, or the node's failure, or a transient error.
+func (woc *wfOperationCtx) checkpointActor(ctx context.Context, rec *wfv1.ActorStatus, node *wfv1.NodeStatus) (wait, failure string, err error) {
+	if rec.Key == "" {
+		return "", "", nil
+	}
+	parent := woc.actorRetryParent(ctx, node)
+	if parent == nil || actorCheckpointFor(rec, parent) {
+		return "", "", nil
+	}
+	if rec.StepCount == 0 {
+		rec.Checkpoint = &wfv1.ActorCheckpoint{NodeID: parent.ID}
+		woc.updated = true
+		return "", "", nil
+	}
+	gen, stored, err := woc.actorRuntime.Checkpoint(ctx, woc.actorRef(rec))
+	switch {
+	case actors.IsTransient(err):
+		return "", "", err
+	case errors.Is(err, actors.ErrNotFound):
+		rec.State = wfv1.ActorDeleted
+		woc.updated = true
+		return "", actorMissingMessage(rec.Key), nil
+	case errors.Is(err, actors.ErrCrashed):
+		rec.State = wfv1.ActorCrashed
+		woc.updated = true
+		return "", "actor crashed: " + err.Error(), nil
+	case err != nil:
+		//nolint:nilerr // the runtime's refusal fails the node, not the operation
+		return "", err.Error(), nil
+	}
+	rec.State = wfv1.ActorSuspended
+	woc.updated = true
+	if !stored {
+		return actorCheckpointMessage, "", nil
+	}
+	rec.Checkpoint = &wfv1.ActorCheckpoint{NodeID: parent.ID, ID: strconv.FormatInt(gen, 10)}
+	woc.log.WithFields(logging.Fields{"actor": rec.Name, "generation": gen, "retryNode": parent.ID}).Info(ctx, "Checkpointed actor before the step")
+	// The task is offered only once the checkpoint is persisted.
+	return actorCheckpointMessage, "", nil
+}
+
+// actorRestorable reports whether the ended node's actor, rec, is restored
+// to its checkpoint instead of being suspended: the node failed, and its
+// Retry node holds the checkpoint.
+func (woc *wfOperationCtx) actorRestorable(rec *wfv1.ActorStatus, node *wfv1.NodeStatus) bool {
+	return rec.Key != "" && node.FailedOrError() && actorCheckpointFor(rec, woc.retryParent(node))
+}
+
+// restoreActor restores rec, the actor of the failed attempt node, to the
+// base its Retry node restarts from. If the runtime fails to, rec stays in
+// use and is restored at a later reconcile.
+func (woc *wfOperationCtx) restoreActor(ctx context.Context, rec *wfv1.ActorStatus, node *wfv1.NodeStatus) {
+	rt := woc.actorRuntime
+	ref := woc.actorRef(rec)
+	parent := woc.retryParent(node)
+	log := woc.log.WithFields(logging.Fields{"nodeID": node.ID, "actor": rec.Name, "key": rec.Key})
+	if rec.Checkpoint.ID == "" {
+		if err := rt.Delete(ctx, ref); err != nil {
+			log.WithError(err).Warn(ctx, "Failed to delete an actor to restore it; trying again later")
+			woc.requeue()
+			return
+		}
+		woc.controller.actorRuntime.forget(ref)
+		rec.State = wfv1.ActorDeleted
+		checkpoint := *rec.Checkpoint
+		rec.Checkpoint = nil
+		woc.updated = true
+		// The actor the step created is gone, and the key reads as never
+		// created, whether or not the step is retried.
+		woc.resetActorKey(rec.Key)
+		if parent.Fulfilled() {
+			log.Info(ctx, "Deleted the actor the failed step created")
+			return
+		}
+		woc.addActorRecord(wfv1.ActorStatus{Name: woc.newKeyedActorName(rec.Key), Key: rec.Key, Scope: rec.Scope, State: wfv1.ActorCreating, Checkpoint: &checkpoint, Image: rec.Image, Resources: rec.Resources.DeepCopy()})
+		log.Info(ctx, "Deleted the actor the failed attempt created; the next attempt creates it again")
+		return
+	}
+	gen, err := strconv.ParseInt(rec.Checkpoint.ID, 10, 64)
+	if err == nil {
+		err = rt.Revert(ctx, actors.RevertRequest{Actor: ref, Generation: gen})
+	}
+	var mismatch *actors.GenerationMismatchError
+	switch {
+	case err == nil:
+		rec.State = wfv1.ActorSuspended
+		woc.updated = true
+		log.WithField("generation", gen).Info(ctx, "Reverted the actor to its checkpoint")
+	case errors.As(err, &mismatch):
+		// RM2: the step fails without further attempts, and the actor is
+		// left as the failure left it.
+		message := fmt.Sprintf("cannot revert actor for key %q: its snapshot moved past the checkpoint taken before this step (expected generation %s, found %d)", rec.Key, rec.Checkpoint.ID, mismatch.Found)
+		log.Warn(ctx, message)
+		if parent != nil && !parent.Fulfilled() {
+			woc.markNodePhase(ctx, parent.Name, wfv1.NodeFailed, message)
+		}
+		rec.Checkpoint = nil
+		woc.updated = true
+	case errors.Is(err, actors.ErrNotFound):
+		rec.State = wfv1.ActorDeleted
+		woc.updated = true
+	default:
+		log.WithError(err).Warn(ctx, "Failed to revert an actor; trying again later")
+		woc.requeue()
+	}
+}
+
+// resetActorKey makes every record of key read as never having run a step,
+// so a later step creates the key's actor afresh.
+func (woc *wfOperationCtx) resetActorKey(key string) {
+	for i := range woc.wf.Status.Actors {
+		if rec := &woc.wf.Status.Actors[i]; rec.Key == key && rec.StepCount != 0 {
+			rec.StepCount = 0
+			woc.updated = true
+		}
+	}
+}
+
+// actorRetryNotice is RM3 for node, an attempt after the first that runs in
+// rec, restored to its checkpoint, or "".
+func (woc *wfOperationCtx) actorRetryNotice(ctx context.Context, rec *wfv1.ActorStatus, node *wfv1.NodeStatus) string {
+	parent := woc.actorRetryParent(ctx, node)
+	if rec.Key == "" || !actorCheckpointFor(rec, parent) || len(parent.Children) < 2 {
+		return ""
+	}
+	return fmt.Sprintf("retrying in actor for key %q, reverted to its checkpoint from before attempt 1", rec.Key)
+}
+
+// clearActorCheckpoints drops the checkpoints of the Retry nodes that have
+// ended: no attempt restarts from them, and a Retry node that argo retry
+// runs again takes a new one.
+func (woc *wfOperationCtx) clearActorCheckpoints() {
+	for i := range woc.wf.Status.Actors {
+		rec := &woc.wf.Status.Actors[i]
+		if rec.Checkpoint == nil || actorInUse(rec) && rec.LastNodeID != "" {
+			continue
+		}
+		if parent, err := woc.wf.Status.Nodes.Get(rec.Checkpoint.NodeID); err != nil || parent.Fulfilled() {
+			rec.Checkpoint = nil
+			woc.updated = true
+		}
+	}
+}
+
+// actorTaskStillOffered reports whether the workflow's task set, as cached,
+// still offers the task of an earlier, ended attempt of node's Retry node to
+// the actor actorName: a reverted actor resumes only once a lost attempt's
+// task has left the task set, so argo-agent doesn't hand it out again.
+func (woc *wfOperationCtx) actorTaskStillOffered(actorName string, node *wfv1.NodeStatus) bool {
+	parent := woc.retryParent(node)
+	if parent == nil || woc.controller.wfTaskSetInformer == nil {
+		return false
+	}
+	obj, exists, err := woc.controller.wfTaskSetInformer.Informer().GetStore().GetByKey(woc.wf.Namespace + "/" + woc.wf.Name)
+	if err != nil || !exists {
+		return false
+	}
+	ts, ok := obj.(*wfv1.WorkflowTaskSet)
+	if !ok {
+		return false
+	}
+	for id, task := range ts.Spec.ActorDispatch {
+		if id != node.ID && task.ActorName == actorName && slices.Contains(parent.Children, id) {
+			if n, err := woc.wf.Status.Nodes.Get(id); err == nil && n.Fulfilled() {
+				return true
+			}
+		}
+	}
+	return false
+}

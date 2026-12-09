@@ -1,0 +1,361 @@
+package controller
+
+import (
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors/fake"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
+)
+
+// retriedJoin creates the actor of key s, then runs fix in it with the
+// retryStrategy given.
+func retriedJoin(retryStrategy string) string {
+	return actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+    - - name: fix
+        template: fix-retried
+` + actorTemplates + `
+  - name: fix-retried
+    retryStrategy:
+` + retryStrategy + `
+    actor:
+      key: s
+      command: [true]
+`)
+}
+
+// countCalls counts the runtime calls of op.
+func countCalls(rt *fake.Runtime, op fake.Op) int {
+	n := 0
+	for _, c := range rt.Calls() {
+		if c.Op == op {
+			n++
+		}
+	}
+	return n
+}
+
+// failAttempt dispatches the attempt, writes value under key in its actor as
+// the step would, and fails it.
+func (h *actorHarness) failAttempt(name, value string) *wfv1.NodeStatus {
+	h.t.Helper()
+	node := h.dispatch(name)
+	require.NotNil(h.t, node.ActorTask, "%s: %s", name, node.Message)
+	h.handOut(node.ID)
+	require.NoError(h.t, h.rt.Write(h.ref(node.ActorTask.ActorName), "state", value))
+	h.complete(node.ID, wfv1.NodeFailed, "main: Error (exit code 1)")
+	h.reconcile()
+	return node
+}
+
+const rm3 = `retrying in actor for key "s", reverted to its checkpoint from before attempt 1`
+
+func TestActorRetryRevertsToCheckpoint(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 2"))
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	name := create.ActorTask.ActorName
+	require.NoError(t, h.rt.Write(h.ref(name), "state", "base"))
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+
+	first := h.failAttempt("fix(0)", "broken")
+	retry := h.node("fix")
+	rec := h.sRecord()
+	require.NotNil(t, rec.Checkpoint, "a step with a retryStrategy checkpoints a reused actor before attempt 1")
+	assert.Equal(t, retry.ID, rec.Checkpoint.NodeID)
+	gen, err := strconv.ParseInt(rec.Checkpoint.ID, 10, 64)
+	require.NoError(t, err, "the driver's checkpoint ID is opaque; the fake's is its generation")
+	assert.Positive(t, gen)
+	assert.Equal(t, wfv1.ActorSuspended, rec.State)
+	v, _ := h.rt.Read(h.ref(name), "state")
+	assert.Equal(t, "base", v, "the failed attempt's changes are reverted at once")
+	assert.Equal(t, name, first.ActorTask.ActorName)
+
+	second := h.dispatch("fix(1)")
+	require.NotNil(t, second.ActorTask, second.Message)
+	assert.Equal(t, name, second.ActorTask.ActorName, "the retry runs in the reverted actor")
+	assert.Equal(t, rm3, second.Message)
+	h.handOut(second.ID)
+	h.complete(second.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	assert.Equal(t, wfv1.NodeSucceeded, h.node("fix").Phase)
+	assert.Equal(t, rm3, h.node("fix(1)").Message)
+	assert.Equal(t, 1, countCalls(h.rt, fake.OpCheckpoint), "checkpoint only before attempt 1")
+	rec = h.sRecord()
+	assert.Nil(t, rec.Checkpoint, "the checkpoint is dropped once the Retry node ends")
+}
+
+func TestActorRetryFinalFailureReverts(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+    - - name: fix
+        template: fix-retried
+        continueOn:
+          failed: true
+    - - name: join
+        template: join
+`+actorTemplates+`
+  - name: fix-retried
+    retryStrategy:
+      limit: 1
+    actor:
+      key: s
+      command: [true]
+`))
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	name := create.ActorTask.ActorName
+	require.NoError(t, h.rt.Write(h.ref(name), "state", "base"))
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	h.failAttempt("fix(0)", "broken")
+	h.failAttempt("fix(1)", "broken again")
+	assert.Equal(t, wfv1.NodeFailed, h.node("fix").Phase)
+	v, _ := h.rt.Read(h.ref(name), "state")
+	assert.Equal(t, "base", v, "the final failed attempt is reverted too")
+	join := h.dispatch("join")
+	require.NotNil(t, join.ActorTask, "a later joiner runs on the base: %s", join.Message)
+}
+
+func TestActorRetryGenerationMismatch(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 3"))
+	h.runStep("create")
+	first := h.dispatch("fix(0)")
+	h.handOut(first.ID)
+	// The actor's durable snapshot moves past the checkpoint.
+	ref := h.ref(first.ActorTask.ActorName)
+	require.NoError(t, h.rt.Suspend(h.ctx(), ref))
+	h.complete(first.ID, wfv1.NodeFailed, "main: Error (exit code 1)")
+	h.reconcile()
+	retry := h.node("fix")
+	assert.Equal(t, wfv1.NodeFailed, retry.Phase, "the step is not retried")
+	assert.Regexp(t, `^cannot revert actor for key "s": its snapshot moved past the checkpoint taken before this step \(expected generation \d+, found \d+\)$`, retry.Message)
+	assert.Len(t, retry.Children, 1)
+	rec := h.sRecord()
+	assert.Nil(t, rec.Checkpoint, "the actor is left as the failure left it")
+	_, err := h.rt.Status(h.ctx(), ref)
+	assert.NoError(t, err)
+}
+
+func TestActorRetryRecreatesCreatedActor(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create-retried
+  - name: create-retried
+    retryStrategy:
+      limit: 1
+    actor:
+      key: s
+      image: `+actorImage+`
+      command: [true]
+`))
+	first := h.failAttempt("create(0)", "broken")
+	old := first.ActorTask.ActorName
+	assert.NotContains(t, h.rt.Actors("default"), old, "the actor the failed attempt created is deleted")
+	assert.Equal(t, wfv1.ActorDeleted, h.actor(old).State)
+	second := h.dispatch("create(1)")
+	require.NotNil(t, second.ActorTask, second.Message)
+	assert.NotEqual(t, old, second.ActorTask.ActorName, "and created again under a new name")
+	_, found := h.rt.Read(h.ref(second.ActorTask.ActorName), "state")
+	assert.False(t, found, "from the image")
+	assert.Equal(t, 0, countCalls(h.rt, fake.OpCheckpoint), "an actor created by the step needs no checkpoint")
+}
+
+func TestActorRetryRecreatesFork(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+    - - name: attempt
+        template: attempt
+  - name: attempt
+    retryStrategy:
+      limit: 1
+    actor:
+      key: attempt
+      forkFrom: s
+      command: [true]
+`+actorTemplates))
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	require.NoError(t, h.rt.Write(h.ref(create.ActorTask.ActorName), "state", "base"))
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	first := h.failAttempt("attempt(0)", "broken")
+	second := h.dispatch("attempt(1)")
+	require.NotNil(t, second.ActorTask, second.Message)
+	assert.NotEqual(t, first.ActorTask.ActorName, second.ActorTask.ActorName)
+	v, _ := h.rt.Read(h.ref(second.ActorTask.ActorName), "state")
+	assert.Equal(t, "base", v, "the fork is created again from its source")
+}
+
+// retryStrategy {limit: 0} is a retryStrategy like any other: the actor is
+// checkpointed before the step, and its final failure reverts it.
+func TestActorRetryLimitZero(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 0"))
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	name := create.ActorTask.ActorName
+	require.NoError(t, h.rt.Write(h.ref(name), "state", "base"))
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	h.failAttempt("fix(0)", "broken")
+	assert.Equal(t, 1, countCalls(h.rt, fake.OpCheckpoint), "limit 0 takes a checkpoint")
+	assert.Equal(t, wfv1.NodeFailed, h.node("fix").Phase)
+	v, _ := h.rt.Read(h.ref(name), "state")
+	assert.Equal(t, "base", v, "and its final failure is reverted")
+}
+
+func TestActorRetryAfterCrash(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 1\n      retryPolicy: Always"))
+	h.runStep("create")
+	first := h.dispatch("fix(0)")
+	h.handOut(first.ID)
+	require.NoError(t, h.rt.Crash(h.ref(first.ActorTask.ActorName), "OOMKilled"))
+	h.reconcile()
+	assert.Equal(t, wfv1.NodeError, h.node("fix(0)").Phase)
+	status, err := h.rt.Status(h.ctx(), h.ref(first.ActorTask.ActorName))
+	require.NoError(t, err)
+	assert.Equal(t, actors.StateSuspended, status.State, "a crashed actor is reverted to its checkpoint")
+	second := h.dispatch("fix(1)")
+	require.NotNil(t, second.ActorTask, second.Message)
+}
+
+// The backstop ends a step whose task did not end by its deadline, and the
+// step's actor is reverted to its checkpoint like after any failed attempt.
+func TestActorBackstopReverts(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 1"), noGrace)
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	name := create.ActorTask.ActorName
+	require.NoError(t, h.rt.Write(h.ref(name), "state", "base"))
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	first := h.dispatch("fix(0)")
+	h.handOut(first.ID)
+	require.NoError(t, h.rt.Write(h.ref(name), "state", "broken"))
+	h.reconcile()
+	h.updateStored(func(wf *wfv1.Workflow) {
+		n := wf.Status.Nodes[first.ID]
+		n.ActorTask.Deadline = &metav1.Time{Time: time.Now().Add(-time.Second)}
+		wf.Status.Nodes[first.ID] = n
+	})
+	h.reconcile()
+	assert.Equal(t, wfv1.NodeFailed, h.node("fix(0)").Phase)
+	assert.Equal(t, common.DeadlineExceededMessage, h.node("fix(0)").Message)
+	h.reconcile()
+	v, _ := h.rt.Read(h.ref(name), "state")
+	assert.Equal(t, "base", v, "the backstop reverts a step that holds a checkpoint")
+}
+
+// A checkpoint whose snapshot is not stored yet is polled: the task is
+// offered only once the snapshot is stored and the checkpoint is recorded.
+func TestActorRetryWaitsForCheckpoint(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 1"))
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	// fix(0) starts in the reconcile that ends create.
+	h.rt.SetAsyncUploads(true)
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	for range 3 {
+		h.reconcile()
+	}
+	fix := h.node("fix(0)")
+	assert.Equal(t, wfv1.NodePending, fix.Phase)
+	assert.Equal(t, actorCheckpointMessage, fix.Message)
+	assert.Nil(t, fix.ActorTask, "not offered before the checkpoint is stored")
+	assert.Nil(t, h.sRecord().Checkpoint)
+
+	h.rt.CompleteUploads()
+	fix = h.dispatch("fix(0)")
+	require.NotNil(t, fix.ActorTask, fix.Message)
+	require.NotNil(t, h.sRecord().Checkpoint)
+	assert.NotEmpty(t, h.sRecord().Checkpoint.ID)
+}
+
+// A reverted actor resumes only once the lost attempt's task has left the
+// task set, so argo-agent doesn't hand it out again.
+func TestActorRetryWaitsForLostTask(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 1"))
+	h.runStep("create")
+	first := h.failAttempt("fix(0)", "broken")
+
+	// The task set still offers the lost attempt's task, as a lagging
+	// task set would.
+	ts := h.taskSet()
+	ts.Spec.ActorDispatch[first.ID] = wfv1.ActorTask{ActorName: first.ActorTask.ActorName}
+	updated, err := h.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(ts.Namespace).Update(h.ctx(), ts, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	waitForInformer(h.ctx(), h.controller.wfTaskSetInformer.Informer(), updated, func(obj any) bool {
+		_, ok := obj.(*wfv1.WorkflowTaskSet).Spec.ActorDispatch[first.ID]
+		return ok
+	})
+	startsBefore := countCalls(h.rt, fake.OpStart)
+	h.reconcile()
+	second := h.node("fix(1)")
+	assert.Equal(t, "waiting for the previous attempt's task to leave the task set", second.Message)
+	assert.Nil(t, second.ActorTask)
+	assert.Equal(t, startsBefore, countCalls(h.rt, fake.OpStart), "the reverted actor is not resumed")
+
+	ts = h.taskSet()
+	delete(ts.Spec.ActorDispatch, first.ID)
+	updated, err = h.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(ts.Namespace).Update(h.ctx(), ts, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	waitForInformer(h.ctx(), h.controller.wfTaskSetInformer.Informer(), updated, func(obj any) bool {
+		_, ok := obj.(*wfv1.WorkflowTaskSet).Spec.ActorDispatch[first.ID]
+		return !ok
+	})
+	second = h.dispatch("fix(1)")
+	require.NotNil(t, second.ActorTask, second.Message)
+}
+
+// A creator's final failure deletes its actor and resets the key, so a
+// later step creates it afresh.
+func TestActorRetryFinalFailureOfCreatorResetsKey(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create-retried
+        continueOn:
+          failed: true
+    - - name: again
+        template: create
+  - name: create-retried
+    retryStrategy:
+      limit: 0
+    actor:
+      key: s
+      image: `+actorImage+`
+      command: [true]
+`+actorTemplates))
+	first := h.failAttempt("create(0)", "broken")
+	assert.Equal(t, wfv1.NodeFailed, h.node("create").Phase)
+	assert.NotContains(t, h.rt.Actors("default"), first.ActorTask.ActorName)
+	// The same reconcile goes on to again, which creates the key's actor
+	// afresh beside the failed creator's record.
+	assert.Zero(t, h.actor(first.ActorTask.ActorName).StepCount, "the failed creator's record reads as never run")
+	again := h.runStep("again")
+	assert.NotEqual(t, first.ActorTask.ActorName, again.ActorTask.ActorName)
+	assert.Equal(t, wfv1.NodeSucceeded, again.Phase, again.Message)
+	_, found := h.rt.Read(h.ref(again.ActorTask.ActorName), "state")
+	assert.False(t, found, "created afresh from the image")
+}

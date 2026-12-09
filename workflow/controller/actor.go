@@ -498,6 +498,15 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 		return woc.errorActorNode(ctx, node, message), nil
 	}
 
+	// A failed attempt's actor is restored before the next attempt uses it,
+	// even when both happen in this operation.
+	if rec.LastNodeID != node.ID && actorInUse(rec) {
+		if last, getErr := woc.wf.Status.Nodes.Get(rec.LastNodeID); getErr == nil && last.Fulfilled() && woc.actorRestorable(rec, last) {
+			woc.restoreActor(ctx, rec, last)
+			return woc.waitActorNode(ctx, node, "restoring the actor before the retry", 0), nil
+		}
+	}
+
 	woc.actorAgent = &info
 	if pod, podErr := woc.controller.PodController.GetPod(woc.wf.Namespace, woc.getAgentPodName()); podErr == nil && pod != nil && !agentServesActors(pod) {
 		// It is never replaced, as that would run its HTTP and plugin tasks
@@ -510,6 +519,16 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 			message += ": " + reason
 		}
 		return woc.waitActorNode(ctx, node, message, actorStartPollInterval), nil
+	}
+	if woc.actorTaskStillOffered(rec.Name, node) {
+		return woc.waitActorNode(ctx, node, "waiting for the previous attempt's task to leave the task set", actorStartPollInterval), nil
+	}
+	if wait, failure, cpErr := woc.checkpointActor(ctx, rec, node); cpErr != nil {
+		return woc.requeueIfTransientErr(ctx, cpErr, node.Name)
+	} else if failure != "" {
+		return woc.errorActorNode(ctx, node, failure), nil
+	} else if wait != "" {
+		return woc.waitActorNode(ctx, node, wait, actorStartPollInterval), nil
 	}
 
 	req := actors.StartRequest{
@@ -572,7 +591,7 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 	rec.State = wfv1.ActorRunning
 	rec.StepCount++
 	woc.updated = true
-	return woc.dispatchActorTask(ctx, node, tmpl, opts, rec.Name)
+	return woc.dispatchActorTask(ctx, node, tmpl, opts, rec.Name, woc.actorRetryNotice(ctx, rec, node))
 }
 
 // actorFor finds or creates the record of the actor the node runs in, at
@@ -776,15 +795,15 @@ func (woc *wfOperationCtx) agentReady() (bool, string) {
 }
 
 // dispatchActorTask records the node's task as handed to the running actor
-// actorName, and offers it to argo-agent.
-func (woc *wfOperationCtx) dispatchActorTask(ctx context.Context, node *wfv1.NodeStatus, tmpl *wfv1.Template, opts *executeTemplateOpts, actorName string) (*wfv1.NodeStatus, error) {
+// actorName, and offers it to argo-agent, with notice as the node's message.
+func (woc *wfOperationCtx) dispatchActorTask(ctx context.Context, node *wfv1.NodeStatus, tmpl *wfv1.Template, opts *executeTemplateOpts, actorName, notice string) (*wfv1.NodeStatus, error) {
 	updated := node.DeepCopy()
 	updated.ActorTask = &wfv1.ActorTaskStatus{
 		ActorName:    actorName,
 		DispatchedAt: metav1.Now(),
 		Deadline:     actorTaskDeadline(woc.workflowDeadline, tmpl, node, opts, time.Now()),
 	}
-	updated.Message = ""
+	updated.Message = notice
 	woc.wf.Status.Nodes.Set(ctx, node.ID, *updated)
 	woc.updated = true
 	// A handed-out actor task counts toward spec.parallelism within this
@@ -889,12 +908,16 @@ func (woc *wfOperationCtx) reconcileActorResult(ctx context.Context, result *wfv
 	}
 	if updated.Phase == wfv1.NodePending {
 		updated.Phase = wfv1.NodeRunning
-		updated.Message = ""
 	}
 	woc.wf.Status.Nodes.Set(ctx, node.ID, *updated)
 	woc.updated = true
 	if outputsFinalized(result) && result.Phase.Fulfilled(nil) {
-		woc.endActorNode(ctx, updated, result.Phase, result.Message)
+		message := result.Message
+		if message == "" && strings.HasPrefix(updated.Message, "retrying in actor") {
+			// RM3 stays on the attempt that restarted from the checkpoint.
+			message = updated.Message
+		}
+		woc.endActorNode(ctx, updated, result.Phase, message)
 	}
 	return true
 }
@@ -1038,6 +1061,7 @@ func (woc *wfOperationCtx) endActorSteps(ctx context.Context) {
 		}
 		woc.endActorStep(ctx, rec, node)
 	}
+	woc.clearActorCheckpoints()
 }
 
 // actorNamesInUse are the names of the actors in use by a node, which
@@ -1066,6 +1090,10 @@ func (woc *wfOperationCtx) endActorStep(ctx context.Context, rec *wfv1.ActorStat
 	rt := woc.actorRuntime
 	ref := woc.actorRef(rec)
 	log := woc.log.WithFields(logging.Fields{"nodeID": node.ID, "actor": rec.Name, "key": rec.Key})
+	if woc.actorRestorable(rec, node) {
+		woc.restoreActor(ctx, rec, node)
+		return
+	}
 	if rec.Key == "" || rec.StepCount == 0 {
 		if err := rt.Delete(ctx, ref); err != nil {
 			log.WithError(err).Warn(ctx, "Failed to delete an actor; trying again later")

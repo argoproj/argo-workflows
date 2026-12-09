@@ -791,14 +791,3 @@ func (h *actorHarness) readyAgentIfCreated() {
 		h.readyAgent()
 	}
 }
-
-// countCalls counts the runtime calls of op.
-func countCalls(rt *fake.Runtime, op fake.Op) int {
-	n := 0
-	for _, c := range rt.Calls() {
-		if c.Op == op {
-			n++
-		}
-	}
-	return n
-}
