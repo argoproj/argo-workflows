@@ -19,8 +19,9 @@ import (
 )
 
 // retryFixture builds a retry node with `children` failed children, and returns
-// the parent node plus the child ids, ready for processNodeRetries.
-func retryFixture(t *testing.T, children int) (*wfOperationCtx, *wfv1.NodeStatus, []string) {
+// the parent node plus the child ids, ready for processNodeRetries. The first
+// child started `startedAgo` before now, and every child finished now.
+func retryFixture(t *testing.T, children int, startedAgo time.Duration) (*wfOperationCtx, *wfv1.NodeStatus, []string) {
 	t.Helper()
 	cancel, controller := newController(logging.TestContext(t.Context()))
 	t.Cleanup(cancel)
@@ -34,11 +35,17 @@ func retryFixture(t *testing.T, children int) (*wfOperationCtx, *wfv1.NodeStatus
 	woc.wf.Status.Nodes[nodeID] = *node
 
 	var childIDs []string
+	now := time.Now()
 	for i := range children {
 		childName := fmt.Sprintf("%s(%d)", nodeName, i)
-		_, child := woc.initializeNode(ctx, childName, wfv1.NodeTypePod, "", &wfv1.WorkflowStep{}, "", wfv1.NodeRunning, &wfv1.NodeFlag{Retried: true}, true)
+		woc.initializeNode(ctx, childName, wfv1.NodeTypePod, "", &wfv1.WorkflowStep{}, "", wfv1.NodeRunning, &wfv1.NodeFlag{Retried: true}, true)
 		woc.addChildNode(ctx, nodeName, childName)
-		woc.markNodePhase(ctx, childName, wfv1.NodeFailed)
+		child := woc.markNodePhase(ctx, childName, wfv1.NodeFailed)
+		if i == 0 {
+			child.StartedAt = metav1.NewTime(now.Add(-startedAgo))
+		}
+		child.FinishedAt = metav1.NewTime(now)
+		woc.wf.Status.Nodes.Set(ctx, child.ID, *child)
 		childIDs = append(childIDs, child.ID)
 	}
 	n, err := woc.wf.GetNodeByName(nodeName)
@@ -50,7 +57,7 @@ func retryFixture(t *testing.T, children int) (*wfOperationCtx, *wfv1.NodeStatus
 // budget. This is the requirement from #16856 that the counter report the reason the
 // retry did not happen rather than whichever check the controller evaluated first.
 func TestRetryStop_LimitExhausted(t *testing.T) {
-	woc, node, childIDs := retryFixture(t, 4)
+	woc, node, childIDs := retryFixture(t, 4, 0)
 	lastChild, err := woc.wf.Status.Nodes.Get(childIDs[len(childIDs)-1])
 	require.NoError(t, err)
 
@@ -62,7 +69,7 @@ func TestRetryStop_LimitExhausted(t *testing.T) {
 }
 
 func TestRetryStop_NothingStopsIt(t *testing.T) {
-	woc, node, childIDs := retryFixture(t, 1)
+	woc, node, childIDs := retryFixture(t, 1, 0)
 	lastChild, err := woc.wf.Status.Nodes.Get(childIDs[len(childIDs)-1])
 	require.NoError(t, err)
 
@@ -101,17 +108,7 @@ func TestRetryStrategyTerminatedCounted(t *testing.T) {
 		} {
 			t.Run(branch.name+"/"+tc.name, func(t *testing.T) {
 				ctx := logging.TestContext(t.Context())
-				woc, node, childIDs := retryFixture(t, tc.children)
-				now := time.Now()
-				for i, id := range childIDs {
-					child, err := woc.wf.Status.Nodes.Get(id)
-					require.NoError(t, err)
-					if i == 0 {
-						child.StartedAt = metav1.NewTime(now.Add(-branch.startedAt))
-					}
-					child.FinishedAt = metav1.NewTime(now)
-					woc.wf.Status.Nodes.Set(ctx, id, *child)
-				}
+				woc, node, _ := retryFixture(t, tc.children, branch.startedAt)
 				backoff := branch.backoff
 				tc.strategy.Backoff = &backoff
 
@@ -163,19 +160,9 @@ func TestRetryDurationStopLogsOneReason(t *testing.T) {
 	} {
 		t.Run(branch.name, func(t *testing.T) {
 			ctx := logging.TestContext(t.Context())
-			woc, node, childIDs := retryFixture(t, 4)
+			woc, node, _ := retryFixture(t, 4, branch.startedAt)
 			hook := logging.NewTestHook()
 			woc.log = logging.NewTestLogger(logging.Info, logging.Text, hook)
-			now := time.Now()
-			for i, id := range childIDs {
-				child, err := woc.wf.Status.Nodes.Get(id)
-				require.NoError(t, err)
-				if i == 0 {
-					child.StartedAt = metav1.NewTime(now.Add(-branch.startedAt))
-				}
-				child.FinishedAt = metav1.NewTime(now)
-				woc.wf.Status.Nodes.Set(ctx, id, *child)
-			}
 			strategy := wfv1.RetryStrategy{Limit: intstrutil.ParsePtr("2"), RetryPolicy: wfv1.RetryPolicyOnFailure, Backoff: branch.backoff}
 
 			_, _, err := woc.processNodeRetries(ctx, node, strategy, &executeTemplateOpts{})
