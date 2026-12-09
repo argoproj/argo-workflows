@@ -230,6 +230,11 @@ func (ae *AgentExecutor) Agent(ctx context.Context) error {
 			}
 
 			for nodeID, tmpl := range taskSet.Spec.Tasks {
+				// An actor step's template is its actor's to run, through
+				// the actor listener (package actoragent).
+				if _, ok := taskSet.Spec.ActorDispatch[nodeID]; ok {
+					continue
+				}
 				if !source.offer(Task{Config: TaskConfig{
 					WorkflowName: ae.WorkflowName,
 					WorkflowUID:  types.UID(ae.workflowUID),

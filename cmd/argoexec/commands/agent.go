@@ -3,7 +3,9 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 
 	"github.com/spf13/cobra"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/client-go/kubernetes"
 	restclient "k8s.io/client-go/rest"
@@ -23,6 +26,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logs"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/executor"
+	"github.com/argoproj/argo-workflows/v4/workflow/executor/actoragent"
 	"github.com/argoproj/argo-workflows/v4/workflow/executor/plugins/rpc"
 	"github.com/argoproj/argo-workflows/v4/workflow/tracing"
 )
@@ -84,8 +88,19 @@ func getPluginAddresses(ctx context.Context) []string {
 	return addresses
 }
 
+// agentActorOptions are `argoexec agent main`'s flags for serving the
+// workflow's actors (package actoragent). EXPERIMENTAL and not yet
+// functional.
+type agentActorOptions struct {
+	port        int
+	issuerURL   string
+	trustBundle string
+	audience    string
+}
+
 func NewAgentMainCommand() *cobra.Command {
-	return &cobra.Command{
+	var actorOpts agentActorOptions
+	command := &cobra.Command{
 		Use: "main",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -95,9 +110,65 @@ func NewAgentMainCommand() *cobra.Command {
 					logging.RequireLoggerFromContext(ctx).WithError(err).Error(ctx, "Failed to shutdown tracing")
 				}
 			}()
+			// The actor listener stops once the agent does: when the
+			// workflow completes.
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			if actorOpts.port > 0 {
+				stop, err := serveActors(ctx, ae, actorOpts)
+				if err != nil {
+					return err
+				}
+				defer stop()
+			}
 			return ae.Agent(ctx)
 		},
 	}
+	command.Flags().IntVar(&actorOpts.port, "actor-port", 0, "port to serve the workflow's actors on; 0 serves none (EXPERIMENTAL, not yet functional)")
+	command.Flags().StringVar(&actorOpts.issuerURL, "actor-issuer-url", "", "URL of the issuer of actor tokens, whose keys are found through its OpenID discovery document")
+	command.Flags().StringVar(&actorOpts.trustBundle, "actor-trust-bundle", "", "PEM bundle that verifies the actor token issuer's TLS certificate; empty for the system's roots")
+	command.Flags().StringVar(&actorOpts.audience, "actor-audience", "", "audience every actor token must have; the controller sets it")
+	return command
+}
+
+// serveActors starts serving the workflow's actors until ctx ends. stop
+// waits for the listener to stop.
+func serveActors(ctx context.Context, ae *executor.AgentExecutor, opts agentActorOptions) (stop func(), err error) {
+	logger := logging.RequireLoggerFromContext(ctx)
+	workflowUID := os.Getenv(common.EnvVarWorkflowUID)
+	if opts.audience == "" {
+		return nil, errors.New("--actor-audience is required to serve actors")
+	}
+	audience := opts.audience
+	namespace, _, err := clientConfig.Namespace()
+	if err != nil {
+		return nil, err
+	}
+	server, err := actoragent.New(actoragent.Config{
+		Namespace:    namespace,
+		WorkflowName: ae.WorkflowName,
+		WorkflowUID:  types.UID(workflowUID),
+		InstanceID:   os.Getenv(common.EnvVarInstanceID),
+		IssuerURL:    opts.issuerURL,
+		TrustBundle:  opts.trustBundle,
+		Audience:     audience,
+		Client:       ae.WorkflowInterface,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("cannot serve actors: %w", err)
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", fmt.Sprintf(":%d", opts.port))
+	if err != nil {
+		return nil, fmt.Errorf("cannot serve actors: %w", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := server.Serve(ctx, listener); err != nil {
+			logger.WithError(err).Error(ctx, "Stopped serving actors")
+		}
+	}()
+	return func() { <-done }, nil
 }
 
 func initAgentExecutor(ctx context.Context) (*executor.AgentExecutor, *executor.Process) {
