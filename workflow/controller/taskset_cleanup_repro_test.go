@@ -80,7 +80,8 @@ spec:
 // like test/e2e's massive-executor workflow.
 func TestTaskSetCleanedWhenCompressedWorkflowCompletes(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	defer packer.SetMaxWorkflowSize(4096)()
+	restoreSize := packer.SetMaxWorkflowSize(4096)
+	defer restoreSize()
 	wf := wfv1.MustUnmarshalWorkflow(`
 metadata:
   name: http-chain
@@ -203,9 +204,9 @@ spec:
 	// Wait for the informer to see the restored result, then reconcile the
 	// stored (unmerged) workflow: it re-merges the result and completes.
 	require.NoError(t, kwait.PollUntilContextTimeout(ctx, 20*time.Millisecond, 5*time.Second, true, func(context.Context) (bool, error) {
-		obj, exists, err := controller.wfTaskSetInformer.Informer().GetIndexer().GetByKey(wf.Namespace + "/" + wf.Name)
-		if err != nil || !exists {
-			return false, err
+		obj, exists, getErr := controller.wfTaskSetInformer.Informer().GetIndexer().GetByKey(wf.Namespace + "/" + wf.Name)
+		if getErr != nil || !exists {
+			return false, getErr
 		}
 		_, found := obj.(*wfv1.WorkflowTaskSet).Status.Nodes[component.ID]
 		return found, nil
