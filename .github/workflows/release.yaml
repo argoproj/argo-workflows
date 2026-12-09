@@ -125,7 +125,7 @@ jobs:
   build-windows:
     name: Build & push windows
     if: github.repository == 'argoproj/argo-workflows'
-    runs-on: windows-2022
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Docker Login
@@ -286,7 +286,7 @@ jobs:
   test-images-windows:
     name: Try pulling windows
     if: github.repository == 'argoproj/argo-workflows'
-    runs-on: windows-2022
+    runs-on: windows-2025
     needs: [ push-images ]
     steps:
       - name: Docker Login
