@@ -506,9 +506,13 @@ func (s *ArgoServerSuite) createServiceAccount(name string) {
 	if err := s.KubeClient.CoreV1().ServiceAccounts(fixtures.Namespace).Delete(ctx, name, metav1.DeleteOptions{}); !apierr.IsNotFound(err) {
 		s.Require().NoError(err)
 	}
-	_, err := s.KubeClient.CoreV1().ServiceAccounts(fixtures.Namespace).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
+	sa, err := s.KubeClient.CoreV1().ServiceAccounts(fixtures.Namespace).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
 	s.Require().NoError(err)
-	secret, err := s.KubeClient.CoreV1().Secrets(fixtures.Namespace).Create(ctx, secrets.NewTokenSecret(name), metav1.CreateOptions{})
+	// With the UID, the token controller doesn't take this Secret for one of
+	// the deleted account, which has the same name.
+	tokenSecret := secrets.NewTokenSecret(name)
+	tokenSecret.Annotations[corev1.ServiceAccountUIDKey] = string(sa.UID)
+	secret, err := s.KubeClient.CoreV1().Secrets(fixtures.Namespace).Create(ctx, tokenSecret, metav1.CreateOptions{})
 	s.Require().NoError(err)
 	s.T().Cleanup(func() {
 		ctx := logging.TestContext(s.T().Context())
