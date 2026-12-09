@@ -3586,7 +3586,7 @@ RBD volumes support ownership management and SELinux relabeling.
 ### <span id="retry-node-anti-affinity"></span> RetryNodeAntiAffinity
 
 
-> RetryNodeAntiAffinity prevents running steps on the hosts that previous attempts ran on.
+> RetryNodeAntiAffinity avoids running steps on the hosts that previous attempts ran on.
 In order to identify hosts, it uses "kubernetes.io/hostname".
   
 
