@@ -3715,7 +3715,7 @@ func TestDynamicDAGTaskNameWithInputParameters(t *testing.T) {
 }
 
 // TestDynamicDAGTaskNameInvalidSkeletonStillFails verifies that an invalid literal
-// skeleton around a placeholder X is still
+// skeleton around a placeholder (here underscores in "deploy_per_app_{{...}}") is still
 // rejected for DAG task names.
 func TestDynamicDAGTaskNameInvalidSkeletonStillFails(t *testing.T) {
 	invalid := strings.ReplaceAll(dynamicDAGTaskName17704, "deploy-per-app-", "deploy_per_app_")
