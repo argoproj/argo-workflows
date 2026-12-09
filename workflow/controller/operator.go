@@ -140,6 +140,9 @@ type wfOperationCtx struct {
 	// actorAgentNeeded is set when an actor node waits for argo-agent, which
 	// must then exist although no task is offered yet.
 	actorAgentNeeded bool
+	// deferredActorSteps are the new actor nodes that start using their
+	// actors once this operation has linked them into the node graph.
+	deferredActorSteps []deferredActorStep
 	// actorRuntime and actorSettings are the controller's actor runtime as
 	// this operation started; actorRuntime is nil when none is configured.
 	actorRuntime  actors.Runtime
@@ -577,8 +580,11 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		// transition" every reconcile until the workflow completes.
 		woc.markNodeError(ctx, node.Name, err)
 	}
-	// The actors of the actor steps this operation finished are suspended or
-	// deleted now, rather than at the next reconcile.
+	// The new actor steps start using their actors now that they are linked
+	// into the node graph, and the actors of the actor steps this operation
+	// finished are suspended or deleted now, rather than at the next
+	// reconcile.
+	woc.startDeferredActorSteps(ctx)
 	woc.endActorSteps(ctx)
 	// Hand the unfinished HTTP/Plugin nodes this operation visited to the
 	// agent, unless shutting down. Their results were merged before
@@ -627,6 +633,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 				return
 			}
 
+			woc.startDeferredActorSteps(ctx)
 			woc.reconcileTaskSetFor(ctx, onExitNode)
 
 			if onExitNode == nil || !onExitNode.Fulfilled() {

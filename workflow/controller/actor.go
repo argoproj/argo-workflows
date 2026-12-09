@@ -364,7 +364,8 @@ func (woc *wfOperationCtx) actorAtespaceChangedMessage(rec *wfv1.ActorStatus, ma
 // an actor template.
 func (woc *wfOperationCtx) executeActor(ctx context.Context, nodeName string, templateScope string, tmpl *wfv1.Template, orgTmpl wfv1.TemplateReferenceHolder, opts *executeTemplateOpts) (*wfv1.NodeStatus, error) {
 	node, err := woc.wf.GetNodeByName(nodeName)
-	if err != nil {
+	isNew := err != nil
+	if isNew {
 		_, node = woc.initializeExecutableNode(ctx, nodeName, wfv1.NodeTypeActor, templateScope, tmpl, orgTmpl, opts.boundaryID, wfv1.NodePending, opts.nodeFlag, true)
 	}
 	if node.Fulfilled() {
@@ -380,7 +381,44 @@ func (woc *wfOperationCtx) executeActor(ctx context.Context, nodeName string, te
 		}
 		return node, nil
 	}
+	if isNew && (tmpl.Actor.Key != "" || tmpl.Actor.ForkFrom != "") {
+		// The caller links a new node into the node graph only once it
+		// exists, and the ordering check (X3) walks that graph, so the node
+		// starts using its actor later in this operation, once linked.
+		woc.deferredActorSteps = append(woc.deferredActorSteps, deferredActorStep{nodeName: nodeName, tmpl: tmpl, opts: opts})
+		return node, nil
+	}
 	return woc.startActorStep(ctx, node, tmpl, opts)
+}
+
+// deferredActorStep is a new actor node that starts using its actor once
+// the operation has linked it into the node graph.
+type deferredActorStep struct {
+	nodeName string
+	tmpl     *wfv1.Template
+	opts     *executeTemplateOpts
+}
+
+// startDeferredActorSteps starts the actor steps executeActor deferred,
+// whose nodes are now linked into the node graph. A node it ends is looked
+// at again by the next operation, which its parents then see.
+func (woc *wfOperationCtx) startDeferredActorSteps(ctx context.Context) {
+	steps := woc.deferredActorSteps
+	woc.deferredActorSteps = nil
+	for _, d := range steps {
+		node, err := woc.wf.GetNodeByName(d.nodeName)
+		if err != nil || node.Fulfilled() || node.ActorTask != nil {
+			continue
+		}
+		started, err := woc.startActorStep(ctx, node, d.tmpl, d.opts)
+		if err != nil {
+			woc.log.WithField("nodeID", node.ID).WithError(err).Warn(ctx, "Failed to start an actor step")
+			started = woc.markNodeError(ctx, node.Name, err)
+		}
+		if started != nil && started.Fulfilled() {
+			woc.requeue()
+		}
+	}
 }
 
 // errorActorNode ends the unstarted actor node Error with message.
@@ -426,6 +464,12 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 		return woc.errorActorNode(ctx, node, err.Error()), nil
 	}
 
+	if a.ForkFrom != "" && woc.lastKeyedActorIndex(a.ForkFrom) < 0 {
+		return woc.errorActorNode(ctx, node, fmt.Sprintf("actor key %q does not exist: no step has created it", a.ForkFrom)), nil
+	}
+	if refusal := woc.checkActorUse(node, a); refusal != "" {
+		return woc.refuseActorNode(ctx, node, refusal), nil
+	}
 	idx, created, refusal := woc.actorFor(node, a, info.Scope)
 	if refusal != "" {
 		return woc.errorActorNode(ctx, node, refusal), nil
@@ -994,17 +1038,6 @@ func (woc *wfOperationCtx) actorResultFinal(node *wfv1.NodeStatus) bool {
 	}
 	result, ok := obj.(*wfv1.WorkflowTaskResult)
 	return ok && outputsFinalized(result) && result.Phase.Fulfilled(nil)
-}
-
-// lastKeyedActorIndex is the index of the last record of key, whatever its
-// state, or -1.
-func (woc *wfOperationCtx) lastKeyedActorIndex(key string) int {
-	for i, a := range slices.Backward(woc.wf.Status.Actors) {
-		if a.Key == key {
-			return i
-		}
-	}
-	return -1
 }
 
 // actorTaskHandedOut reports whether the actor node's task was handed out:
