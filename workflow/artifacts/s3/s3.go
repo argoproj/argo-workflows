@@ -434,13 +434,10 @@ func (s3Driver *ArtifactDriver) IsDirectory(ctx context.Context, artifact *wfv1.
 // Get AWS credentials based on default order from aws SDK
 func getAWSCredentials(ctx context.Context, opts ClientOpts) (*credentials.Credentials, error) {
 	loadOpts := []func(*config.LoadOptions) error{config.WithRegion(opts.Region)}
-	if opts.TokenExpiration != nil || opts.RoleSessionName != "" {
+	if opts.TokenExpiration != nil {
 		loadOpts = append(loadOpts, config.WithWebIdentityRoleCredentialOptions(func(o *stscreds.WebIdentityRoleOptions) {
 			if opts.TokenExpiration != nil {
 				o.Duration = *opts.TokenExpiration
-			}
-			if opts.RoleSessionName != "" {
-				o.RoleSessionName = opts.RoleSessionName
 			}
 		}))
 	}
@@ -462,8 +459,6 @@ func getAWSCredentials(ctx context.Context, opts ClientOpts) (*credentials.Crede
 // getAssumeRoleCredentials gets Assumed role credentials via AWS STS AssumeRole.
 // When opts.TokenExpiration is set it is forwarded as DurationSeconds (must be pre-validated
 // to be within [minTokenExpiration, maxTokenExpiration]).
-// When opts.RoleSessionName is non-empty it is forwarded as the STS session name;
-// otherwise the SDK default ("s") is used.
 func getAssumeRoleCredentials(ctx context.Context, opts ClientOpts) (*credentials.Credentials, error) {
 	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(opts.Region))
 	if err != nil {
@@ -479,9 +474,6 @@ func getAssumeRoleCredentials(ctx context.Context, opts ClientOpts) (*credential
 	providerOptFn := func(o *stscreds.AssumeRoleOptions) {
 		if opts.TokenExpiration != nil {
 			o.Duration = *opts.TokenExpiration
-		}
-		if opts.RoleSessionName != "" {
-			o.RoleSessionName = opts.RoleSessionName
 		}
 	}
 
