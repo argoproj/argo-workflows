@@ -18,7 +18,7 @@ func TestNewLockManagerWithoutDatabase(t *testing.T) {
 	cacheSeconds := int64(30)
 
 	syncManager, err := NewLockManager(ctx, kube, "", &config.SyncConfig{SemaphoreLimitCacheSeconds: &cacheSeconds},
-		GetSyncLimitFunc(kube), func(key string) {}, WorkflowExistenceFunc, true)
+		GetSyncLimitFunc(kube), func(key string) {}, WorkflowExistenceFunc, false)
 
 	require.NoError(t, err)
 	require.NotNil(t, syncManager)

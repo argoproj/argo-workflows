@@ -636,12 +636,16 @@ func (wfc *WorkflowController) createSynchronizationManager(ctx context.Context)
 		return exists
 	}
 
-	syncManager, err := sync.NewLockManager(ctx, wfc.kubeclientset, wfc.namespace, wfc.Config.Synchronization, getSyncLimit, nextWorkflow, workflowExists, true)
+	syncManager, err := sync.NewLockManager(ctx, wfc.kubeclientset, wfc.namespace, wfc.Config.Synchronization, getSyncLimit, nextWorkflow, workflowExists, doesNeedDBConnection(wfc.Config.Synchronization))
 	if err != nil {
 		logging.RequireLoggerFromContext(ctx).WithError(err).Error(ctx, "Failed to create sync lock manager")
 		return
 	}
 	wfc.syncManager = syncManager.WithMetrics(ctx, wfc.metrics)
+}
+
+func doesNeedDBConnection(syncConfig *config.SyncConfig) bool {
+	return syncConfig != nil && (syncConfig.PostgreSQL != nil || syncConfig.MySQL != nil)
 }
 
 // list all running workflows to initialize throttler and syncManager
