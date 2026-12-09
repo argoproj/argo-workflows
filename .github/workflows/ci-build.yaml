@@ -104,6 +104,7 @@ jobs:
               - workflow/artifactrepositories/** # mocks are generated from interfaces listed in .mockery.yaml
               - workflow/executor/** # mocks are generated from interfaces listed in .mockery.yaml
               - workflow/sync/** # mocks are generated from interfaces listed in .mockery.yaml
+              - workflow/actors/substrate/ateapi/** # the Agent Substrate client is generated from its ateapi.proto
               # generation scripts
               - hack/api/**
               - hack/docs/**

@@ -1,0 +1,21 @@
+# Generates the Go client for Agent Substrate's control API from ateapi.proto
+# with the same protoc-gen-go and protoc-gen-go-grpc as pkg/apiclient. Run by
+# `make codegen`; never edit the generated *.pb.go by hand.
+#
+# buf rather than protoc: ateapi.proto uses `debug_redact`, which needs a
+# newer protoc than the one pkg/apiclient's codegen runs.
+#
+# The M options map ateapi.proto to this package instead of its go_package,
+# so Argo never imports Substrate's Go module.
+version: v2
+plugins:
+  - local: protoc-gen-go
+    out: .
+    opt:
+      - paths=source_relative
+      - Mateapi.proto=github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/ateapi;ateapi
+  - local: protoc-gen-go-grpc
+    out: .
+    opt:
+      - paths=source_relative
+      - Mateapi.proto=github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/ateapi;ateapi

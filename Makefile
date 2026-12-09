@@ -457,7 +457,7 @@ argo-workflows-crdinstaller-image: ## Build the CRD installer image
 ifneq ($(USE_NIX), true)
 codegen: $(TOOL_MOCKERY) $(TOOL_BUF)
 endif
-codegen: types swagger manifests $(GENERATED_DOCS) vendor/modules.txt ## Generate code via `go generate`, as well as SDKs
+codegen: types swagger manifests $(GENERATED_DOCS) workflow/actors/substrate/ateapi/ateapi.pb.go vendor/modules.txt ## Generate code via `go generate`, as well as SDKs
 	go generate ./...
 	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) $(TOOL_MOCKERY) --config .mockery.yaml
 	make --directory sdks/java USE_NIX=$(USE_NIX) generate
@@ -1212,6 +1212,15 @@ pkg/apiclient/artifact/artifact.swagger.json: $(TYPES) pkg/apiclient/artifact/ar
 
 # Add artifact-proto to swagger dependencies
 swagger: pkg/apiclient/artifact/artifact.swagger.json
+
+# Agent Substrate's control API client, generated with buf from a copy of
+# Substrate's proto; see workflow/actors/substrate/ateapi/buf.gen.yaml. This
+# rule also writes ateapi_grpc.pb.go.
+ifneq ($(USE_NIX), true)
+workflow/actors/substrate/ateapi/ateapi.pb.go: $(TOOL_BUF) $(TOOL_PROTOC_GEN_GO) $(TOOL_PROTOC_GEN_GO_GRPC)
+endif
+workflow/actors/substrate/ateapi/ateapi.pb.go: workflow/actors/substrate/ateapi/ateapi.proto workflow/actors/substrate/ateapi/buf.gen.yaml
+	cd workflow/actors/substrate/ateapi && PATH="$(GOPATH)/bin:$$PATH" $(TOOL_BUF) generate
 
 .PHONY: test-go-sdk
 test-go-sdk: ## Run all Go SDK examples
