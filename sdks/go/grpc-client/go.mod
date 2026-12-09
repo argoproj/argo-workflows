@@ -1,6 +1,6 @@
 module github.com/argoproj/argo-workflows/v4/sdks/go/grpc-client
 
-go 1.27.4
+go 1.27.5
 
 replace github.com/argoproj/argo-workflows/v4 => ../../..
 
