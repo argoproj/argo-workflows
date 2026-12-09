@@ -55,7 +55,10 @@ const (
 	TemplateTypeData         TemplateType = "Data"
 	TemplateTypeHTTP         TemplateType = "HTTP"
 	TemplateTypePlugin       TemplateType = "Plugin"
-	TemplateTypeUnknown      TemplateType = "Unknown"
+	// TemplateTypeActor must equal the Template field name Actor, which
+	// MergeTemplateDefaults relies on.
+	TemplateTypeActor   TemplateType = "Actor"
+	TemplateTypeUnknown TemplateType = "Unknown"
 )
 
 // IsValid returns true if t exists in the set of possible template types.
@@ -70,7 +73,8 @@ func (t TemplateType) IsValid() bool {
 		TemplateTypeSuspend,
 		TemplateTypeData,
 		TemplateTypeHTTP,
-		TemplateTypePlugin:
+		TemplateTypePlugin,
+		TemplateTypeActor:
 		return true
 	}
 	return false
@@ -113,6 +117,7 @@ const (
 	NodeTypeSuspend   NodeType = "Suspend"
 	NodeTypeHTTP      NodeType = "HTTP"
 	NodeTypePlugin    NodeType = "Plugin"
+	NodeTypeActor     NodeType = "Actor"
 )
 
 // ArtifactGCStrategy is the strategy when to delete artifacts for GC.
@@ -302,7 +307,7 @@ type WorkflowSpec struct {
 	// +patchStrategy=merge
 	// +patchMergeKey=name
 	// +kubebuilder:validation:MaxItems=200
-	// +kubebuilder:validation:XValidation:rule="self.all(t, (has(t.container) ? 1 : 0) + (has(t.script) ? 1 : 0) + (has(t.dag) ? 1 : 0) + (has(t.steps) ? 1 : 0) + (has(t.resource) ? 1 : 0) + (has(t.suspend) ? 1 : 0) + (has(t.containerSet) ? 1 : 0) + (has(t.data) ? 1 : 0) + (has(t.http) ? 1 : 0) + (has(t.plugin) ? 1 : 0) <= 1)",message="template must have at most one template type"
+	// +kubebuilder:validation:XValidation:rule="self.all(t, (has(t.container) ? 1 : 0) + (has(t.script) ? 1 : 0) + (has(t.dag) ? 1 : 0) + (has(t.steps) ? 1 : 0) + (has(t.resource) ? 1 : 0) + (has(t.suspend) ? 1 : 0) + (has(t.containerSet) ? 1 : 0) + (has(t.data) ? 1 : 0) + (has(t.http) ? 1 : 0) + (has(t.plugin) ? 1 : 0) + (has(t.actor) ? 1 : 0) <= 1)",message="template must have at most one template type"
 	// +kubebuilder:validation:XValidation:rule="self.all(t, !(has(t.timeout) && t.timeout != \"\" && (has(t.steps) || has(t.dag))))",message="timeout cannot be applied to steps or dag templates"
 	// +kubebuilder:validation:XValidation:rule="self.all(t, !(has(t.activeDeadlineSeconds) && (has(t.steps) || has(t.dag))))",message="activeDeadlineSeconds is only valid for leaf templates"
 	Templates []Template `json:"templates,omitempty" patchStrategy:"merge" patchMergeKey:"name" protobuf:"bytes,1,opt,name=templates"`
@@ -497,6 +502,13 @@ type WorkflowSpec struct {
 	// +listType=atomic
 	// +optional
 	ResourceClaims []apiv1.PodResourceClaim `json:"resourceClaims,omitempty" protobuf:"bytes,47,rep,name=resourceClaims"`
+
+	// ActorGC says what happens to the workflow's keyed actors when it
+	// completes. Defaults to deleting them.
+	// EXPERIMENTAL and not yet functional. See
+	// https://github.com/argoproj/argo-workflows/issues/00000
+	// +optional
+	ActorGC *ActorGC `json:"actorGC,omitempty" protobuf:"bytes,48,opt,name=actorGC"`
 }
 
 type LabelValueFrom struct {
@@ -538,7 +550,17 @@ func (wfs WorkflowSpec) GetVolumeClaimGC() *VolumeClaimGC {
 	return wfs.VolumeClaimGC
 }
 
+// GetActorGCStrategy returns the workflow's actorGC strategy, or its
+// default, OnWorkflowCompletion.
+func (wfs WorkflowSpec) GetActorGCStrategy() ActorGCStrategy {
+	if wfs.ActorGC == nil || wfs.ActorGC.Strategy == "" {
+		return ActorGCOnWorkflowCompletion
+	}
+	return wfs.ActorGC.Strategy
+}
+
 // GetArtifactGC returns the ArtifactGC that was defined in the workflow spec. If none was provided, a default value is returned.
+
 func (wfs WorkflowSpec) GetArtifactGC() *ArtifactGC {
 	if wfs.ArtifactGC == nil {
 		return &ArtifactGC{Strategy: ArtifactGCStrategyUndefined}
@@ -884,6 +906,12 @@ type Template struct {
 	// See https://argo-workflows.readthedocs.io/en/latest/hot-workers/
 	// +optional
 	Pool *Pool `json:"pool,omitempty" protobuf:"bytes,48,opt,name=pool"`
+
+	// Actor runs a command in an Agent Substrate actor instead of a pod.
+	// EXPERIMENTAL and not yet functional: validation refuses every actor
+	// template. See https://github.com/argoproj/argo-workflows/issues/00000
+	// +optional
+	Actor *ActorTemplate `json:"actor,omitempty" protobuf:"bytes,49,opt,name=actor"`
 }
 
 // SetType will set the template object based on template type.
@@ -2268,6 +2296,15 @@ type WorkflowStatus struct {
 
 	// TaskResultsCompletionStatus tracks task result completion status (mapped by node ID). Used to prevent premature archiving and garbage collection.
 	TaskResultsCompletionStatus map[string]bool `json:"taskResultsCompletionStatus,omitempty" protobuf:"bytes,20,opt,name=taskResultsCompletionStatus"`
+
+	// Actors records every actor the workflow is responsible for. Each is
+	// recorded before it starts.
+	// EXPERIMENTAL and not yet functional. See
+	// https://github.com/argoproj/argo-workflows/issues/00000
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Actors []ActorStatus `json:"actors,omitempty" protobuf:"bytes,21,rep,name=actors"`
 }
 
 // MarkTaskResultIncomplete sets either the task results completion field
@@ -2676,6 +2713,13 @@ type NodeStatus struct {
 	// runs on a pool's worker pod instead of its own pod. Nil for other nodes.
 	// +optional
 	PooledTask *PooledTaskStatus `json:"pooledTask,omitempty" protobuf:"bytes,31,opt,name=pooledTask"`
+
+	// ActorTask records the task of a node whose template is an actor
+	// template, which runs in an actor instead of a pod. Nil for other nodes.
+	// EXPERIMENTAL and not yet functional. See
+	// https://github.com/argoproj/argo-workflows/issues/00000
+	// +optional
+	ActorTask *ActorTaskStatus `json:"actorTask,omitempty" protobuf:"bytes,32,opt,name=actorTask"`
 }
 
 // Completed is used to determine if this node can proceed
@@ -3526,6 +3570,9 @@ func (tmpl *Template) GetType() TemplateType {
 	if tmpl.Plugin != nil {
 		return TemplateTypePlugin
 	}
+	if tmpl.Actor != nil {
+		return TemplateTypeActor
+	}
 	return TemplateTypeUnknown
 }
 
@@ -3546,6 +3593,8 @@ func (tmpl *Template) GetNodeType() NodeType {
 		return NodeTypeHTTP
 	case TemplateTypePlugin:
 		return NodeTypePlugin
+	case TemplateTypeActor:
+		return NodeTypeActor
 	}
 	return ""
 }
@@ -3562,7 +3611,7 @@ func (tmpl *Template) IsPodType() bool {
 // IsLeaf returns whether or not the template is a leaf
 func (tmpl *Template) IsLeaf() bool {
 	switch tmpl.GetType() {
-	case TemplateTypeContainer, TemplateTypeContainerSet, TemplateTypeScript, TemplateTypeResource, TemplateTypeData, TemplateTypeHTTP, TemplateTypePlugin:
+	case TemplateTypeContainer, TemplateTypeContainerSet, TemplateTypeScript, TemplateTypeResource, TemplateTypeData, TemplateTypeHTTP, TemplateTypePlugin, TemplateTypeActor:
 		return true
 	}
 	return false

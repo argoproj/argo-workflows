@@ -8405,6 +8405,187 @@
         }
       }
     },
+    "io.argoproj.workflow.v1alpha1.ActorCheckpoint": {
+      "description": "ActorCheckpoint records the checkpoint a retried step restarts from.",
+      "type": "object",
+      "required": [
+        "nodeID",
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "description": "ID identifies the checkpoint's snapshot to the runtime. It is opaque, and only compared for equality.",
+          "type": "string"
+        },
+        "nodeID": {
+          "description": "NodeID is the ID of the node the checkpoint was taken for.",
+          "type": "string"
+        }
+      }
+    },
+    "io.argoproj.workflow.v1alpha1.ActorGC": {
+      "description": "ActorGC says what happens to a workflow's keyed actors when it completes. An actor without a key is always deleted when its step finishes. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+      "type": "object",
+      "properties": {
+        "strategy": {
+          "description": "Strategy is OnWorkflowCompletion, the default: the keyed actors are deleted when the workflow completes. Or Retain: they are suspended and released, so they use storage only, and Argo stops tracking them; they are recorded as Released in status.actors. Nothing deletes a released actor, released actors are not counted against actors.limits, and no other workflow can reuse one.",
+          "type": "string"
+        }
+      }
+    },
+    "io.argoproj.workflow.v1alpha1.ActorResources": {
+      "description": "ActorResources are an actor's CPU and memory.",
+      "type": "object",
+      "required": [
+        "cpu",
+        "memory"
+      ],
+      "properties": {
+        "cpu": {
+          "description": "CPU is the actor's CPU.",
+          "$ref": "#/definitions/io.k8s.apimachinery.pkg.api.resource.Quantity"
+        },
+        "memory": {
+          "description": "Memory is the actor's memory.",
+          "$ref": "#/definitions/io.k8s.apimachinery.pkg.api.resource.Quantity"
+        }
+      }
+    },
+    "io.argoproj.workflow.v1alpha1.ActorStatus": {
+      "description": "ActorStatus records an actor the workflow is responsible for. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+      "type": "object",
+      "required": [
+        "name",
+        "scope",
+        "state"
+      ],
+      "properties": {
+        "checkpoint": {
+          "description": "Checkpoint is set while a retried step holds a checkpoint of the actor.",
+          "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorCheckpoint"
+        },
+        "image": {
+          "description": "Image is the image the actor was created from, recorded when it is created. An actor's image never changes.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Key is the actor's key, empty for an actor without a key.",
+          "type": "string"
+        },
+        "lastNodeID": {
+          "description": "LastNodeID is the ID of the node that last used the actor.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is the actor's runtime name. Each re-creation gets a new name.",
+          "type": "string"
+        },
+        "resources": {
+          "description": "Resources are the actor's CPU and memory, recorded when it is created. resourcesDuration counts them for the steps run in the actor.",
+          "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorResources"
+        },
+        "scope": {
+          "description": "Scope is the runtime's isolation scope the actor runs in: an atespace on Agent Substrate.",
+          "type": "string"
+        },
+        "state": {
+          "description": "State is the actor's lifecycle state: Creating, Running, Suspended, Crashed, Deleted, or Released when actorGC Retain left the actor at the workflow's completion.",
+          "type": "string"
+        },
+        "stepCount": {
+          "description": "StepCount is how many steps have run in the actor so far.",
+          "type": "integer"
+        }
+      }
+    },
+    "io.argoproj.workflow.v1alpha1.ActorTaskStatus": {
+      "description": "ActorTaskStatus records the task of a node whose template is an actor template. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+      "type": "object",
+      "required": [
+        "actorName",
+        "dispatchedAt"
+      ],
+      "properties": {
+        "actorName": {
+          "description": "ActorName is the runtime name of the actor the task was handed to.",
+          "type": "string"
+        },
+        "deadline": {
+          "description": "Deadline is the task's absolute deadline, as dispatched.",
+          "$ref": "#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.Time"
+        },
+        "dispatchedAt": {
+          "description": "DispatchedAt is when the task was handed out.",
+          "$ref": "#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.Time"
+        },
+        "taskResultUID": {
+          "description": "TaskResultUID is the UID of the WorkflowTaskResult created when the task was handed out. Only results that carry it are applied to the node.",
+          "type": "string"
+        }
+      }
+    },
+    "io.argoproj.workflow.v1alpha1.ActorTemplate": {
+      "description": "ActorTemplate runs a command in an Agent Substrate actor instead of a pod. An actor keeps its memory, files and processes from one step to the next. EXPERIMENTAL and not yet functional: validation refuses every actor template. See https://github.com/argoproj/argo-workflows/issues/00000",
+      "type": "object",
+      "required": [
+        "command"
+      ],
+      "properties": {
+        "args": {
+          "description": "Args are the command's arguments, as for a container.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-kubernetes-list-type": "atomic"
+        },
+        "command": {
+          "description": "Command is the command to run. Nothing looks up an image's entrypoint.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-kubernetes-list-type": "atomic"
+        },
+        "env": {
+          "description": "Env are the environment variables of the command. Only literal values are allowed.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/io.k8s.api.core.v1.EnvVar"
+          },
+          "x-kubernetes-list-map-keys": [
+            "name"
+          ],
+          "x-kubernetes-list-type": "map",
+          "x-kubernetes-patch-merge-key": "name",
+          "x-kubernetes-patch-strategy": "merge"
+        },
+        "forkFrom": {
+          "description": "ForkFrom starts this step's actor as a copy of the actor of that key. With Key, the copy becomes that key's actor, or that key's actor is reused if it exists. Without Key, the copy is a one-off actor.",
+          "type": "string"
+        },
+        "image": {
+          "description": "Image is the image the actor is created from. It is required when the step has neither Key nor ForkFrom, and can't be set with ForkFrom.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Key names the workflow's actor this step runs in. Keys are scoped to one io.argoproj.workflow.v1alpha1. With Image or ForkFrom, the step creates the actor if it does not exist and reuses it if it does. Without them, the step reuses the actor, and fails if no step has created it. Without Key, the step runs in a one-off actor, deleted when the step finishes.",
+          "type": "string"
+        },
+        "resources": {
+          "description": "Resources are the actor's CPU and memory, used when the actor is created from Image. Only cpu and memory are allowed.",
+          "$ref": "#/definitions/io.k8s.api.core.v1.ResourceRequirements"
+        },
+        "source": {
+          "description": "Source is a script, saved to a file whose path is the command's last argument, as for a script template.",
+          "type": "string"
+        },
+        "workingDir": {
+          "description": "WorkingDir is the command's working directory, as for a container.",
+          "type": "string"
+        }
+      }
+    },
     "io.argoproj.workflow.v1alpha1.Amount": {
       "description": "Amount represent a numeric amount.",
       "type": "number"
@@ -10558,6 +10739,10 @@
         "type"
       ],
       "properties": {
+        "actorTask": {
+          "description": "ActorTask records the task of a node whose template is an actor template, which runs in an actor instead of a pod. Nil for other nodes. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+          "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorTaskStatus"
+        },
         "boundaryID": {
           "description": "BoundaryID indicates the node ID of the associated template root node in which this node belongs to",
           "type": "string"
@@ -11946,6 +12131,10 @@
           "description": "Optional duration in seconds relative to the StartTime that the pod may be active on a node before the system actively tries to terminate the pod; value must be positive integer This field is only applicable to container and script templates.",
           "$ref": "#/definitions/io.k8s.apimachinery.pkg.util.intstr.IntOrString"
         },
+        "actor": {
+          "description": "Actor runs a command in an Agent Substrate actor instead of a pod. EXPERIMENTAL and not yet functional: validation refuses every actor template. See https://github.com/argoproj/argo-workflows/issues/00000",
+          "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorTemplate"
+        },
         "affinity": {
           "description": "Affinity sets the pod's scheduling constraints Overrides the affinity set at the workflow level (if any)",
           "$ref": "#/definitions/io.k8s.api.core.v1.Affinity"
@@ -12653,6 +12842,10 @@
           "description": "Optional duration in seconds relative to the workflow start time which the workflow is allowed to run before the controller terminates the io.argoproj.workflow.v1alpha1. A value of zero is used to terminate a Running workflow",
           "type": "integer"
         },
+        "actorGC": {
+          "description": "ActorGC says what happens to the workflow's keyed actors when it completes. Defaults to deleting them. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+          "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorGC"
+        },
         "affinity": {
           "description": "Affinity sets the scheduling constraints for all pods in the io.argoproj.workflow.v1alpha1. Can be overridden by an affinity specified in the template",
           "$ref": "#/definitions/io.k8s.api.core.v1.Affinity"
@@ -12871,6 +13064,17 @@
       "description": "WorkflowStatus contains overall status information about a workflow",
       "type": "object",
       "properties": {
+        "actors": {
+          "description": "Actors records every actor the workflow is responsible for. Each is recorded before it starts. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorStatus"
+          },
+          "x-kubernetes-list-map-keys": [
+            "name"
+          ],
+          "x-kubernetes-list-type": "map"
+        },
         "artifactGCStatus": {
           "description": "ArtifactGCStatus maintains the status of Artifact Garbage Collection",
           "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ArtGCStatus"

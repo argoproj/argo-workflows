@@ -7,6 +7,7 @@ package github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1;
 
 import "k8s.io/api/core/v1/generated.proto";
 import "k8s.io/api/policy/v1/generated.proto";
+import "k8s.io/apimachinery/pkg/api/resource/generated.proto";
 import "k8s.io/apimachinery/pkg/apis/meta/v1/generated.proto";
 import "k8s.io/apimachinery/pkg/runtime/generated.proto";
 import "k8s.io/apimachinery/pkg/runtime/schema/generated.proto";
@@ -14,6 +15,204 @@ import "k8s.io/apimachinery/pkg/util/intstr/generated.proto";
 
 // Package-wide variables from generator "generated".
 option go_package = "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1";
+
+// ActorCheckpoint records the checkpoint a retried step restarts from.
+message ActorCheckpoint {
+  // NodeID is the ID of the node the checkpoint was taken for.
+  optional string nodeID = 1;
+
+  // ID identifies the checkpoint's snapshot to the runtime. It is opaque,
+  // and only compared for equality.
+  optional string id = 2;
+}
+
+// ActorGC says what happens to a workflow's keyed actors when it completes.
+// An actor without a key is always deleted when its step finishes.
+// EXPERIMENTAL and not yet functional. See
+// https://github.com/argoproj/argo-workflows/issues/00000
+message ActorGC {
+  // Strategy is OnWorkflowCompletion, the default: the keyed actors are
+  // deleted when the workflow completes. Or Retain: they are suspended and
+  // released, so they use storage only, and Argo stops tracking them; they
+  // are recorded as Released in status.actors. Nothing deletes a released
+  // actor, released actors are not counted against actors.limits, and no
+  // other workflow can reuse one.
+  // +kubebuilder:validation:Enum="";OnWorkflowCompletion;Retain
+  // +optional
+  optional string strategy = 1;
+}
+
+// ActorResources are an actor's CPU and memory.
+message ActorResources {
+  // CPU is the actor's CPU.
+  optional .k8s.io.apimachinery.pkg.api.resource.Quantity cpu = 1;
+
+  // Memory is the actor's memory.
+  optional .k8s.io.apimachinery.pkg.api.resource.Quantity memory = 2;
+}
+
+// ActorStatus records an actor the workflow is responsible for.
+// EXPERIMENTAL and not yet functional. See
+// https://github.com/argoproj/argo-workflows/issues/00000
+message ActorStatus {
+  // Name is the actor's runtime name. Each re-creation gets a new name.
+  optional string name = 1;
+
+  // Key is the actor's key, empty for an actor without a key.
+  // +optional
+  optional string key = 2;
+
+  // Scope is the runtime's isolation scope the actor runs in: an
+  // atespace on Agent Substrate.
+  optional string scope = 3;
+
+  // State is the actor's lifecycle state: Creating, Running, Suspended,
+  // Crashed, Deleted, or Released when actorGC Retain left the actor at
+  // the workflow's completion.
+  optional string state = 4;
+
+  // StepCount is how many steps have run in the actor so far.
+  // +optional
+  optional int32 stepCount = 5;
+
+  // LastNodeID is the ID of the node that last used the actor.
+  // +optional
+  optional string lastNodeID = 6;
+
+  // Checkpoint is set while a retried step holds a checkpoint of the actor.
+  // +optional
+  optional ActorCheckpoint checkpoint = 7;
+
+  // Resources are the actor's CPU and memory, recorded when it is
+  // created. resourcesDuration counts them for the steps run in the actor.
+  // +optional
+  optional ActorResources resources = 8;
+
+  // Image is the image the actor was created from, recorded when it is
+  // created. An actor's image never changes.
+  // +optional
+  optional string image = 9;
+}
+
+// ActorTask is what argo-agent needs to hand one actor step to its actor.
+// Field names follow TaskDispatch where they mean the same thing.
+// EXPERIMENTAL and not yet functional. See
+// https://github.com/argoproj/argo-workflows/issues/00000
+message ActorTask {
+  // ActorName is the runtime name of the actor that runs the task.
+  optional string actorName = 1;
+
+  // Scope is the runtime's isolation scope the actor runs in, copied from
+  // its record in status.actors: an atespace on Agent Substrate. argo-agent
+  // hands the task only to an actor whose token names this scope.
+  optional string scope = 8;
+
+  // IncludeScriptOutput captures the task's stdout as its result.
+  // +optional
+  optional bool includeScriptOutput = 2;
+
+  // Deadline is the task's absolute deadline: the earliest of the workflow
+  // deadline (except for exit handler tasks), the retry strategy's
+  // maxDuration, the node's start plus the template's timeout, and the
+  // time the task was offered plus the template's activeDeadlineSeconds.
+  // +optional
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Time deadline = 3;
+
+  // GracePeriod is how long the task has to stop once interrupted, before
+  // it is killed.
+  // +optional
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Duration gracePeriod = 4;
+
+  // TraceContext is the W3C trace context the task's spans continue.
+  // +optional
+  map<string, string> traceContext = 5;
+
+  // ProgressPatchTickDuration is how often the task's progress is reported.
+  // Progress is not reported when this or ProgressFileTickDuration is unset.
+  // +optional
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Duration progressPatchTickDuration = 6;
+
+  // ProgressFileTickDuration is how often the task's progress file is read.
+  // +optional
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Duration progressFileTickDuration = 7;
+}
+
+// ActorTaskStatus records the task of a node whose template is an actor
+// template. EXPERIMENTAL and not yet functional. See
+// https://github.com/argoproj/argo-workflows/issues/00000
+message ActorTaskStatus {
+  // ActorName is the runtime name of the actor the task was handed to.
+  optional string actorName = 1;
+
+  // TaskResultUID is the UID of the WorkflowTaskResult created when the
+  // task was handed out. Only results that carry it are applied to the node.
+  // +optional
+  optional string taskResultUID = 2;
+
+  // DispatchedAt is when the task was handed out.
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Time dispatchedAt = 3;
+
+  // Deadline is the task's absolute deadline, as dispatched.
+  // +optional
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Time deadline = 4;
+}
+
+// ActorTemplate runs a command in an Agent Substrate actor instead of a pod.
+// An actor keeps its memory, files and processes from one step to the next.
+// EXPERIMENTAL and not yet functional: validation refuses every actor
+// template. See https://github.com/argoproj/argo-workflows/issues/00000
+message ActorTemplate {
+  // Key names the workflow's actor this step runs in. Keys are scoped to
+  // one workflow. With Image or ForkFrom, the step creates the actor if it
+  // does not exist and reuses it if it does. Without them, the step reuses
+  // the actor, and fails if no step has created it. Without Key, the step
+  // runs in a one-off actor, deleted when the step finishes.
+  // +optional
+  optional string key = 1;
+
+  // ForkFrom starts this step's actor as a copy of the actor of that key.
+  // With Key, the copy becomes that key's actor, or that key's actor is
+  // reused if it exists. Without Key, the copy is a one-off actor.
+  // +optional
+  optional string forkFrom = 2;
+
+  // Image is the image the actor is created from. It is required when the
+  // step has neither Key nor ForkFrom, and can't be set with ForkFrom.
+  // +optional
+  optional string image = 3;
+
+  // Command is the command to run. Nothing looks up an image's entrypoint.
+  // +listType=atomic
+  repeated string command = 4;
+
+  // Args are the command's arguments, as for a container.
+  // +listType=atomic
+  // +optional
+  repeated string args = 5;
+
+  // WorkingDir is the command's working directory, as for a container.
+  // +optional
+  optional string workingDir = 6;
+
+  // Source is a script, saved to a file whose path is the command's last
+  // argument, as for a script template.
+  // +optional
+  optional string source = 7;
+
+  // Env are the environment variables of the command. Only literal values
+  // are allowed.
+  // +patchMergeKey=name
+  // +patchStrategy=merge
+  // +listType=map
+  // +listMapKey=name
+  // +optional
+  repeated .k8s.io.api.core.v1.EnvVar env = 8;
+
+  // Resources are the actor's CPU and memory, used when the actor is
+  // created from Image. Only cpu and memory are allowed.
+  // +optional
+  optional .k8s.io.api.core.v1.ResourceRequirements resources = 9;
+}
 
 // Amount represent a numeric amount.
 // +kubebuilder:validation:Type=number
@@ -1219,6 +1418,13 @@ message NodeStatus {
   // runs on a pool's worker pod instead of its own pod. Nil for other nodes.
   // +optional
   optional PooledTaskStatus pooledTask = 31;
+
+  // ActorTask records the task of a node whose template is an actor
+  // template, which runs in an actor instead of a pod. Nil for other nodes.
+  // EXPERIMENTAL and not yet functional. See
+  // https://github.com/argoproj/argo-workflows/issues/00000
+  // +optional
+  optional ActorTaskStatus actorTask = 32;
 }
 
 // NodeSynchronizationStatus stores the status of a node
@@ -2232,6 +2438,12 @@ message Template {
   // See https://argo-workflows.readthedocs.io/en/latest/hot-workers/
   // +optional
   optional Pool pool = 48;
+
+  // Actor runs a command in an Agent Substrate actor instead of a pod.
+  // EXPERIMENTAL and not yet functional: validation refuses every actor
+  // template. See https://github.com/argoproj/argo-workflows/issues/00000
+  // +optional
+  optional ActorTemplate actor = 49;
 }
 
 // TemplateRef is a reference of template resource.
@@ -2417,7 +2629,7 @@ message WorkflowSpec {
   // +patchStrategy=merge
   // +patchMergeKey=name
   // +kubebuilder:validation:MaxItems=200
-  // +kubebuilder:validation:XValidation:rule="self.all(t, (has(t.container) ? 1 : 0) + (has(t.script) ? 1 : 0) + (has(t.dag) ? 1 : 0) + (has(t.steps) ? 1 : 0) + (has(t.resource) ? 1 : 0) + (has(t.suspend) ? 1 : 0) + (has(t.containerSet) ? 1 : 0) + (has(t.data) ? 1 : 0) + (has(t.http) ? 1 : 0) + (has(t.plugin) ? 1 : 0) <= 1)",message="template must have at most one template type"
+  // +kubebuilder:validation:XValidation:rule="self.all(t, (has(t.container) ? 1 : 0) + (has(t.script) ? 1 : 0) + (has(t.dag) ? 1 : 0) + (has(t.steps) ? 1 : 0) + (has(t.resource) ? 1 : 0) + (has(t.suspend) ? 1 : 0) + (has(t.containerSet) ? 1 : 0) + (has(t.data) ? 1 : 0) + (has(t.http) ? 1 : 0) + (has(t.plugin) ? 1 : 0) + (has(t.actor) ? 1 : 0) <= 1)",message="template must have at most one template type"
   // +kubebuilder:validation:XValidation:rule="self.all(t, !(has(t.timeout) && t.timeout != \"\" && (has(t.steps) || has(t.dag))))",message="timeout cannot be applied to steps or dag templates"
   // +kubebuilder:validation:XValidation:rule="self.all(t, !(has(t.activeDeadlineSeconds) && (has(t.steps) || has(t.dag))))",message="activeDeadlineSeconds is only valid for leaf templates"
   repeated Template templates = 1;
@@ -2612,6 +2824,13 @@ message WorkflowSpec {
   // +listType=atomic
   // +optional
   repeated .k8s.io.api.core.v1.PodResourceClaim resourceClaims = 47;
+
+  // ActorGC says what happens to the workflow's keyed actors when it
+  // completes. Defaults to deleting them.
+  // EXPERIMENTAL and not yet functional. See
+  // https://github.com/argoproj/argo-workflows/issues/00000
+  // +optional
+  optional ActorGC actorGC = 48;
 }
 
 // WorkflowStatus contains overall status information about a workflow
@@ -2676,6 +2895,15 @@ message WorkflowStatus {
 
   // TaskResultsCompletionStatus tracks task result completion status (mapped by node ID). Used to prevent premature archiving and garbage collection.
   map<string, bool> taskResultsCompletionStatus = 20;
+
+  // Actors records every actor the workflow is responsible for. Each is
+  // recorded before it starts.
+  // EXPERIMENTAL and not yet functional. See
+  // https://github.com/argoproj/argo-workflows/issues/00000
+  // +listType=map
+  // +listMapKey=name
+  // +optional
+  repeated ActorStatus actors = 21;
 }
 
 // WorkflowStep is a reference to a template to execute in a series of step
@@ -2787,6 +3015,13 @@ message WorkflowTaskSetSpec {
   // settings a pod would get from its spec and environment.
   // +optional
   optional TaskDispatch dispatch = 3;
+
+  // ActorDispatch holds, for each actor step handed out to argo-agent and
+  // keyed by its node ID, what argo-agent needs to hand it to its actor.
+  // EXPERIMENTAL and not yet functional. See
+  // https://github.com/argoproj/argo-workflows/issues/00000
+  // +optional
+  map<string, ActorTask> actorDispatch = 4;
 }
 
 message WorkflowTaskSetStatus {

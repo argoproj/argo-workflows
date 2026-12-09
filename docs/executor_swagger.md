@@ -89,6 +89,35 @@ ownership management and SELinux relabeling.
 
 
 
+### <span id="actor-template"></span> ActorTemplate
+
+
+> ActorTemplate runs a command in an Agent Substrate actor instead of a pod.
+An actor keeps its memory, files and processes from one step to the next.
+EXPERIMENTAL and not yet functional: validation refuses every actor
+template. See https://github.com/argoproj/argo-workflows/issues/00000
+  
+
+
+
+
+
+**Properties**
+
+| Name | Type | Go type | Required | Default | Description | Example |
+|------|------|---------|:--------:| ------- |-------------|---------|
+| args | []string| `[]string` |  | | Args are the command's arguments, as for a container. </br>*Optional.*|  |
+| command | []string| `[]string` |  | | Command is the command to run. Nothing looks up an image's entrypoint. |  |
+| env | [][EnvVar](#env-var)| `[]*EnvVar` |  | | Env are the environment variables of the command. Only literal values</br>are allowed. </br>*Optional.*|  |
+| forkFrom | string| `string` |  | | ForkFrom starts this step's actor as a copy of the actor of that key.</br>With Key, the copy becomes that key's actor, or that key's actor is</br>reused if it exists. Without Key, the copy is a one-off actor. </br>*Optional.*|  |
+| image | string| `string` |  | | Image is the image the actor is created from. It is required when the</br>step has neither Key nor ForkFrom, and can't be set with ForkFrom. </br>*Optional.*|  |
+| key | string| `string` |  | | Key names the workflow's actor this step runs in. Keys are scoped to</br>one workflow. With Image or ForkFrom, the step creates the actor if it</br>does not exist and reuses it if it does. Without them, the step reuses</br>the actor, and fails if no step has created it. Without Key, the step</br>runs in a one-off actor, deleted when the step finishes. </br>*Optional.*|  |
+| resources | [ResourceRequirements](#resource-requirements)| `ResourceRequirements` |  | |  |  |
+| source | string| `string` |  | | Source is a script, saved to a file whose path is the command's last</br>argument, as for a script template. </br>*Optional.*|  |
+| workingDir | string| `string` |  | | WorkingDir is the command's working directory, as for a container. </br>*Optional.*|  |
+
+
+
 ### <span id="affinity"></span> Affinity
 
 
@@ -4220,6 +4249,7 @@ of the first container processes are calculated.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | activeDeadlineSeconds | [IntOrString](#int-or-string)| `IntOrString` |  | |  |  |
+| actor | [ActorTemplate](#actor-template)| `ActorTemplate` |  | |  |  |
 | affinity | [Affinity](#affinity)| `Affinity` |  | |  |  |
 | annotations | map of string| `map[string]string` |  | | Annotations is a list of annotations to add to the template at runtime |  |
 | archiveLocation | [ArtifactLocation](#artifact-location)| `ArtifactLocation` |  | |  |  |

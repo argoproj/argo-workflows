@@ -40,6 +40,76 @@ definitions:
                 type: string
         title: Represents a Persistent Disk resource in AWS.
         type: object
+    ActorTemplate:
+        description: |-
+            An actor keeps its memory, files and processes from one step to the next.
+            EXPERIMENTAL and not yet functional: validation refuses every actor
+            template. See https://github.com/argoproj/argo-workflows/issues/00000
+        properties:
+            args:
+                description: |-
+                    Args are the command's arguments, as for a container.
+                    +listType=atomic
+                    +optional
+                items:
+                    type: string
+                type: array
+            command:
+                description: |-
+                    Command is the command to run. Nothing looks up an image's entrypoint.
+                    +listType=atomic
+                items:
+                    type: string
+                type: array
+            env:
+                description: |-
+                    Env are the environment variables of the command. Only literal values
+                    are allowed.
+                    +patchMergeKey=name
+                    +patchStrategy=merge
+                    +listType=map
+                    +listMapKey=name
+                    +optional
+                items:
+                    $ref: '#/definitions/EnvVar'
+                type: array
+            forkFrom:
+                description: |-
+                    ForkFrom starts this step's actor as a copy of the actor of that key.
+                    With Key, the copy becomes that key's actor, or that key's actor is
+                    reused if it exists. Without Key, the copy is a one-off actor.
+                    +optional
+                type: string
+            image:
+                description: |-
+                    Image is the image the actor is created from. It is required when the
+                    step has neither Key nor ForkFrom, and can't be set with ForkFrom.
+                    +optional
+                type: string
+            key:
+                description: |-
+                    Key names the workflow's actor this step runs in. Keys are scoped to
+                    one workflow. With Image or ForkFrom, the step creates the actor if it
+                    does not exist and reuses it if it does. Without them, the step reuses
+                    the actor, and fails if no step has created it. Without Key, the step
+                    runs in a one-off actor, deleted when the step finishes.
+                    +optional
+                type: string
+            resources:
+                $ref: '#/definitions/ResourceRequirements'
+            source:
+                description: |-
+                    Source is a script, saved to a file whose path is the command's last
+                    argument, as for a script template.
+                    +optional
+                type: string
+            workingDir:
+                description: |-
+                    WorkingDir is the command's working directory, as for a container.
+                    +optional
+                type: string
+        title: ActorTemplate runs a command in an Agent Substrate actor instead of a pod.
+        type: object
     Affinity:
         properties:
             nodeAffinity:
@@ -4905,6 +4975,8 @@ definitions:
         properties:
             activeDeadlineSeconds:
                 $ref: '#/definitions/IntOrString'
+            actor:
+                $ref: '#/definitions/ActorTemplate'
             affinity:
                 $ref: '#/definitions/Affinity'
             annotations:

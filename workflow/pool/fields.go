@@ -153,6 +153,7 @@ var templateFields = fieldTable{
 	"Data":                         rejected(notContainerOrScript),
 	"HTTP":                         rejected(notContainerOrScript),
 	"Plugin":                       rejected(notContainerOrScript),
+	"Actor":                        rejected(notContainerOrScript),
 	"Volumes":                      hashed,
 	"InitContainers":               rejected("they would run once per worker pod, not per task; a pool-level meaning needs its own design (v2)"),
 	"Sidecars":                     rejected("they would be shared by every task of the pool; that needs its own design (v2)"),
@@ -228,6 +229,7 @@ var workflowSpecFields = fieldTable{
 	"ExecutorPlugins":              perTaskBecause("controller only: sidecars of the agent pod"),
 	"PodResources":                 hashed,
 	"ResourceClaims":               hashed,
+	"ActorGC":                      controllerOnly,
 }
 
 // HashedTemplate returns the hashed fields of tmpl, a pooled task's merged

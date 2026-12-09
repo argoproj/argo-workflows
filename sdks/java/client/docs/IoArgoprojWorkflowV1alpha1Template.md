@@ -9,6 +9,7 @@ Template is a reusable and composable unit of execution in a workflow
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
 **activeDeadlineSeconds** | **String** |  |  [optional]
+**actor** | [**IoArgoprojWorkflowV1alpha1ActorTemplate**](IoArgoprojWorkflowV1alpha1ActorTemplate.md) |  |  [optional]
 **affinity** | [**io.kubernetes.client.openapi.models.V1Affinity**](io.kubernetes.client.openapi.models.V1Affinity.md) |  |  [optional]
 **annotations** | **Map&lt;String, String&gt;** | Annotations is a list of annotations to add to the template at runtime |  [optional]
 **archiveLocation** | [**IoArgoprojWorkflowV1alpha1ArtifactLocation**](IoArgoprojWorkflowV1alpha1ArtifactLocation.md) |  |  [optional]

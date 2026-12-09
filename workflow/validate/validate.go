@@ -505,6 +505,9 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 	if err := validateTemplateType(tmpl); err != nil {
 		return err
 	}
+	if err := refuseActor(tmpl); err != nil {
+		return err
+	}
 
 	if tmpl.PodResources != nil {
 		switch tmpl.GetType() {
@@ -746,7 +749,7 @@ func validatePodResources(errPrefix string, r *apiv1.ResourceRequirements) error
 // validateTemplateType validates that only one template type is defined
 func validateTemplateType(tmpl *wfv1.Template) error {
 	numTypes := 0
-	for _, tmplType := range []any{tmpl.Container, tmpl.ContainerSet, tmpl.Steps, tmpl.Script, tmpl.Resource, tmpl.DAG, tmpl.Suspend, tmpl.Data, tmpl.HTTP, tmpl.Plugin} {
+	for _, tmplType := range []any{tmpl.Container, tmpl.ContainerSet, tmpl.Steps, tmpl.Script, tmpl.Resource, tmpl.DAG, tmpl.Suspend, tmpl.Data, tmpl.HTTP, tmpl.Plugin, tmpl.Actor} {
 		if !reflect.ValueOf(tmplType).IsNil() {
 			numTypes++
 		}
@@ -758,6 +761,16 @@ func validateTemplateType(tmpl *wfv1.Template) error {
 		// Do nothing
 	default:
 		return errors.Errorf(errors.CodeBadRequest, "templates.%s multiple template types specified. choose one of: container, containerSet, steps, script, resource, dag, suspend, template, template ref", tmpl.Name)
+	}
+	return nil
+}
+
+// refuseActor refuses an actor template, which isn't implemented yet. Lint,
+// submit and the controller all validate every template through
+// validateTemplate, so none of them can run one.
+func refuseActor(tmpl *wfv1.Template) error {
+	if tmpl.Actor != nil {
+		return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor: actor templates are not implemented yet", tmpl.Name)
 	}
 	return nil
 }
