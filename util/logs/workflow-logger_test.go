@@ -49,3 +49,51 @@ func TestWorkflowLogsWithoutLogOptions(t *testing.T) {
 	// The fake clientset returns "fake logs" for every pod.
 	assert.Equal(t, "fake logs", sender.entries[0].Content)
 }
+
+// actorLogsWorkflow has a pod step and an actor step, build, whose pod name
+// would be wf-make-123.
+func actorLogsWorkflow() *wfv1.Workflow {
+	return &wfv1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "wf", Namespace: "ns"},
+		Status: wfv1.WorkflowStatus{Nodes: wfv1.Nodes{
+			"wf-123": {ID: "wf-123", Name: "wf.build", DisplayName: "build", TemplateName: "make", Type: wfv1.NodeTypeActor, Phase: wfv1.NodeSucceeded},
+			"wf-456": {ID: "wf-456", Name: "wf.test", DisplayName: "test", TemplateName: "test", Type: wfv1.NodeTypePod, Phase: wfv1.NodeSucceeded},
+		}},
+	}
+}
+
+const actorLogsNotice = `logs of actor step "build" are not available: actor steps run in no pod and their logs are not archived`
+
+// Actor steps run in no pod, so the log API says their logs are not
+// available instead of showing an empty stream.
+func TestWorkflowLogsActorNotice(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "wf-test-456", Namespace: "ns", Labels: map[string]string{common.LabelKeyWorkflow: "wf"}},
+		Status:     corev1.PodStatus{Phase: corev1.PodSucceeded},
+	}
+	for _, tt := range []struct {
+		name     string
+		podName  string
+		selector string
+		want     []*workflowpkg.LogEntry
+	}{
+		{name: "whole workflow", want: []*workflowpkg.LogEntry{
+			{PodName: "wf-make-123", Content: actorLogsNotice},
+			{PodName: "wf-test-456", Content: "fake logs"},
+		}},
+		{name: "actor step by pod name", podName: "wf-make-123", want: []*workflowpkg.LogEntry{{PodName: "wf-make-123", Content: actorLogsNotice}}},
+		{name: "actor step by node ID", podName: "wf-123", want: []*workflowpkg.LogEntry{{PodName: "wf-make-123", Content: actorLogsNotice}}},
+		{name: "pod step", podName: "wf-test-456", want: []*workflowpkg.LogEntry{{PodName: "wf-test-456", Content: "fake logs"}}},
+		{name: "selector", selector: "x=y"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			wfClient := wffake.NewSimpleClientset(actorLogsWorkflow())
+			kubeClient := kubefake.NewClientset(pod)
+			sender := &recordingSender{}
+			req := &workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns", PodName: tt.podName, Selector: tt.selector}
+			require.NoError(t, WorkflowLogs(ctx, wfClient, kubeClient, req, sender))
+			assert.Equal(t, tt.want, sender.entries)
+		})
+	}
+}

@@ -324,13 +324,13 @@ export class WorkflowDag extends React.Component<WorkflowDagProps, WorkflowDagRe
         if (node === null || node === undefined) {
             return [];
         }
-        if (node?.type === 'Pod' || node?.type === 'Skipped') {
+        if (node?.type === 'Pod' || node?.type === 'Actor' || node?.type === 'Skipped') {
             return [node.id];
         }
         let outbound = Array<string>();
         for (const outboundNodeID of node.outboundNodes || []) {
             const outNode = this.getNode(outboundNodeID);
-            if (outNode?.type === 'Pod') {
+            if (outNode?.type === 'Pod' || outNode?.type === 'Actor') {
                 outbound.push(outboundNodeID);
             } else {
                 outbound = outbound.concat(this.getOutboundNodes(outboundNodeID));
