@@ -145,7 +145,7 @@ func TestSQLMemoizationTaskSetSave(t *testing.T) {
 				return nil
 			}})
 			woc := newWorkflowOperationCtx(ctx, wf, controller)
-			require.NoError(t, woc.reconcileTaskSet(ctx))
+			require.NoError(t, woc.mergeTaskSetResults(ctx))
 			assert.Equal(t, 1, calls)
 			for _, node := range woc.wf.Status.Nodes {
 				if fails {

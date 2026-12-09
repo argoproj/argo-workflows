@@ -123,7 +123,7 @@ func TestConfigMapMemoizationTaskSetSaveFailure(t *testing.T) {
 		return true, nil, apierr.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "cache-demo-1", errors.New("write denied"))
 	})
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	require.NoError(t, woc.reconcileTaskSet(ctx))
+	require.NoError(t, woc.mergeTaskSetResults(ctx))
 	for _, node := range woc.wf.Status.Nodes {
 		assert.Equal(t, wfv1.NodeError, node.Phase)
 		assert.Contains(t, node.Message, "write denied")
