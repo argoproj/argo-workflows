@@ -514,9 +514,14 @@ func (we *WorkflowExecutor) loadArtifact(ctx context.Context, pluginName wfv1.Ar
 	// Determine the file path of where to load the artifact
 	var artPath string
 	mnt := common.FindOverlappingVolume(&we.Template, art.Path)
-	if mnt == nil {
+	switch {
+	case we.layout == LayoutActor:
+		// An actor's command runs in the executor's own filesystem, with no
+		// volumes to mount the artifact through: it goes to its path.
+		artPath = art.Path
+	case mnt == nil:
 		artPath = path.Join(we.paths.InputArtifacts, art.Name)
-	} else {
+	default:
 		// If we get here, it means the input artifact path overlaps with a user-specified
 		// volumeMount in the container. Because we also implement input artifacts as volume
 		// mounts, we need to load the artifact into the user specified volume mount,
@@ -741,6 +746,11 @@ func (we *WorkflowExecutor) saveArtifactFromFile(ctx context.Context, art *wfv1.
 	driverArt, err := we.newDriverArt(art)
 	if err != nil {
 		return err
+	}
+	if we.layout == LayoutActor && driverArt.HTTP != nil {
+		if err = checkSignedURL(driverArt.HTTP.URL, time.Now()); err != nil {
+			return fmt.Errorf("output artifact %q: %w", art.Name, err)
+		}
 	}
 	artDriver, err := we.InitDriver(ctx, driverArt)
 	if err != nil {

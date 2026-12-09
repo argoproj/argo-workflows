@@ -63,11 +63,11 @@ func (l Layout) String() string {
 // for main's container. A pool pod's worker prepares like the
 // init-less supervisor, but into the task's own directories after clearing
 // what other tasks left, then hands the task to main and waits for it. An
-// actor's executor refuses a task whose output paths an earlier step left,
-// prepares it in its own directories and runs its command itself; it has no
-// artifacts until they come through pre-signed URLs, so it neither loads
-// nor saves any, nor archives logs. The template decides how outputs are
-// collected.
+// actor's executor refuses a task whose output or input artifact paths an
+// earlier step left, prepares it in its own directories, loads its
+// artifacts through the pre-signed URLs argo-agent gave it, runs its command
+// itself, and saves its output artifacts through their URLs; it doesn't
+// archive logs. The template decides how outputs are collected.
 func planFor(tmpl *wfv1.Template, layout Layout, inputPlugins []wfv1.ArtifactPluginName) Plan {
 	plan := Plan{
 		Prepare: []Stage{installArgoexec, stageFiles, loadArtifacts},
@@ -85,12 +85,9 @@ func planFor(tmpl *wfv1.Template, layout Layout, inputPlugins []wfv1.ArtifactPlu
 		plan.Prepare = []Stage{clearPool, createPoolTask, stageFiles, Parallel(load...), writePoolTask}
 		plan.Run = []Stage{initializeOutput, runInPool}
 	case LayoutActor:
-		// Artifacts: loading and saving them through pre-signed URLs
-		// replaces check-actor-artifacts here and adds save-artifacts
-		// and save-logs to Collect.
-		plan.Prepare = []Stage{checkOutputPaths, checkActorArtifacts, createActorTask, stageFiles}
+		plan.Prepare = []Stage{checkOutputPaths, checkActorArtifacts, createActorTask, stageFiles, loadArtifacts}
 		plan.Run = []Stage{runInActor}
-		plan.Collect = []Stage{captureScriptResult, saveParameters, reportOutputs}
+		plan.Collect = []Stage{captureScriptResult, saveParameters, saveArtifacts, reportOutputs}
 	}
 	if tmpl.Resource != nil {
 		plan.Collect = []Stage{reportLogs}

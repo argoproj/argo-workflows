@@ -5,6 +5,8 @@ package actor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -364,16 +366,142 @@ func TestRun_RefusesExistingOutputPath(t *testing.T) {
 	assert.NoFileExists(t, marker)
 }
 
-func TestRun_RefusesArtifacts(t *testing.T) {
+// fakeStore is an object store reached by pre-signed URL, as S3 is: GET
+// and PUT on any path.
+type fakeStore struct {
+	*httptest.Server
+	mu      sync.Mutex
+	objects map[string][]byte
+}
+
+func newFakeStore(t *testing.T) *fakeStore {
+	st := &fakeStore{objects: map[string][]byte{}}
+	st.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		switch r.Method {
+		case http.MethodGet:
+			data, ok := st.objects[r.URL.Path]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write(data)
+		case http.MethodPut:
+			if r.ContentLength < 0 {
+				http.Error(w, "Content-Length required", http.StatusLengthRequired)
+				return
+			}
+			data, _ := io.ReadAll(r.Body)
+			st.objects[r.URL.Path] = data
+		}
+	}))
+	t.Cleanup(st.Close)
+	return st
+}
+
+func (st *fakeStore) object(key string) ([]byte, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	data, ok := st.objects[key]
+	return data, ok
+}
+
+// signedURL is the store's URL of key, signed at signedAt for an hour as
+// S3 signs it.
+func (st *fakeStore) signedURL(key string, signedAt time.Time) string {
+	return fmt.Sprintf("%s%s?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=%s&X-Amz-Expires=3600&X-Amz-Signature=abc",
+		st.URL, key, signedAt.UTC().Format("20060102T150405Z"))
+}
+
+// TestRun_LoadsAndSavesArtifactsByURL checks that an actor's task loads its
+// input artifacts to their paths and saves its outputs through the
+// pre-signed URLs argo-agent gave it.
+func TestRun_LoadsAndSavesArtifactsByURL(t *testing.T) {
+	agent := newFakeAgent(t)
+	store := newFakeStore(t)
+	startActor(t, agent, time.Second)
+	store.objects["/in"] = []byte("hello")
+	dir := t.TempDir()
+	in, out := filepath.Join(dir, "inputs", "in.txt"), filepath.Join(dir, "out.txt")
+	task := shellTask("wf-1", `tr a-z A-Z < "$IN" > "$OUT"`, apiv1.EnvVar{Name: "IN", Value: in}, apiv1.EnvVar{Name: "OUT", Value: out})
+	none := &wfv1.ArchiveStrategy{None: &wfv1.NoneStrategy{}}
+	task.Template.Inputs.Artifacts = []wfv1.Artifact{{
+		Name: "in", Path: in, Archive: none,
+		ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: store.signedURL("/in", time.Now())}},
+	}}
+	task.Template.Outputs.Artifacts = []wfv1.Artifact{{
+		Name: "out", Path: out, Archive: none,
+		ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: store.signedURL("/out", time.Now())}},
+	}}
+	agent.offers <- task
+
+	got := agent.nextResult(t)
+	require.Equal(t, wfv1.NodeSucceeded, got.result.Phase, got.result.Message)
+	data, ok := store.object("/out")
+	require.True(t, ok, "the output was not saved")
+	assert.Equal(t, "HELLO", string(data))
+	require.NotNil(t, got.result.Outputs)
+	require.Len(t, got.result.Outputs.Artifacts, 1)
+	assert.Equal(t, "out", got.result.Outputs.Artifacts[0].Name)
+	assert.NotNil(t, got.result.Outputs.Artifacts[0].HTTP)
+}
+
+func TestRun_RefusesArtifactWithoutURL(t *testing.T) {
 	agent := newFakeAgent(t)
 	startActor(t, agent, time.Second)
 	task := shellTask("wf-1", "true")
-	task.Template.Outputs.Artifacts = []wfv1.Artifact{{Name: "data", Path: filepath.Join(t.TempDir(), "data")}}
+	task.Template.Outputs.Artifacts = []wfv1.Artifact{{Name: "data", Path: filepath.Join(t.TempDir(), "data"), ArtifactLocation: wfv1.ArtifactLocation{S3: &wfv1.S3Artifact{Key: "k"}}}}
 	agent.offers <- task
 
 	got := agent.nextResult(t)
 	assert.Equal(t, wfv1.NodeError, got.result.Phase)
-	assert.Contains(t, got.result.Message, `output artifact "data": artifacts in actor steps are not implemented yet`)
+	assert.Contains(t, got.result.Message, `output artifact "data": argo-agent gives an actor's artifacts as pre-signed URLs, and gave this one none`)
+}
+
+// TestRun_InputReplacesExistingPath checks that an input artifact replaces
+// what an earlier step in the actor left at its path, as in a pod.
+func TestRun_InputReplacesExistingPath(t *testing.T) {
+	agent := newFakeAgent(t)
+	store := newFakeStore(t)
+	startActor(t, agent, time.Second)
+	store.objects["/in"] = []byte("loaded")
+	in := filepath.Join(t.TempDir(), "in")
+	// What an earlier step in the actor left.
+	require.NoError(t, os.WriteFile(in, []byte("earlier"), 0o600))
+	task := shellTask("wf-1", `grep -qx loaded "$IN"`, apiv1.EnvVar{Name: "IN", Value: in})
+	task.Template.Inputs.Artifacts = []wfv1.Artifact{{
+		Name: "in", Path: in, Archive: &wfv1.ArchiveStrategy{None: &wfv1.NoneStrategy{}},
+		ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: store.signedURL("/in", time.Now())}},
+	}}
+	agent.offers <- task
+
+	got := agent.nextResult(t)
+	require.Equal(t, wfv1.NodeSucceeded, got.result.Phase, got.result.Message)
+	data, err := os.ReadFile(in)
+	require.NoError(t, err)
+	assert.Equal(t, "loaded", string(data))
+}
+
+// TestRun_SignedURLExpired checks that a step that outlives its output's
+// URL says so, rather than the store's refusal.
+func TestRun_SignedURLExpired(t *testing.T) {
+	agent := newFakeAgent(t)
+	store := newFakeStore(t)
+	startActor(t, agent, time.Second)
+	out := filepath.Join(t.TempDir(), "out")
+	task := shellTask("wf-1", `echo hi > "$OUT"`, apiv1.EnvVar{Name: "OUT", Value: out})
+	task.Template.Outputs.Artifacts = []wfv1.Artifact{{
+		Name: "out", Path: out,
+		ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: store.signedURL("/out", time.Now().Add(-2*time.Hour))}},
+	}}
+	agent.offers <- task
+
+	got := agent.nextResult(t)
+	assert.Equal(t, wfv1.NodeError, got.result.Phase)
+	assert.Contains(t, got.result.Message, "cannot save outputs: the signed URL expired after 1h0m0s")
+	_, saved := store.object("/out")
+	assert.False(t, saved)
 }
 
 func TestRun_ReportsProgress(t *testing.T) {

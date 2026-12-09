@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"strconv"
 	"sync"
@@ -197,17 +198,55 @@ func (we *WorkflowExecutor) checkOutputPaths() error {
 	return nil
 }
 
-// checkActorArtifacts fails for a template with input or output artifacts:
-// an actor can't load or save them until argo-agent hands it pre-signed
-// URLs for them.
+// checkActorArtifacts fails for an artifact argo-agent didn't give a
+// pre-signed URL: an actor holds no credentials, so it can load and save
+// nothing else. An input artifact replaces what is at its path, as in a
+// pod.
 func (we *WorkflowExecutor) checkActorArtifacts() error {
 	for _, a := range we.Template.Inputs.Artifacts {
-		return fmt.Errorf("input artifact %q: artifacts in actor steps are not implemented yet", a.Name)
+		if !a.HasLocationOrKey() && a.Optional {
+			continue
+		}
+		if a.HTTP == nil {
+			return fmt.Errorf("input artifact %q: argo-agent gives an actor's artifacts as pre-signed URLs, and gave this one none", a.Name)
+		}
 	}
 	for _, a := range we.Template.Outputs.Artifacts {
-		return fmt.Errorf("output artifact %q: artifacts in actor steps are not implemented yet", a.Name)
+		if a.HTTP == nil {
+			return fmt.Errorf("output artifact %q: argo-agent gives an actor's artifacts as pre-signed URLs, and gave this one none", a.Name)
+		}
 	}
 	return nil
+}
+
+// checkSignedURL fails if rawURL is an S3 pre-signed URL that has expired:
+// an output saved after its URL's lifetime would be refused by the store
+// with a message that doesn't say why.
+func checkSignedURL(rawURL string, now time.Time) error {
+	signedAt, lifetime, ok := signedURLLifetime(rawURL)
+	if !ok || now.Before(signedAt.Add(lifetime)) {
+		return nil
+	}
+	return fmt.Errorf("cannot save outputs: the signed URL expired after %s (actors.signedURLLifetime, or the step's deadline); steps with artifacts must finish within it", lifetime)
+}
+
+// signedURLLifetime is when rawURL was signed and for how long, if it is
+// an S3 pre-signed URL.
+func signedURLLifetime(rawURL string) (signedAt time.Time, lifetime time.Duration, ok bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return time.Time{}, 0, false
+	}
+	q := u.Query()
+	signedAt, err = time.Parse("20060102T150405Z", q.Get("X-Amz-Date"))
+	if err != nil {
+		return time.Time{}, 0, false
+	}
+	seconds, err := strconv.Atoi(q.Get("X-Amz-Expires"))
+	if err != nil {
+		return time.Time{}, 0, false
+	}
+	return signedAt, time.Duration(seconds) * time.Second, true
 }
 
 // createActorTask creates the task's own directories, replacing what a

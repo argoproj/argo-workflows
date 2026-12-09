@@ -73,7 +73,18 @@ func TestActorTaskPaths(t *testing.T) {
 
 func TestPlanFor_ActorLayout(t *testing.T) {
 	plan := planFor(&wfv1.Template{Container: &apiv1.Container{}}, LayoutActor, nil)
-	assert.Equal(t, []string{"check-output-paths", "check-actor-artifacts", "create-actor-task", "stage-files"}, stageNames(plan.Prepare))
+	assert.Equal(t, []string{"check-output-paths", "check-actor-artifacts", "create-actor-task", "stage-files", "load-artifacts"}, stageNames(plan.Prepare))
 	assert.Equal(t, []string{"run-in-actor"}, stageNames(plan.Run))
-	assert.Equal(t, []string{"capture-script-result", "save-parameters", "report-outputs"}, stageNames(plan.Collect))
+	assert.Equal(t, []string{"capture-script-result", "save-parameters", "save-artifacts", "report-outputs"}, stageNames(plan.Collect))
+}
+
+func TestCheckSignedURL(t *testing.T) {
+	signedAt := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	u := "https://s3.example.com/b/k?X-Amz-Date=20261209T120000Z&X-Amz-Expires=3600&X-Amz-Signature=abc"
+	require.NoError(t, checkSignedURL(u, signedAt.Add(59*time.Minute)))
+	err := checkSignedURL(u, signedAt.Add(time.Hour))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the signed URL expired after 1h0m0s")
+	// Not a signed URL: nothing to check.
+	require.NoError(t, checkSignedURL("https://example.com/k", signedAt))
 }

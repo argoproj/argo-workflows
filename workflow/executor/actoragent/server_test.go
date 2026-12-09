@@ -19,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -73,6 +74,7 @@ func newHarness(t *testing.T, objs ...runtime.Object) *harness {
 		WorkflowUID:  testUID,
 		InstanceID:   "my-instance",
 		Client:       client,
+		KubeClient:   kubefake.NewClientset(),
 	}, auth, watching.Done)
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	require.NoError(t, err)

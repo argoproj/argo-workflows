@@ -96,6 +96,7 @@ type agentActorOptions struct {
 	issuerURL   string
 	trustBundle string
 	audience    string
+	urlLifetime time.Duration
 }
 
 func NewAgentMainCommand() *cobra.Command {
@@ -115,7 +116,7 @@ func NewAgentMainCommand() *cobra.Command {
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			if actorOpts.port > 0 {
-				stop, err := serveActors(ctx, ae, actorOpts)
+				stop, err := serveActors(ctx, ae, process, actorOpts)
 				if err != nil {
 					return err
 				}
@@ -128,12 +129,13 @@ func NewAgentMainCommand() *cobra.Command {
 	command.Flags().StringVar(&actorOpts.issuerURL, "actor-issuer-url", "", "URL of the issuer of actor tokens, whose keys are found through its OpenID discovery document")
 	command.Flags().StringVar(&actorOpts.trustBundle, "actor-trust-bundle", "", "PEM bundle that verifies the actor token issuer's TLS certificate; empty for the system's roots")
 	command.Flags().StringVar(&actorOpts.audience, "actor-audience", "", "audience every actor token must have; the controller sets it")
+	command.Flags().DurationVar(&actorOpts.urlLifetime, "actor-signed-url-lifetime", actoragent.DefaultSignedURLLifetime, "longest an actor step's artifact URL stays valid; a step's URLs expire at its deadline plus grace period if sooner")
 	return command
 }
 
 // serveActors starts serving the workflow's actors until ctx ends. stop
 // waits for the listener to stop.
-func serveActors(ctx context.Context, ae *executor.AgentExecutor, opts agentActorOptions) (stop func(), err error) {
+func serveActors(ctx context.Context, ae *executor.AgentExecutor, process *executor.Process, opts agentActorOptions) (stop func(), err error) {
 	logger := logging.RequireLoggerFromContext(ctx)
 	workflowUID := os.Getenv(common.EnvVarWorkflowUID)
 	if opts.audience == "" {
@@ -153,6 +155,10 @@ func serveActors(ctx context.Context, ae *executor.AgentExecutor, opts agentActo
 		TrustBundle:  opts.trustBundle,
 		Audience:     audience,
 		Client:       ae.WorkflowInterface,
+		// The agent's own client: it runs as the workflow's service
+		// account, which reads the artifact repository's Secrets.
+		KubeClient:        process.ClientSet,
+		SignedURLLifetime: opts.urlLifetime,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("cannot serve actors: %w", err)

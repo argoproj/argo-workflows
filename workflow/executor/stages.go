@@ -51,8 +51,9 @@ var (
 	checkOutputPaths = Stage{Name: "check-output-paths", Run: func(_ context.Context, we *WorkflowExecutor) error {
 		return we.checkOutputPaths()
 	}}
-	// checkActorArtifacts refuses an actor's task with input or output
-	// artifacts, which actors can't load or save yet.
+	// checkActorArtifacts refuses an actor's task with an artifact that has
+	// no pre-signed URL from argo-agent, or an input artifact whose path an
+	// earlier step in the actor left.
 	checkActorArtifacts = Stage{Name: "check-actor-artifacts", Run: func(_ context.Context, we *WorkflowExecutor) error {
 		return we.checkActorArtifacts()
 	}}

@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
@@ -53,6 +54,9 @@ const (
 	// maxBodyBytes bounds a request's body: a task result is at most what
 	// a WorkflowTaskResult can hold.
 	maxBodyBytes = 4 << 20
+	// defaultGracePeriod is the grace period of a task that has none of
+	// its own: the executor's default, a pod's.
+	defaultGracePeriod = 30 * time.Second
 )
 
 // Config is what the actor listener serves and how it checks its callers.
@@ -76,6 +80,13 @@ type Config struct {
 	Audience string
 	// Client reads the task set and writes the task results.
 	Client versioned.Interface
+	// KubeClient reads the S3 access keys that sign the tasks' artifact
+	// URLs, from Secrets in the workflow's namespace.
+	KubeClient kubernetes.Interface
+	// SignedURLLifetime is how long an artifact's signed URL stays valid at
+	// most; a task's URLs expire at its deadline plus its grace period if
+	// that is sooner. Zero means DefaultSignedURLLifetime.
+	SignedURLLifetime time.Duration
 }
 
 // Server is the actor listener.
@@ -87,6 +98,7 @@ type Server struct {
 	// empty cache would look like no task on offer.
 	synced chan struct{}
 	now    func() time.Time
+	signer *artifactSigner
 }
 
 // New returns the actor listener of cfg.
@@ -99,13 +111,18 @@ func New(cfg Config) (*Server, error) {
 }
 
 func newServer(cfg Config, auth authenticator, onWatch func()) *Server {
-	return &Server{
+	if cfg.SignedURLLifetime <= 0 {
+		cfg.SignedURLLifetime = DefaultSignedURLLifetime
+	}
+	s := &Server{
 		cfg:    cfg,
 		auth:   auth,
 		store:  newStore(cfg.Client, cfg.Namespace, cfg.WorkflowName, onWatch),
 		synced: make(chan struct{}),
 		now:    time.Now,
 	}
+	s.signer = &artifactSigner{kube: cfg.KubeClient, namespace: cfg.Namespace, lifetime: cfg.SignedURLLifetime, now: func() time.Time { return s.now() }}
+	return s
 }
 
 // Serve serves the protocol on listener until ctx ends.
@@ -314,7 +331,9 @@ func (s *Server) nextTask(ctx context.Context, caller identity) (*actor.Task, er
 // handOut creates the task's result, unless an earlier hand-out did, and
 // returns the task, or nil if its result is already complete. The task's
 // activeDeadlineSeconds count from the result's creation, so a task offered
-// again after a restart keeps its deadline.
+// again after a restart keeps its deadline. Its S3 artifacts are given by
+// URLs signed now; a task whose artifacts can't be is failed with why, and
+// never reaches its actor.
 func (s *Server) handOut(ctx context.Context, nodeID string, at wfv1.ActorTask, tmpl wfv1.Template) (*actor.Task, error) {
 	result, err := s.store.createResult(ctx, common.NewTaskResult(s.cfg.Namespace, nodeID, s.cfg.WorkflowName, s.cfg.WorkflowUID, s.cfg.InstanceID))
 	if err != nil {
@@ -335,6 +354,22 @@ func (s *Server) handOut(ctx context.Context, nodeID string, at wfv1.ActorTask, 
 		ProgressPatchTickDuration: at.ProgressPatchTickDuration.DeepCopy(),
 		ProgressFileTickDuration:  at.ProgressFileTickDuration.DeepCopy(),
 	}
+	grace := defaultGracePeriod
+	if task.GracePeriod != nil && task.GracePeriod.Duration > 0 {
+		grace = task.GracePeriod.Duration
+	}
+	var deadline time.Time
+	if task.Deadline != nil {
+		deadline = task.Deadline.Time
+	}
+	if prepareErr := s.signer.prepare(ctx, &task.Template, s.signer.urlLifetime(deadline, grace)); prepareErr != nil {
+		failure := wfv1.NodeResult{Phase: wfv1.NodeError, Message: "cannot give the task its artifacts: " + prepareErr.Error()}
+		if err := s.store.patchResult(ctx, nodeID, result.UID, failure, true); err != nil && !errors.Is(err, errStale) {
+			return nil, fmt.Errorf("failed to fail a task whose artifacts can't be given: %w", err)
+		}
+		logging.RequireLoggerFromContext(ctx).WithField("nodeID", nodeID).WithError(prepareErr).Warn(ctx, "Failed a task whose artifacts can't be given")
+		return nil, nil
+	}
 	return task, nil
 }
 
@@ -342,24 +377,24 @@ func (s *Server) handOut(ctx context.Context, nodeID string, at wfv1.ActorTask, 
 // Conflict if the task isn't the caller's, is no longer on offer, was never
 // handed out, or is already complete, so a late result can't overwrite the
 // controller's decision.
-func (s *Server) ownResult(ctx context.Context, caller identity, nodeID string) (*wfv1.WorkflowTaskResult, error) {
-	at, _, ok := s.store.dispatched(nodeID)
+func (s *Server) ownResult(ctx context.Context, caller identity, nodeID string) (*wfv1.WorkflowTaskResult, wfv1.Template, error) {
+	at, tmpl, ok := s.store.dispatched(nodeID)
 	switch {
 	case !ok:
-		return nil, refuse(http.StatusConflict, "task %s is not on offer: its node was fulfilled or retried", nodeID)
+		return nil, tmpl, refuse(http.StatusConflict, "task %s is not on offer: its node was fulfilled or retried", nodeID)
 	case !caller.owns(at):
-		return nil, refuse(http.StatusConflict, "task %s is not actor %s's", nodeID, caller.name)
+		return nil, tmpl, refuse(http.StatusConflict, "task %s is not actor %s's", nodeID, caller.name)
 	}
 	result, err := s.store.getResult(ctx, nodeID)
 	switch {
 	case err != nil && errorsutil.IsTransientErrQuiet(ctx, err):
-		return nil, err
+		return nil, tmpl, err
 	case err != nil:
-		return nil, refuse(http.StatusConflict, "task %s has no result to write: %v", nodeID, err)
+		return nil, tmpl, refuse(http.StatusConflict, "task %s has no result to write: %v", nodeID, err)
 	case completed(result):
-		return nil, refuse(http.StatusConflict, "task %s's node is already fulfilled", nodeID)
+		return nil, tmpl, refuse(http.StatusConflict, "task %s's node is already fulfilled", nodeID)
 	}
-	return result, nil
+	return result, tmpl, nil
 }
 
 // result writes the caller's task's final result, which completes it.
@@ -373,9 +408,16 @@ func (s *Server) result(w http.ResponseWriter, r *http.Request, caller identity)
 	}
 	ctx := r.Context()
 	nodeID := r.PathValue("nodeID")
-	live, err := s.ownResult(ctx, caller, nodeID)
+	live, tmpl, err := s.ownResult(ctx, caller, nodeID)
 	if err != nil {
 		return err
+	}
+	dropped, err := restore(&tmpl, &req.Result)
+	if err != nil {
+		return fmt.Errorf("failed to restore the task's artifact locations: %w", err)
+	}
+	if len(dropped) > 0 {
+		logging.RequireLoggerFromContext(ctx).WithField("dropped", dropped).Warn(ctx, "Dropped outputs the task's template does not declare from its result")
 	}
 	if err := s.store.patchResult(ctx, nodeID, live.UID, req.Result, true); err != nil {
 		return err
@@ -396,7 +438,7 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request, caller identit
 	}
 	ctx := r.Context()
 	nodeID := r.PathValue("nodeID")
-	live, err := s.ownResult(ctx, caller, nodeID)
+	live, _, err := s.ownResult(ctx, caller, nodeID)
 	if err != nil {
 		return err
 	}
