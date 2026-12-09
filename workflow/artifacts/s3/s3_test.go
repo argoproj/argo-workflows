@@ -2,14 +2,17 @@ package s3
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/minio/minio-go/v7"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -846,6 +849,83 @@ func TestParseAddressingStyle(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tc.expected, parseAddressingStyle(tc.input))
+		})
+	}
+}
+
+// fakeSTS answers AssumeRole and AssumeRoleWithWebIdentity and records the
+// DurationSeconds each request asked for ("" when it was not sent).
+func fakeSTS(t *testing.T) (*httptest.Server, *string) {
+	t.Helper()
+	var duration string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !assert.NoError(t, r.ParseForm()) {
+			return
+		}
+		duration = r.PostForm.Get("DurationSeconds")
+		action := r.PostForm.Get("Action")
+		expiration := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+		w.Header().Set("Content-Type", "text/xml")
+		_, _ = fmt.Fprintf(w, `<%[1]sResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><%[1]sResult>`+
+			`<Credentials><AccessKeyId>AK</AccessKeyId><SecretAccessKey>SK</SecretAccessKey><SessionToken>ST</SessionToken><Expiration>%[2]s</Expiration></Credentials>`+
+			`<AssumedRoleUser><Arn>arn:aws:sts::123456789012:assumed-role/test/s</Arn><AssumedRoleId>ID:s</AssumedRoleId></AssumedRoleUser>`+
+			`</%[1]sResult></%[1]sResponse>`, action, expiration)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &duration
+}
+
+// isolateAWSEnv points the SDK at the fake STS endpoint and away from any
+// real AWS configuration on the machine running the test.
+func isolateAWSEnv(t *testing.T, stsURL string) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_PROFILE", "")
+	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	t.Setenv("AWS_ROLE_ARN", "")
+	t.Setenv("AWS_WEB_IDENTITY_TOKEN_FILE", "")
+	t.Setenv("AWS_ENDPOINT_URL_STS", stsURL)
+}
+
+func TestGetCredentialsForwardsTokenExpiration(t *testing.T) {
+	tests := []struct {
+		name         string
+		webIdentity  bool
+		expiration   *time.Duration
+		wantDuration string
+	}{
+		{name: "assume role, set", expiration: new(2 * time.Hour), wantDuration: "7200"},
+		// the SDK's AssumeRole provider always sends a duration, defaulting to 15 minutes
+		{name: "assume role, unset", wantDuration: fmt.Sprint(int(stscreds.DefaultDuration.Seconds()))},
+		{name: "web identity, set", webIdentity: true, expiration: new(2 * time.Hour), wantDuration: "7200"},
+		// the web identity provider leaves it to STS (one hour) when unset
+		{name: "web identity, unset", webIdentity: true, wantDuration: ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, gotDuration := fakeSTS(t)
+			isolateAWSEnv(t, srv.URL)
+			opts := ClientOpts{Region: "us-east-1", TokenExpiration: tc.expiration}
+			if tc.webIdentity {
+				tokenFile := filepath.Join(t.TempDir(), "token")
+				require.NoError(t, os.WriteFile(tokenFile, []byte("jwt"), 0o600))
+				t.Setenv("AWS_WEB_IDENTITY_TOKEN_FILE", tokenFile)
+				t.Setenv("AWS_ROLE_ARN", "arn:aws:iam::123456789012:role/test")
+				opts.UseSDKCreds = true
+			} else {
+				// source credentials for the AssumeRole call
+				t.Setenv("AWS_ACCESS_KEY_ID", "source")
+				t.Setenv("AWS_SECRET_ACCESS_KEY", "source")
+				opts.RoleARN = "arn:aws:iam::123456789012:role/test"
+			}
+
+			_, err := GetCredentials(logging.TestContext(t.Context()), opts)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantDuration, *gotDuration)
 		})
 	}
 }
