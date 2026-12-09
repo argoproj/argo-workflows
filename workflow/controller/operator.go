@@ -84,6 +84,10 @@ type wfOperationCtx struct {
 	// It is transient, in-memory only, and never persisted; the throttler uses it to
 	// keep the parallelism slot until a later successful reconciliation.
 	reapplyFailed bool
+	// pendingPhaseChanges holds the workflow phase transitions made in memory that no
+	// update has persisted yet. Their metrics are recorded only once the update carrying
+	// them succeeds, so a failed update cannot be counted twice by a later reconcile.
+	pendingPhaseChanges []wfv1.WorkflowPhase
 	// log is a logging interfacg to correlate logs with a workflow
 	log logging.Logger
 	// controller reference to workflow controller
@@ -129,6 +133,10 @@ type wfOperationCtx struct {
 	execWf *wfv1.Workflow
 
 	taskSet map[string]wfv1.Template
+	// mergedTaskSetNodes holds the HTTP and plugin nodes mergeTaskSetResults
+	// completed in this operation, with the template each was dispatched
+	// with, for finishMergedTaskSetNodes.
+	mergedTaskSetNodes map[string]wfv1.Template
 
 	// unpersistedPooledTaskSets are the pooled TaskSets the ledgers of a
 	// status this operation couldn't persist recorded
@@ -195,6 +203,7 @@ func newWorkflowOperationCtx(ctx context.Context, wf *wfv1.Workflow, wfc *Workfl
 		preExecutionNodeStatuses: make(map[string]wfv1.NodeStatus),
 		finishedNodes:            make(map[string]bool),
 		exportedNodes:            make(map[string]bool),
+		mergedTaskSetNodes:       make(map[string]wfv1.Template),
 		taskSet:                  make(map[string]wfv1.Template),
 		currentStackDepth:        0,
 	}
@@ -281,8 +290,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	woc.addArtifactGCFinalizer(reconcileCtx)
 
 	// Populate the phase of all the nodes prior to execution, before task
-	// results are merged: a node whose task result syncs now completes in
-	// this operation (handleNodeFulfilled, exportCompletedNodes).
+	// results and WorkflowTaskSet results are merged: a node whose task result
+	// syncs, or whose HTTP or plugin result the agent reported, now completes
+	// in this operation (handleNodeFulfilled, exportCompletedNodes).
 	for _, node := range woc.wf.Status.Nodes {
 		woc.preExecutionNodeStatuses[node.ID] = *node.DeepCopy()
 	}
@@ -383,8 +393,16 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			// Pooled nodes have no pods of their own either; their tasks are shut down through their pools.
 			woc.endPooledTasksOnShutdownOrDeadline(reconcileCtx)
 			woc.failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(reconcileCtx)
+			// Merge the results the agent reported in the WorkflowTaskSet for
+			// HTTP and plugin nodes before reconcileTemplate, so the nodes that
+			// depend on them start in this operation. It runs only after the
+			// deadline and shutdown handling: HTTP and plugin nodes have no
+			// shutdown or deadline guard of their own, so a node failed there
+			// must not complete and start its dependants.
+			woc.taskSetResultReconciliation(reconcileCtx)
 		}
 		woc.exportCompletedNodes(ctx)
+		woc.finishMergedTaskSetNodes(ctx)
 
 		if podReconcErr != nil {
 			woc.log.WithError(podReconcErr).WithField("workflow", woc.wf.ObjectMeta.Name).Error(reconcileCtx, "workflow timeout")
@@ -521,7 +539,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		// transition" every reconcile until the workflow completes.
 		woc.markNodeError(ctx, node.Name, err)
 	}
-	// Reconcile TaskSet and Agent for HTTP/Plugin templates when is not shutdown
+	// Hand the unfinished HTTP/Plugin nodes this operation visited to the
+	// agent, unless shutting down. Their results were merged before
+	// reconcileTemplate.
 	if !woc.execWf.Spec.Shutdown.Enabled() {
 		woc.taskSetReconciliation(ctx)
 	}
@@ -894,6 +914,11 @@ func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 		woc.controller.hydrator.HydrateWithNodes(woc.wf, nodes)
 	}
 
+	// The update carrying these phase transitions is now persisted, so it is safe to
+	// count them. Failure paths above return without counting: the next reconcile
+	// re-derives the transition and counts it exactly once.
+	woc.recordPendingPhaseChanges(ctx)
+
 	woc.controller.recordWorkflowWrite(woc.wf)
 	// The workflow returned from wfClient.Update doesn't have a TypeMeta associated
 	// with it, so copy from the original workflow.
@@ -956,6 +981,11 @@ func (woc *wfOperationCtx) persistWorkflowSizeLimitErr(ctx context.Context, wfCl
 	// TaskSets it enqueued exist, and must be deleted before it completes.
 	woc.unpersistedPooledTaskSets = woc.pooledTaskSetRefs()
 	woc.wf = woc.orig.DeepCopy()
+	// The update carrying the queued transitions failed and woc.wf has been reset to the
+	// persisted original, so those transitions never reached the API server: drop them
+	// rather than count them. Only the Error transition below is persisted, so only that
+	// one is counted.
+	woc.pendingPhaseChanges = nil
 	ctx = woc.markWorkflowError(ctx, err)
 
 	wf, err := wfClient.Update(ctx, woc.wf, metav1.UpdateOptions{})
@@ -963,6 +993,7 @@ func (woc *wfOperationCtx) persistWorkflowSizeLimitErr(ctx context.Context, wfCl
 		woc.markInMemoryReapplyFailed()
 		woc.log.WithError(err).Warn(ctx, "Error updating workflow with size error")
 	} else {
+		woc.recordPendingPhaseChanges(ctx)
 		woc.controller.recordWorkflowWrite(wf)
 	}
 }
@@ -2648,7 +2679,8 @@ func (woc *wfOperationCtx) emitNodeMetrics(ctx context.Context, node *wfv1.NodeS
 }
 
 // exportCompletedNodes exports the globalName outputs of the nodes found
-// fulfilled since the last operation (pods, by pod reconciliation), in the
+// fulfilled since the last operation (pods by pod reconciliation, HTTP and
+// plugin nodes by mergeTaskSetResults), in the
 // order they finished, before any template of this operation is processed:
 // a template substitutes the workflow's globals when it is processed, so a
 // task it dispatches in this operation must see them. handleNodeFulfilled
@@ -2695,17 +2727,28 @@ func getTimeoutAsDeadline(startedAt *time.Time, timeoutVal string) (*time.Time, 
 	return &tmplDeadline, nil
 }
 
-// recordWorkflowPhaseChange stores the metrics associated with the workflow phase changing
-func (woc *wfOperationCtx) recordWorkflowPhaseChange(ctx context.Context) {
-	phase := metrics.ConvertWorkflowPhase(woc.wf.Status.Phase)
-	woc.controller.metrics.ChangeWorkflowPhase(ctx, phase, woc.wf.Namespace)
+// recordWorkflowPhaseChange stores the metrics associated with the workflow phase changing.
+// It is only called once the update carrying the transition has been persisted, so a failed
+// update is not counted (it will be re-derived and counted by the reconcile that persists it).
+func (woc *wfOperationCtx) recordWorkflowPhaseChange(ctx context.Context, phase wfv1.WorkflowPhase) {
+	metricPhase := metrics.ConvertWorkflowPhase(phase)
+	woc.controller.metrics.ChangeWorkflowPhase(ctx, metricPhase, woc.wf.Namespace)
 	if woc.wf.Spec.WorkflowTemplateRef != nil { //nolint:forbidigo // not-woc-misuse
-		woc.controller.metrics.CountWorkflowTemplate(ctx, phase, woc.wf.Spec.WorkflowTemplateRef.Name, woc.wf.Namespace, woc.wf.Spec.WorkflowTemplateRef.ClusterScope) //nolint:forbidigo // not-woc-misuse
-		if woc.wf.Status.Phase.Completed() {
+		woc.controller.metrics.CountWorkflowTemplate(ctx, metricPhase, woc.wf.Spec.WorkflowTemplateRef.Name, woc.wf.Namespace, woc.wf.Spec.WorkflowTemplateRef.ClusterScope) //nolint:forbidigo // not-woc-misuse
+		if phase.Completed() {
 			duration := time.Since(woc.wf.Status.StartedAt.Time)
 			woc.controller.metrics.RecordWorkflowTemplateTime(ctx, duration, woc.wf.Spec.WorkflowTemplateRef.Name, woc.wf.Namespace, woc.wf.Spec.WorkflowTemplateRef.ClusterScope) //nolint:forbidigo // not-woc-misuse
 		}
 	}
+}
+
+// recordPendingPhaseChanges emits the metrics for every phase transition markWorkflowPhase
+// queued, once the update carrying them has been persisted.
+func (woc *wfOperationCtx) recordPendingPhaseChanges(ctx context.Context) {
+	for _, phase := range woc.pendingPhaseChanges {
+		woc.recordWorkflowPhaseChange(ctx, phase)
+	}
+	woc.pendingPhaseChanges = nil
 }
 
 // traceWorkflowPhaseChange records workflow phase transitions as tracing spans.
@@ -2744,7 +2787,10 @@ func (woc *wfOperationCtx) markWorkflowPhase(ctx context.Context, phase wfv1.Wor
 		woc.updated = true
 		woc.wf.Status.Phase = phase
 		woc.traceWorkflowPhaseChange(ctx)
-		woc.recordWorkflowPhaseChange(ctx)
+		// Queue the metrics rather than emitting them: if this update fails to persist,
+		// the next reconcile re-derives the same transition and would double count it.
+		// persistUpdates emits them once the update has succeeded.
+		woc.pendingPhaseChanges = append(woc.pendingPhaseChanges, phase)
 		if woc.wf.Labels == nil {
 			woc.wf.Labels = make(map[string]string)
 		}
@@ -2807,6 +2853,16 @@ func (woc *wfOperationCtx) markWorkflowPhase(ctx context.Context, phase wfv1.Wor
 		woc.wf.Status.Conditions.UpsertCondition(wfv1.Condition{Status: metav1.ConditionTrue, Type: wfv1.ConditionTypeCompleted})
 		err := woc.deletePDBResource(ctx)
 		if err != nil {
+			// The cleanup failure makes Error the effective terminal phase, overriding
+			// the phase queued above (e.g. Succeeded): record Error instead, so the
+			// counter matches the phase that is actually persisted.
+			if woc.wf.Status.Phase != wfv1.WorkflowError {
+				if n := len(woc.pendingPhaseChanges); n > 0 && woc.pendingPhaseChanges[n-1] == phase {
+					woc.pendingPhaseChanges[n-1] = wfv1.WorkflowError
+				} else {
+					woc.pendingPhaseChanges = append(woc.pendingPhaseChanges, wfv1.WorkflowError)
+				}
+			}
 			woc.wf.Status.Phase = wfv1.WorkflowError
 			woc.wf.Labels[common.LabelKeyPhase] = string(wfv1.NodeError)
 			woc.updated = true
