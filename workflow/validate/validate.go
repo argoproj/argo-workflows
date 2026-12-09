@@ -51,6 +51,13 @@ type Opts struct {
 	// Submit indicates that the current operation is a workflow submission. This will impose
 	// more stringent requirements (e.g. require input values for all spec arguments)
 	Submit bool
+
+	// ActorRuntime describes the workflow controller's actor runtime, for the
+	// actor template checks that depend on its configuration. nil means it is
+	// not known, as in offline lint, and those checks are skipped.
+	// EXPERIMENTAL and not yet functional. See
+	// https://github.com/argoproj/argo-workflows/issues/00000
+	ActorRuntime *ActorRuntimeInfo
 }
 
 // templateValidationCtx is the context for validating a workflow spec
@@ -72,6 +79,10 @@ type templateValidationCtx struct {
 	// first needed.
 	workflowSpecLayers []*wfv1.WorkflowSpec
 	mergedWorkflowSpec *wfv1.WorkflowSpec
+
+	// What the workflow-wide actor checks need to know about the templates
+	// the workflow runs (see recordTemplate).
+	hasActorTemplate bool
 }
 
 func newTemplateValidationCtx(wf *wfv1.Workflow, opts Opts) *templateValidationCtx {
@@ -364,23 +375,25 @@ func Workflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTempl
 
 	// Check if all templates can be resolved.
 	// If the Workflow is using a WorkflowTemplateRef, then the templates of the referred WorkflowTemplate will be validated.
+	submittedSpecs := []*wfv1.WorkflowSpec{&wf.Spec}
 	if hasWorkflowTemplateRef {
+		submittedSpecs = append(submittedSpecs, wfSpecHolder.GetWorkflowSpec())
 		for _, template := range wfSpecHolder.GetWorkflowSpec().Templates {
 			_, err := tctx.validateTemplateHolder(ctx, &wfv1.WorkflowStep{TemplateRef: wf.Spec.WorkflowTemplateRef.ToTemplateRef(template.Name)}, tmplCtx, &FakeArguments{}, opts.WorkflowTemplateValidation)
 			if err != nil {
 				return errors.Errorf(errors.CodeBadRequest, "templates.%s %s", template.Name, err.Error())
 			}
 		}
-		return nil
-	}
-	// If the templates are inlined in Workflow, then the inlined templates will be validated.
-	for _, template := range wf.Spec.Templates {
-		_, err := tctx.validateTemplateHolder(ctx, &wfv1.WorkflowStep{Template: template.Name}, tmplCtx, &FakeArguments{}, opts.WorkflowTemplateValidation)
-		if err != nil {
-			return errors.Errorf(errors.CodeBadRequest, "templates.%s %s", template.Name, err.Error())
+	} else {
+		// If the templates are inlined in Workflow, then the inlined templates will be validated.
+		for _, template := range wf.Spec.Templates {
+			_, err := tctx.validateTemplateHolder(ctx, &wfv1.WorkflowStep{Template: template.Name}, tmplCtx, &FakeArguments{}, opts.WorkflowTemplateValidation)
+			if err != nil {
+				return errors.Errorf(errors.CodeBadRequest, "templates.%s %s", template.Name, err.Error())
+			}
 		}
 	}
-	return nil
+	return tctx.validateActorSteps(submittedSpecs)
 }
 
 // construct a Set of unique keys
@@ -505,8 +518,11 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 	if err := validateTemplateType(tmpl); err != nil {
 		return err
 	}
-	if err := refuseActor(tmpl); err != nil {
-		return err
+	tctx.recordTemplate(tmpl)
+	if tmpl.Actor != nil {
+		if err := tctx.validateActorTemplate(tmpl); err != nil {
+			return err
+		}
 	}
 
 	if tmpl.PodResources != nil {
@@ -761,16 +777,6 @@ func validateTemplateType(tmpl *wfv1.Template) error {
 		// Do nothing
 	default:
 		return errors.Errorf(errors.CodeBadRequest, "templates.%s multiple template types specified. choose one of: container, containerSet, steps, script, resource, dag, suspend, template, template ref", tmpl.Name)
-	}
-	return nil
-}
-
-// refuseActor refuses an actor template, which isn't implemented yet. Lint,
-// submit and the controller all validate every template through
-// validateTemplate, so none of them can run one.
-func refuseActor(tmpl *wfv1.Template) error {
-	if tmpl.Actor != nil {
-		return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor: actor templates are not implemented yet", tmpl.Name)
 	}
 	return nil
 }
@@ -1330,7 +1336,7 @@ func validateOutputs(scope map[string]any, globalParams map[string]string, tmpl 
 		if param.ValueFrom != nil {
 			tmplType := tmpl.GetType()
 			switch tmplType {
-			case wfv1.TemplateTypeContainer, wfv1.TemplateTypeContainerSet, wfv1.TemplateTypeScript:
+			case wfv1.TemplateTypeContainer, wfv1.TemplateTypeContainerSet, wfv1.TemplateTypeScript, wfv1.TemplateTypeActor:
 				if param.ValueFrom.Path == "" {
 					return errors.Errorf(errors.CodeBadRequest, "%s.path must be specified for %s templates", paramRef, tmplType)
 				}

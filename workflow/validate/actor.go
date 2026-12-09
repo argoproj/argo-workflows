@@ -1,0 +1,308 @@
+package validate
+
+import (
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+
+	apiv1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+
+	"github.com/argoproj/argo-workflows/v4/errors"
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+)
+
+// ActorRuntimeInfo is what validation needs to know about the workflow
+// controller's actor runtime: whether one is configured, which namespaces
+// may run actor steps, and how large their actors may be.
+// EXPERIMENTAL and not yet functional. See
+// https://github.com/argoproj/argo-workflows/issues/00000
+type ActorRuntimeInfo struct {
+	// Configured says whether the workflow controller has an actor runtime.
+	Configured bool
+	// Namespaces maps each namespace whose workflows may run actor steps to
+	// its actor size caps.
+	Namespaces map[string]ActorNamespaceLimits
+}
+
+// ActorNamespaceLimits are the largest actor a namespace's steps may ask for.
+// nil means no cap.
+type ActorNamespaceLimits struct {
+	MaxCPU    *resource.Quantity
+	MaxMemory *resource.Quantity
+}
+
+// actorImageDigest matches an image pinned by digest: name@sha256:<digest>
+// or name:tag@sha256:<digest>.
+var actorImageDigest = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
+
+// isTemplated says whether s holds a template variable, so its value is only
+// known at run time.
+func isTemplated(s string) bool {
+	return strings.Contains(s, "{{")
+}
+
+// jsonFieldName is the JSON name of a struct field.
+func jsonFieldName(f reflect.StructField) string {
+	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	return name
+}
+
+// recordTemplate notes what the workflow-wide actor checks need to know
+// about tmpl, a template the workflow runs.
+func (tctx *templateValidationCtx) recordTemplate(tmpl *wfv1.Template) {
+	if tmpl.Actor != nil {
+		tctx.hasActorTemplate = true
+	}
+}
+
+// validateActorTemplate checks an actor template as written: the choices it
+// makes first, then what is not implemented yet, then what depends on the
+// controller's configuration.
+func (tctx *templateValidationCtx) validateActorTemplate(tmpl *wfv1.Template) error {
+	for _, check := range []func(*wfv1.Template) error{
+		checkActorCreation,
+		checkActorImage,
+		checkActorEnv,
+		checkActorResources,
+		checkActorTemplateFields,
+		checkActorNotImplemented,
+		tctx.checkActorRuntime,
+	} {
+		if err := check(tmpl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkActorCreation checks the command and the creation fields (E3-E7).
+func checkActorCreation(tmpl *wfv1.Template) error {
+	a := tmpl.Actor
+	prefix := "templates." + tmpl.Name + ".actor"
+	if len(a.Command) == 0 {
+		return errors.Errorf(errors.CodeBadRequest, "%s.command is required", prefix)
+	}
+	if a.Key == "" && a.ForkFrom == "" && a.Image == "" {
+		return errors.Errorf(errors.CodeBadRequest, "%s.image is required when the step has neither actor.key nor actor.forkFrom", prefix)
+	}
+	if a.Image == "" && hasActorResources(a.Resources) {
+		return errors.Errorf(errors.CodeBadRequest, "%s.resources can only be set with actor.image: the size is fixed when the actor is created", prefix)
+	}
+	if a.ForkFrom != "" && a.Image != "" {
+		return errors.Errorf(errors.CodeBadRequest, "%s.image cannot be used with actor.forkFrom: a fork copies its source's image", prefix)
+	}
+	if a.ForkFrom != "" && a.ForkFrom == a.Key {
+		return errors.Errorf(errors.CodeBadRequest, "%s.forkFrom must differ from actor.key", prefix)
+	}
+	return nil
+}
+
+func hasActorResources(r apiv1.ResourceRequirements) bool {
+	return len(r.Limits) > 0 || len(r.Requests) > 0 || len(r.Claims) > 0
+}
+
+// checkActorImage checks that a literal image is pinned by digest (E8). A
+// templated one is checked by the controller once substituted.
+func checkActorImage(tmpl *wfv1.Template) error {
+	image := tmpl.Actor.Image
+	if image == "" || isTemplated(image) || actorImageDigest.MatchString(image) {
+		return nil
+	}
+	name, _, _ := strings.Cut(image, "@")
+	return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.image %q must be pinned by digest, for example %s@sha256:<digest>", tmpl.Name, image, name)
+}
+
+// checkActorEnv refuses env values from a source (E9).
+func checkActorEnv(tmpl *wfv1.Template) error {
+	for i, e := range tmpl.Actor.Env {
+		if e.ValueFrom != nil {
+			return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.env[%d].valueFrom is not supported for actor templates: the sandbox holds no credentials", tmpl.Name, i)
+		}
+	}
+	return nil
+}
+
+// checkActorResources refuses resources other than cpu and memory (E12).
+func checkActorResources(tmpl *wfv1.Template) error {
+	r := tmpl.Actor.Resources
+	var found []string
+	for _, list := range []apiv1.ResourceList{r.Limits, r.Requests} {
+		for name := range list {
+			if name != apiv1.ResourceCPU && name != apiv1.ResourceMemory && !slices.Contains(found, string(name)) {
+				found = append(found, string(name))
+			}
+		}
+	}
+	if len(r.Claims) > 0 {
+		found = append(found, "claims")
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	slices.Sort(found)
+	return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.resources: only cpu and memory are supported for actor templates, found %s", tmpl.Name, strings.Join(found, ", "))
+}
+
+// checkActorTemplateFields refuses the template fields an actor step can't
+// honour (E10, E11, E20).
+func checkActorTemplateFields(tmpl *wfv1.Template) error {
+	v := reflect.ValueOf(tmpl).Elem()
+	for i := range v.NumField() {
+		name := jsonFieldName(v.Type().Field(i))
+		if actorFieldPolicies["Template."+name].rule == ruleE10 && !v.Field(i).IsZero() {
+			return errors.Errorf(errors.CodeBadRequest, "templates.%s.%s is not supported for actor templates", tmpl.Name, name)
+		}
+	}
+	if tmpl.AutomountServiceAccountToken != nil && *tmpl.AutomountServiceAccountToken {
+		return errors.Errorf(errors.CodeBadRequest, "templates.%s.automountServiceAccountToken: true is not supported for actor templates: no token enters the sandbox", tmpl.Name)
+	}
+	if tmpl.RetryStrategy != nil && tmpl.RetryStrategy.Affinity != nil {
+		return errors.Errorf(errors.CodeBadRequest, "templates.%s.retryStrategy.affinity is not supported for actor templates", tmpl.Name)
+	}
+	return nil
+}
+
+// checkActorNotImplemented refuses what actor templates don't support yet:
+// archived logs (E14), literal artifacts other than s3 (E15) and memoize
+// (E16).
+func checkActorNotImplemented(tmpl *wfv1.Template) error {
+	if tmpl.ArchiveLocation.IsArchiveLogs() {
+		return errActorArchiveLogs
+	}
+	prefix := "templates." + tmpl.Name
+	if tmpl.ArchiveLocation != nil {
+		if err := checkActorArtifactKind(prefix+".archiveLocation", tmpl.ArchiveLocation); err != nil {
+			return err
+		}
+	}
+	for _, art := range tmpl.Inputs.Artifacts {
+		if err := checkActorArtifactKind(prefix+".inputs.artifacts."+art.Name, &art.ArtifactLocation); err != nil {
+			return err
+		}
+	}
+	for _, art := range tmpl.Outputs.Artifacts {
+		if err := checkActorArtifactKind(prefix+".outputs.artifacts."+art.Name, &art.ArtifactLocation); err != nil {
+			return err
+		}
+	}
+	if tmpl.Memoize != nil {
+		return errors.Errorf(errors.CodeBadRequest, "%s.memoize is not implemented yet for actor templates", prefix)
+	}
+	return nil
+}
+
+var errActorArchiveLogs = errors.New(errors.CodeBadRequest, "archiveLogs is not implemented yet for actor templates")
+
+// checkActorArtifactKind refuses a literal artifact location other than s3.
+// An artifact without a location uses the artifact repository, which is
+// checked once resolved.
+func checkActorArtifactKind(path string, l *wfv1.ArtifactLocation) error {
+	kind := artifactLocationKind(l)
+	if kind == "" || kind == "s3" {
+		return nil
+	}
+	return errors.Errorf(errors.CodeBadRequest, "%s: %s artifacts are not implemented yet for actor templates; only s3 is supported", path, kind)
+}
+
+// artifactLocationKind is the JSON name of l's location, or "" if it has
+// none.
+func artifactLocationKind(l *wfv1.ArtifactLocation) string {
+	v := reflect.ValueOf(l).Elem()
+	for i := range v.NumField() {
+		f := v.Field(i)
+		if f.Kind() == reflect.Pointer && f.Type().Elem().Kind() == reflect.Struct && !f.IsNil() {
+			return jsonFieldName(v.Type().Field(i))
+		}
+	}
+	return ""
+}
+
+// checkActorRuntime runs the checks that depend on the controller's actor
+// runtime (E1, E2, E13). They are skipped when the runtime is unknown, as in
+// offline lint, and for WorkflowTemplates and ClusterWorkflowTemplates, which
+// may be stored before the runtime is set up. The namespace checks are
+// skipped when the namespace isn't known yet.
+func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error {
+	rt := tctx.ActorRuntime
+	if rt == nil || tctx.WorkflowTemplateValidation {
+		return nil
+	}
+	if !rt.Configured {
+		return errors.New(errors.CodeBadRequest, "actor templates are not available: the workflow controller has no actor runtime configured (actors.substrate in workflow-controller-configmap)")
+	}
+	if tctx.wf == nil || tctx.wf.Namespace == "" {
+		return nil
+	}
+	namespace := tctx.wf.Namespace
+	limits, ok := rt.Namespaces[namespace]
+	if !ok {
+		return errors.Errorf(errors.CodeBadRequest, "actor templates are not available in namespace %q: it is not mapped to an atespace in actors.substrate.atespaces", namespace)
+	}
+	for _, c := range []struct {
+		name apiv1.ResourceName
+		max  *resource.Quantity
+		key  string
+	}{
+		{apiv1.ResourceCPU, limits.MaxCPU, "max cpu"},
+		{apiv1.ResourceMemory, limits.MaxMemory, "max memory"},
+	} {
+		if c.max == nil {
+			continue
+		}
+		// The size is the limit, else the request.
+		field := "limits"
+		q, ok := tmpl.Actor.Resources.Limits[c.name]
+		if !ok {
+			field = "requests"
+			q, ok = tmpl.Actor.Resources.Requests[c.name]
+		}
+		if ok && q.Cmp(*c.max) > 0 {
+			return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.resources.%s.%s %s exceeds the maximum actor size for namespace %q (%s: %s)", tmpl.Name, field, c.name, q.String(), namespace, c.key, c.max.String())
+		}
+	}
+	return nil
+}
+
+// validateActorSteps runs the checks that need every template the workflow
+// runs, once they have all been validated, on a workflow with an actor
+// template only, so pod-only workflows are never refused for them:
+// spec.templateDefaults.actor (E22) and spec.archiveLogs (E14). submitted
+// are the workflow specs the user wrote: the workflow's own and its
+// workflowTemplateRef's. workflowDefaults.spec.templateDefaults.actor is
+// dropped at config load instead.
+func (tctx *templateValidationCtx) validateActorSteps(submitted []*wfv1.WorkflowSpec) error {
+	for _, spec := range submitted {
+		if err := checkActorGC(spec.ActorGC); err != nil {
+			return err
+		}
+	}
+	if !tctx.hasActorTemplate {
+		return nil
+	}
+	for _, spec := range submitted {
+		if spec.TemplateDefaults != nil && spec.TemplateDefaults.Actor != nil {
+			return errors.New(errors.CodeBadRequest, "spec.templateDefaults.actor is not supported: set actor fields on each template")
+		}
+	}
+	for _, spec := range submitted {
+		if spec.ArchiveLogs != nil && *spec.ArchiveLogs {
+			return errActorArchiveLogs
+		}
+	}
+	return nil
+}
+
+// checkActorGC refuses an actorGC strategy other than OnWorkflowCompletion
+// and Retain.
+func checkActorGC(gc *wfv1.ActorGC) error {
+	if gc == nil {
+		return nil
+	}
+	switch gc.Strategy {
+	case "", wfv1.ActorGCOnWorkflowCompletion, wfv1.ActorGCRetain:
+		return nil
+	}
+	return errors.Errorf(errors.CodeBadRequest, "spec.actorGC.strategy %q is not supported: use %s or %s", gc.Strategy, wfv1.ActorGCOnWorkflowCompletion, wfv1.ActorGCRetain)
+}

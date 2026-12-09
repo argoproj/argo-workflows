@@ -1269,6 +1269,10 @@ func TestTemplate_HasOutputs(t *testing.T) {
 		x := &Template{Plugin: &Plugin{}}
 		assert.True(t, x.HasOutput())
 	})
+	t.Run("Actor", func(t *testing.T) {
+		x := &Template{Actor: &ActorTemplate{}}
+		assert.True(t, x.HasOutput())
+	})
 }
 
 func TestTemplate_SaveLogsAsArtifact(t *testing.T) {

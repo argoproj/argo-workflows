@@ -1158,6 +1158,9 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 
 	woc := newWorkflowOperationCtx(ctx, wf, wfc)
 	ctx = logging.WithLogger(ctx, woc.log)
+	if wf.Status.Phase == wfv1.WorkflowUnknown {
+		woc.actorDecodeErr = validate.StrictActorTemplates(un.Object)
+	}
 
 	// make sure this is removed from the throttler is complete
 	defer func() {

@@ -15,6 +15,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	memodb "github.com/argoproj/argo-workflows/v4/util/memo/db"
 	"github.com/argoproj/argo-workflows/v4/util/sqldb"
+	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
 
 func TestUpdateConfigRejectsInvalidHotWorkers(t *testing.T) {
@@ -43,6 +44,8 @@ func TestUpdateConfig(t *testing.T) {
 	assert.NotNil(t, c.wfArchive)
 	assert.NotNil(t, c.offloadNodeStatusRepo)
 	assert.False(t, memoBackend(t, c).IsEnabled())
+	// No actor runtime can be configured yet, which validation must know (E1).
+	assert.Equal(t, &validate.ActorRuntimeInfo{}, c.validateOpts.ActorRuntime)
 }
 
 type stubMemoizationSession struct{ db.Session }

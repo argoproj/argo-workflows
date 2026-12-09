@@ -133,6 +133,10 @@ type wfOperationCtx struct {
 	execWf *wfv1.Workflow
 
 	taskSet map[string]wfv1.Template
+
+	// actorDecodeErr is the strict decoding of the actor templates of a
+	// workflow at its first reconcile (validate.StrictActorTemplates).
+	actorDecodeErr error
 	// mergedTaskSetNodes holds the HTTP and plugin nodes mergeTaskSetResults
 	// completed in this operation, with the template each was dispatched
 	// with, for finishMergedTaskSetNodes.
@@ -4463,6 +4467,11 @@ func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context
 		if err != nil {
 			ctx = woc.markWorkflowError(ctx, err)
 			return ctx, err
+		}
+
+		if woc.actorDecodeErr != nil {
+			ctx = woc.markWorkflowFailed(ctx, fmt.Sprintf("invalid spec: %s", woc.actorDecodeErr.Error()))
+			return ctx, woc.actorDecodeErr
 		}
 
 		// Validate the execution wfSpec
