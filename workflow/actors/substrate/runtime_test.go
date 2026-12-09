@@ -177,6 +177,7 @@ func TestTemplateNameDependsOnSettings(t *testing.T) {
 	for desc, change := range map[string]func(*config.SubstrateConfig){
 		"executor image": func(c *config.SubstrateConfig) { c.ExecutorImage = "quay.io/argoproj/argoexec:v4.2.1" + digest },
 		"cluster domain": func(c *config.SubstrateConfig) { c.ClusterDomain = "example.internal" },
+		"admin egress":   func(c *config.SubstrateConfig) { c.Egress = []config.SubstrateEgressRule{{Host: "llm.example.com"}} },
 	} {
 		cfg := testConfig()
 		change(cfg.Substrate)
@@ -303,7 +304,7 @@ func TestEgressRules(t *testing.T) {
 	rules, err := egressRules([]actors.EgressRule{
 		{Host: "MinIO.argo.svc", Port: 9000, Mode: actors.EgressHTTP},
 		{Host: "s3.us-east-1.amazonaws.com", Port: 443, Mode: actors.EgressTLSPassthrough},
-	})
+	}, nil, namespace)
 	require.NoError(t, err)
 	require.Len(t, rules, 2)
 	assert.Equal(t, []string{"minio.argo.svc"}, rules[0].GetHttp().GetHostnames())
@@ -316,9 +317,65 @@ func TestEgressRules(t *testing.T) {
 		{Host: "a.example.com", Port: 443, Mode: actors.EgressTLSPassthrough, JWTAudience: "x"},
 		{Host: "a.example.com", Port: 443, Mode: "Other"},
 	} {
-		_, err := egressRules([]actors.EgressRule{rule})
+		_, err := egressRules([]actors.EgressRule{rule}, nil, namespace)
 		require.Error(t, err, "%+v", rule)
 	}
+}
+
+func TestAdminEgress(t *testing.T) {
+	cfg := testConfig()
+	cfg.Substrate.Egress = []config.SubstrateEgressRule{
+		{Host: "llm.example.com", Credential: &config.SubstrateEgressCredential{
+			Prefix: "Bearer ", SecretKeyRef: config.SubstrateSecretKeyRef{Name: "llm-token", Key: "token"},
+		}},
+		{Host: "registry.example.com"},
+		{Host: "api.example.com", Credential: &config.SubstrateEgressCredential{
+			Header: "x-api-key", SecretKeyRef: config.SubstrateSecretKeyRef{Name: "api", Key: "key"},
+		}},
+	}
+	r, srv := newTestRuntime(t, cfg)
+	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image, Egress: []actors.EgressRule{agentRule()}})
+
+	rules := srv.EgressPolicy(atespace, "abc-1").GetRules()
+	require.Len(t, rules, 4)
+	assert.NotNil(t, rules[0].GetHttp(), "argo-agent's rule")
+	llm := rules[1].GetHttps()
+	assert.Equal(t, []string{"llm.example.com"}, llm.GetHostnames())
+	assert.Equal(t, []int32{443}, llm.GetPorts().GetNumbers())
+	header := llm.GetEffects().GetReplaceHeaders()[0]
+	assert.Equal(t, "Authorization", header.GetHeader(), "the default header")
+	assert.Equal(t, "Bearer ", header.GetPrefix())
+	assert.Equal(t, "ate-secret://k8s.io/default/argo/llm-token/token", header.GetCredentialUri(), "the Secret is in the workflow's namespace")
+	assert.Nil(t, rules[2].GetHttps().GetEffects())
+	api := rules[3].GetHttps().GetEffects().GetReplaceHeaders()[0]
+	assert.Equal(t, "x-api-key", api.GetHeader())
+	assert.Empty(t, api.GetPrefix())
+	assert.Equal(t, "ate-secret://k8s.io/default/argo/api/key", api.GetCredentialUri())
+
+	// Actors trust the gateway that intercepts https.
+	tmpl := srv.Templates(atespace)[0]
+	c := tmpl.GetContainers()[0]
+	require.Len(t, c.GetEnv(), 1)
+	assert.Equal(t, "SSL_CERT_FILE", c.GetEnv()[0].GetName())
+	assert.Equal(t, "/argo-actor/info/ca-bundle.pem", c.GetEnv()[0].GetValue())
+	sources := tmpl.GetVolumes()[1].GetSystemInfo().GetDataSources()
+	require.Len(t, sources, 2)
+	assert.Equal(t, []string{"egress-mitm.ate.dev", "system-roots.ate.dev"}, sources[1].GetTrustBundle().GetNames())
+	assert.Equal(t, "ca-bundle.pem", sources[1].GetTrustBundle().GetPath())
+
+	// A requested rule for an admin host and port cannot also decide it.
+	_, err := r.Start(t.Context(), actors.StartRequest{Actor: ref("abc-2"), Image: image, Egress: []actors.EgressRule{
+		{Host: "LLM.example.com", Port: 443, Mode: actors.EgressTLSPassthrough},
+	}})
+	require.EqualError(t, err, "egress policy of actor team-a/abc-2: egress rule for LLM.example.com:443 conflicts with actors.substrate.egress")
+}
+
+func TestNoAdminEgressNoTrustBundle(t *testing.T) {
+	r, srv := newTestRuntime(t, testConfig())
+	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image})
+	tmpl := srv.Templates(atespace)[0]
+	assert.Empty(t, tmpl.GetContainers()[0].GetEnv())
+	assert.Len(t, tmpl.GetVolumes()[1].GetSystemInfo().GetDataSources(), 1)
 }
 
 func TestForkFromActor(t *testing.T) {

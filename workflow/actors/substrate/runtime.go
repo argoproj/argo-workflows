@@ -177,7 +177,7 @@ func (r *Runtime) Start(ctx context.Context, req actors.StartRequest) (actors.St
 	case err != nil:
 		return actors.StartResult{}, err
 	}
-	return r.run(ctx, ref, a, req.Egress)
+	return r.run(ctx, req.Actor.Namespace, ref, a, req.Egress)
 }
 
 // create creates the actor, or returns a nil actor and a not-ready result
@@ -325,7 +325,7 @@ func (r *Runtime) ensureForkTag(ctx context.Context, source objectRef, tagName s
 }
 
 // run moves an existing actor towards running.
-func (r *Runtime) run(ctx context.Context, ref objectRef, a *ateapi.Actor, egress []actors.EgressRule) (actors.StartResult, error) {
+func (r *Runtime) run(ctx context.Context, namespace string, ref objectRef, a *ateapi.Actor, egress []actors.EgressRule) (actors.StartResult, error) {
 	var res actors.StartResult
 	switch state := a.GetStatus().GetState(); state {
 	case ateapi.ActorState_ACTOR_STATE_RUNNING:
@@ -336,7 +336,7 @@ func (r *Runtime) run(ctx context.Context, ref objectRef, a *ateapi.Actor, egres
 	case ateapi.ActorState_ACTOR_STATE_SUSPENDED:
 		// Written before the first resume and never changed, so a shared
 		// actor's egress is fixed when it first runs.
-		if err := r.ensureEgressPolicy(ctx, ref, egress); err != nil {
+		if err := r.ensureEgressPolicy(ctx, namespace, ref, egress); err != nil {
 			return res, err
 		}
 	case ateapi.ActorState_ACTOR_STATE_RESUMING:
@@ -391,8 +391,9 @@ func (r *Runtime) explain(ctx context.Context, ref objectRef, err error) error {
 	return err
 }
 
-// ensureEgressPolicy writes the actor's egress policy unless it has one.
-func (r *Runtime) ensureEgressPolicy(ctx context.Context, ref objectRef, egress []actors.EgressRule) error {
+// ensureEgressPolicy writes the actor's egress policy unless it has one: the
+// rules Start asks for, and the admin's rules for the workflow's namespace.
+func (r *Runtime) ensureEgressPolicy(ctx context.Context, namespace string, ref objectRef, egress []actors.EgressRule) error {
 	_, err := r.client.GetActorEgressPolicy(ctx, &ateapi.GetActorEgressPolicyRequest{Actor: ref.proto(), Name: egressPolicyName})
 	if err == nil {
 		return nil
@@ -400,7 +401,7 @@ func (r *Runtime) ensureEgressPolicy(ctx context.Context, ref objectRef, egress 
 	if !isCode(err, codes.NotFound) {
 		return classify(fmt.Errorf("get egress policy of actor %s: %w", ref, err))
 	}
-	rules, err := egressRules(egress)
+	rules, err := egressRules(egress, r.substrate.Egress, namespace)
 	if err != nil {
 		return fmt.Errorf("egress policy of actor %s: %w", ref, err)
 	}

@@ -94,6 +94,75 @@ type SubstrateConfig struct {
 	// be shared with another user of the same Agent Substrate. The `"*"` key
 	// and `{{namespace}}` in an atespace are not implemented yet.
 	Atespaces map[string]string `json:"atespaces,omitempty"`
+
+	// Egress lets every actor reach these hosts over HTTPS on port 443,
+	// besides argo-agent and its artifact stores. The egress gateway
+	// intercepts the TLS connection, so actors trust its certificate
+	// authority: the gateway's and the public trust bundles are mounted into
+	// every actor, and SSL_CERT_FILE points at them. A rule can put a
+	// credential from a Secret in the workflow's namespace in a request
+	// header, which Agent Substrate's credential provider reads; the
+	// credential never enters the actor. An actor's egress is fixed when it
+	// first runs.
+	Egress []SubstrateEgressRule `json:"egress,omitempty"`
+}
+
+// SubstrateEgressRule lets actors reach one host over HTTPS on port 443.
+//
+// EXPERIMENTAL and not yet functional. See Config.Actors.
+type SubstrateEgressRule struct {
+	// Host is the host's DNS name, in lowercase, for example
+	// `llm-gateway.example.com`. Required.
+	Host string `json:"host,omitempty"`
+
+	// Credential, if set, replaces the value of a header in each request to
+	// the host that carries that header. The gateway never adds the header:
+	// a request must carry it, with a placeholder value, to get the
+	// credential.
+	Credential *SubstrateEgressCredential `json:"credential,omitempty"`
+}
+
+// SubstrateEgressCredential puts a credential in a request header.
+//
+// EXPERIMENTAL and not yet functional. See Config.Actors.
+type SubstrateEgressCredential struct {
+	// Header is the header's name. Default is `Authorization`.
+	Header string `json:"header,omitempty"`
+
+	// Prefix goes before the credential in the header's value, for example
+	// `Bearer ` (with its space).
+	Prefix string `json:"prefix,omitempty"`
+
+	// SecretKeyRef is the Secret key, in the workflow's namespace, that holds
+	// the credential. Agent Substrate's credential provider reads it, and
+	// needs `get` on Secrets in that namespace. Required.
+	SecretKeyRef SubstrateSecretKeyRef `json:"secretKeyRef,omitzero"`
+}
+
+// defaultEgressCredentialHeader is the header a credential goes in when its
+// rule names none.
+const defaultEgressCredentialHeader = "Authorization"
+
+// GetHeader returns the credential's header name, or its default.
+func (c *SubstrateEgressCredential) GetHeader() string {
+	if c.Header == "" {
+		return defaultEgressCredentialHeader
+	}
+	return c.Header
+}
+
+// SubstrateSecretKeyRef names a key of a Secret in the workflow's namespace.
+//
+// EXPERIMENTAL and not yet functional. See Config.Actors.
+type SubstrateSecretKeyRef struct {
+	// Name is the Secret's name. Required.
+	Name string `json:"name,omitempty"`
+
+	// Key is the key in the Secret. Required.
+	Key string `json:"key,omitempty"`
+
+	// Optional must not be true: a rule's credential is never optional.
+	Optional *bool `json:"optional,omitempty"`
 }
 
 // SubstrateGateway selects Agent Substrate's egress gateway pods.
@@ -307,6 +376,42 @@ func (c *SubstrateConfig) validate() error {
 		if err := validateAtespace(ns, c.Atespaces[ns]); err != nil {
 			return err
 		}
+	}
+	hosts := map[string]bool{}
+	for i, rule := range c.Egress {
+		if err := rule.validate(fmt.Sprintf("actors.substrate.egress[%d]", i)); err != nil {
+			return err
+		}
+		if svc := "svc." + c.GetClusterDomain(); rule.Host == svc || strings.HasSuffix(rule.Host, "."+svc) {
+			// The controller adds the rule that lets actors reach argo-agent;
+			// Substrate allows one rule per host.
+			return fmt.Errorf("actors.substrate.egress[%d].host: %q is in the cluster domain %s, which is not supported: actors reach argo-agent through a rule the controller adds", i, rule.Host, svc)
+		}
+		if hosts[rule.Host] {
+			return fmt.Errorf("actors.substrate.egress[%d].host: %q is listed twice", i, rule.Host)
+		}
+		hosts[rule.Host] = true
+	}
+	return nil
+}
+
+func (r SubstrateEgressRule) validate(path string) error {
+	if r.Host == "" {
+		return fmt.Errorf("%s.host is required", path)
+	}
+	// Agent Substrate takes lowercase DNS names (RFC 1123).
+	if errs := validation.IsDNS1123Subdomain(r.Host); len(errs) > 0 {
+		return fmt.Errorf("%s.host: %q must be a lowercase DNS name: %s", path, r.Host, strings.Join(errs, "; "))
+	}
+	c := r.Credential
+	if c == nil {
+		return nil
+	}
+	if c.SecretKeyRef.Name == "" || c.SecretKeyRef.Key == "" {
+		return fmt.Errorf("%s.credential.secretKeyRef.name and key are required", path)
+	}
+	if c.SecretKeyRef.Optional != nil && *c.SecretKeyRef.Optional {
+		return fmt.Errorf("%s.credential.secretKeyRef.optional: true is not supported: the credential is required", path)
 	}
 	return nil
 }

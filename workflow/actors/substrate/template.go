@@ -30,6 +30,11 @@ const (
 	// nameFile holds the actor's name. argoexec reads it on every call,
 	// because a forked or reverted actor's memory comes from another actor.
 	nameFile = infoMountPath + "/name"
+	// caBundleFile holds the egress gateway's certificate authority and the
+	// public ones, for actors that reach hosts through https rules, which
+	// the gateway intercepts. SSL_CERT_FILE points at it.
+	caBundleFile = infoMountPath + "/" + caBundlePath
+	caBundlePath = "ca-bundle.pem"
 
 	tasksVolume = "argo-tasks"
 	// tasksMountPath is the durable directory each task gets its files
@@ -64,6 +69,9 @@ type templateKey struct {
 	MemoryBytes   int64    `json:"memoryBytes"`
 	ExecutorImage string   `json:"executorImage"`
 	Command       []string `json:"command"`
+	// TrustBundle mounts the egress gateway's certificate authority and
+	// sets SSL_CERT_FILE, for https egress rules.
+	TrustBundle bool `json:"trustBundle,omitempty"`
 }
 
 // name is the actor template's name: a hash of the key.
@@ -98,6 +106,20 @@ func (r *Runtime) templateFor(namespace, image string, res actors.Resources) (*a
 		MemoryBytes:   memory.Value(),
 		ExecutorImage: r.substrate.ExecutorImage,
 		Command:       r.command(namespace),
+		TrustBundle:   len(r.substrate.Egress) > 0,
+	}
+	info := []*ateapi.SystemInfoDataSource{{
+		ActorMetadata: &ateapi.ActorMetadataDataSource{Items: []*ateapi.ActorMetadataItem{
+			{Field: ateapi.ActorMetadataField_ACTOR_METADATA_FIELD_NAME, Path: "name"},
+		}},
+	}}
+	var env []*ateapi.EnvVar
+	if key.TrustBundle {
+		info = append(info, &ateapi.SystemInfoDataSource{TrustBundle: &ateapi.TrustBundleDataSource{
+			Names: []string{"egress-mitm.ate.dev", "system-roots.ate.dev"},
+			Path:  caBundlePath,
+		}})
+		env = append(env, &ateapi.EnvVar{Name: "SSL_CERT_FILE", Value: caBundleFile})
 	}
 	return &ateapi.ActorTemplate{
 		Metadata: &ateapi.ResourceMetadata{Name: key.name()},
@@ -105,6 +127,7 @@ func (r *Runtime) templateFor(namespace, image string, res actors.Resources) (*a
 			Name:    mainContainer,
 			Image:   image,
 			Command: key.Command,
+			Env:     env,
 			WakeupProbe: &ateapi.WakeupProbe{
 				HttpGet:        &ateapi.HttpGetAction{Path: readyzPath, Port: executorPort},
 				TimeoutSeconds: wakeupTimeoutSeconds,
@@ -117,13 +140,7 @@ func (r *Runtime) templateFor(namespace, image string, res actors.Resources) (*a
 		}},
 		Volumes: []*ateapi.Volume{
 			{Name: executorVolume, Image: &ateapi.ImageVolumeSource{Reference: key.ExecutorImage}},
-			{Name: infoVolume, SystemInfo: &ateapi.SystemInfoVolumeSource{
-				DataSources: []*ateapi.SystemInfoDataSource{{
-					ActorMetadata: &ateapi.ActorMetadataDataSource{Items: []*ateapi.ActorMetadataItem{
-						{Field: ateapi.ActorMetadataField_ACTOR_METADATA_FIELD_NAME, Path: "name"},
-					}},
-				}},
-			}},
+			{Name: infoVolume, SystemInfo: &ateapi.SystemInfoVolumeSource{DataSources: info}},
 			{Name: tasksVolume, DurableDir: &ateapi.DurableDirVolumeSource{}},
 		},
 		// A resume restores memory and processes as well as files, so the

@@ -26,6 +26,20 @@ substrate:
   callTimeout: 5s
   atespaces:
     team-a: team-a-2026
+  egress:
+  - host: llm-gateway.example.com
+    credential:
+      prefix: "Bearer "
+      secretKeyRef:
+        name: llm-token
+        key: token
+  - host: registry.example.com
+  - host: api.anthropic.com
+    credential:
+      header: x-api-key
+      secretKeyRef:
+        name: anthropic
+        key: api-key
 limits:
   default:
     cpu: "1"
@@ -54,6 +68,13 @@ func TestActorsConfig(t *testing.T) {
 	assert.Equal(t, 5*time.Second, s.GetCallTimeout())
 	assert.Equal(t, map[string]string{"team-a": "team-a-2026"}, s.Atespaces)
 	assert.Equal(t, 5*time.Second, c.GetCrashPollInterval())
+	assert.Equal(t, []SubstrateEgressRule{
+		{Host: "llm-gateway.example.com", Credential: &SubstrateEgressCredential{Prefix: "Bearer ", SecretKeyRef: SubstrateSecretKeyRef{Name: "llm-token", Key: "token"}}},
+		{Host: "registry.example.com"},
+		{Host: "api.anthropic.com", Credential: &SubstrateEgressCredential{Header: "x-api-key", SecretKeyRef: SubstrateSecretKeyRef{Name: "anthropic", Key: "api-key"}}},
+	}, s.Egress)
+	assert.Equal(t, "Authorization", s.Egress[0].Credential.GetHeader(), "the default header")
+	assert.Equal(t, "x-api-key", s.Egress[2].Credential.GetHeader())
 
 	teamA := c.Limits.For("team-a")
 	assert.Equal(t, "1", teamA.Default.CPU.String())
@@ -73,9 +94,22 @@ func TestActorsConfig(t *testing.T) {
 }
 
 func TestActorsConfigIsParsedStrictly(t *testing.T) {
-	for _, key := range []string{"egress: []", "signedURLLifetime: 6h"} {
+	for _, key := range []string{"signedURLLifetime: 6h"} {
 		_, err := parseActors(t, "substrate:\n  "+key+"\n")
 		require.Error(t, err, key)
+	}
+	// The egress extensions are not implemented yet.
+	for _, rule := range []string{
+		"{host: a.example.com, port: 8443}",
+		"{host: a.example.com, scheme: http}",
+		"{host: a.example.com, namespaces: [team-a]}",
+		"{host: a.example.com, credential: {credentialUri: ate-secret://k8s.io/default/a/b/c}}",
+		"{host: a.example.com, credential: {actorJwt: {audience: a.example.com}}}",
+		// The shape before the credential block.
+		"{host: a.example.com, header: {name: Authorization, secretKeyRef: {name: a, key: b}}}",
+	} {
+		_, err := parseActors(t, "substrate:\n  egress:\n  - "+rule+"\n")
+		require.ErrorContains(t, err, "unknown field", rule)
 	}
 	_, err := parseActors(t, "limits:\n  default:\n    maxActorCPU: 4\n")
 	require.ErrorContains(t, err, `unknown field "maxActorCPU"`)
@@ -123,6 +157,11 @@ func TestActorsConfigValidate(t *testing.T) {
 		{"built-in default above max", func(c *ActorsConfig) {
 			c.Limits = ActorLimits{Max: ActorSize{Memory: new(resource.MustParse("512Mi"))}}
 		}, "actors.limits: the default memory (1Gi) must not exceed the max memory (512Mi)"},
+		{"egress without host", func(c *ActorsConfig) { c.Substrate.Egress = []SubstrateEgressRule{{}} }, "actors.substrate.egress[0].host is required"},
+		{"egress host not lowercase", func(c *ActorsConfig) { c.Substrate.Egress[1].Host = "Registry.example.com" }, `actors.substrate.egress[1].host: "Registry.example.com" must be a lowercase DNS name`},
+		{"egress host twice", func(c *ActorsConfig) { c.Substrate.Egress[1].Host = c.Substrate.Egress[0].Host }, `actors.substrate.egress[1].host: "llm-gateway.example.com" is listed twice`},
+		{"egress credential without secret", func(c *ActorsConfig) { c.Substrate.Egress[0].Credential.SecretKeyRef = SubstrateSecretKeyRef{} }, "actors.substrate.egress[0].credential.secretKeyRef.name and key are required"},
+		{"egress credential optional", func(c *ActorsConfig) { c.Substrate.Egress[2].Credential.SecretKeyRef.Optional = new(true) }, "actors.substrate.egress[2].credential.secretKeyRef.optional: true is not supported"},
 		{"short crash poll", func(c *ActorsConfig) { c.CrashPollInterval.Duration = 100 * time.Millisecond }, "actors.crashPollInterval must be at least 1s, got 100ms"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -131,6 +170,49 @@ func TestActorsConfigValidate(t *testing.T) {
 			require.ErrorContains(t, c.Validate(), tc.err)
 		})
 	}
+}
+
+func TestActorsConfigOptionalFalse(t *testing.T) {
+	c, err := parseActors(t, actorsYAML)
+	require.NoError(t, err)
+	c.Substrate.Egress[0].Credential.SecretKeyRef.Optional = new(false)
+	require.NoError(t, c.Validate())
+}
+
+// TestActorsConfigExecutorImage checks that the executor image defaults to
+// the workflow controller's, which must then be pinned by digest too.
+func TestActorsConfigExecutorImage(t *testing.T) {
+	const controllerImage = "quay.io/argoproj/argoexec:v4.2.1" + actorsDigest
+	unset := func() *ActorsConfig {
+		c, err := parseActors(t, actorsYAML)
+		require.NoError(t, err)
+		c.Substrate.ExecutorImage = ""
+		return c
+	}
+	t.Run("set", func(t *testing.T) {
+		c, err := parseActors(t, actorsYAML)
+		require.NoError(t, err)
+		got := c.WithExecutorImage(controllerImage)
+		assert.Equal(t, "quay.io/argoproj/argoexec:v4.2.0"+actorsDigest, got.Substrate.ExecutorImage, "the configured image wins")
+		require.NoError(t, got.Validate())
+	})
+	t.Run("defaulted", func(t *testing.T) {
+		c := unset()
+		got := c.WithExecutorImage(controllerImage)
+		assert.Equal(t, controllerImage, got.Substrate.ExecutorImage)
+		assert.Empty(t, c.Substrate.ExecutorImage, "the configuration itself is not changed")
+		require.NoError(t, got.Validate())
+	})
+	t.Run("defaulted without a digest", func(t *testing.T) {
+		err := unset().WithExecutorImage("quay.io/argoproj/argoexec:latest").Validate()
+		require.ErrorContains(t, err, `actors.substrate.executorImage is not set, so actors use the workflow controller's executor image, which must then be pinned by digest: image "quay.io/argoproj/argoexec:latest" must be pinned by digest`)
+	})
+	t.Run("no substrate", func(t *testing.T) {
+		var nilConfig *ActorsConfig
+		assert.Nil(t, nilConfig.WithExecutorImage(controllerImage))
+		c := &ActorsConfig{}
+		assert.Same(t, c, c.WithExecutorImage(controllerImage))
+	})
 }
 
 func TestCheckImageDigest(t *testing.T) {
