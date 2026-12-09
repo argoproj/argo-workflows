@@ -953,8 +953,8 @@ schema = 3
     version = "v0.25.0"
     hash = "sha256-exsN7AZ9kxJ+V5TK5XewgUVKAu3L0FqmNe95mlPMMSI="
   [mod."golang.org/x/sys"]
-    version = "v0.50.0"
-    hash = "sha256-3T1I5T5pgbQBxRhN9Q2Ajvsy1kJW9WM/uddR9cOUVNA="
+    version = "v0.51.0"
+    hash = "sha256-VwpekRCcFYNHyIV2SEU1sy4ws1DkDI19wj2zzkee6Sc="
   [mod."golang.org/x/term"]
     version = "v0.48.0"
     hash = "sha256-iTwcS7DeeZIc9MEPaTY4SgM0e5OVBim7xW7umCcxdkc="
