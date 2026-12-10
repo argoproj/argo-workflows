@@ -12,16 +12,45 @@ import (
 	workflowv1alpha1 "github.com/argoproj/argo-workflows/v4/pkg/client/listers/workflow/v1alpha1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
+	schema "k8s.io/apimachinery/pkg/runtime/schema"
 	watch "k8s.io/apimachinery/pkg/watch"
 	cache "k8s.io/client-go/tools/cache"
 )
 
 // WorkflowActionInformer provides access to a shared informer and lister for
-// WorkflowActions.
+// WorkflowActions. Prefer using the type-safe variant (see [TypedWorkflowActionInformer]).
 type WorkflowActionInformer interface {
 	Informer() cache.SharedIndexInformer
 	Lister() workflowv1alpha1.WorkflowActionLister
 }
+
+// TypedWorkflowActionInformer provides access to a shared informer and lister for
+// WorkflowActions, including the type-safe TypedInformer variant.
+// It is a superset of WorkflowActionInformer.
+type TypedWorkflowActionInformer interface {
+	Informer() cache.SharedIndexInformer
+	TypedInformer() WorkflowActionIndexInformer
+	Lister() workflowv1alpha1.WorkflowActionLister
+}
+
+// WorkflowActionIndexInformer is a wrapper around the underlying [cache.SharedIndexInformer]
+// with type-safe variants of several methods.
+type WorkflowActionIndexInformer cache.TypedSharedIndexInformer[*apisworkflowv1alpha1.WorkflowAction]
+
+// WorkflowActionHandlerFuncs is a specialization of [cache.TypedResourceEventHandlerFuncs] for WorkflowAction.
+type WorkflowActionHandlerFuncs = cache.TypedResourceEventHandlerFuncs[*apisworkflowv1alpha1.WorkflowAction]
+
+// WorkflowActionDetailedHandlerFuncs is a specialization of [cache.TypedResourceEventHandlerDetailedFuncs] for WorkflowAction.
+type WorkflowActionDetailedHandlerFuncs = cache.TypedResourceEventHandlerDetailedFuncs[*apisworkflowv1alpha1.WorkflowAction]
+
+// WorkflowActionFilteringHandler is a specialization of [cache.TypedFilteringResourceEventHandler] for WorkflowAction.
+type WorkflowActionFilteringHandler = cache.TypedFilteringResourceEventHandler[*apisworkflowv1alpha1.WorkflowAction]
+
+// WorkflowActionIndexers is a specialization of [cache.TypedIndexers] for WorkflowAction.
+type WorkflowActionIndexers = cache.TypedIndexers[*apisworkflowv1alpha1.WorkflowAction]
+
+// DeletedWorkflowAction is a specialization of [cache.DeletedObject] for WorkflowAction.
+type DeletedWorkflowAction = cache.DeletedObject[*apisworkflowv1alpha1.WorkflowAction]
 
 type workflowActionInformer struct {
 	factory          internalinterfaces.SharedInformerFactory
@@ -32,55 +61,132 @@ type workflowActionInformer struct {
 // NewWorkflowActionInformer constructs a new informer for WorkflowAction type.
 // Always prefer using an informer factory to get a shared informer instead of getting an independent
 // one. This reduces memory footprint and number of connections to the server.
+// If you really need an independent one, prefer using the type-safe variant (see [NewTypedWorkflowActionInformer]).
 func NewWorkflowActionInformer(client versioned.Interface, namespace string, resyncPeriod time.Duration, indexers cache.Indexers) cache.SharedIndexInformer {
-	return NewFilteredWorkflowActionInformer(client, namespace, resyncPeriod, indexers, nil)
+	return NewWorkflowActionInformerWithOptions(client, namespace, internalinterfaces.InformerOptions{ResyncPeriod: resyncPeriod, Indexers: indexers})
+}
+
+// NewTypedWorkflowActionInformer constructs a new informer for WorkflowAction type.
+// Always prefer using an informer factory to get a shared informer instead of getting an independent
+// one. This reduces memory footprint and number of connections to the server.
+func NewTypedWorkflowActionInformer(client versioned.Interface, namespace string, resyncPeriod time.Duration, indexers WorkflowActionIndexers) WorkflowActionIndexInformer {
+	return NewTypedWorkflowActionInformerWithOptions(client, namespace, internalinterfaces.InformerOptions{ResyncPeriod: resyncPeriod, Indexers: cache.TypedIndexersToIndexers(indexers)})
 }
 
 // NewFilteredWorkflowActionInformer constructs a new informer for WorkflowAction type.
 // Always prefer using an informer factory to get a shared informer instead of getting an independent
 // one. This reduces memory footprint and number of connections to the server.
+// If you really need an independent one, prefer using the type-safe variant (see [NewTypedFilteredWorkflowActionInformer]).
 func NewFilteredWorkflowActionInformer(client versioned.Interface, namespace string, resyncPeriod time.Duration, indexers cache.Indexers, tweakListOptions internalinterfaces.TweakListOptionsFunc) cache.SharedIndexInformer {
-	return cache.NewSharedIndexInformer(
+	return NewTypedWorkflowActionInformerWithOptions(client, namespace, internalinterfaces.InformerOptions{ResyncPeriod: resyncPeriod, Indexers: indexers, TweakListOptions: tweakListOptions})
+}
+
+// NewTypedFilteredWorkflowActionInformer constructs a new informer for WorkflowAction type.
+// Always prefer using an informer factory to get a shared informer instead of getting an independent
+// one. This reduces memory footprint and number of connections to the server.
+func NewTypedFilteredWorkflowActionInformer(client versioned.Interface, namespace string, resyncPeriod time.Duration, indexers WorkflowActionIndexers, tweakListOptions internalinterfaces.TweakListOptionsFunc) WorkflowActionIndexInformer {
+	return NewTypedWorkflowActionInformerWithOptions(client, namespace, internalinterfaces.InformerOptions{ResyncPeriod: resyncPeriod, Indexers: cache.TypedIndexersToIndexers(indexers), TweakListOptions: tweakListOptions})
+}
+
+// NewWorkflowActionInformerWithOptions constructs a new informer for WorkflowAction type with additional options.
+// Always prefer using an informer factory to get a shared informer instead of getting an independent
+// one. This reduces memory footprint and number of connections to the server.
+// If you really need an independent one, prefer using the type-safe variant (see [NewTypedWorkflowActionInformerWithOptions]).
+func NewWorkflowActionInformerWithOptions(client versioned.Interface, namespace string, options internalinterfaces.InformerOptions) cache.SharedIndexInformer {
+	return NewTypedWorkflowActionInformerWithOptions(client, namespace, options)
+}
+
+// NewTypedWorkflowActionInformerWithOptions constructs a new informer for WorkflowAction type with additional options.
+// Always prefer using an informer factory to get a shared informer instead of getting an independent
+// one. This reduces memory footprint and number of connections to the server.
+func NewTypedWorkflowActionInformerWithOptions(client versioned.Interface, namespace string, options internalinterfaces.InformerOptions) WorkflowActionIndexInformer {
+	gvr := schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "workflowactions"}
+	identifier := options.InformerName.WithResource(gvr)
+	tweakListOptions := options.TweakListOptions
+	return cache.NewTypedSharedIndexInformer[*apisworkflowv1alpha1.WorkflowAction](cache.NewSharedIndexInformerWithOptions(
 		cache.ToListWatcherWithWatchListSemantics(&cache.ListWatch{
-			ListFunc: func(options v1.ListOptions) (runtime.Object, error) {
+			ListFunc: func(opts v1.ListOptions) (runtime.Object, error) {
 				if tweakListOptions != nil {
-					tweakListOptions(&options)
+					tweakListOptions(&opts)
 				}
-				return client.ArgoprojV1alpha1().WorkflowActions(namespace).List(context.Background(), options)
+				return client.ArgoprojV1alpha1().WorkflowActions(namespace).List(context.Background(), opts)
 			},
-			WatchFunc: func(options v1.ListOptions) (watch.Interface, error) {
+			WatchFunc: func(opts v1.ListOptions) (watch.Interface, error) {
 				if tweakListOptions != nil {
-					tweakListOptions(&options)
+					tweakListOptions(&opts)
 				}
-				return client.ArgoprojV1alpha1().WorkflowActions(namespace).Watch(context.Background(), options)
+				return client.ArgoprojV1alpha1().WorkflowActions(namespace).Watch(context.Background(), opts)
 			},
-			ListWithContextFunc: func(ctx context.Context, options v1.ListOptions) (runtime.Object, error) {
+			ListWithContextFunc: func(ctx context.Context, opts v1.ListOptions) (runtime.Object, error) {
 				if tweakListOptions != nil {
-					tweakListOptions(&options)
+					tweakListOptions(&opts)
 				}
-				return client.ArgoprojV1alpha1().WorkflowActions(namespace).List(ctx, options)
+				return client.ArgoprojV1alpha1().WorkflowActions(namespace).List(ctx, opts)
 			},
-			WatchFuncWithContext: func(ctx context.Context, options v1.ListOptions) (watch.Interface, error) {
+			WatchFuncWithContext: func(ctx context.Context, opts v1.ListOptions) (watch.Interface, error) {
 				if tweakListOptions != nil {
-					tweakListOptions(&options)
+					tweakListOptions(&opts)
 				}
-				return client.ArgoprojV1alpha1().WorkflowActions(namespace).Watch(ctx, options)
+				return client.ArgoprojV1alpha1().WorkflowActions(namespace).Watch(ctx, opts)
 			},
 		}, client),
 		&apisworkflowv1alpha1.WorkflowAction{},
-		resyncPeriod,
-		indexers,
-	)
+		cache.SharedIndexInformerOptions{
+			ResyncPeriod: options.ResyncPeriod,
+			Indexers:     options.Indexers,
+			Identifier:   identifier,
+		},
+	))
 }
 
 func (f *workflowActionInformer) defaultInformer(client versioned.Interface, resyncPeriod time.Duration) cache.SharedIndexInformer {
-	return NewFilteredWorkflowActionInformer(client, f.namespace, resyncPeriod, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}, f.tweakListOptions)
+	return NewTypedWorkflowActionInformerWithOptions(client, f.namespace, internalinterfaces.InformerOptions{ResyncPeriod: resyncPeriod, Indexers: cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}, InformerName: f.factory.InformerName(), TweakListOptions: f.tweakListOptions})
 }
 
 func (f *workflowActionInformer) Informer() cache.SharedIndexInformer {
-	return f.factory.InformerFor(&apisworkflowv1alpha1.WorkflowAction{}, f.defaultInformer)
+	return f.TypedInformer()
+}
+
+func (f *workflowActionInformer) TypedInformer() WorkflowActionIndexInformer {
+	return cache.NewTypedSharedIndexInformer[*apisworkflowv1alpha1.WorkflowAction](f.factory.InformerFor(&apisworkflowv1alpha1.WorkflowAction{}, f.defaultInformer))
 }
 
 func (f *workflowActionInformer) Lister() workflowv1alpha1.WorkflowActionLister {
 	return workflowv1alpha1.NewWorkflowActionLister(f.Informer().GetIndexer())
+}
+
+// ToTypedWorkflowActionInformer converts an untyped informer into a TypedWorkflowActionInformer.
+//
+// WARNING: this conversion is only safe if the informer handles objects of type
+// *WorkflowAction. If that is not the case, calling type-safe methods of the returned
+// TypedWorkflowActionInformer leads to runtime panics. A safer alternative is to pass
+// around a TypedWorkflowActionInformer instances that was obtained from a
+// SharedInformerFactory.
+func ToTypedWorkflowActionInformer(informer WorkflowActionInformer) TypedWorkflowActionInformer {
+	if informer, ok := informer.(TypedWorkflowActionInformer); ok {
+		return informer
+	}
+	return &workflowActionTypedInformerAdapter{informer}
+}
+
+type workflowActionTypedInformerAdapter struct {
+	WorkflowActionInformer
+}
+
+func (a *workflowActionTypedInformerAdapter) TypedInformer() WorkflowActionIndexInformer {
+	return cache.NewTypedSharedIndexInformer[*apisworkflowv1alpha1.WorkflowAction](a.Informer())
+}
+
+// ToWorkflowActionIndexInformer converts an untyped informer into a WorkflowActionIndexInformer.
+//
+// WARNING: this conversion is only safe if the informer handles objects of type
+// *WorkflowAction. If that is not the case, calling type-safe methods of the returned
+// WorkflowActionIndexInformer leads to runtime panics. A safer alternative is to pass
+// around a WorkflowActionIndexInformer instances that was obtained from a
+// SharedInformerFactory.
+func ToWorkflowActionIndexInformer(informer cache.SharedIndexInformer) WorkflowActionIndexInformer {
+	if informer, ok := informer.(WorkflowActionIndexInformer); ok {
+		return informer
+	}
+	return cache.NewTypedSharedIndexInformer[*apisworkflowv1alpha1.WorkflowAction](informer)
 }

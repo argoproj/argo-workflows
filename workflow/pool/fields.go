@@ -195,6 +195,7 @@ var workflowSpecFields = fieldTable{
 	"Parallelism":                  controllerOnly,
 	"ArtifactRepositoryRef":        perTaskBecause("the controller resolves it to the selected repository, which is hashed as spec.pool artifactRepository"),
 	"Suspend":                      controllerOnly,
+	"StartSuspended":               controllerOnly,
 	"NodeSelector":                 hashed,
 	"Affinity":                     hashed,
 	"Tolerations":                  hashed,

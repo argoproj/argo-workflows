@@ -146,6 +146,7 @@ var poolControllerInputs = map[string]poolInput{
 	"Config.PodGCDeleteDelayDuration": notPool("as podGCGracePeriodSeconds"),
 	"Config.WorkflowRestrictions":     notPool("controller only"),
 	"Config.InitialDelay":             notPool("controller only"),
+	"Config.WorkflowActionTTLSeconds": notPool("WorkflowAction GC, controller only"),
 	"Config.Images":                   perTaskInput("the image entrypoint lookup for spec.dispatch command"),
 	"Config.RetentionPolicy":          notPool("controller only"),
 	"Config.NavColor":                 notPool("UI"),
