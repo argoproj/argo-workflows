@@ -494,6 +494,21 @@ func TestDispatchWorkflowMetadata(t *testing.T) {
 		assert.Equal(t, "yes", wf.Labels["template-only"])
 		assert.Equal(t, "from-template", wf.Annotations["note"])
 	})
+	t.Run("InstanceIDOverridesEventBinding", func(t *testing.T) {
+		wf := dispatch(t, wfv1.WorkflowEventBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: "my-wfeb", Namespace: "my-ns"},
+			Spec: wfv1.WorkflowEventBindingSpec{
+				Event: wfv1.Event{Selector: "true"},
+				Submit: &wfv1.Submit{
+					WorkflowTemplateRef: wfv1.WorkflowTemplateRef{Name: "my-wft"},
+					ObjectMeta: metav1.ObjectMeta{
+						Labels: map[string]string{common.LabelKeyControllerInstanceID: `"other"`},
+					},
+				},
+			},
+		})
+		assert.Equal(t, "my-instanceid", wf.Labels[common.LabelKeyControllerInstanceID])
+	})
 }
 
 func Test_expressionEnvironment(t *testing.T) {
