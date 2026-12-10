@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+	apiv1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
@@ -26,6 +30,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/deprecation"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/telemetry"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
@@ -178,6 +183,61 @@ func TestPendingActionsForOrdering(t *testing.T) {
 
 	assert.True(t, hasPendingTerminate(actions, "any-uid"))
 	assert.False(t, hasPendingTerminate(wfc.pendingActionsFor("argo", "other-wf"), "any-uid"))
+}
+
+// sameSecond gives an action a creation timestamp shared with the other actions of a test, and
+// the resource version the API server stored it with.
+func sameSecond(resourceVersion string) func(*wfv1.WorkflowAction) {
+	created := metav1.Time{Time: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+	return func(a *wfv1.WorkflowAction) {
+		a.CreationTimestamp = created
+		a.ResourceVersion = resourceVersion
+	}
+}
+
+func TestPendingActionsForSameSecondOrdering(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// Creation timestamps have a resolution of one second. Within a second the order is that of
+	// the resource versions, compared as numbers; the names the Argo Server generates would
+	// put a Resume before a Suspend whichever was created first.
+	cancel, wfc := newController(ctx,
+		newTestAction("my-wf-resume-zzzzz", "my-wf", wfv1.ActionTypeResume, sameSecond("1000")),
+		newTestAction("my-wf-suspend-abcde", "my-wf", wfv1.ActionTypeSuspend, sameSecond("999")),
+		// not resource versions an API server writes, so these are ordered by name
+		newTestAction("b", "other-wf", wfv1.ActionTypeSuspend, sameSecond("first")),
+		newTestAction("a", "other-wf", wfv1.ActionTypeResume, sameSecond("second")))
+	defer cancel()
+
+	actions := wfc.pendingActionsFor("argo", "my-wf")
+	require.Len(t, actions, 2)
+	assert.Equal(t, "my-wf-suspend-abcde", actions[0].Name)
+	assert.Equal(t, "my-wf-resume-zzzzz", actions[1].Name)
+
+	actions = wfc.pendingActionsFor("argo", "other-wf")
+	require.Len(t, actions, 2)
+	assert.Equal(t, "a", actions[0].Name)
+	assert.Equal(t, "b", actions[1].Name)
+}
+
+func TestWorkflowActionBinderEnqueuesWorkflow(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+	cancel, wfc := newController(ctx, wf, newTestAction("live", "suspend", wfv1.ActionTypeSuspend))
+	defer cancel()
+
+	// The workflow informer queues the workflow when it first sees it. Take that off the queue,
+	// so that the queue only holds what the binder adds.
+	require.Eventually(t, func() bool { return wfc.wfQueue.Len() == 1 }, 5*time.Second, 5*time.Millisecond)
+	key, _ := wfc.wfQueue.Get()
+	wfc.wfQueue.Done(key)
+	require.Zero(t, wfc.wfQueue.Len())
+
+	require.True(t, wfc.processNextActionItem(ctx))
+
+	require.Equal(t, 1, wfc.wfQueue.Len(), "the binder must queue the workflow, or the action waits for a resync")
+	key, _ = wfc.wfQueue.Get()
+	assert.Equal(t, "argo/suspend", key)
+	assert.Empty(t, getTestAction(t, wfc, "live").Status.Phase, "the action is settled by the workflow's reconciliation")
 }
 
 // actionTargetWf is a valid running workflow with one active suspend node ("approve"),
@@ -366,6 +426,304 @@ func TestActionReconciliationOrdering(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestActionReconciliationSameSecondOrdering(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// the Suspend was created first, although the Resume's name sorts before it
+	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+	cancel, controller := newController(ctx, wf,
+		newTestAction("suspend-resume-zzzzz", "suspend", wfv1.ActionTypeResume, sameSecond("101")),
+		newTestAction("suspend-suspend-abcde", "suspend", wfv1.ActionTypeSuspend, sameSecond("100")))
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	assert.False(t, woc.wf.Status.Suspended, "the Resume was created last")
+	for _, name := range []string{"suspend-suspend-abcde", "suspend-resume-zzzzz"} {
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, name).Status.Phase, name)
+	}
+}
+
+// withSuppliedOutput gives the workflow's suspend node an output parameter that has to be
+// supplied, and that has no default.
+func withSuppliedOutput(wf *wfv1.Workflow, globalName string) {
+	node := wf.Status.Nodes["suspend-3422888088"]
+	node.Outputs = &wfv1.Outputs{Parameters: []wfv1.Parameter{{
+		Name:       "approved",
+		GlobalName: globalName,
+		ValueFrom:  &wfv1.ValueFrom{Supplied: &wfv1.SuppliedValueFrom{}},
+	}}}
+	wf.Status.Nodes["suspend-3422888088"] = node
+}
+
+func TestFailedResumeLeavesWorkflowUntouched(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// A Resume clears the workflow's suspension before it reaches the node, which it can't
+	// resume: the node's output parameter was never supplied and has no default.
+	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+	wf.Spec.Suspend = new(true)
+	wf.Status.Suspended = true
+	withSuppliedOutput(wf, "")
+	cancel, controller := newController(ctx, wf, newTestAction("r1", "suspend", wfv1.ActionTypeResume))
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	a := getTestAction(t, controller, "r1")
+	assert.Equal(t, wfv1.WorkflowActionFailed, a.Status.Phase)
+	assert.Equal(t, wfv1.WorkflowActionReasonInvalidAction, a.Status.Reason)
+	assert.Contains(t, a.Status.Message, "does not have a default value")
+	assert.True(t, woc.wf.Status.Suspended, "a failed action must leave no partial effect")
+	assert.True(t, woc.wf.Spec.SuspendRequested(), "a failed action must leave no partial effect")
+	assert.Equal(t, wfv1.NodeRunning, woc.wf.Status.Nodes.FindByDisplayName("approve").Phase)
+	assert.Empty(t, woc.wf.Status.AppliedActions)
+}
+
+func TestFailedNodeSetLeavesWorkflowUntouched(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx)
+	defer cancel()
+	action := newTestAction("r1", "suspend", wfv1.ActionTypeResume)
+	values := util.SetOperationValues{
+		Phase:            wfv1.NodeSucceeded,
+		OutputParameters: map[string]string{"approved": "true", "unknown": "x"},
+	}
+	// The parameters are set in map order, so only some runs set "approved", and export it as a
+	// global output, before "unknown" fails the action: repeat to see one of those.
+	for range 20 {
+		wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+		withSuppliedOutput(wf, "approved-global")
+		woc := newWorkflowOperationCtx(ctx, wf, controller)
+
+		changed, err := woc.applyNodeSet(ctx, action, "displayName=approve", values)
+
+		require.ErrorContains(t, err, "not expecting output parameter 'unknown'")
+		assert.False(t, changed)
+		node := woc.wf.Status.Nodes.FindByDisplayName("approve")
+		assert.Equal(t, wfv1.NodeRunning, node.Phase)
+		assert.Nil(t, node.Outputs.Parameters[0].Value, "a failed action must leave no partial effect")
+		assert.Nil(t, woc.wf.Status.Outputs, "a failed action must leave no partial effect")
+	}
+}
+
+func TestActionStaysPendingUntilItsEffectIsPersisted(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+	cancel, controller := newController(ctx, wf, newTestAction("t1", "suspend", wfv1.ActionTypeTerminate))
+	defer cancel()
+	failUpdates := true
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failUpdates {
+			return true, nil, apierr.NewInternalError(errors.New("connection reset by peer"))
+		}
+		return false, nil, nil
+	})
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	assert.Empty(t, getTestAction(t, controller, "t1").Status.Phase, "the workflow wasn't written, so the action hasn't taken effect")
+	expectNamespacedWorkflow(ctx, controller, "argo", "suspend", func(stored *wfv1.Workflow) {
+		assert.Empty(t, stored.Status.Shutdown)
+		assert.Empty(t, stored.Status.AppliedActions)
+	})
+
+	// the next reconcile starts from the workflow as it is stored, and applies the action
+	failUpdates = false
+	expectNamespacedWorkflow(ctx, controller, "argo", "suspend", func(stored *wfv1.Workflow) {
+		woc = newWorkflowOperationCtx(ctx, stored, controller)
+		woc.operate(ctx)
+	})
+
+	assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, "t1").Status.Phase)
+	expectNamespacedWorkflow(ctx, controller, "argo", "suspend", func(stored *wfv1.Workflow) {
+		assert.Equal(t, wfv1.ShutdownStrategyTerminate, stored.Status.Shutdown)
+	})
+}
+
+func actionsProcessed(ctx context.Context, action wfv1.WorkflowActionType, outcome wfv1.WorkflowActionPhase) int64 {
+	attribs := attribute.NewSet(
+		attribute.String("action", string(action)),
+		attribute.String("outcome", string(outcome)),
+		attribute.String("namespace", "argo"),
+	)
+	// an error means the counter was never incremented with these attributes
+	val, _ := testExporter.GetInt64CounterValue(ctx, telemetry.InstrumentWorkflowactionsProcessedTotal.Name(), &attribs)
+	return val
+}
+
+func TestActionReplayedWhenItsOutcomeWriteFails(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+	cancel, controller := newController(ctx, wf, newTestAction("t1", "suspend", wfv1.ActionTypeTerminate))
+	defer cancel()
+	failStatusWrites := true
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflowactions", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if failStatusWrites && action.GetSubresource() == "status" {
+			return true, nil, apierr.NewBadRequest("the controller stopped here")
+		}
+		return false, nil, nil
+	})
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	// the effect and its write-ahead record are stored, but the action's status isn't
+	assert.Empty(t, getTestAction(t, controller, "t1").Status.Phase)
+	expectNamespacedWorkflow(ctx, controller, "argo", "suspend", func(stored *wfv1.Workflow) {
+		assert.Equal(t, wfv1.ShutdownStrategyTerminate, stored.Status.Shutdown)
+		assert.Equal(t, []string{"uid-t1"}, stored.Status.AppliedActions)
+	})
+	assert.Zero(t, actionsProcessed(ctx, wfv1.ActionTypeTerminate, wfv1.WorkflowActionSucceeded))
+
+	failStatusWrites = false
+	expectNamespacedWorkflow(ctx, controller, "argo", "suspend", func(stored *wfv1.Workflow) {
+		woc = newWorkflowOperationCtx(ctx, stored, controller)
+		woc.operate(ctx)
+	})
+
+	assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, "t1").Status.Phase)
+	assert.Equal(t, int64(1), actionsProcessed(ctx, wfv1.ActionTypeTerminate, wfv1.WorkflowActionSucceeded))
+}
+
+func TestRecordActionOutcome(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	settled := newTestAction("settled", "wf", wfv1.ActionTypeStop, func(a *wfv1.WorkflowAction) {
+		a.Status = wfv1.WorkflowActionStatus{Phase: wfv1.WorkflowActionSucceeded}
+	})
+	cancel, controller := newController(ctx, newTestAction("failing", "wf", wfv1.ActionTypeResume), settled)
+	defer cancel()
+
+	// a pending action gets the phase, an Event and a count on the metric
+	controller.failActionOutcome(ctx, newTestAction("failing", "wf", wfv1.ActionTypeResume), wfv1.WorkflowActionReasonInvalidAction, "nothing matches")
+
+	a := getTestAction(t, controller, "failing")
+	assert.Equal(t, wfv1.WorkflowActionFailed, a.Status.Phase)
+	assert.Equal(t, wfv1.WorkflowActionReasonInvalidAction, a.Status.Reason)
+	assert.Equal(t, "nothing matches", a.Status.Message)
+	assert.NotNil(t, a.Status.CompletionTime)
+	assert.Equal(t, 1, countEvents(controller, "WorkflowActionFailed"))
+	assert.Equal(t, int64(1), actionsProcessed(ctx, wfv1.ActionTypeResume, wfv1.WorkflowActionFailed))
+
+	// an action that already has an outcome keeps it
+	controller.failActionOutcome(ctx, settled, wfv1.WorkflowActionReasonWorkflowNotFound, "too late")
+
+	a = getTestAction(t, controller, "settled")
+	assert.Equal(t, wfv1.WorkflowActionSucceeded, a.Status.Phase)
+	assert.Empty(t, a.Status.Reason)
+	assert.Zero(t, countEvents(controller, "WorkflowActionFailed"))
+	assert.Zero(t, actionsProcessed(ctx, wfv1.ActionTypeStop, wfv1.WorkflowActionFailed))
+
+	// an action that was deleted is left alone
+	controller.failActionOutcome(ctx, newTestAction("deleted", "wf", wfv1.ActionTypeSuspend), wfv1.WorkflowActionReasonWorkflowNotFound, "gone")
+
+	_, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowActions("argo").Get(ctx, "deleted", metav1.GetOptions{})
+	assert.True(t, apierr.IsNotFound(err))
+	assert.Zero(t, actionsProcessed(ctx, wfv1.ActionTypeSuspend, wfv1.WorkflowActionFailed))
+}
+
+func TestActionOutcomeEvents(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+	cancel, controller := newController(ctx, wf, newTestAction("s1", "suspend", wfv1.ActionTypeSuspend))
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	// one Event on the action and one on the workflow; countEvents empties the recorder
+	events := controller.eventRecorderManager.(*testEventRecorderManager).eventRecorder.Events
+	var reasons []string
+	for len(events) > 0 {
+		reasons = append(reasons, strings.Fields(<-events)[1])
+	}
+	assert.Contains(t, reasons, "WorkflowActionSucceeded")
+	assert.Contains(t, reasons, "WorkflowActionApplied")
+}
+
+func TestWorkflowDeleteHandlerSettlesActions(t *testing.T) {
+	// deliver gives an event to the handler the controller registers on the workflow informer
+	handler := func(t *testing.T, controller *WorkflowController) cache.ResourceEventHandler {
+		t.Helper()
+		recorder := &recordingInformer{SharedIndexInformer: controller.wfInformer}
+		controller.wfInformer = recorder
+		_, err := controller.addWorkflowInformerHandlers(logging.TestContext(t.Context()))
+		require.NoError(t, err)
+		require.NotEmpty(t, recorder.handlers)
+		return recorder.handlers[0]
+	}
+
+	t.Run("Deleted", func(t *testing.T) {
+		ctx := logging.TestContext(t.Context())
+		cancel, controller := newController(ctx, newTestAction("orphan", "suspend", wfv1.ActionTypeStop))
+		defer cancel()
+
+		handler(t, controller).OnDelete(unstructuredWorkflow(t, wfv1.MustUnmarshalWorkflow(actionTargetWf)))
+
+		a := getTestAction(t, controller, "orphan")
+		assert.Equal(t, wfv1.WorkflowActionFailed, a.Status.Phase)
+		assert.Equal(t, wfv1.WorkflowActionReasonWorkflowNotFound, a.Status.Reason)
+		assert.Contains(t, a.Status.Message, "deleted")
+	})
+
+	// The informer's filter rejects a completed workflow, so client-go calls the delete handler
+	// when a workflow completes, with the workflow as it was before. The actions the completing
+	// reconcile applied are only in the completed copy's write-ahead record.
+	t.Run("Completed", func(t *testing.T) {
+		ctx := logging.TestContext(t.Context())
+		running := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+		running.UID = "wf-uid"
+		completed := running.DeepCopy()
+		completed.Labels[common.LabelKeyCompleted] = "true"
+		completed.Status.Phase = wfv1.WorkflowFailed
+		completed.Status.AppliedActions = []string{"uid-applied"}
+		cancel, controller := newController(ctx, completed,
+			newTestAction("applied", "suspend", wfv1.ActionTypeTerminate),
+			newTestAction("late", "suspend", wfv1.ActionTypeSuspend))
+		defer cancel()
+
+		handler(t, controller).OnUpdate(unstructuredWorkflow(t, running), unstructuredWorkflow(t, completed))
+
+		// settled from the completed copy, not the one the handler was given
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, "applied").Status.Phase)
+		late := getTestAction(t, controller, "late")
+		assert.Equal(t, wfv1.WorkflowActionFailed, late.Status.Phase)
+		assert.Equal(t, wfv1.WorkflowActionReasonWorkflowCompleted, late.Status.Reason, "a completed workflow is not a deleted one")
+	})
+}
+
+func TestNodeResumeLeavesSuspendedWorkflowSuspended(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// a suspended workflow whose suspend node is followed by a step that runs a pod
+	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+	wf.Spec.Suspend = new(true)
+	wf.Status.Suspended = true
+	wf.Spec.Templates[0].Steps = append(wf.Spec.Templates[0].Steps, wfv1.ParallelSteps{
+		Steps: []wfv1.WorkflowStep{{Name: "run", Template: "run"}},
+	})
+	wf.Spec.Templates = append(wf.Spec.Templates, wfv1.Template{
+		Name:      "run",
+		Container: &apiv1.Container{Image: "argoproj/argosay:v2"},
+	})
+	action := newTestAction("r1", "suspend", wfv1.ActionTypeResume, func(a *wfv1.WorkflowAction) {
+		a.Spec.Resume = &wfv1.ResumeAction{NodeFieldSelector: "displayName=approve"}
+	})
+	cancel, controller := newController(ctx, wf, action)
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, "r1").Status.Phase)
+	assert.Equal(t, wfv1.NodeSucceeded, woc.wf.Status.Nodes.FindByDisplayName("approve").Phase)
+	assert.True(t, woc.wf.Status.Suspended, "resuming a node does not resume the workflow")
+	assert.Nil(t, woc.wf.Status.Nodes.FindByDisplayName("run"), "a suspended workflow must not start its next step")
+	pods, err := listPods(ctx, woc)
+	require.NoError(t, err)
+	assert.Empty(t, pods.Items)
 }
 
 func TestActionReconciliationWALReplay(t *testing.T) {
@@ -1256,10 +1614,41 @@ func TestSpecShutdownDeprecationMetric(t *testing.T) {
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
 	woc.operate(ctx)
 
+	// counted once for each reconcile of the incomplete workflow
 	attribs := attribute.NewSet(attribute.String("feature", "workflow spec.shutdown"))
 	val, err := testExporter.GetInt64CounterValue(ctx, telemetry.InstrumentDeprecatedFeature.Name(), &attribs)
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, val, int64(1))
+	assert.Equal(t, int64(1), val)
+
+	// The stop completed the workflow. A completed workflow is still reconciled while it waits
+	// for artifact GC, and nothing is using the deprecated field then.
+	expectNamespacedWorkflow(ctx, controller, "argo", "suspend", func(stored *wfv1.Workflow) {
+		require.True(t, stored.Status.Fulfilled())
+		woc = newWorkflowOperationCtx(ctx, stored, controller)
+		woc.operate(ctx)
+	})
+	val, err = testExporter.GetInt64CounterValue(ctx, telemetry.InstrumentDeprecatedFeature.Name(), &attribs)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), val)
+}
+
+func TestCompletedWorkflowSuspensionNotMirrored(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// a workflow that completed before status.suspended existed, with spec.suspend still set
+	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+	wf.Spec.Suspend = new(true)
+	wf.Labels[common.LabelKeyCompleted] = "true"
+	wf.Status.Phase = wfv1.WorkflowFailed
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	deprecation.Initialize(controller.metrics.DeprecatedFeature)
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	assert.False(t, woc.wf.Status.Suspended, "a completed workflow must be left as it is")
+	_, err := deprecationCount(t)
+	require.Error(t, err, "nothing used spec.suspend")
 }
 
 func TestActionShutdownNotCountedAsDeprecated(t *testing.T) {

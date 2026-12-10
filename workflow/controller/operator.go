@@ -305,17 +305,16 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	woc.taskResultReconciliation(reconcileCtx)
 
 	// Mirror the client-owned spec.suspend into status.suspended (counting deprecated use)
-	// before draining actions, so actions observe the converged suspension state.
-	woc.suspendReconciliation(reconcileCtx)
-
-	// Drain pending WorkflowActions so they are applied serially with reconciliation.
-	woc.actionReconciliation(reconcileCtx)
-
-	// Shutting down by setting spec.shutdown directly is deprecated in favour of
-	// WorkflowActions; count uses so operators can find remaining old-path clients.
-	if woc.execWf.Spec.Shutdown.Enabled() && !woc.wf.Status.Shutdown.Enabled() {
-		deprecation.Record(reconcileCtx, deprecation.WorkflowSpecShutdown)
+	// before draining actions, so actions observe the converged suspension state. A completed
+	// workflow, here only for artifact GC, is left as it is.
+	completed := woc.wf.Labels[common.LabelKeyCompleted] == "true"
+	if !completed {
+		woc.suspendReconciliation(reconcileCtx)
 	}
+
+	// Drain pending WorkflowActions so they are applied serially with reconciliation. Those of a
+	// completed workflow are failed.
+	woc.actionReconciliation(reconcileCtx)
 
 	// Do artifact GC if task result reconciliation is complete.
 	if woc.wf.Status.Fulfilled() {
@@ -327,8 +326,14 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		woc.log.Debug(reconcileCtx, "Skipping artifact GC")
 	}
 
-	if woc.wf.Labels[common.LabelKeyCompleted] == "true" { // abort now, we do not want to perform any more processing on a complete workflow because we could corrupt it
+	if completed { // abort now, we do not want to perform any more processing on a complete workflow because we could corrupt it
 		return
+	}
+
+	// Shutting down by setting spec.shutdown directly is deprecated in favour of
+	// WorkflowActions; count uses so operators can find remaining old-path clients.
+	if woc.execWf.Spec.Shutdown.Enabled() && !woc.wf.Status.Shutdown.Enabled() {
+		deprecation.Record(reconcileCtx, deprecation.WorkflowSpecShutdown)
 	}
 
 	// Workflow Level Synchronization lock

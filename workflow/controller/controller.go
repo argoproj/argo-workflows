@@ -1598,7 +1598,6 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 					wfc.recordWorkflowCompleted(un)
 					// Called too when the workflow completes, which the filter then rejects.
 					wfc.pooledTaskSetsGone.forget(un.GetUID())
-					// actions bound to this workflow can never be drained now
 					wfc.settleDroppedWorkflowActions(ctx, un)
 				},
 			},

@@ -339,7 +339,12 @@ func (woc *cronWfOperationCtx) terminateOutstandingWorkflows(ctx context.Context
 		if instanceID, ok := woc.cronWf.GetLabels()[common.LabelKeyControllerInstanceID]; ok {
 			action.Labels[common.LabelKeyControllerInstanceID] = instanceID
 		}
-		_, err := woc.wfClientset.ArgoprojV1alpha1().WorkflowActions(woc.cronWf.Namespace).Create(ctx, action, v1.CreateOptions{})
+		// A retry after a create that did reach the API server leaves a second Terminate, which
+		// succeeds as a no-op.
+		err := waitutil.Backoff(retry.DefaultRetry(ctx), func() (bool, error) {
+			_, createErr := woc.wfClientset.ArgoprojV1alpha1().WorkflowActions(woc.cronWf.Namespace).Create(ctx, action, v1.CreateOptions{})
+			return !errorsutil.IsTransientErr(ctx, createErr), createErr
+		})
 		if err != nil {
 			return fmt.Errorf("error stopping workflow %s: %w", wfObjectRef.Name, err)
 		}

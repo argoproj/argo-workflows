@@ -2,7 +2,7 @@ package workflow
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 
@@ -663,7 +664,7 @@ func newWorkflowServer(t *testing.T, withController bool) (workflowpkg.WorkflowS
 	})
 	wfClientset := v1alpha.NewClientset(&unlabelledObj, &wfObj1, &wfObj2, &wfObj3, &wfObj4, &wfObj5, &failedWfObj, &wftmpl, &cronwfObj, &cwfTmpl)
 	wfClientset.PrependReactor("create", "workflows", generateNameReactor)
-	wfClientset.PrependReactor("create", "workflowactions", generateNameActionReactor)
+	wfClientset.PrependReactor("create", "workflowactions", generateNameReactor)
 	ctx := logging.TestContext(t.Context())
 	ctx = context.WithValue(context.WithValue(context.WithValue(ctx, auth.WfKey, wfClientset), auth.KubeKey, kubeClientSet), auth.ClaimsKey, &types.Claims{Claims: jwt.Claims{Subject: "my-sub"}, Email: "my-sub@your.org"})
 	listOptions := &metav1.ListOptions{}
@@ -760,21 +761,12 @@ func startFakeActionController(ctx context.Context, t *testing.T, clientset *v1a
 	}()
 }
 
-// generateNameActionReactor is generateNameReactor for WorkflowActions.
-func generateNameActionReactor(action ktesting.Action) (handled bool, ret runtime.Object, err error) {
-	a := action.(ktesting.CreateAction).GetObject().(*v1alpha1.WorkflowAction)
-	if a.Name == "" && a.GenerateName != "" {
-		a.Name = fmt.Sprintf("%s%s", a.GenerateName, rand.String(5))
-	}
-	return false, nil, nil
-}
-
 // generateNameReactor implements the logic required for the GenerateName field to work when using
 // the fake client. Add it with client.PrependReactor to your fake client.
 func generateNameReactor(action ktesting.Action) (handled bool, ret runtime.Object, err error) {
-	wf := action.(ktesting.CreateAction).GetObject().(*v1alpha1.Workflow)
-	if wf.Name == "" && wf.GenerateName != "" {
-		wf.Name = fmt.Sprintf("%s%s", wf.GenerateName, rand.String(5))
+	obj := action.(ktesting.CreateAction).GetObject().(metav1.Object)
+	if obj.GetName() == "" && obj.GetGenerateName() != "" {
+		obj.SetName(obj.GetGenerateName() + rand.String(5))
 	}
 	return false, nil, nil
 }
@@ -1067,6 +1059,114 @@ func TestStopActionCarriesRequestParameters(t *testing.T) {
 	assert.Equal(t, "displayName=approve", a.Spec.Stop.NodeFieldSelector)
 	assert.Equal(t, "my-sub", a.Labels[common.LabelKeyActor])
 	assert.Equal(t, string(creator.ActionStop), a.Labels[common.LabelKeyAction])
+}
+
+func TestResumeActionCarriesNodeFieldSelector(t *testing.T) {
+	previous := workflowActionTimeout
+	workflowActionTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { workflowActionTimeout = previous })
+	server, ctx := newWorkflowServer(t, false)
+
+	_, err := server.ResumeWorkflow(ctx, &workflowpkg.WorkflowResumeRequest{Name: "hello-world-9tql2-run", Namespace: "workflows", NodeFieldSelector: "displayName=approve"})
+	require.Error(t, err)
+	assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
+
+	actions, err := auth.GetWfClient(ctx).ArgoprojV1alpha1().WorkflowActions("workflows").List(ctx, metav1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, actions.Items, 1)
+	a := actions.Items[0]
+	assert.Equal(t, v1alpha1.ActionTypeResume, a.Spec.Action)
+	require.NotNil(t, a.Spec.Resume)
+	assert.Equal(t, "displayName=approve", a.Spec.Resume.NodeFieldSelector)
+}
+
+func TestActionOnLatestWorkflow(t *testing.T) {
+	previous := workflowActionTimeout
+	workflowActionTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { workflowActionTimeout = previous })
+	server, ctx := newWorkflowServer(t, false)
+
+	_, err := server.SuspendWorkflow(ctx, &workflowpkg.WorkflowSuspendRequest{Name: "@latest", Namespace: "workflows"})
+	require.Error(t, err)
+	assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
+
+	// the action names the workflow the alias resolved to
+	wfClient := auth.GetWfClient(ctx)
+	latest, err := getLatestWorkflow(ctx, wfClient, "workflows")
+	require.NoError(t, err)
+	actions, err := wfClient.ArgoprojV1alpha1().WorkflowActions("workflows").List(ctx, metav1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, actions.Items, 1)
+	assert.Equal(t, latest.Name, actions.Items[0].Spec.WorkflowRef.Name)
+	assert.Equal(t, latest.UID, actions.Items[0].Spec.WorkflowRef.UID)
+}
+
+func TestActionFailureError(t *testing.T) {
+	for reason, code := range map[string]codes.Code{
+		v1alpha1.WorkflowActionReasonWorkflowNotFound:  codes.NotFound,
+		v1alpha1.WorkflowActionReasonWorkflowCompleted: codes.FailedPrecondition,
+		v1alpha1.WorkflowActionReasonInvalidAction:     codes.InvalidArgument,
+		"AReasonFromANewerController":                  codes.InvalidArgument,
+	} {
+		err := actionFailureError(&v1alpha1.WorkflowAction{Status: v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: reason, Message: "the details"}})
+		assert.Equal(t, code, status.Code(err), reason)
+		assert.Contains(t, err.Error(), "the details", reason)
+	}
+	// the reason stands in for a missing message
+	err := actionFailureError(&v1alpha1.WorkflowAction{Status: v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: v1alpha1.WorkflowActionReasonWorkflowCompleted}})
+	assert.Contains(t, err.Error(), v1alpha1.WorkflowActionReasonWorkflowCompleted)
+}
+
+func TestActionWatchOutcomes(t *testing.T) {
+	// suspend calls an action endpoint whose watch on the WorkflowAction reads from the events
+	// that send delivers.
+	suspend := func(t *testing.T, send func(ctx context.Context, fw *watch.FakeWatcher)) error {
+		t.Helper()
+		server, ctx := newWorkflowServer(t, false)
+		fw := watch.NewFake()
+		auth.GetWfClient(ctx).(*v1alpha.Clientset).PrependWatchReactor("workflowactions", ktesting.DefaultWatchReactor(fw, nil))
+		go send(ctx, fw)
+		_, err := server.SuspendWorkflow(ctx, &workflowpkg.WorkflowSuspendRequest{Name: "hello-world-9tql2-run", Namespace: "workflows"})
+		return err
+	}
+
+	t.Run("ActionFailed", func(t *testing.T) {
+		err := suspend(t, func(ctx context.Context, fw *watch.FakeWatcher) {
+			actionIf := auth.GetWfClient(ctx).ArgoprojV1alpha1().WorkflowActions("workflows")
+			for ctx.Err() == nil {
+				if actions, _ := actionIf.List(ctx, metav1.ListOptions{}); actions != nil && len(actions.Items) == 1 {
+					a := actions.Items[0]
+					a.Status = v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: v1alpha1.WorkflowActionReasonInvalidAction, Message: "the controller rejected it"}
+					fw.Modify(&a)
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		})
+		require.Error(t, err)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		assert.Contains(t, err.Error(), "the controller rejected it")
+	})
+	t.Run("ActionDeleted", func(t *testing.T) {
+		err := suspend(t, func(_ context.Context, fw *watch.FakeWatcher) { fw.Delete(&v1alpha1.WorkflowAction{}) })
+		require.Error(t, err)
+		assert.Equal(t, codes.Aborted, status.Code(err))
+		assert.Contains(t, err.Error(), "was deleted before")
+	})
+	t.Run("WatchError", func(t *testing.T) {
+		err := suspend(t, func(_ context.Context, fw *watch.FakeWatcher) {
+			fw.Error(&metav1.Status{Status: metav1.StatusFailure, Code: http.StatusGone, Reason: metav1.StatusReasonExpired, Message: "too old resource version"})
+		})
+		// the API server's reason, not a timeout or a closed watch
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "too old resource version")
+	})
+	t.Run("WatchClosed", func(t *testing.T) {
+		err := suspend(t, func(_ context.Context, fw *watch.FakeWatcher) { fw.Stop() })
+		require.Error(t, err)
+		assert.Equal(t, codes.Internal, status.Code(err))
+		assert.Contains(t, err.Error(), "closed unexpectedly")
+	})
 }
 
 func TestActionCancelledByCaller(t *testing.T) {

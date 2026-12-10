@@ -44,8 +44,13 @@ spec:
       steps:
         - - name: approve
             template: approve
+        - - name: run
+            template: run
     - name: approve
       suspend: {}
+    - name: run
+      container:
+        image: argoproj/argosay:v2
 `
 
 func actionSucceeded(a *wfv1.WorkflowAction) bool {
@@ -63,12 +68,30 @@ func (s *WorkflowActionSuite) TestSuspendResumeViaAction() {
 		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
 			return wf.Status.Suspended, "workflow suspended"
 		})).
+		// Resuming only the node leaves the workflow suspended. The controller stores the
+		// resumed node before it settles the action, in the reconcile that would also start
+		// the next step if the workflow weren't suspended.
+		CreateWorkflowAction(wfv1.WorkflowActionSpec{
+			Action: wfv1.ActionTypeResume,
+			Resume: &wfv1.ResumeAction{NodeFieldSelector: "displayName=approve"},
+		}).
+		WaitForWorkflowAction(30*time.Second, actionSucceeded).
+		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
+			approve := wf.Status.Nodes.FindByDisplayName("approve")
+			resumed := approve != nil && approve.Phase == wfv1.NodeSucceeded
+			return resumed && wf.Status.Suspended && wf.Status.Nodes.FindByDisplayName("run") == nil,
+				"approve resumed, and the next step of the suspended workflow not started"
+		})).
 		CreateWorkflowAction(wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeResume}).
 		WaitForWorkflowAction(30*time.Second, actionSucceeded).
 		WaitForWorkflow(fixtures.ToBeSucceeded).
 		Then().
 		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
 			assert.Equal(t, wfv1.WorkflowSucceeded, status.Phase)
+			run := status.Nodes.FindByDisplayName("run")
+			if assert.NotNil(t, run) {
+				assert.Equal(t, wfv1.NodeSucceeded, run.Phase)
+			}
 		})
 }
 

@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"sort"
@@ -18,8 +19,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/tools/cache"
+	watchtools "k8s.io/client-go/tools/watch"
 
 	"github.com/argoproj/argo-workflows/v4/errors"
 	"github.com/argoproj/argo-workflows/v4/persist/sqldb"
@@ -596,38 +599,42 @@ func (s *workflowServer) performAction(ctx context.Context, wf *wfv1.Workflow, s
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
-	defer w.Stop()
 	// The controller may have recorded a terminal phase between the create and the watch
 	// starting; check once so that case cannot wait out the timeout.
 	if latest, getErr := wfClient.ArgoprojV1alpha1().WorkflowActions(wf.Namespace).Get(ctx, created.Name, metav1.GetOptions{}); getErr == nil && latest.Status.Fulfilled() {
+		w.Stop()
 		return s.actionOutcome(ctx, wfClient, wf, latest)
 	}
-	for {
-		select {
-		case <-ctx.Done():
-			if callerCtx.Err() != nil {
-				// the caller went away or hit its own deadline; do not report a controller timeout
-				return nil, status.FromContextError(callerCtx.Err()).Err()
-			}
-			return nil, status.Errorf(codes.DeadlineExceeded,
-				"timed out waiting for the workflow controller to perform %s; the request is recorded as WorkflowAction %q and may still be applied", spec.Action, created.Name)
-		case ev, ok := <-w.ResultChan():
-			if !ok {
-				return nil, status.Error(codes.Internal, "watch on WorkflowAction closed unexpectedly")
-			}
-			switch ev.Type {
-			case watch.Error:
-				// e.g. 410 Gone: surface the API server's reason rather than a closed channel
-				return nil, sutils.ToStatusError(apierr.FromObject(ev.Object), codes.Internal)
-			case watch.Deleted:
-				return nil, status.Errorf(codes.Aborted, "WorkflowAction %q was deleted before the workflow controller performed %s", created.Name, spec.Action)
-			}
-			got, ok := ev.Object.(*wfv1.WorkflowAction)
-			if !ok || got.Name != created.Name || !got.Status.Fulfilled() {
-				continue
-			}
-			return s.actionOutcome(ctx, wfClient, wf, got)
+	var settled *wfv1.WorkflowAction
+	_, err = watchtools.UntilWithoutRetry(ctx, w, func(ev watch.Event) (bool, error) {
+		switch ev.Type {
+		case watch.Error:
+			// e.g. 410 Gone: surface the API server's reason rather than a closed channel
+			return false, sutils.ToStatusError(apierr.FromObject(ev.Object), codes.Internal)
+		case watch.Deleted:
+			return false, status.Errorf(codes.Aborted, "WorkflowAction %q was deleted before the workflow controller performed %s", created.Name, spec.Action)
 		}
+		got, ok := ev.Object.(*wfv1.WorkflowAction)
+		if !ok || got.Name != created.Name || !got.Status.Fulfilled() {
+			return false, nil
+		}
+		settled = got
+		return true, nil
+	})
+	switch {
+	case err == nil:
+		return s.actionOutcome(ctx, wfClient, wf, settled)
+	case wait.Interrupted(err):
+		if callerCtx.Err() != nil {
+			// the caller went away or hit its own deadline; do not report a controller timeout
+			return nil, status.FromContextError(callerCtx.Err()).Err()
+		}
+		return nil, status.Errorf(codes.DeadlineExceeded,
+			"timed out waiting for the workflow controller to perform %s; the request is recorded as WorkflowAction %q and may still be applied", spec.Action, created.Name)
+	case stderrors.Is(err, watchtools.ErrWatchClosed):
+		return nil, status.Error(codes.Internal, "watch on WorkflowAction closed unexpectedly")
+	default:
+		return nil, err
 	}
 }
 

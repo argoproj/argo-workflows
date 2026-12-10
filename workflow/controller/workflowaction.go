@@ -1,10 +1,10 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/resourceversion"
 	"k8s.io/client-go/tools/cache"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -135,7 +136,7 @@ func (wfc *WorkflowController) processNextActionItem(ctx context.Context) bool {
 		wfc.recordActionOutcome(ctx, a, wfv1.WorkflowActionSucceeded, "", "")
 		return true
 	}
-	if un.GetLabels()[common.LabelKeyCompleted] == "true" {
+	if common.UnstructuredHasCompletedLabel(un) {
 		log.Info(ctx, "Failing workflow action: target workflow is completed")
 		wfc.failActionOutcome(ctx, a, wfv1.WorkflowActionReasonWorkflowCompleted, completedWorkflowMessage(a))
 		return true
@@ -283,7 +284,10 @@ func (wfc *WorkflowController) recordActionEvent(ctx context.Context, a *wfv1.Wo
 		fmt.Sprintf("%s of workflow %s applied", a.Spec.Action, a.Spec.WorkflowRef.Name))
 }
 
-// pendingActionsFor returns the pending actions targeting a workflow, oldest first.
+// pendingActionsFor returns the pending actions targeting a workflow, oldest first. Creation
+// timestamps have a resolution of one second, so actions created in the same second are ordered
+// by resource version, which the API server assigns in the order it stores objects. Names can't
+// order them: a server-created Resume would always sort before a Suspend.
 func (wfc *WorkflowController) pendingActionsFor(namespace, name string) []*wfv1.WorkflowAction {
 	objs, err := wfc.wfActionInformer.GetIndexer().ByIndex(indexes.WorkflowActionIndex, indexes.WorkflowIndexValue(namespace, name))
 	if err != nil {
@@ -295,12 +299,15 @@ func (wfc *WorkflowController) pendingActionsFor(namespace, name string) []*wfv1
 			actions = append(actions, a)
 		}
 	}
-	sort.Slice(actions, func(i, j int) bool {
-		ti, tj := actions[i].CreationTimestamp, actions[j].CreationTimestamp
-		if ti.Equal(&tj) {
-			return actions[i].Name < actions[j].Name
+	slices.SortFunc(actions, func(a, b *wfv1.WorkflowAction) int {
+		if c := a.CreationTimestamp.Compare(b.CreationTimestamp.Time); c != 0 {
+			return c
 		}
-		return ti.Before(&tj)
+		// an error means a resource version the API server didn't write as a number
+		if c, err := resourceversion.CompareResourceVersion(a.ResourceVersion, b.ResourceVersion); err == nil && c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Name, b.Name)
 	})
 	return actions
 }
