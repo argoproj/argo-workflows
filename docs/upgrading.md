@@ -311,6 +311,18 @@ Argo Workflows now publishes the Java SDK without the `v` prefix, so depend on `
 Earlier versions on GitHub Packages, before the 4.2.0 release candidates, keep the prefix, for example `v4.1.7`.
 If your build derives the SDK version from the Argo Workflows release tag, remove the leading `v` from the 4.2.0 release candidates onwards, for example `4.2.0-rc1`.
 
+## Upgrading to v4.1.8 and v4.0.17
+
+### Memoization caches are stored in the workflow's namespace
+
+The controller now reads and writes a memoization cache ConfigMap in the namespace of the workflow that uses it.
+Previously it stored every cache in its own namespace, and workflows in different namespaces that used the same cache name shared one cache.
+
+Workflows in the controller's namespace keep their cache entries.
+In other namespaces, the controller no longer finds existing entries, so memoized templates run once more and the controller caches their outputs in the workflow's namespace.
+You can then delete the old cache ConfigMaps from the controller's namespace.
+Without the `create` and `update` verbs on `configmaps` in a workflow's namespace, the controller cannot save to the cache, and the memoized template's node ends `Error`.
+
 ## Upgrading to v4.1.2
 
 ### SSO users are logged out once on upgrade

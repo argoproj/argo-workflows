@@ -73,7 +73,7 @@ func TestMemoizationCacheGarbageCollectorDisabled(t *testing.T) {
 			ctx, cancel := context.WithTimeout(logging.TestContext(t.Context()), time.Second)
 			defer cancel()
 			q := &testMemoizationDB{pruned: make(chan struct{}, 1)}
-			c := &WorkflowController{memoCacheGCPeriod: period, cacheFactory: controllercache.NewCacheFactory(nil, "default")}
+			c := &WorkflowController{memoCacheGCPeriod: period, cacheFactory: controllercache.NewCacheFactory(nil)}
 			c.cacheFactory.SetQueries(ctx, q)
 			c.memoizationCacheGarbageCollector(ctx)
 			assert.Empty(t, q.pruned)
@@ -94,7 +94,7 @@ func TestMemoizationCacheGarbageCollectorPrunesImmediately(t *testing.T) {
 	ctx, cancel := context.WithCancel(logging.TestContext(t.Context()))
 	defer cancel()
 	q := &testMemoizationDB{pruned: make(chan struct{}, 1)}
-	c := &WorkflowController{memoCacheGCPeriod: 24 * time.Hour, cacheFactory: controllercache.NewCacheFactory(nil, "default")}
+	c := &WorkflowController{memoCacheGCPeriod: 24 * time.Hour, cacheFactory: controllercache.NewCacheFactory(nil)}
 	c.cacheFactory.SetQueries(ctx, q)
 	done := runMemoGC(ctx, t, c)
 	select {
@@ -114,7 +114,7 @@ func TestMemoizationCacheGarbageCollectorContinuesAfterError(t *testing.T) {
 	ctx, cancel := context.WithCancel(logging.TestContext(t.Context()))
 	defer cancel()
 	q := &testMemoizationDB{pruned: make(chan struct{}, 2), pruneErr: errors.New("prune failed")}
-	c := &WorkflowController{memoCacheGCPeriod: time.Millisecond, cacheFactory: controllercache.NewCacheFactory(nil, "default")}
+	c := &WorkflowController{memoCacheGCPeriod: time.Millisecond, cacheFactory: controllercache.NewCacheFactory(nil)}
 	c.cacheFactory.SetQueries(ctx, q)
 	done := runMemoGC(ctx, t, c)
 	for range 2 {
@@ -136,7 +136,7 @@ func TestMemoizationCacheGarbageCollectorHandlesRuntimeEnable(t *testing.T) {
 	ctx, cancel := context.WithCancel(logging.TestContext(t.Context()))
 	defer cancel()
 	checked := make(chan struct{}, 1)
-	c := &WorkflowController{memoCacheGCPeriod: time.Millisecond, cacheFactory: controllercache.NewCacheFactory(nil, "default")}
+	c := &WorkflowController{memoCacheGCPeriod: time.Millisecond, cacheFactory: controllercache.NewCacheFactory(nil)}
 	c.cacheFactory.SetQueries(ctx, &testMemoizationDB{disabled: true, checked: checked})
 	done := runMemoGC(ctx, t, c)
 	select {
