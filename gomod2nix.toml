@@ -236,8 +236,8 @@ schema = 3
     version = "v0.0.0-20260202195803-dba9d589def2"
     hash = "sha256-nCcna5Dwr8a+FgdSZt43VmoMds5U0FZta2vpJfdMOhs="
   [mod."github.com/colinmarc/hdfs/v2"]
-    version = "v2.11.0"
-    hash = "sha256-dIlZgm592loU7YDKj8R3bk55eiJfiNOTMDuIuvVmPbs="
+    version = "v2.12.0"
+    hash = "sha256-0QW7OldiME2JvwWKVOoNVbA6wO9W3V1KPwg727bJRXI="
   [mod."github.com/containerd/errdefs"]
     version = "v1.0.0"
     hash = "sha256-wMZGoeqvRhuovYCJx0Js4P3qFCNTZ/6Atea/kNYoPMI="
