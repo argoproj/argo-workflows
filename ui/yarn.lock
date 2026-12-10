@@ -3684,9 +3684,9 @@ cron-parser@^4.9.0:
     luxon "^3.2.1"
 
 cronstrue@^3.0.0:
-  version "3.66.0"
-  resolved "https://registry.yarnpkg.com/cronstrue/-/cronstrue-3.66.0.tgz#9620409c8dde8bdc5f3ade829c4be2609f2f94f4"
-  integrity sha512-p/Vtxv04dpdayMBRhsUy8cMI5dQrDvqlRDybH8UQYORQl5Oi4nKrH1WNmLDlREEdo1FOcHBooZRmdi560G8afA==
+  version "3.67.0"
+  resolved "https://registry.yarnpkg.com/cronstrue/-/cronstrue-3.67.0.tgz#6fdd84653314e690ff41fa129af40cf767320022"
+  integrity sha512-CiIfTGC0/MZTw8HRg7sKcsCcm8ao06Q3sAWJv+gPDygS2QTFpU5GQytm+mEzLNENuq686yOhi1IP1uaH275LpQ==
 
 cross-spawn@^6.0.0:
   version "6.0.5"
@@ -7384,9 +7384,9 @@ minimalistic-assert@^1.0.0:
   integrity sha512-UtJcAD4yEaGtjPezWuO9wC4nwUnVH/8/Im3yEHQP4b67cXlD/Qr9hdITCU1xDbSEXg2XKNaP8jsReV7vQd00/A==
 
 minimatch@9.0.3, minimatch@^11.0.0:
-  version "11.0.11"
-  resolved "https://registry.yarnpkg.com/minimatch/-/minimatch-11.0.11.tgz#4fd14693ea2b301972b21eef21b489af4cedd5ff"
-  integrity sha512-GGZfWn3zoRfFgA8C/jQuw2NYC9NRF8T9NpQARab2t1QDZg5zTnfOMtq/1RzIVv0/L5AAdtEZOguGVfQYCws6bQ==
+  version "11.0.12"
+  resolved "https://registry.yarnpkg.com/minimatch/-/minimatch-11.0.12.tgz#39457022d518aa122861b4506288d7b26ea63eaa"
+  integrity sha512-dGyog28vhmnAFXZovYZ1g2HRZoWBXiVSkNSttBGkPU/1u33JN7ZX/iY+xsXbrDcTkkFfeG9kLrJ89IuHZvoxRg==
   dependencies:
     "@isaacs/nonrecursive-glob-match" "^1.1.0"
     brace-expansion "^5.0.12"
@@ -7634,9 +7634,9 @@ object-copy@^0.1.0:
     kind-of "^3.0.3"
 
 object-inspect@^1.13.3, object-inspect@^1.13.4:
-  version "1.13.4"
-  resolved "https://registry.yarnpkg.com/object-inspect/-/object-inspect-1.13.4.tgz#8375265e21bc20d0fa582c22e1b13485d6e00213"
-  integrity sha512-W67iLl4J2EXEGTbfeHCffrjDfitvLANg0UlX3wFUUSTx92KXRFegMHUVgSqE+wvhAbi4WqjGg9czysTV2Epbew==
+  version "1.14.0"
+  resolved "https://registry.yarnpkg.com/object-inspect/-/object-inspect-1.14.0.tgz#8d373f7293f9d0ba656de41bdb7a55992255af46"
+  integrity sha512-IVgHNlp/jwQX271+Xzoq9LZNTWXxZK+cEOrGBOBxXNbn7fapnZ+Ts6TVMgNOuAezwG2wdtnMX97tTPK6VEnuOQ==
 
 object-keys@^1.1.1:
   version "1.1.1"
@@ -8093,9 +8093,9 @@ pvutils@^1.1.3, pvutils@^1.2.0:
   integrity sha512-BbubeCEyTuQjVMakvJQ/Sxbc93F2pwmbsxONT/ZRrwU7Ua38d8unYTwXpTVLAKJ4BDuH9IGztCjQcd/N/39Dvg==
 
 qs@>=6.14.1, qs@^6.14.1, qs@~6.16.0:
-  version "6.17.1"
-  resolved "https://registry.yarnpkg.com/qs/-/qs-6.17.1.tgz#43ac71d29ca0e9d0eed16a218e35b6cde5628e81"
-  integrity sha512-jd3COkaKVgGUW+ZHyEHCG9bH7RoaaiWuMgzsIBjUMVjLAaWGWpoUAVwljVvBHxRu/2qEHnadLGZrkutYUBPQJA==
+  version "6.17.2"
+  resolved "https://registry.yarnpkg.com/qs/-/qs-6.17.2.tgz#f244a87940535edcae6881abb023aa196d1faa2f"
+  integrity sha512-bvpC1/FAyCs9N4zOou5SfKHfyzEnDadNuspMmBKFU7enxU6Mx2DMtDhXavBs2G3SC1SpyDhJkOk5InIIMMEksw==
   dependencies:
     es-define-property "^1.0.1"
     side-channel "^1.1.1"
@@ -8766,9 +8766,9 @@ sass-loader@^13.3.2:
     neo-async "^2.6.2"
 
 sass@^1.69.7:
-  version "1.108.2"
-  resolved "https://registry.yarnpkg.com/sass/-/sass-1.108.2.tgz#ff9c74eba53c53cf30b248fd042dda543ed909f7"
-  integrity sha512-kugK8djotnG9HQRPTOf36asKYlxg8rWWsNLYHOgWDIVOiZQqlRfKBgF4XXM6kfw146kIDMvm57B4GIkvDSyTzA==
+  version "1.109.0"
+  resolved "https://registry.yarnpkg.com/sass/-/sass-1.109.0.tgz#e071643a0ea6f02124d73354b6e628f66029910d"
+  integrity sha512-tjCm9Z8mutJQqosjpjrupwdUNo47XyH7l4oqvURS/Gyz1WlBeEV+Jo0ZOyhlIZrmFi+2Zz196Sa/bkX8l1lPRw==
   dependencies:
     chokidar "^5.0.0"
     immutable "^5.1.5"
@@ -9059,9 +9059,9 @@ sockjs@^0.3.24:
     websocket-driver "^0.7.4"
 
 "source-map-js@>=0.6.2 <2.0.0":
-  version "1.2.4"
-  resolved "https://registry.yarnpkg.com/source-map-js/-/source-map-js-1.2.4.tgz#b9303bf27115446da5e6ca3a4a2ee3e9f7b69633"
-  integrity sha512-J7ZjMvHd9O1fcT/5V09QWaaSl2BbWx3F6O08spde82Namf9UB0GxRVIPiNbVsdKkoizHiSpTodo3vp2bAy91MA==
+  version "1.3.0"
+  resolved "https://registry.yarnpkg.com/source-map-js/-/source-map-js-1.3.0.tgz#4456112bd033ae3ed9feaa584bec4f08a409b727"
+  integrity sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==
 
 source-map-resolve@^0.5.0:
   version "0.5.3"

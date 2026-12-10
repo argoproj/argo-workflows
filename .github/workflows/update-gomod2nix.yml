@@ -48,6 +48,17 @@ jobs:
           # Use the default ref (the branch that was pushed)
           token: ${{ steps.generate-token.outputs.token || secrets.GITHUB_TOKEN }}
       - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+      - name: Refresh the Go source hash
+        # Renovate bumps goVersion in dev/nix/conf.nix with each Go release but
+        # can't compute goSrcHash, which the flake needs whenever nixpkgs' Go is
+        # older than goVersion. Record the hash for the pinned version before
+        # gomod2nix is built with it. A no-op when the hash is already right.
+        run: |
+          version=$(sed -n 's/^  goVersion = "\(.*\)";$/\1/p' dev/nix/conf.nix)
+          test -n "$version"
+          hash=$(nix store prefetch-file --json "https://go.dev/dl/go${version}.src.tar.gz" | jq -r .hash)
+          sed -i "s|^  goSrcHash = \".*\";$|  goSrcHash = \"${hash}\";|" dev/nix/conf.nix
+          git diff --stat -- dev/nix/conf.nix
       - name: Install gomod2nix
         # Install from the repo's own flake, not upstream `github:nix-community/gomod2nix`.
         # The dev/nix overlay builds gomod2nix against the Go version pinned in
@@ -60,7 +71,9 @@ jobs:
         run: gomod2nix
 
       - name: Commit and push changes
-        uses: stefanzweifel/git-auto-commit-action@4dc6a2eaa28d93d9006234eba20f1ae71db6dced # v7.3.0
+        uses: stefanzweifel/git-auto-commit-action@ba8f12b1ba51822476f48735ae8e6308bd9f8be6 # v7.3.1
         with:
-          commit_message: "chore(nix): update gomod2nix.toml"
-          file_pattern: gomod2nix.toml
+          # Keep the "chore(nix): update gomod2nix.toml" prefix: the job's `if:`
+          # uses it to skip the run this push triggers.
+          commit_message: "chore(nix): update gomod2nix.toml and Go source hash"
+          file_pattern: gomod2nix.toml dev/nix/conf.nix

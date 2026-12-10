@@ -52,6 +52,18 @@
       "enabled": false
     },
     {
+      "description": "Bump the go directive in every go.mod with new Go releases: Renovate leaves it alone by default, and it sets the Go version CI and releases build with",
+      "matchManagers": ["gomod"],
+      "matchDepNames": ["go"],
+      "matchDepTypes": ["golang"],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "Move Go everywhere in one PR: go directives, golang images, the devcontainer, setup-go, the Nix goVersion and the docs",
+      "matchDepNames": ["go", "golang", "docker.io/library/golang"],
+      "groupName": "go"
+    },
+    {
       "description": "Only allow patch updates on release branches",
       "matchBaseBranches": [
         "release-4.0",
@@ -64,11 +76,12 @@
       "enabled": false
     },
     {
-      "description": "Use conservative lock file updates on release branches",
+      "description": "Use conservative lock file updates for npm on release branches; in-range-only on exact pins (Go modules, Docker tags, actions) would block every non-security update",
       "matchBaseBranches": [
         "release-4.0",
         "release-4.1"
       ],
+      "matchManagers": ["npm"],
       "rangeStrategy": "in-range-only"
     },
     {
@@ -240,6 +253,36 @@
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*\"[^\"@]+@(?<currentValue>[^\"]+)\""
       ],
       "extractVersionTemplate": "^v?(?<version>.+)$"
+    },
+    {
+      "description": "Go version the Nix dev env builds with (dev/nix/conf.nix); update-gomod2nix.yml refreshes goSrcHash to match",
+      "customType": "regex",
+      "managerFilePatterns": ["/^dev/nix/conf\\.nix$/"],
+      "matchStrings": [
+        "goVersion = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\";"
+      ],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version"
+    },
+    {
+      "description": "golang images in the CI WorkflowTemplate example",
+      "customType": "regex",
+      "managerFilePatterns": ["/^examples/ci-workflowtemplate\\.yaml$/"],
+      "matchStrings": [
+        "image: golang:(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "golang",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "Minimum Go version in the Go SDK guide",
+      "customType": "regex",
+      "managerFilePatterns": ["/^docs/go-sdk-guide\\.md$/"],
+      "matchStrings": [
+        "- Go (?<currentValue>\\d+\\.\\d+\\.\\d+) or later"
+      ],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version"
     }
   ],
   "osvVulnerabilityAlerts": true,
