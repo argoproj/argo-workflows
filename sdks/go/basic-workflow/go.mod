@@ -1,6 +1,6 @@
 module github.com/argoproj/argo-workflows/v4/sdks/go/basic-workflow
 
-go 1.26.10
+go 1.26.12
 
 replace github.com/argoproj/argo-workflows/v4 => ../../..
 
