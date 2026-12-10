@@ -8231,7 +8231,7 @@ func schema_pkg_apis_workflow_v1alpha1_WorkflowArtifactRepository(ref common.Ref
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "WorkflowArtifactRepository is an artifact repository that workflows can refer to by name. One named \"default\" is used by workflows that do not set artifactRepositoryRef.",
+				Description: "WorkflowArtifactRepository is an artifact repository that workflows can refer to by name. A workflow that does not set artifactRepositoryRef uses the first of these that exists: a WorkflowArtifactRepository named \"default\" in the workflow's namespace, the deprecated artifact repository config map in the workflow's namespace that has the default annotation, a WorkflowArtifactRepository named \"default\" in the controller's namespace, then the deprecated artifactRepository in the workflow-controller-configmap.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
