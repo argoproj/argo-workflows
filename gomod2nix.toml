@@ -818,8 +818,8 @@ schema = 3
     version = "v0.12.0"
     hash = "sha256-jxPbfsDXNqpx4qR+BSw0wmthRf9D1MV7CD1mK7ZSbbQ="
   [mod."github.com/upper/db/v4"]
-    version = "v4.19.2"
-    hash = "sha256-003HCCCK5yczSbR6HoSRBVzHggP88x2d1lrNtTWgDgI="
+    version = "v4.19.3"
+    hash = "sha256-0AOcVKOTPKOpLDSGwILC+wex4R1g6vUvoLduSe6X/5c="
   [mod."github.com/valyala/bytebufferpool"]
     version = "v1.0.0"
     hash = "sha256-I9FPZ3kCNRB+o0dpMwBnwZ35Fj9+ThvITn8a3Jr8mAY="
@@ -953,8 +953,8 @@ schema = 3
     version = "v0.25.0"
     hash = "sha256-exsN7AZ9kxJ+V5TK5XewgUVKAu3L0FqmNe95mlPMMSI="
   [mod."golang.org/x/sys"]
-    version = "v0.50.0"
-    hash = "sha256-3T1I5T5pgbQBxRhN9Q2Ajvsy1kJW9WM/uddR9cOUVNA="
+    version = "v0.51.0"
+    hash = "sha256-VwpekRCcFYNHyIV2SEU1sy4ws1DkDI19wj2zzkee6Sc="
   [mod."golang.org/x/term"]
     version = "v0.48.0"
     hash = "sha256-iTwcS7DeeZIc9MEPaTY4SgM0e5OVBim7xW7umCcxdkc="
@@ -1037,8 +1037,8 @@ schema = 3
     version = "v0.37.2"
     hash = "sha256-4W7hLvTbWk+BRaWELOO04dRFIFZASmQ8Z412jlJeZcA="
   [mod."k8s.io/utils"]
-    version = "v0.0.0-20261203222508-229abab9d2c4"
-    hash = "sha256-pDSFsmeEMtIp3aQx8L/BtyBkxSVmVWdnIzjPUH6TTgg="
+    version = "v0.0.0-20261209134722-0fdc4ec4e9cd"
+    hash = "sha256-DeG/RipeDuYgdFfNo6zg1vWjX54P552V/YTouASIZdM="
   [mod."modernc.org/libc"]
     version = "v1.73.4"
     hash = "sha256-YN3m9MDZ2GRZznT5ErWZJdap+E5xOwOyKlZ/ixyGT+0="
