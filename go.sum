@@ -191,8 +191,8 @@ github.com/cloudflare/circl v1.6.3 h1:9GPOhQGF9MCYUeXyMYlqTR6a5gTrgR/fBLXvUgtVcg
 github.com/cloudflare/circl v1.6.3/go.mod h1:2eXP6Qfat4O/Yhh8BznvKnJ+uzEoTQ6jVKJRn81BiS4=
 github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2 h1:aBangftG7EVZoUb69Os8IaYg++6uMOdKK83QtkkvJik=
 github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2/go.mod h1:qwXFYgsP6T7XnJtbKlf1HP8AjxZZyzxMmc+Lq5GjlU4=
-github.com/colinmarc/hdfs/v2 v2.11.0 h1:K2CQ+uxmXkyP7FcbKIuTKAjUO7L4l3xvTwDgYoZNoxI=
-github.com/colinmarc/hdfs/v2 v2.11.0/go.mod h1:U0ABw2282IQ+NubfyvsoNCKue28EBp1JM1kRhfFqE58=
+github.com/colinmarc/hdfs/v2 v2.12.0 h1:+hBq6KopAbifppx8fMoLvlMxS7xayXaZcmcIHb00mI4=
+github.com/colinmarc/hdfs/v2 v2.12.0/go.mod h1:U0ABw2282IQ+NubfyvsoNCKue28EBp1JM1kRhfFqE58=
 github.com/containerd/errdefs v1.0.0 h1:tg5yIfIlQIrxYtu9ajqY42W3lpS19XqdxRQeEwYG8PI=
 github.com/containerd/errdefs v1.0.0/go.mod h1:+YBYIdtsnF4Iw6nWZhJcqGSg/dwvV7tyJ/kCkyJ2k+M=
 github.com/containerd/errdefs/pkg v0.3.0 h1:9IKJ06FvyNlexW690DXuQNx2KA2cUJXx151Xdx3ZPPE=
