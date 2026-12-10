@@ -985,13 +985,22 @@ func createNewRetryWorkflow(ctx context.Context, wf *wfv1.Workflow, parameters [
 	}
 	newWF.Spec.Shutdown = ""
 	// startSuspended was honoured when the workflow first ran; the retry goes back to Unknown, so
-	// leaving it on would suspend the workflow again. It must be an explicit false, as an unset
-	// field would have a true from the controller's workflowDefaults merged back in.
-	if newWF.Spec.StartSuspendedRequested() || (newWF.Status.StoredWorkflowSpec != nil && newWF.Status.StoredWorkflowSpec.StartSuspendedRequested()) {
-		newWF.Spec.StartSuspended = new(false)
+	// leaving it on would suspend the workflow again. It must be an explicit false even when it
+	// was never set, as an unset field would have a true from the controller's workflowDefaults
+	// merged in, including one added after the workflow first ran.
+	startSuspended := newWF.Spec.StartSuspendedRequested() || (newWF.Status.StoredWorkflowSpec != nil && newWF.Status.StoredWorkflowSpec.StartSuspendedRequested())
+	newWF.Spec.StartSuspended = new(false)
+	if newWF.Status.StoredWorkflowSpec != nil {
+		newWF.Status.StoredWorkflowSpec.StartSuspended = new(false)
+	}
+	if startSuspended {
+		// a workflow terminated while still start-suspended keeps the suspension startSuspended
+		// created, mirrored into spec.suspend, so clear it too or the retry waits for a Resume
+		newWF.Spec.Suspend = nil
 		if newWF.Status.StoredWorkflowSpec != nil {
-			newWF.Status.StoredWorkflowSpec.StartSuspended = new(false)
+			newWF.Status.StoredWorkflowSpec.Suspend = nil
 		}
+		newWF.Status.Suspended = false
 	}
 	// a shutdown accepted from a WorkflowAction is recorded in status and supersedes spec, so it
 	// must be cleared too or the retried workflow will immediately shut itself down again

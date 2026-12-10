@@ -925,20 +925,25 @@ func (w *When) CreateWorkflowAction(spec wfv1.WorkflowActionSpec) *When {
 // WaitForWorkflowAction polls the last created WorkflowAction until condition is met.
 func (w *When) WaitForWorkflowAction(timeout time.Duration, condition func(a *wfv1.WorkflowAction) bool) *When {
 	w.t.Helper()
-	ctx := logging.TestContext(w.t.Context())
-	deadline := time.Now().Add(timeout)
+	ctx, cancel := context.WithTimeout(logging.TestContext(w.t.Context()), timeout)
+	defer cancel()
+	var last wfv1.WorkflowActionStatus
 	for {
 		a, err := w.actionClient.Get(ctx, w.actionName, metav1.GetOptions{})
-		if err != nil {
+		if err != nil && ctx.Err() == nil {
 			w.t.Fatal(err)
 		}
-		if condition(a) {
-			return w
+		if err == nil {
+			if condition(a) {
+				return w
+			}
+			last = a.Status
 		}
-		if time.Now().After(deadline) {
-			w.t.Fatalf("timed out after %v waiting for WorkflowAction %q to meet condition, last status: %+v", timeout, w.actionName, a.Status)
+		select {
+		case <-ctx.Done():
+			w.t.Fatalf("timed out after %v waiting for WorkflowAction %q to meet condition, last status: %+v", timeout, w.actionName, last)
+		case <-time.After(200 * time.Millisecond):
 		}
-		time.Sleep(200 * time.Millisecond)
 	}
 }
 
@@ -985,6 +990,7 @@ func (w *When) Given() *Given {
 		wftsClient:        w.wftsClient,
 		cwfTemplateClient: w.cwfTemplateClient,
 		cronClient:        w.cronClient,
+		actionClient:      w.actionClient,
 		hydrator:          w.hydrator,
 		wf:                w.wf,
 		wfeb:              w.wfeb,

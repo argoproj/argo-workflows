@@ -186,7 +186,7 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		wfc.wfQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.wfArchiveQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.wfActionQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
-		wfc.wfActionGCQueue = workqueue.NewTypedDelayingQueue[string]()
+		wfc.wfActionGCQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.throttler = wfc.newThrottler()
 		wfc.rateLimiter = wfc.newRateLimiter()
 	}
@@ -204,7 +204,10 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		_ = wfc.registerPoolGauges()
 		wfc.wfActionInformer = wfc.newWorkflowActionInformer(ctx)
 		wfc.wftmplInformer = informerFactory.Argoproj().V1alpha1().WorkflowTemplates()
-		_, _ = wfc.addWorkflowInformerHandlers(ctx)
+		queueHandler, err := wfc.addWorkflowInformerHandlers(ctx)
+		if err != nil {
+			panic(err)
+		}
 		wfc.PodController = pod.NewController(ctx, &wfc.Config, wfc.restConfig, "", wfc.kubeclientset, wfc.wfInformer, wfc.metrics,
 			wfc.enqueueWfFromPodLabel)
 
@@ -241,6 +244,12 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 			for !c.HasSynced() {
 				time.Sleep(5 * time.Millisecond)
 			}
+		}
+		// the informer syncs before its handlers have run for the initial adds; wait for the
+		// queueing handler too, so every workflow is in both the queue and the throttler
+		// before a test dequeues
+		for !queueHandler.HasSynced() {
+			time.Sleep(5 * time.Millisecond)
 		}
 	}
 	return func() {

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -9,15 +10,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+	policyv1 "k8s.io/api/policy/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 
+	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/util/deprecation"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/telemetry"
+	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
@@ -167,8 +176,8 @@ func TestPendingActionsForOrdering(t *testing.T) {
 	assert.Equal(t, "b-older", actions[0].Name)
 	assert.Equal(t, "a-newer", actions[1].Name)
 
-	assert.True(t, wfc.hasPendingTerminateAction("argo/my-wf"))
-	assert.False(t, wfc.hasPendingTerminateAction("argo/other-wf"))
+	assert.True(t, hasPendingTerminate(actions, "any-uid"))
+	assert.False(t, hasPendingTerminate(wfc.pendingActionsFor("argo", "other-wf"), "any-uid"))
 }
 
 // actionTargetWf is a valid running workflow with one active suspend node ("approve"),
@@ -458,6 +467,73 @@ func TestSettlePendingActionsWorkflowDeleted(t *testing.T) {
 	assert.Contains(t, a.Status.Message, "deleted")
 }
 
+func TestSettleDroppedWorkflowActionsOnCompletion(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// The workflow handler's filter rejects a completed workflow, so its completion reaches
+	// DeleteFunc with the old, pre-completion object, which lacks the applied action recorded in
+	// the completing write. The informer holds the completed workflow: settle against that one.
+	completed := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: done-wf
+  namespace: argo
+  uid: wf-uid
+  labels:
+    workflows.argoproj.io/completed: "true"
+status:
+  phase: Failed
+  appliedActions:
+  - uid-applied
+`)
+	cancel, wfc := newController(ctx, completed,
+		newTestAction("applied", "done-wf", wfv1.ActionTypeStop),
+		newTestAction("late", "done-wf", wfv1.ActionTypeSuspend))
+	defer cancel()
+
+	old := completed.DeepCopy()
+	old.Labels = nil
+	old.Status = wfv1.WorkflowStatus{Phase: wfv1.WorkflowRunning}
+	un, err := util.ToUnstructured(old)
+	require.NoError(t, err)
+	wfc.settleDroppedWorkflowActions(ctx, un)
+
+	assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, wfc, "applied").Status.Phase)
+	late := getTestAction(t, wfc, "late")
+	assert.Equal(t, wfv1.WorkflowActionFailed, late.Status.Phase)
+	assert.Equal(t, wfv1.WorkflowActionReasonWorkflowCompleted, late.Status.Reason)
+}
+
+func TestSettleDroppedWorkflowActionsOnDelete(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// a real delete: the informer no longer holds the workflow
+	cancel, wfc := newController(ctx, newTestAction("orphan", "suspend", wfv1.ActionTypeStop))
+	defer cancel()
+
+	un, err := util.ToUnstructured(wfv1.MustUnmarshalWorkflow(actionTargetWf))
+	require.NoError(t, err)
+	wfc.settleDroppedWorkflowActions(ctx, un)
+
+	a := getTestAction(t, wfc, "orphan")
+	assert.Equal(t, wfv1.WorkflowActionFailed, a.Status.Phase)
+	assert.Equal(t, wfv1.WorkflowActionReasonWorkflowNotFound, a.Status.Reason)
+	assert.Contains(t, a.Status.Message, "deleted")
+}
+
+func TestSettleDroppedWorkflowActionsRetriedSince(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// the completion event is handled after `argo retry` put the workflow back in play
+	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+	cancel, wfc := newController(ctx, wf, newTestAction("pending", "suspend", wfv1.ActionTypeStop))
+	defer cancel()
+
+	un, err := util.ToUnstructured(wf)
+	require.NoError(t, err)
+	wfc.settleDroppedWorkflowActions(ctx, un)
+
+	assert.Empty(t, getTestAction(t, wfc, "pending").Status.Phase)
+}
+
 func TestSettlePendingActionsDeleteAfterRecreate(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	// the informer already holds a replacement workflow when the old one's delete event arrives
@@ -480,6 +556,51 @@ func TestSettlePendingActionsDeleteAfterRecreate(t *testing.T) {
 	assert.Equal(t, wfv1.WorkflowActionReasonWorkflowNotFound, old.Status.Reason)
 	assert.Empty(t, getTestAction(t, wfc, "pinned-new").Status.Phase)
 	assert.Empty(t, getTestAction(t, wfc, "unpinned").Status.Phase)
+}
+
+func TestActionReconciliationWALReplayAfterNoOp(t *testing.T) {
+	// On a suspended workflow, Suspend A is a no-op and Resume B resumes it. If the controller
+	// stops after persisting the drain but before reporting the outcomes, both actions are still
+	// Pending when it restarts: the replay must skip both, not re-apply A against the resumed state.
+	older := newTestAction("a-suspend", "suspend", wfv1.ActionTypeSuspend, func(a *wfv1.WorkflowAction) {
+		a.CreationTimestamp = metav1.Time{Time: time.Now().Add(-2 * time.Hour)}
+	})
+	newer := newTestAction("b-resume", "suspend", wfv1.ActionTypeResume, func(a *wfv1.WorkflowAction) {
+		a.CreationTimestamp = metav1.Time{Time: time.Now().Add(-time.Hour)}
+	})
+
+	ctx := logging.TestContext(t.Context())
+	// a step after the approval keeps the workflow running once it is resumed
+	wf := wfv1.MustUnmarshalWorkflow(strings.Replace(actionTargetWf, `
+  - name: approve
+    suspend: {}`, `
+    - - name: work
+        template: work
+  - name: approve
+    suspend: {}
+  - name: work
+    container:
+      image: argoproj/argosay:v2`, 1))
+	wf.Spec.Suspend = new(true)
+	wf.Status.Suspended = true
+	cancel, controller := newController(ctx, wf, older.DeepCopy(), newer.DeepCopy())
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	cancel()
+	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+	require.False(t, woc.wf.Status.Suspended)
+
+	// restart with the persisted workflow and the outcomes never recorded
+	restarted := woc.wf.DeepCopy()
+	cancel, controller = newController(ctx, restarted, older.DeepCopy(), newer.DeepCopy())
+	defer cancel()
+	woc = newWorkflowOperationCtx(ctx, restarted, controller)
+	woc.operate(ctx)
+
+	assert.False(t, woc.wf.Status.Suspended)
+	for _, name := range []string{"a-suspend", "b-resume"} {
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, name).Status.Phase, name)
+	}
 }
 
 func TestActionReconciliationUIDMismatch(t *testing.T) {
@@ -540,6 +661,48 @@ spec:
 	assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, "q-suspend").Status.Phase)
 }
 
+func TestPostponedWorkflowWithOffloadedNodesDrainsActions(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// A retried workflow keeps its nodes, which may be offloaded, and can be postponed in Pending.
+	// Draining an action against it persists the workflow; if that write conflicts, the re-apply
+	// must not build its patch from an unhydrated (empty) node map and drop the nodes.
+	queued := wfv1.MustUnmarshalWorkflow(queuedWf)
+	queued.Status.Phase = wfv1.WorkflowPending
+	queued.Status.Nodes = wfv1.Nodes{"queued": wfv1.NodeStatus{ID: "queued", Name: "queued", Phase: wfv1.NodeFailed}}
+	require.NoError(t, hydratorfake.Always.Dehydrate(ctx, queued))
+	cancel, controller := newController(ctx,
+		wfv1.MustUnmarshalWorkflow(freshWf),
+		queued,
+		newTestAction("q-suspend", "queued", wfv1.ActionTypeSuspend),
+		func(x *WorkflowController) {
+			x.Config.Parallelism = 1
+			x.hydrator = hydratorfake.Always
+		},
+	)
+	defer cancel()
+	conflicted := false
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		wf := action.(k8stesting.UpdateAction).GetObject().(*wfv1.Workflow)
+		if wf.Name == "queued" && !conflicted {
+			conflicted = true
+			return true, nil, apierr.NewConflict(schema.GroupResource{Group: "argoproj.io", Resource: "workflows"}, wf.Name, fmt.Errorf("the object has been modified"))
+		}
+		return false, nil, nil
+	})
+
+	assert.True(t, controller.processNextItem(ctx))
+	assert.True(t, controller.processNextItem(ctx))
+
+	require.True(t, conflicted)
+	stored, err := controller.wfclientset.ArgoprojV1alpha1().Workflows("argo").Get(ctx, "queued", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NoError(t, hydratorfake.Always.Hydrate(ctx, stored))
+	assert.Equal(t, wfv1.WorkflowPending, stored.Status.Phase)
+	assert.True(t, stored.Status.Suspended)
+	assert.Contains(t, stored.Status.Nodes, "queued")
+	assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, "q-suspend").Status.Phase)
+}
+
 func TestPendingTerminateActionBypassesParallelism(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	// like spec.shutdown: Terminate (TestParallelism), a pending Terminate action is never
@@ -572,6 +735,45 @@ spec:
 		assert.Equal(t, wfv1.ShutdownStrategyTerminate, wf.Status.Shutdown)
 	})
 	assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, "d-terminate").Status.Phase)
+}
+
+func TestStaleTerminateActionDoesNotBypassParallelism(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// a Terminate pinned to a deleted predecessor of the same name is failed by the drain, so it
+	// must not admit the replacement past the parallelism limit
+	cancel, controller := newController(ctx,
+		wfv1.MustUnmarshalWorkflow(freshWf),
+		wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: replaced
+  namespace: argo
+  uid: new-uid
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container:
+        image: argoproj/argosay:v2
+`),
+		newTestAction("r-terminate", "replaced", wfv1.ActionTypeTerminate, func(a *wfv1.WorkflowAction) {
+			a.Spec.WorkflowRef.UID = "old-uid"
+		}),
+		func(x *WorkflowController) { x.Config.Parallelism = 1 },
+	)
+	defer cancel()
+
+	assert.True(t, controller.processNextItem(ctx))
+	assert.True(t, controller.processNextItem(ctx))
+
+	expectNamespacedWorkflow(ctx, controller, "argo", "replaced", func(wf *wfv1.Workflow) {
+		assert.Equal(t, wfv1.WorkflowPending, wf.Status.Phase)
+		assert.Empty(t, wf.Status.Nodes, "a postponed workflow must not start")
+	})
+	a := getTestAction(t, controller, "r-terminate")
+	assert.Equal(t, wfv1.WorkflowActionFailed, a.Status.Phase)
+	assert.Equal(t, wfv1.WorkflowActionReasonWorkflowNotFound, a.Status.Reason)
 }
 
 func TestAppliedActionsPrune(t *testing.T) {
@@ -660,6 +862,73 @@ func TestStartSuspendedNotReappliedWhilePending(t *testing.T) {
 
 	assert.False(t, woc.wf.Status.Suspended)
 	assert.Nil(t, woc.wf.Spec.Suspend)
+}
+
+func TestStartSuspendedNotReappliedAfterResumeWhileUnknown(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// PDB creation fails after the startSuspended suspension and a Resume were applied, so the
+	// workflow is persisted resumed but still in the Unknown phase. The next reconcile must not
+	// suspend it again: the Resume is already recorded, so it would not be replayed.
+	wf := wfv1.MustUnmarshalWorkflow(freshWf)
+	wf.Spec.StartSuspended = new(true)
+	wf.Spec.PodDisruptionBudget = &policyv1.PodDisruptionBudgetSpec{}
+	cancel, controller := newController(ctx, wf, newTestAction("r1", "fresh", wfv1.ActionTypeResume))
+	defer cancel()
+	pdbFails := true
+	controller.kubeclientset.(*fake.Clientset).PrependReactor("create", "poddisruptionbudgets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if pdbFails {
+			return true, nil, apierr.NewInternalError(fmt.Errorf("pdb create failed"))
+		}
+		return false, nil, nil
+	})
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	require.Equal(t, wfv1.WorkflowUnknown, woc.wf.Status.Phase)
+	require.False(t, woc.wf.Status.Suspended)
+	require.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, "r1").Status.Phase)
+
+	pdbFails = false
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+	assert.False(t, woc.wf.Status.Suspended)
+	assert.False(t, woc.wf.Spec.SuspendRequested())
+}
+
+func TestStartSuspendedNotReappliedAfterOldClientResumeWhileUnknown(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// as above, with the resume made by an old client clearing spec.suspend
+	wf := wfv1.MustUnmarshalWorkflow(freshWf)
+	wf.Spec.StartSuspended = new(true)
+	wf.Spec.PodDisruptionBudget = &policyv1.PodDisruptionBudgetSpec{}
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	pdbFails := true
+	controller.kubeclientset.(*fake.Clientset).PrependReactor("create", "poddisruptionbudgets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if pdbFails {
+			return true, nil, apierr.NewInternalError(fmt.Errorf("pdb create failed"))
+		}
+		return false, nil, nil
+	})
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	require.Equal(t, wfv1.WorkflowUnknown, woc.wf.Status.Phase)
+	require.True(t, woc.wf.Status.Suspended)
+
+	resumed := woc.wf.DeepCopy()
+	resumed.Spec.Suspend = nil
+	woc = newWorkflowOperationCtx(ctx, resumed, controller)
+	woc.operate(ctx)
+	require.Equal(t, wfv1.WorkflowUnknown, woc.wf.Status.Phase)
+	require.False(t, woc.wf.Status.Suspended)
+
+	pdbFails = false
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+	assert.False(t, woc.wf.Status.Suspended)
 }
 
 func TestCreationTimeSpecSuspendNotCountedAsDeprecated(t *testing.T) {
@@ -803,6 +1072,52 @@ func TestStartSuspendedFalseOverridesDefaults(t *testing.T) {
 	defer cancel2()
 	woc = newWorkflowOperationCtx(ctx, wf, controller2)
 	woc.operate(ctx)
+	assert.False(t, woc.wf.Status.Suspended)
+	assert.NotEmpty(t, woc.wf.Status.Nodes)
+}
+
+func TestRetryIgnoresStartSuspendedDefaultAddedLater(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// the workflow ran, and failed, before the operator added startSuspended to workflowDefaults,
+	// so neither its spec nor its stored spec carries the field
+	wf := wfv1.MustUnmarshalWorkflow(freshWf)
+	wf.Status.Phase = wfv1.WorkflowFailed
+	wf.Status.Nodes = wfv1.Nodes{"fresh": {ID: "fresh", Name: "fresh", Type: wfv1.NodeTypePod, Phase: wfv1.NodeFailed}}
+	retried, _, err := util.FormulateRetryWorkflow(ctx, wf, false, "", nil)
+	require.NoError(t, err)
+
+	cancel, controller := newController(ctx, retried, func(x *WorkflowController) {
+		x.Config.WorkflowDefaults = &wfv1.Workflow{Spec: wfv1.WorkflowSpec{StartSuspended: new(true)}}
+	})
+	defer cancel()
+	woc := newWorkflowOperationCtx(ctx, retried, controller)
+	woc.operate(ctx)
+
+	assert.False(t, woc.wf.Status.Suspended)
+	assert.NotEmpty(t, woc.wf.Status.Nodes)
+}
+
+func TestRetryAfterStartSuspendedTerminated(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// started suspended, then terminated without ever being resumed
+	wf := wfv1.MustUnmarshalWorkflow(freshWf)
+	wf.Spec.StartSuspended = new(true)
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	require.True(t, woc.wf.Status.Suspended)
+
+	woc.wf.Status.Shutdown = wfv1.ShutdownStrategyTerminate
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	require.True(t, woc.wf.Status.Fulfilled())
+
+	retried, _, err := util.FormulateRetryWorkflow(ctx, woc.wf, false, "", nil)
+	require.NoError(t, err)
+	woc = newWorkflowOperationCtx(ctx, retried, controller)
+	woc.operate(ctx)
+
 	assert.False(t, woc.wf.Status.Suspended)
 	assert.NotEmpty(t, woc.wf.Status.Nodes)
 }
@@ -1004,4 +1319,97 @@ func TestWorkflowActionGCWaitsForTTL(t *testing.T) {
 	assert.True(t, wfc.processNextActionGCItem(ctx))
 	_, err := wfc.wfclientset.ArgoprojV1alpha1().WorkflowActions("argo").Get(ctx, "keep-me", metav1.GetOptions{})
 	require.NoError(t, err)
+}
+
+func TestRecordActionOutcomeSkipsReplacement(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	// The evaluated action was deleted and recreated under the same name before its outcome was
+	// written: the replacement must stay Pending for its own evaluation.
+	replacement := newTestAction("same-name", "suspend", wfv1.ActionTypeResume, func(a *wfv1.WorkflowAction) {
+		a.UID = "uid-replacement"
+	})
+	cancel, wfc := newController(ctx, replacement)
+	defer cancel()
+
+	evaluated := newTestAction("same-name", "suspend", wfv1.ActionTypeSuspend)
+	wfc.recordActionOutcome(ctx, evaluated, wfv1.WorkflowActionSucceeded, "", "")
+
+	a := getTestAction(t, wfc, "same-name")
+	assert.Equal(t, types.UID("uid-replacement"), a.UID)
+	assert.Empty(t, a.Status.Phase)
+}
+
+// enforceActionDeleteUIDPrecondition makes the fake clientset honour a delete's UID precondition,
+// as the API server does; the fake object tracker ignores preconditions.
+func enforceActionDeleteUIDPrecondition(wfc *WorkflowController) {
+	client := wfc.wfclientset.(*fakewfclientset.Clientset)
+	client.PrependReactor("delete", workflow.WorkflowActionPlural, func(action k8stesting.Action) (bool, runtime.Object, error) {
+		del := action.(k8stesting.DeleteAction)
+		p := del.GetDeleteOptions().Preconditions
+		if p == nil || p.UID == nil {
+			return false, nil, nil
+		}
+		// a missing object falls through to the default reactor, which reports it NotFound
+		if live, err := client.Tracker().Get(del.GetResource(), del.GetNamespace(), del.GetName()); err == nil {
+			if uid := live.(metav1.Object).GetUID(); uid != *p.UID {
+				return true, nil, apierr.NewConflict(del.GetResource().GroupResource(), del.GetName(),
+					fmt.Errorf("precondition failed: UID in precondition: %v, UID in object meta: %v", *p.UID, uid))
+			}
+		}
+		return false, nil, nil
+	})
+}
+
+func TestWorkflowActionGCSparesReplacement(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	completed := metav1.Time{Time: time.Now().Add(-time.Minute)}
+	expired := newTestAction("reused", "gone-wf", wfv1.ActionTypeTerminate, func(a *wfv1.WorkflowAction) {
+		a.Status = wfv1.WorkflowActionStatus{Phase: wfv1.WorkflowActionSucceeded, CompletionTime: &completed}
+	})
+	replacement := newTestAction("reused", "gone-wf", wfv1.ActionTypeTerminate, func(a *wfv1.WorkflowAction) {
+		a.UID = "uid-replacement"
+	})
+	cancel, wfc := newController(ctx, replacement, func(wfc *WorkflowController) {
+		wfc.Config.WorkflowActionTTLSeconds = ptr.To[int64](0)
+	})
+	defer cancel()
+	enforceActionDeleteUIDPrecondition(wfc)
+	// the informer still holds the expired action that the API server has since replaced
+	require.NoError(t, wfc.wfActionInformer.GetStore().Update(expired))
+
+	wfc.wfActionGCQueue.Add("argo/reused")
+	assert.True(t, wfc.processNextActionGCItem(ctx))
+
+	a := getTestAction(t, wfc, "reused")
+	assert.Equal(t, types.UID("uid-replacement"), a.UID)
+	assert.Equal(t, 0, wfc.wfActionGCQueue.NumRequeues("argo/reused"))
+}
+
+func TestWorkflowActionGCRetriesTransientDeleteError(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	completed := metav1.Time{Time: time.Now().Add(-time.Minute)}
+	done := newTestAction("gc-retry", "gone-wf", wfv1.ActionTypeTerminate, func(a *wfv1.WorkflowAction) {
+		a.Status = wfv1.WorkflowActionStatus{Phase: wfv1.WorkflowActionSucceeded, CompletionTime: &completed}
+	})
+	cancel, wfc := newController(ctx, done, func(wfc *WorkflowController) {
+		wfc.Config.WorkflowActionTTLSeconds = ptr.To[int64](0)
+	})
+	defer cancel()
+	failures := 1
+	wfc.wfclientset.(*fakewfclientset.Clientset).PrependReactor("delete", workflow.WorkflowActionPlural, func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failures > 0 {
+			failures--
+			return true, nil, apierr.NewServiceUnavailable("etcd leader changed")
+		}
+		return false, nil, nil
+	})
+
+	wfc.wfActionGCQueue.Add("argo/gc-retry")
+	assert.True(t, wfc.processNextActionGCItem(ctx))
+	require.Equal(t, 1, wfc.wfActionGCQueue.NumRequeues("argo/gc-retry"), "a transient delete failure is retried")
+
+	assert.True(t, wfc.processNextActionGCItem(ctx))
+	_, err := wfc.wfclientset.ArgoprojV1alpha1().WorkflowActions("argo").Get(ctx, "gc-retry", metav1.GetOptions{})
+	assert.True(t, apierr.IsNotFound(err))
+	assert.Equal(t, 0, wfc.wfActionGCQueue.NumRequeues("argo/gc-retry"))
 }

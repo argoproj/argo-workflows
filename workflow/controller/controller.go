@@ -219,7 +219,7 @@ type WorkflowController struct {
 	hotWorkersAtStart atomic.Int32
 	wfActionInformer  cache.SharedIndexInformer
 	wfActionQueue     workqueue.TypedRateLimitingInterface[string]
-	wfActionGCQueue   workqueue.TypedDelayingInterface[string]
+	wfActionGCQueue   workqueue.TypedRateLimitingInterface[string]
 
 	// progressPatchTickDuration defines how often the executor will patch pod annotations if an updated progress is found.
 	// Default is 1m and can be configured using the env var ARGO_PROGRESS_PATCH_TICK_DURATION.
@@ -379,7 +379,7 @@ func NewWorkflowController(ctx context.Context, restConfig *rest.Config, kubecli
 	wfc.throttler = wfc.newThrottler()
 	wfc.wfArchiveQueue = wfc.metrics.RateLimiterWithBusyWorkers(ctx, workqueue.DefaultTypedControllerRateLimiter[string](), "workflow_archive_queue")
 	wfc.wfActionQueue = wfc.metrics.RateLimiterWithBusyWorkers(ctx, workqueue.DefaultTypedControllerRateLimiter[string](), "workflow_action_queue")
-	wfc.wfActionGCQueue = workqueue.NewTypedDelayingQueueWithConfig(workqueue.TypedDelayingQueueConfig[string]{Name: "workflow_action_gc_queue"})
+	wfc.wfActionGCQueue = workqueue.NewTypedRateLimitingQueueWithConfig(workqueue.DefaultTypedControllerRateLimiter[string](), workqueue.TypedRateLimitingQueueConfig[string]{Name: "workflow_action_gc_queue"})
 
 	return &wfc, nil
 }
@@ -1156,7 +1156,7 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 	// use) spec.shutdown, the controller-accepted status.shutdown, or a still-pending
 	// Terminate WorkflowAction that operate() has yet to drain.
 	pendingActions := wfc.pendingActionsForKey(key)
-	terminating := wf.EffectiveShutdown() == wfv1.ShutdownStrategyTerminate || hasPendingTerminate(pendingActions)
+	terminating := wf.EffectiveShutdown() == wfv1.ShutdownStrategyTerminate || hasPendingTerminate(pendingActions, wf.UID)
 
 	// A Running workflow must never be postponed, even if the throttler no longer admits
 	// it (e.g. it was removed when an archive attempt failed mid-flight): skipping
@@ -1173,6 +1173,14 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 			// runs, so no pods are created for the postponed workflow.
 			woc := newWorkflowOperationCtx(ctx, wf, wfc)
 			ctx = logging.WithLogger(ctx, woc.log)
+			// Hydrate as the admitted path does: a retried workflow keeps its nodes, which may be
+			// offloaded, and persisting an unhydrated workflow after a conflict would drop them.
+			if err = wfc.hydrator.Hydrate(ctx, woc.wf); err != nil {
+				woc.log.WithError(err).Error(ctx, "hydration failed")
+				ctx = woc.markWorkflowError(ctx, err)
+				woc.persistUpdates(ctx)
+				return true
+			}
 			// Resolve execWf as operate() does: startSuspended may come from a
 			// workflowTemplateRef or the controller's workflowDefaults, and this may be the
 			// reconcile that moves the workflow out of Unknown, so the one-time validation and
@@ -1591,7 +1599,7 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 					// Called too when the workflow completes, which the filter then rejects.
 					wfc.pooledTaskSetsGone.forget(un.GetUID())
 					// actions bound to this workflow can never be drained now
-					wfc.settlePendingActions(ctx, un, wfv1.WorkflowActionReasonWorkflowNotFound)
+					wfc.settleDroppedWorkflowActions(ctx, un)
 				},
 			},
 		},

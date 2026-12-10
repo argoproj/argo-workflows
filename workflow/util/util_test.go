@@ -1056,9 +1056,42 @@ func TestFormulateRetryWorkflow(t *testing.T) {
 			assert.False(t, *wf.Status.StoredWorkflowSpec.StartSuspended)
 		})
 		t.Run("Unset", func(t *testing.T) {
+			// a startSuspended added to workflowDefaults after the workflow ran must not apply
 			wf, _, err := FormulateRetryWorkflow(ctx, newWf(nil, nil), false, "", nil)
 			require.NoError(t, err)
-			assert.Nil(t, wf.Spec.StartSuspended)
+			require.NotNil(t, wf.Spec.StartSuspended)
+			assert.False(t, *wf.Spec.StartSuspended)
+			assert.Nil(t, wf.Status.StoredWorkflowSpec)
+			// from a workflowTemplateRef
+			wf = newWf(nil, nil)
+			wf.Status.StoredWorkflowSpec = &wfv1.WorkflowSpec{}
+			wf, _, err = FormulateRetryWorkflow(ctx, wf, false, "", nil)
+			require.NoError(t, err)
+			require.NotNil(t, wf.Spec.StartSuspended)
+			assert.False(t, *wf.Spec.StartSuspended)
+			require.NotNil(t, wf.Status.StoredWorkflowSpec.StartSuspended)
+			assert.False(t, *wf.Status.StoredWorkflowSpec.StartSuspended)
+		})
+		t.Run("SuspensionCleared", func(t *testing.T) {
+			// terminated while still start-suspended: the suspension and its mirrors go too
+			wf := newWf(new(true), new(true))
+			wf.Spec.Suspend = new(true)
+			wf.Status.StoredWorkflowSpec.Suspend = new(true)
+			wf.Status.Suspended = true
+			wf, _, err := FormulateRetryWorkflow(ctx, wf, false, "", nil)
+			require.NoError(t, err)
+			assert.Nil(t, wf.Spec.Suspend)
+			assert.Nil(t, wf.Status.StoredWorkflowSpec.Suspend)
+			assert.False(t, wf.Status.Suspended)
+		})
+		t.Run("UserSuspendKept", func(t *testing.T) {
+			// a spec.suspend not created by startSuspended is kept, as before WorkflowActions
+			wf := newWf(nil, nil)
+			wf.Spec.Suspend = new(true)
+			wf, _, err := FormulateRetryWorkflow(ctx, wf, false, "", nil)
+			require.NoError(t, err)
+			require.NotNil(t, wf.Spec.Suspend)
+			assert.True(t, *wf.Spec.Suspend)
 		})
 	})
 	t.Run("DAG", func(t *testing.T) {

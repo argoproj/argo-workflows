@@ -171,6 +171,28 @@ func (wfc *WorkflowController) settlePendingActions(ctx context.Context, un *uns
 	}
 }
 
+// settleDroppedWorkflowActions settles the pending actions of a workflow the workflow informer's
+// handler dropped. The handler drops a workflow both when it is deleted and when it completes:
+// FilteringResourceEventHandler calls OnDelete with the old, pre-completion object as the
+// completed label flips its filter. A workflow the informer still holds under the same UID
+// therefore completed rather than went away, so settle against that current object: its
+// status.appliedActions includes any action applied in the completing write, and the rest fail
+// as WorkflowCompleted, not WorkflowNotFound.
+func (wfc *WorkflowController) settleDroppedWorkflowActions(ctx context.Context, un *unstructured.Unstructured) {
+	obj, exists, err := wfc.wfInformer.GetStore().GetByKey(indexes.WorkflowIndexValue(un.GetNamespace(), un.GetName()))
+	if err == nil && exists {
+		if current, ok := obj.(*unstructured.Unstructured); ok && current.GetUID() == un.GetUID() {
+			if reconciliationNeeded(current) {
+				// back in play since (argo retry): operate() drains its actions
+				return
+			}
+			wfc.settlePendingActions(ctx, current, wfv1.WorkflowActionReasonWorkflowCompleted)
+			return
+		}
+	}
+	wfc.settlePendingActions(ctx, un, wfv1.WorkflowActionReasonWorkflowNotFound)
+}
+
 // nameReplaced reports whether the informer now holds a different workflow under un's name.
 func (wfc *WorkflowController) nameReplaced(un *unstructured.Unstructured) bool {
 	obj, exists, err := wfc.wfInformer.GetStore().GetByKey(indexes.WorkflowIndexValue(un.GetNamespace(), un.GetName()))
@@ -216,6 +238,10 @@ func (wfc *WorkflowController) recordActionOutcome(ctx context.Context, a *wfv1.
 				return true, nil
 			}
 			return !errorsutil.IsTransientErr(ctx, getErr), getErr
+		}
+		if latest.UID != a.UID {
+			// the action was deleted and recreated under the same name: this outcome is not its
+			return true, nil
 		}
 		if latest.Status.Fulfilled() {
 			wfc.enqueueActionGC(latest)
@@ -288,15 +314,14 @@ func (wfc *WorkflowController) pendingActionsForKey(key string) []*wfv1.Workflow
 	return wfc.pendingActionsFor(namespace, name)
 }
 
-// hasPendingTerminateAction reports whether a pending Terminate action targets the workflow with
-// the given "namespace/name" key. It backs the throttler admission check: a Terminate must never
-// be postponed by the parallelism limit.
-func (wfc *WorkflowController) hasPendingTerminateAction(key string) bool {
-	return hasPendingTerminate(wfc.pendingActionsForKey(key))
-}
-
-func hasPendingTerminate(actions []*wfv1.WorkflowAction) bool {
-	return slices.ContainsFunc(actions, func(a *wfv1.WorkflowAction) bool { return a.Spec.Action == wfv1.ActionTypeTerminate })
+// hasPendingTerminate reports whether one of the pending actions is a Terminate aimed at the
+// workflow with the given UID. It backs the throttler admission check: a Terminate must never be
+// postponed by the parallelism limit, but one pinned to a predecessor of the same name will be
+// failed by the drain and must not let its replacement bypass admission.
+func hasPendingTerminate(actions []*wfv1.WorkflowAction, uid types.UID) bool {
+	return slices.ContainsFunc(actions, func(a *wfv1.WorkflowAction) bool {
+		return a.Spec.Action == wfv1.ActionTypeTerminate && actionTargets(a, uid)
+	})
 }
 
 // actionResult is a drained action outcome awaiting persistence of its workflow effect.
@@ -339,8 +364,12 @@ func (woc *wfOperationCtx) actionReconciliation(ctx context.Context) {
 			woc.controller.failActionOutcome(ctx, a, wfv1.WorkflowActionReasonInvalidAction, err.Error())
 			continue
 		}
+		// Record no-ops too: if the controller stops after the write but before reporting the
+		// outcomes, the replay must skip every action this drain evaluated, as a no-op here
+		// (Suspend of a suspended workflow) may not be one against the state a later action left.
+		// A no-op alone does not force a write: with nothing persisted, the replay sees this state.
+		woc.wf.Status.AppliedActions = append(woc.wf.Status.AppliedActions, string(a.UID))
 		if changed {
-			woc.wf.Status.AppliedActions = append(woc.wf.Status.AppliedActions, string(a.UID))
 			woc.updated = true
 		}
 		woc.pendingActionResults = append(woc.pendingActionResults, actionResult{action: a, phase: wfv1.WorkflowActionSucceeded})
@@ -379,6 +408,7 @@ func (woc *wfOperationCtx) applyAction(ctx context.Context, a *wfv1.WorkflowActi
 		woc.commitWorkflowCopy(wfCopy)
 		woc.execWf.Spec.Suspend = nil
 		if changed {
+			woc.disarmStartSuspended()
 			woc.copyActorLabels(a)
 		}
 		return changed, nil
@@ -437,7 +467,7 @@ func (woc *wfOperationCtx) commitWorkflowCopy(wfCopy *wfv1.Workflow) {
 // from a workflowTemplateRef or the controller's workflowDefaults. StartedAt cannot serve as the
 // marker because a workflow parked Pending on a synchronization lock has none, and a Resume in
 // that state must not be undone on the next reconcile. Retry turns startSuspended off, as it
-// returns the workflow to Unknown.
+// returns the workflow to Unknown, and so does a resume accepted while still Unknown.
 func (woc *wfOperationCtx) suspendReconciliation(ctx context.Context) {
 	firstReconcile := woc.wf.Status.Phase == wfv1.WorkflowUnknown
 	if firstReconcile && woc.execWf.Spec.StartSuspendedRequested() && !woc.ShouldSuspend() {
@@ -453,6 +483,25 @@ func (woc *wfOperationCtx) suspendReconciliation(ctx context.Context) {
 		deprecation.Record(ctx, deprecation.WorkflowSpecSuspend)
 	}
 	woc.wf.Status.Suspended = specSuspended
+	woc.updated = true
+	if !specSuspended {
+		woc.disarmStartSuspended()
+	}
+}
+
+// disarmStartSuspended turns spec.startSuspended off when a resume is accepted before the workflow
+// has left the Unknown phase, as Retry does. The one-time startSuspended check keys on that phase,
+// and a reconcile can persist the resume yet stay Unknown (PDB creation failed): without this, the
+// next reconcile would suspend the workflow again, and the recorded Resume is not replayed.
+func (woc *wfOperationCtx) disarmStartSuspended() {
+	if woc.wf.Status.Phase != wfv1.WorkflowUnknown || !woc.execWf.Spec.StartSuspendedRequested() {
+		return
+	}
+	woc.wf.Spec.StartSuspended = new(false) //nolint:forbidigo // not-woc-misuse
+	woc.execWf.Spec.StartSuspended = new(false)
+	if woc.wf.Status.StoredWorkflowSpec != nil {
+		woc.wf.Status.StoredWorkflowSpec.StartSuspended = new(false)
+	}
 	woc.updated = true
 }
 
@@ -563,6 +612,7 @@ func (wfc *WorkflowController) processNextActionGCItem(ctx context.Context) bool
 
 	obj, exists, err := wfc.wfActionInformer.GetStore().GetByKey(key)
 	if err != nil || !exists {
+		wfc.wfActionGCQueue.Forget(key)
 		return true
 	}
 	a, ok := obj.(*wfv1.WorkflowAction)
@@ -579,8 +629,15 @@ func (wfc *WorkflowController) processNextActionGCItem(ctx context.Context) bool
 	}
 	log := logging.RequireLoggerFromContext(ctx).WithField("workflowaction", key)
 	log.Info(ctx, "Deleting workflow action due to TTL")
-	err = wfc.wfclientset.ArgoprojV1alpha1().WorkflowActions(namespace).Delete(ctx, name, metav1.DeleteOptions{})
-	if err != nil && !apierr.IsNotFound(err) {
+	// the UID precondition stops a replacement created under the same name being deleted in its place
+	err = wfc.wfclientset.ArgoprojV1alpha1().WorkflowActions(namespace).Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &a.UID}})
+	switch {
+	case err == nil, apierr.IsNotFound(err), apierr.IsConflict(err):
+		wfc.wfActionGCQueue.Forget(key)
+	case errorsutil.IsTransientErr(ctx, err):
+		wfc.wfActionGCQueue.AddRateLimited(key)
+	default:
+		wfc.wfActionGCQueue.Forget(key)
 		log.WithError(err).Error(ctx, "Failed to delete workflow action")
 	}
 	return true
