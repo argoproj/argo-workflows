@@ -117,6 +117,7 @@ func validateProxyParams(proxy *SessionProxy) error {
 
 // NewSessionProxy creates a new SessionProxy with the given configuration
 func NewSessionProxy(ctx context.Context, config SessionProxyConfig) (*SessionProxy, error) {
+	useOurLoggerForQueries(ctx)
 	dbType := dbTypeFromConfig(&config.DBConfig)
 	proxy := &SessionProxy{
 		kubectlConfig: config.KubectlConfig,
