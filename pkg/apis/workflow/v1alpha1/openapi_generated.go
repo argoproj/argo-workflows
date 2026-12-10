@@ -8867,7 +8867,7 @@ func schema_pkg_apis_workflow_v1alpha1_WorkflowSpec(ref common.ReferenceCallback
 					},
 					"suspend": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Suspend will suspend the workflow and prevent execution of any future steps in it. Setting it on a started Workflow is deprecated: suspend or resume a running Workflow with a WorkflowAction instead. Setting it at creation time (\"start suspended\") remains supported, as does startSuspended. It is still honored for now, and the controller keeps it in sync with status.suspended.",
+							Description: "Suspend will suspend the workflow and prevent execution of any future steps in it. Setting it on a started Workflow is deprecated: suspend or resume a running Workflow with a WorkflowAction instead. Setting it at creation time still works and is not deprecated, but startSuspended is preferred for that. It is still honored for now, and the controller keeps it in sync with status.suspended.",
 							Type:        []string{"boolean"},
 							Format:      "",
 						},
@@ -9050,7 +9050,7 @@ func schema_pkg_apis_workflow_v1alpha1_WorkflowSpec(ref common.ReferenceCallback
 					},
 					"shutdown": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Shutdown will shutdown the workflow according to its ShutdownStrategy",
+							Description: "Shutdown will shutdown the workflow according to its ShutdownStrategy. Setting it is deprecated: stop or terminate a Workflow with a WorkflowAction instead. It is still honored for now, unless status.shutdown is set.",
 							Type:        []string{"string"},
 							Format:      "",
 						},

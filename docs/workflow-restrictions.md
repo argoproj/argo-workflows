@@ -22,6 +22,7 @@ The allow-listed fields are:
 * `entrypoint`
 * `shutdown`
 * `suspend`
+* `startSuspended`
 * `activeDeadlineSeconds`
 * `priority`
 * `ttlStrategy`

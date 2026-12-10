@@ -17,14 +17,19 @@ If the metric is not present or no longer increasing are no longer using the mon
 
 Stopping or terminating a running Workflow by setting `spec.shutdown` directly is deprecated in favour of creating a [WorkflowAction](workflow-actions.md).
 The `argo` CLI, the Argo Server, the UI and the CronWorkflow `Replace` concurrency policy already use WorkflowActions; this only affects clients that patch the Workflow themselves, and older versions of the CLI and Server.
+The metric increases on every reconciliation of an incomplete Workflow that has `spec.shutdown` set and no `status.shutdown`, so it also counts a Workflow created with `spec.shutdown` set.
 
 ### `workflow spec.suspend`
 
 > v4.2 and after
 
 Suspending a running Workflow by setting `spec.suspend` directly is deprecated.
-Setting `spec.suspend` at creation time, to start a Workflow suspended, is still supported and not counted by the metric; `spec.startSuspended: true` does the same and is preferred.
 To suspend or resume a running Workflow, use a [WorkflowAction](workflow-actions.md).
+The metric increases once each time `spec.suspend` is set on a started Workflow.
+
+To create a Workflow suspended, set `spec.startSuspended: true`.
+It only applies when the Workflow is created, whereas the controller also keeps `spec.suspend` in step with a running Workflow's suspension, for older clients.
+Setting `spec.suspend` at creation time still works, is not deprecated, and is not counted by the metric.
 
 ## Removed features
 

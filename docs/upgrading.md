@@ -296,7 +296,8 @@ Upgrade the workflow controller before, or together with, the Argo Server: a new
 The same applies to the `argo` CLI when used without an Argo Server, which now also needs a running controller for these four commands.
 
 If you maintain your own RBAC rather than using the bundled roles: the workflow controller needs `create`, `get`, `list`, `watch` and `delete` on `workflowactions` and `update` on `workflowactions/status`; the Argo Server needs `create`, `get` and `watch` on `workflowactions`.
-In `client` and `sso` auth modes the action is created with the caller's identity, so roles bound to users or SSO service accounts that could `patch` `workflows` need `create`, `get` and `watch` on `workflowactions` too, or the four endpoints fail with a permission error.
+In `client` auth mode the action is created with the caller's identity, and with SSO or header RBAC with the service account the caller maps to, so roles bound to those users or service accounts that could `patch` `workflows` need `create`, `get` and `watch` on `workflowactions` too, or the four endpoints fail with a permission error.
+`argo node set`, and setting the output parameters of a suspended node in the UI, still update the Workflow directly, so they still need `get` and `update` on `workflows`.
 Without an Argo Server, the credentials the `argo` CLI runs with need `create`, `get` and `watch` on `workflowactions` for `argo stop`, `argo terminate`, `argo suspend` and `argo resume`.
 That includes a workflow step that runs one of these commands under its pod's service account.
 Roles that use a resource wildcard in the `argoproj.io` group silently gain the ability to create actions.

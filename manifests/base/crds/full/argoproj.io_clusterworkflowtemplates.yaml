@@ -6035,8 +6035,10 @@ spec:
                   to run all pods of the workflow as.
                 type: string
               shutdown:
-                description: Shutdown will shutdown the workflow according to its
-                  ShutdownStrategy
+                description: |-
+                  Shutdown will shutdown the workflow according to its ShutdownStrategy.
+                  Setting it is deprecated: stop or terminate a Workflow with a WorkflowAction instead. It is
+                  still honored for now, unless status.shutdown is set.
                 type: string
               startSuspended:
                 description: |-
@@ -6050,9 +6052,9 @@ spec:
                 description: |-
                   Suspend will suspend the workflow and prevent execution of any future steps in it.
                   Setting it on a started Workflow is deprecated: suspend or resume a running Workflow with a
-                  WorkflowAction instead. Setting it at creation time ("start suspended") remains supported,
-                  as does startSuspended. It is still honored for now, and the controller keeps it in sync
-                  with status.suspended.
+                  WorkflowAction instead. Setting it at creation time still works and is not deprecated, but
+                  startSuspended is preferred for that. It is still honored for now, and the controller keeps
+                  it in sync with status.suspended.
                 type: boolean
               synchronization:
                 description: Synchronization holds synchronization lock configuration

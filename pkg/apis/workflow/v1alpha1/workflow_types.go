@@ -344,9 +344,9 @@ type WorkflowSpec struct {
 
 	// Suspend will suspend the workflow and prevent execution of any future steps in it.
 	// Setting it on a started Workflow is deprecated: suspend or resume a running Workflow with a
-	// WorkflowAction instead. Setting it at creation time ("start suspended") remains supported,
-	// as does startSuspended. It is still honored for now, and the controller keeps it in sync
-	// with status.suspended.
+	// WorkflowAction instead. Setting it at creation time still works and is not deprecated, but
+	// startSuspended is preferred for that. It is still honored for now, and the controller keeps
+	// it in sync with status.suspended.
 	Suspend *bool `json:"suspend,omitempty" protobuf:"bytes,9,opt,name=suspend"`
 
 	// StartSuspended creates the workflow in the suspended state. It is honored exactly once, when
@@ -446,7 +446,9 @@ type WorkflowSpec struct {
 	// Metrics are a list of metrics emitted from this Workflow
 	Metrics *Metrics `json:"metrics,omitempty" protobuf:"bytes,32,opt,name=metrics"`
 
-	// Shutdown will shutdown the workflow according to its ShutdownStrategy
+	// Shutdown will shutdown the workflow according to its ShutdownStrategy.
+	// Setting it is deprecated: stop or terminate a Workflow with a WorkflowAction instead. It is
+	// still honored for now, unless status.shutdown is set.
 	Shutdown ShutdownStrategy `json:"shutdown,omitempty" protobuf:"bytes,33,opt,name=shutdown,casttype=ShutdownStrategy"`
 
 	// WorkflowTemplateRef holds a reference to a WorkflowTemplate for execution
