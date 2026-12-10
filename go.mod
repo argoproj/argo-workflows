@@ -1,6 +1,6 @@
 module github.com/argoproj/argo-workflows/v4
 
-go 1.26.10
+go 1.26.12
 
 require (
 	cloud.google.com/go/storage v1.63.1
