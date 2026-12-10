@@ -134,8 +134,8 @@ schema = 3
     version = "v1.33.28"
     hash = "sha256-TheJv8mjn6FJOIIbMshH1cAxaedL1My0mRSe9zkz9LU="
   [mod."github.com/aws/aws-sdk-go-v2/credentials"]
-    version = "v1.21.9"
-    hash = "sha256-hgdC0g1Tzhy5pQtvhZMs7uzNvKSKVaOpe1x0eIbdjSI="
+    version = "v1.21.10"
+    hash = "sha256-PDlr8vjw3H4JbUWh6HNsNU4eXeQFNUCBqz2zjy5TNTQ="
   [mod."github.com/aws/aws-sdk-go-v2/feature/ec2/imds"]
     version = "v1.20.13"
     hash = "sha256-Dk4hX4+OmvNW80ML/R0Vt+Kn6zzZNVl8o3KYxskm8qQ="
@@ -179,8 +179,8 @@ schema = 3
     version = "v1.117.1"
     hash = "sha256-+D/jzM6zTEvPG5LU423ljGdW74W+Y3qXOcTXBJUY4Uc="
   [mod."github.com/aws/aws-sdk-go-v2/service/signin"]
-    version = "v1.14.4"
-    hash = "sha256-gHTxiXLKU333lZkt48ZYfdjlgXPYbWP85VnAaFnaHHs="
+    version = "v1.15.0"
+    hash = "sha256-vEEZpZzMW5N7tKA8LbPYbeBLpxDxbLS/OzwCMDLfmOA="
   [mod."github.com/aws/aws-sdk-go-v2/service/sns"]
     version = "v1.48.3"
     hash = "sha256-w8ZvQCCPtztEeOR9ySjdaLB8PoHOEaGEw0ttS7GDFu8="
@@ -188,14 +188,14 @@ schema = 3
     version = "v1.53.3"
     hash = "sha256-xiAbke6Qmm1uQUNaAqg4d+tyJJt0JtYkwXzTobjYtrE="
   [mod."github.com/aws/aws-sdk-go-v2/service/sso"]
-    version = "v1.39.9"
-    hash = "sha256-hSiaPX+V5ZpJ6EgWqlx4zpfdRh/g+f0cbeQ8faFYhNs="
+    version = "v1.40.0"
+    hash = "sha256-N81m9QXnblLkcpF1U4Dz7HRBUchunPwg5EqMgLxxMoo="
   [mod."github.com/aws/aws-sdk-go-v2/service/ssooidc"]
-    version = "v1.44.9"
-    hash = "sha256-ih7+ORvQ78fC/OEonA9awWiQgA4fLH5jhXGj25BbE3I="
+    version = "v1.45.0"
+    hash = "sha256-BhKUnw9utO3p3m+kUtfpRoKjlEiSpLiDEPx3dCEHIk4="
   [mod."github.com/aws/aws-sdk-go-v2/service/sts"]
-    version = "v1.55.1"
-    hash = "sha256-QWCiupfl52L0t2R1/WX3u27D9pnJhgFW6TsOvRwAJ/Y="
+    version = "v1.56.0"
+    hash = "sha256-HeXBEHfZujYZ860vVK+x2nbxdRRdoaBsnJp8DS3lPEw="
   [mod."github.com/aws/smithy-go"]
     version = "v1.29.0"
     hash = "sha256-drniufNju12iiRaHv4mg+e7O06kqe3g5dZpl13/mDxw="
