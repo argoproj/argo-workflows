@@ -131,8 +131,8 @@ schema = 3
     version = "v1.7.29"
     hash = "sha256-oKFda/W6XGYwNix+Ux1Be5kolVwoMHs+xY6vrkLBKD4="
   [mod."github.com/aws/aws-sdk-go-v2/config"]
-    version = "v1.33.28"
-    hash = "sha256-TheJv8mjn6FJOIIbMshH1cAxaedL1My0mRSe9zkz9LU="
+    version = "v1.33.29"
+    hash = "sha256-Eqa2nOJg7tFqGko7cn29zcilSWqcDJ2Q9e5+xk5ictA="
   [mod."github.com/aws/aws-sdk-go-v2/credentials"]
     version = "v1.21.10"
     hash = "sha256-PDlr8vjw3H4JbUWh6HNsNU4eXeQFNUCBqz2zjy5TNTQ="
