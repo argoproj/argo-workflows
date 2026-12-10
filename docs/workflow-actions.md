@@ -68,14 +68,16 @@ status:
 | Phase | Reason | Meaning |
 |---|---|---|
 | `Pending` (or empty) | | The controller has not yet processed the action. |
-| `Succeeded` | | The action was applied, or was already in effect (actions are idempotent). |
+| `Succeeded` | | The action was applied, or the Workflow was already in the requested state, for example a Suspend of a suspended Workflow. |
 | `Failed` | `WorkflowNotFound` | The target Workflow does not exist, or exists with a different `uid` than the one in `workflowRef`. The action is not retried. |
 | `Failed` | `WorkflowCompleted` | The target Workflow already completed. |
-| `Failed` | `InvalidAction` | The action could not be applied, for example a `nodeFieldSelector` matching no suspended nodes; `message` has the details. |
+| `Failed` | `InvalidAction` | The action could not be applied, for example a `nodeFieldSelector` matching no suspended nodes, as when repeating a Stop or Resume whose nodes an earlier action already completed; `message` has the details. |
 
 A Stop or Terminate accepted by the controller is recorded in the Workflow's `status.shutdown`, which supersedes `spec.shutdown`.
-The Workflow's `status.suspended` records the suspension state accepted by the controller, mirrored with the deprecated `spec.suspend` so older clients can still suspend and resume; Resume clears both.
+The Workflow's `status.suspended` records the suspension state accepted by the controller, mirrored with the deprecated `spec.suspend` so older clients can still suspend and resume.
+A Resume without a `nodeFieldSelector` clears both; with one, it completes only the matching suspend nodes and leaves both unchanged.
 The requester's identity labels on the action (set by the Argo Server) are copied to the Workflow when the action is applied, replacing those of any earlier action.
+Anyone who can create a WorkflowAction can set these labels themselves, so for an action created directly with `kubectl` they are only a claim; the Kubernetes audit log records who created it.
 When an action is applied, the controller emits an Event on both the action and the Workflow.
 When an action fails, for example with `InvalidAction`, the only Event is on the action.
 Pending actions are applied in `creationTimestamp` order; two actions created within the same second have no defined order relative to each other.
@@ -131,4 +133,5 @@ Setting `spec.suspend` at creation time ("start suspended") remains supported; `
 `spec.startSuspended` is honored once, before anything has run: retrying the Workflow sets it to `false`, so the retry does not suspend again.
 An Argo Server v4.2 or later requires a workflow controller v4.2 or later to perform actions; against an older controller the action endpoints time out after 30 seconds.
 This applies to the `argo` CLI without an Argo Server too (the Kubernetes API mode): it creates a WorkflowAction and waits for the controller, so the controller must be running, and the WorkflowAction CRD installed, for `argo stop`, `argo terminate`, `argo suspend` and `argo resume` to work.
-When the endpoints do time out, the action has still been recorded and is applied once the controller gets to it; `kubectl get wfa` shows its outcome.
+When the endpoints do time out, the action stays recorded and the controller may still apply it.
+It can also still fail, for example with `WorkflowCompleted` if the Workflow completes first, so check its [outcome](#outcome) with `kubectl get wfa`.

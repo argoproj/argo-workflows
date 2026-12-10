@@ -301,7 +301,7 @@ Without an Argo Server, the credentials the `argo` CLI runs with need `create`, 
 That includes a workflow step that runs one of these commands under its pod's service account.
 Roles that use a resource wildcard in the `argoproj.io` group silently gain the ability to create actions.
 
-The four endpoints now wait up to 30 seconds for the controller to apply the action and return `DeadlineExceeded` if it has not; the action is still recorded and applied later.
+The four endpoints now wait up to 30 seconds for the controller to apply the action and return `DeadlineExceeded` if it has not; the action stays recorded, the controller may still apply it, and its `status` shows the outcome.
 Setting `spec.shutdown` or `spec.suspend` on a running Workflow directly is deprecated.
 
 ## Upgrading to v4.1.2
