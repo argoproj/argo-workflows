@@ -10,7 +10,7 @@ rec {
   # Hash of https://go.dev/dl/go<goVersion>.src.tar.gz; update it with goVersion:
   #   nix store prefetch-file https://go.dev/dl/go<goVersion>.src.tar.gz
   # Only used while nixpkgs' Go is older than goVersion and the flake builds Go itself.
-  goSrcHash = "sha256-c8+4VxrsDAEXdofbhxY9Rqog6XeWcncokaoXZU2aYJk=";
+  goSrcHash = "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k=";
   version = "latest";
   env = {
     DEFAULT_REQUEUE_TIME = "1s";
