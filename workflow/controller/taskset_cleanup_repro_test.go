@@ -307,6 +307,130 @@ spec:
 	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
 }
 
+// Same losing-exit rule on the size-limit path: when the completing update is
+// rejected as too large but the terminal-Error fallback persist goes through,
+// the removed entries must stay removed — a terminal workflow is never
+// reconciled again, so restored entries would linger uncleaned.
+func TestTaskSetEntriesStayRemovedWhenSizeErrPersistSucceeds(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(`
+metadata:
+  name: http-chain
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: driver
+        template: http
+      - name: component
+        template: http
+        depends: driver
+  - name: http
+    http:
+      url: https://example.com
+`)
+	cancel, controller := newController(ctx, wf, defaultServiceAccount)
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
+	require.NotNil(t, driver)
+	r4SetPodsPhase(t, ctx, woc, apiv1.PodRunning, func(pod *apiv1.Pod) bool { return pod.Name == woc.getAgentPodName() })
+
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{driver.ID: {Phase: wfv1.NodeSucceeded}})
+	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
+	woc.operate(ctx)
+	component := woc.wf.Status.Nodes.FindByDisplayName("component")
+	require.NotNil(t, component)
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{component.ID: {Phase: wfv1.NodeSucceeded}})
+
+	// The completing update is too large; the terminal-Error fallback persists.
+	tooLarge := true
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if tooLarge {
+			tooLarge = false
+			return true, nil, apierr.NewRequestEntityTooLargeError("limit is 3145728")
+		}
+		return false, nil, nil
+	})
+
+	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
+	woc.operate(ctx)
+
+	stored, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, wfv1.WorkflowError, stored.Status.Phase)
+
+	ts, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, ts.Status.Nodes, "status nodes restored after a terminal workflow persisted")
+	assert.Empty(t, ts.Spec.Tasks, "spec tasks restored after a terminal workflow persisted")
+	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
+}
+
+// When the terminal-Error fallback persist fails too, nothing persisted: the
+// workflow is still running on the API, so the removed entries must be put
+// back for the next reconcile to re-merge.
+func TestTaskSetEntriesRestoredWhenSizeErrPersistFails(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(`
+metadata:
+  name: http-chain
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: driver
+        template: http
+      - name: component
+        template: http
+        depends: driver
+  - name: http
+    http:
+      url: https://example.com
+`)
+	cancel, controller := newController(ctx, wf, defaultServiceAccount)
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
+	require.NotNil(t, driver)
+	r4SetPodsPhase(t, ctx, woc, apiv1.PodRunning, func(pod *apiv1.Pod) bool { return pod.Name == woc.getAgentPodName() })
+
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{driver.ID: {Phase: wfv1.NodeSucceeded}})
+	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
+	woc.operate(ctx)
+	component := woc.wf.Status.Nodes.FindByDisplayName("component")
+	require.NotNil(t, component)
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{component.ID: {Phase: wfv1.NodeSucceeded}})
+
+	// Both the completing update and the terminal-Error fallback are too large.
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierr.NewRequestEntityTooLargeError("limit is 3145728")
+	})
+
+	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
+	woc.operate(ctx)
+
+	stored, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, wfv1.WorkflowRunning, stored.Status.Phase)
+
+	ts, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Len(t, ts.Spec.Tasks, 1, "restored taskset lost its remaining task")
+	assert.Len(t, ts.Status.Nodes, 1, "restored taskset lost the reported result")
+	assert.Equal(t, "false", ts.Labels[common.LabelKeyCompleted])
+}
+
 // A merge patch replaces every supplied member, so restoring the whole
 // pre-removal snapshot would roll back a result the agent reported for a
 // still-running task after the snapshot was taken. Only the entries the

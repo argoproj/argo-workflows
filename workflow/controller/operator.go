@@ -895,8 +895,12 @@ func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 	if wf, err := wfClient.Update(ctx, woc.wf, metav1.UpdateOptions{}); err != nil {
 		woc.log.WithField("error", err).WithField("reason", apierr.ReasonForError(err)).Info(ctx, "Error updating workflow")
 		if argokubeerr.IsRequestEntityTooLargeErr(err) {
-			woc.restoreTaskSetEntries(ctx, removed)
-			woc.persistWorkflowSizeLimitErr(ctx, wfClient, err)
+			// A successfully persisted terminal-Error workflow is never
+			// reconciled again, so the removed entries must stay removed;
+			// restore them only if the fallback persist fails.
+			if !woc.persistWorkflowSizeLimitErr(ctx, wfClient, err) {
+				woc.restoreTaskSetEntries(ctx, removed)
+			}
 			return
 		}
 		if !apierr.IsConflict(err) {
@@ -985,7 +989,8 @@ func (woc *wfOperationCtx) deleteTaskResults(ctx context.Context) error {
 
 // persistWorkflowSizeLimitErr will fail a the workflow with an error when we hit the resource size limit
 // See https://github.com/argoproj/argo-workflows/issues/913
-func (woc *wfOperationCtx) persistWorkflowSizeLimitErr(ctx context.Context, wfClient v1alpha1.WorkflowInterface, err error) {
+// It reports whether the terminal-Error update was persisted.
+func (woc *wfOperationCtx) persistWorkflowSizeLimitErr(ctx context.Context, wfClient v1alpha1.WorkflowInterface, err error) bool {
 	// The ledgers this operation recorded are lost with its status, but the
 	// TaskSets it enqueued exist, and must be deleted before it completes.
 	woc.unpersistedPooledTaskSets = woc.pooledTaskSetRefs()
@@ -1001,10 +1006,11 @@ func (woc *wfOperationCtx) persistWorkflowSizeLimitErr(ctx context.Context, wfCl
 	if err != nil {
 		woc.markInMemoryReapplyFailed()
 		woc.log.WithError(err).Warn(ctx, "Error updating workflow with size error")
-	} else {
-		woc.recordPendingPhaseChanges(ctx)
-		woc.controller.recordWorkflowWrite(wf)
+		return false
 	}
+	woc.recordPendingPhaseChanges(ctx)
+	woc.controller.recordWorkflowWrite(wf)
+	return true
 }
 
 // reapplyUpdate GETs the latest version of the workflow, re-applies the updates and
