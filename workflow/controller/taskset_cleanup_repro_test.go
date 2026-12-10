@@ -8,18 +8,22 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	apiv1 "k8s.io/api/core/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	kwait "k8s.io/apimachinery/pkg/util/wait"
 	k8stesting "k8s.io/client-go/testing"
 
+	"github.com/argoproj/argo-workflows/v4/persist/sqldb/mocks"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 	"github.com/argoproj/argo-workflows/v4/workflow/packer"
 )
 
@@ -77,11 +81,18 @@ spec:
 }
 
 // Same as above, but the workflow status is large enough to be compressed,
-// like test/e2e's massive-executor workflow.
+// like test/e2e's massive-executor workflow. The real hydrator is installed
+// so the stored workflow is actually compressed: a cleanup that read the
+// dehydrated Status.Nodes instead of the nodes captured before Dehydrate
+// would leave the taskset entries behind.
 func TestTaskSetCleanedWhenCompressedWorkflowCompletes(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	restoreSize := packer.SetMaxWorkflowSize(4096)
 	defer restoreSize()
+	repo := &mocks.OffloadNodeStatusRepo{}
+	repo.On("Save", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return("my-offloaded-version", nil)
+	repo.On("Get", mock.Anything, mock.Anything, mock.Anything).Return(wfv1.Nodes{}, nil)
+	repo.On("IsEnabled").Return(true)
 	wf := wfv1.MustUnmarshalWorkflow(`
 metadata:
   name: http-chain
@@ -101,7 +112,9 @@ spec:
     http:
       url: https://example.com
 `)
-	cancel, controller := newController(ctx, wf, defaultServiceAccount)
+	cancel, controller := newController(ctx, wf, defaultServiceAccount, func(wfc *WorkflowController) {
+		wfc.hydrator = hydrator.New(repo)
+	})
 	defer cancel()
 
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
@@ -119,6 +132,11 @@ spec:
 	woc.operate(ctx)
 	component := woc.wf.Status.Nodes.FindByDisplayName("component")
 	require.NotNil(t, component)
+
+	stored, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.NotEmpty(t, stored.Status.CompressedNodes, "stored workflow was not compressed")
+	assert.Empty(t, stored.Status.Nodes, "stored workflow kept plain nodes")
 
 	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{component.ID: {
 		Phase:   wfv1.NodeSucceeded,
@@ -222,4 +240,140 @@ spec:
 	assert.Empty(t, ts.Status.Nodes, "status nodes left after completion")
 	assert.Empty(t, ts.Spec.Tasks, "spec tasks left after completion")
 	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
+}
+
+// When the failed workflow update is a conflict, the re-apply can still
+// succeed. The removed entries must only be restored when the update is truly
+// lost: restoring before recovery would leave a persisted completed workflow
+// with taskset entries that no later reconcile cleans up.
+func TestTaskSetEntriesStayRemovedWhenConflictRecovers(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(`
+metadata:
+  name: http-chain
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: driver
+        template: http
+      - name: component
+        template: http
+        depends: driver
+  - name: http
+    http:
+      url: https://example.com
+`)
+	cancel, controller := newController(ctx, wf, defaultServiceAccount)
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
+	require.NotNil(t, driver)
+	r4SetPodsPhase(t, ctx, woc, apiv1.PodRunning, func(pod *apiv1.Pod) bool { return pod.Name == woc.getAgentPodName() })
+
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{driver.ID: {Phase: wfv1.NodeSucceeded}})
+	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
+	woc.operate(ctx)
+	component := woc.wf.Status.Nodes.FindByDisplayName("component")
+	require.NotNil(t, component)
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{component.ID: {Phase: wfv1.NodeSucceeded}})
+
+	// The first update conflicts; the re-apply then succeeds.
+	conflicted := true
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if conflicted {
+			conflicted = false
+			return true, nil, apierr.NewConflict(schema.GroupResource{Group: "argoproj.io", Resource: "workflows"}, wf.Name, fmt.Errorf("the object has been modified"))
+		}
+		return false, nil, nil
+	})
+
+	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
+	woc.operate(ctx)
+
+	stored, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, wfv1.WorkflowSucceeded, stored.Status.Phase)
+
+	ts, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, ts.Status.Nodes, "status nodes restored after a successful re-apply")
+	assert.Empty(t, ts.Spec.Tasks, "spec tasks restored after a successful re-apply")
+	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
+}
+
+// A merge patch replaces every supplied member, so restoring the whole
+// pre-removal snapshot would roll back a result the agent reported for a
+// still-running task after the snapshot was taken. Only the entries the
+// cleanup removed may be put back.
+func TestTaskSetRestoreKeepsNewerResults(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(`
+metadata:
+  name: http-chain
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: driver
+        template: http
+      - name: slow
+        template: http
+  - name: http
+    http:
+      url: https://example.com
+`)
+	cancel, controller := newController(ctx, wf, defaultServiceAccount)
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
+	slow := woc.wf.Status.Nodes.FindByDisplayName("slow")
+	require.NotNil(t, driver)
+	require.NotNil(t, slow)
+	r4SetPodsPhase(t, ctx, woc, apiv1.PodRunning, func(pod *apiv1.Pod) bool { return pod.Name == woc.getAgentPodName() })
+
+	// The driver completes; the slow task has only reported a running result so far.
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{
+		driver.ID: {Phase: wfv1.NodeSucceeded},
+		slow.ID:   {Phase: wfv1.NodeRunning},
+	})
+
+	// Fail the workflow update that follows the taskset cleanup, and write the
+	// slow task's success while the update is failing — the agent reports it
+	// between the taskset snapshot and the restore. Clientset calls inside a
+	// reactor deadlock on the fake's lock, so write to the tracker directly.
+	failing := true
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failing {
+			tracker := controller.wfclientset.(*fakewfclientset.Clientset).Tracker()
+			gvr := wfv1.SchemeGroupVersion.WithResource("workflowtasksets")
+			obj, getErr := tracker.Get(gvr, wf.Namespace, wf.Name)
+			require.NoError(t, getErr)
+			taskSet := obj.(*wfv1.WorkflowTaskSet).DeepCopy()
+			taskSet.Status.Nodes[slow.ID] = wfv1.NodeResult{Phase: wfv1.NodeSucceeded}
+			require.NoError(t, tracker.Update(gvr, taskSet, wf.Namespace))
+			return true, nil, apierr.NewInternalError(fmt.Errorf("connection reset by peer"))
+		}
+		return false, nil, nil
+	})
+
+	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
+	woc.operate(ctx)
+
+	ts, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, wfv1.NodeSucceeded, ts.Status.Nodes[driver.ID].Phase, "removed driver result was not restored")
+	assert.Equal(t, wfv1.NodeSucceeded, ts.Status.Nodes[slow.ID].Phase, "the slow task's newer result was rolled back")
+	assert.Contains(t, ts.Spec.Tasks, driver.ID, "removed driver task was not restored")
+	assert.Contains(t, ts.Spec.Tasks, slow.ID, "running task was removed")
 }

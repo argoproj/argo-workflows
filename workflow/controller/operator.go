@@ -894,17 +894,21 @@ func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 
 	if wf, err := wfClient.Update(ctx, woc.wf, metav1.UpdateOptions{}); err != nil {
 		woc.log.WithField("error", err).WithField("reason", apierr.ReasonForError(err)).Info(ctx, "Error updating workflow")
-		woc.restoreTaskSetEntries(ctx, removed)
 		if argokubeerr.IsRequestEntityTooLargeErr(err) {
+			woc.restoreTaskSetEntries(ctx, removed)
 			woc.persistWorkflowSizeLimitErr(ctx, wfClient, err)
 			return
 		}
 		if !apierr.IsConflict(err) {
+			woc.restoreTaskSetEntries(ctx, removed)
 			// Non-conflict errors (e.g. connection reset) may leave woc.wf out of sync with the API,
 			// so keep the throttler slot until a later successful reconciliation.
 			woc.markInMemoryReapplyFailed()
 			return
 		}
+		// A conflict may still be recoverable: restore the removed entries only
+		// if the re-apply fails, or a persisted completed workflow would be left
+		// with taskset entries that nothing cleans up again.
 		woc.log.Info(ctx, "Re-applying updates on latest version and retrying update")
 		wf, err = woc.reapplyUpdate(ctx, wfClient, nodes)
 		if err != nil {

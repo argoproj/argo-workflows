@@ -124,13 +124,17 @@ func (woc *wfOperationCtx) hasTaskSetNodes() bool {
 }
 
 // removeCompletedTaskSetStatus removes the status and task of every fulfilled
-// task set node. It returns the task set as it was before the removal, so a
-// failed workflow update can put the removed entries back.
+// task set node. It returns only the entries it removed, so a failed workflow
+// update can put them back.
 func (woc *wfOperationCtx) removeCompletedTaskSetStatus(ctx context.Context, nodes wfv1.Nodes) (*wfv1.WorkflowTaskSet, error) {
+	completed := map[string]bool{}
+	for _, node := range nodes {
+		if node.IsTaskSetNode() && node.Fulfilled() {
+			completed[node.ID] = true
+		}
+	}
 	// Avoid sending empty patches when there are no completed taskset nodes to remove.
-	if !nodes.Any(func(node wfv1.NodeStatus) bool {
-		return node.IsTaskSetNode() && node.Fulfilled()
-	}) {
+	if len(completed) == 0 {
 		return nil, nil
 	}
 	removed, err := woc.getWorkflowTaskSet()
@@ -138,7 +142,20 @@ func (woc *wfOperationCtx) removeCompletedTaskSetStatus(ctx context.Context, nod
 		return nil, err
 	}
 	if removed != nil {
+		// Keep only the entries this call removes: a merge patch replaces every
+		// supplied member, so restoring the whole snapshot would roll back a
+		// result the agent reported for a task still running.
 		removed = removed.DeepCopy()
+		for id := range removed.Spec.Tasks {
+			if !completed[id] {
+				delete(removed.Spec.Tasks, id)
+			}
+		}
+		for id := range removed.Status.Nodes {
+			if !completed[id] {
+				delete(removed.Status.Nodes, id)
+			}
+		}
 	}
 	tasksPatch, nodesPatch := woc.getDeleteTaskAndNodePatch(nodes)
 	if woc.wf.Status.Fulfilled() {
