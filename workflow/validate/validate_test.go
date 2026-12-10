@@ -2,6 +2,7 @@ package validate
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -72,215 +73,39 @@ func unmarshalWftmpl(yamlStr string) *wfv1.WorkflowTemplate {
 
 const invalidErr = "is invalid"
 
-var dupTemplateNames = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: hello-world-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-`
-
-var dupInputNames = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: hello-world-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    inputs:
-      parameters:
-      - name: dup
-        value: "value"
-      - name: dup
-        value: "value"
-    container:
-      image: docker/whalesay:latest
-`
-
-var emptyName = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: hello-world-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    inputs:
-      parameters:
-      - name: ""
-        value: "value"
-    container:
-      image: docker/whalesay:latest
-`
-
 func TestDuplicateOrEmptyNames(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	err := validate(ctx, dupTemplateNames)
+	err := validate(ctx, "@testdata/basic/dup-template-names.yaml")
 	require.ErrorContains(t, err, "not unique")
 
-	err = validate(ctx, dupInputNames)
+	err = validate(ctx, "@testdata/basic/dup-input-names.yaml")
 	require.ErrorContains(t, err, "not unique")
 
-	err = validate(ctx, emptyName)
+	err = validate(ctx, "@testdata/basic/empty-name.yaml")
 	require.ErrorContains(t, err, "name is required")
 }
 
-var unresolvedInput = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: hello-world-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:{{inputs.parameters.unresolved}}
-`
-
-var unresolvedStepInput = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: hello-world-
-spec:
-  entrypoint: entry-step
-  arguments:
-    parameters: []
-  templates:
-    - steps:
-        - - name: a
-            arguments:
-              parameters:
-                - name: message
-                  value: "{{inputs.parameters.message}}"
-            template: whalesay
-      name: entry-step
-      inputs:
-        parameters:
-          - name: message
-            value: hello world
-    - name: whalesay
-      container:
-        image: docker/whalesay
-        command: [cowsay]
-        args: ["{{inputs.parameters.message}}"]
-`
-
-var unresolvedOutput = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: hello-world-
-spec:
-  entrypoint: unresolved-output-steps
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-  - name: unresolved-output-steps
-    steps:
-    - - name: whalesay
-        template: whalesay
-    outputs:
-      parameters:
-      - name: unresolved
-        valueFrom:
-          parameter: "{{steps.whalesay.outputs.parameters.unresolved}}"
-`
-
 func TestUnresolved(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	err := validate(ctx, unresolvedInput)
+	err := validate(ctx, "@testdata/basic/unresolved-input.yaml")
 	require.ErrorContains(t, err, "failed to resolve")
 
-	err = validate(ctx, unresolvedStepInput)
+	err = validate(ctx, "@testdata/basic/unresolved-step-input.yaml")
 	require.ErrorContains(t, err, "failed to resolve")
 
-	err = validate(ctx, unresolvedOutput)
+	err = validate(ctx, "@testdata/basic/unresolved-output.yaml")
 	require.ErrorContains(t, err, "failed to resolve")
 }
-
-var ioArtifactPaths = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: artifact-path-placeholders-
-spec:
-  entrypoint: head-lines
-  arguments:
-    parameters:
-    - name: lines-count
-      value: 3
-    artifacts:
-    - name: text
-      raw:
-        data: |
-          1
-          2
-          3
-          4
-          5
-  templates:
-  - name: head-lines
-    inputs:
-      parameters:
-      - name: lines-count
-      artifacts:
-      - name: text
-        path: /inputs/text/data
-    outputs:
-      parameters:
-      - name: actual-lines-count
-        valueFrom:
-          path: /outputs/actual-lines-count/data
-      artifacts:
-      - name: text
-        path: /outputs/text/data
-    container:
-      image: busybox
-      command: [sh, -c, 'head -n {{inputs.parameters.lines-count}} <"{{inputs.artifacts.text.path}}" | tee "{{outputs.artifacts.text.path}}" | wc -l > "{{outputs.parameters.actual-lines-count.path}}"']
-`
 
 func TestResolveIOArtifactPathPlaceholders(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	err := validate(ctx, ioArtifactPaths)
+	err := validate(ctx, "@testdata/basic/io-artifact-paths.yaml")
 	require.NoError(t, err)
 }
 
-var outputParameterPath = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: get-current-date-
-spec:
-  entrypoint: get-current-date
-  templates:
-  - name: get-current-date
-    outputs:
-      parameters:
-      - name: current-date
-        valueFrom:
-          path: /tmp/current-date
-    container:
-      image: busybox
-      command: [sh, -c, 'date > {{outputs.parameters.current-date.path}}']
-`
-
 func TestResolveOutputParameterPathPlaceholder(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	err := validate(ctx, outputParameterPath)
+	err := validate(ctx, "@testdata/basic/output-parameter-path.yaml")
 	require.NoError(t, err)
 }
 
@@ -392,732 +217,105 @@ spec:
 	}
 }
 
-var stepOutputReferences = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: step-output-ref-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    inputs:
-      parameters:
-      - name: message
-        value: "value"
-    container:
-      image: docker/whalesay:latest
-    outputs:
-      parameters:
-      - name: outparam
-        valueFrom:
-          path: /etc/hosts
-  - name: stepref
-    steps:
-    - - name: one
-        template: whalesay
-    - - name: two
-        template: whalesay
-        arguments:
-          parameters:
-          - name: message
-            value: "{{steps.one.outputs.parameters.outparam}}"
-`
-
 func TestStepOutputReference(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	err := validate(ctx, stepOutputReferences)
+	err := validate(ctx, "@testdata/basic/step-output-references.yaml")
 	require.NoError(t, err)
 }
-
-var stepStatusReferences = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: status-ref-
-spec:
-  entrypoint: statusref
-  templates:
-  - name: statusref
-    steps:
-    - - name: one
-        template: say
-        arguments:
-          parameters:
-          - name: message
-            value: "Hello, world"
-    - - name: two
-        template: say
-        arguments:
-          parameters:
-          - name: message
-            value: "{{steps.one.status}}"
-  - name: say
-    inputs:
-      parameters:
-      - name: message
-        value: "value"
-    container:
-      image: alpine:3.23
-      command: [sh, -c]
-      args: ["echo {{inputs.parameters.message}}"]
-`
 
 func TestStepStatusReference(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	err := validate(ctx, stepStatusReferences)
+	err := validate(ctx, "@testdata/basic/step-status-references.yaml")
 	require.NoError(t, err)
 }
 
-var stepStatusReferencesNoFutureReference = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: status-ref-
-spec:
-  entrypoint: statusref
-  templates:
-  - name: statusref
-    steps:
-    - - name: one
-        template: say
-        arguments:
-          parameters:
-          - name: message
-            value: "{{steps.two.status}}"
-    - - name: two
-        template: say
-        arguments:
-          parameters:
-          - name: message
-            value: "{{steps.one.status}}"
-  - name: say
-    inputs:
-      parameters:
-      - name: message
-        value: "value"
-    container:
-      image: alpine:3.23
-      command: [sh, -c]
-      args: ["echo {{inputs.parameters.message}}"]
-`
-
 func TestStepStatusReferenceNoFutureReference(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	err := validate(ctx, stepStatusReferencesNoFutureReference)
+	err := validate(ctx, "@testdata/basic/step-status-references-no-future-reference.yaml")
 	// Can't reference the status of steps that have not run yet
 	require.ErrorContains(t, err, "failed to resolve {{steps.two.status}}")
 }
 
-var stepArtReferences = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: step-art-ref-
-spec:
-  entrypoint: stepref
-  templates:
-  - name: generate
-    container:
-      image: alpine:3.23
-      command: [echo, generate]
-    outputs:
-      artifacts:
-      - name: generated_hosts
-        path: /etc/hosts
-
-  - name: echo
-    inputs:
-      parameters:
-      - name: message
-      artifacts:
-      - name: passthrough
-        path: /tmp/passthrough
-    container:
-      image: alpine:3.23
-      command: [echo, "{{inputs.parameters.message}}"]
-    outputs:
-      parameters:
-      - name: hosts
-        valueFrom:
-          path: /etc/hosts
-      artifacts:
-      - name: someoutput
-        path: /tmp/passthrough
-
-  - name: stepref
-    steps:
-    - - name: one
-        template: generate
-    - - name: two
-        template: echo
-        arguments:
-          parameters:
-          - name: message
-            value: val
-          artifacts:
-          - name: passthrough
-            from: "{{steps.one.outputs.artifacts.generated_hosts}}"
-`
-
 func TestStepArtReference(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), stepArtReferences)
+	err := validate(logging.TestContext(t.Context()), "@testdata/basic/step-art-references.yaml")
 	require.NoError(t, err)
 }
-
-var paramWithValueFromConfigMapRef = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: hello-world-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    inputs:
-      parameters:
-      - name: message
-        valueFrom:
-          configMapKeyRef:
-            name: simple-config
-            key: msg
-    container:
-      image: docker/whalesay:latest
-`
 
 func TestParamWithValueFromConfigMapRef(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), paramWithValueFromConfigMapRef)
+	err := validate(logging.TestContext(t.Context()), "@testdata/basic/param-with-value-from-config-map-ref.yaml")
 	require.NoError(t, err)
 }
 
-var paramWithoutValue = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: hello-world-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    inputs:
-      parameters:
-      - name: message
-    container:
-      image: docker/whalesay:latest
-`
-
 func TestParamWithoutValue(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), paramWithoutValue)
+	err := validate(logging.TestContext(t.Context()), "@testdata/basic/param-without-value.yaml")
 	require.ErrorContains(t, err, "not supplied")
 }
 
-var globalParam = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: global-parameters-complex-
-spec:
-  priority: 100
-  entrypoint: test-workflow
-  arguments:
-    parameters:
-    - name: message1
-      value: hello world
-    - name: message2
-      value: foo bar
-
-  templates:
-  - name: test-workflow
-    inputs:
-      parameters:
-      - name: message1
-      - name: message-internal
-        value: "{{workflow.parameters.message1}}"
-    steps:
-    - - name: step1
-        template: whalesay
-        arguments:
-          parameters:
-          - name: message1
-            value: world hello
-          - name: message2
-            value: "{{inputs.parameters.message1}}"
-          - name: message3
-            value: "{{workflow.parameters.message2}}"
-          - name: message4
-            value: "{{inputs.parameters.message-internal}}"
-
-
-  - name: whalesay
-    inputs:
-      parameters:
-      - name: message1
-      - name: message2
-      - name: message3
-      - name: message4
-    container:
-      image: docker/whalesay:latest
-      command: [cowsay]
-      args: ["Global 1: {{workflow.parameters.message1}} Input 1: {{inputs.parameters.message1}} Input 2/Steps Input 1/Global 1: {{inputs.parameters.message2}} Input 3/Global 2: {{inputs.parameters.message3}} Input4/Steps Input 2 internal/Global 1: {{inputs.parameters.message4}}"]
-`
-
-var unsuppliedArgValue = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: step-with-unsupplied-param-
-spec:
-  arguments:
-    parameters:
-    - name: missing
-  entrypoint: whalesay
-  templates:
-  -
-    container:
-      args:
-      - hello world
-      command:
-      - cowsay
-      image: docker/whalesay:latest
-      name: ""
-      resources: {}
-    inputs: {}
-    metadata: {}
-    name: whalesay
-    outputs: {}
-`
-
-var nestedGlobalParam = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: global-output
-spec:
-  entrypoint: global-output
-  templates:
-  - name: global-output
-    steps:
-    - - name: nested
-        template: nested-level1
-    - - name: consume-global
-        template: consume-global
-        arguments:
-          artifacts:
-          - name: art
-            from: "{{workflow.outputs.artifacts.global-art}}"
-
-  - name: nested-level1
-    steps:
-      - - name: nested
-          template: nested-level2
-
-  - name: nested-level2
-    steps:
-      - - name: nested
-          template: output-global
-
-  - name: output-global
-    container:
-      image: alpine:3.23
-      command: [sh, -c]
-      args: ["sleep 1; echo -n art > /tmp/art.txt; echo -n param > /tmp/param.txt"]
-    outputs:
-      artifacts:
-      - name: hello-art
-        path: /tmp/art.txt
-        globalName: global-art
-
-  - name: consume-global
-    inputs:
-      artifacts:
-      - name: art
-        path: /art
-    container:
-      image: alpine:3.23
-      command: [sh, -c]
-      args: ["cat /art"]
-`
-
 func TestGlobalParam(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), globalParam)
+	err := validate(logging.TestContext(t.Context()), "@testdata/invalid-names/global-param.yaml")
 	require.NoError(t, err)
 
-	err = validate(logging.TestContext(t.Context()), nestedGlobalParam)
+	err = validate(logging.TestContext(t.Context()), "@testdata/invalid-names/nested-global-param.yaml")
 	require.NoError(t, err)
 
-	err = validate(logging.TestContext(t.Context()), unsuppliedArgValue)
+	err = validate(logging.TestContext(t.Context()), "@testdata/invalid-names/unsupplied-arg-value.yaml")
 	require.EqualError(t, err, "spec.arguments.missing.value or spec.arguments.missing.valueFrom is required")
 }
 
-var invalidTemplateNames = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: hello-world-
-spec:
-  entrypoint: whalesay_d
-  templates:
-  - name: whalesay_d
-    inputs:
-      parameters:
-      - name: message
-    container:
-      image: docker/whalesay:latest
-`
-
 func TestInvalidTemplateName(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), invalidTemplateNames)
+	err := validate(logging.TestContext(t.Context()), "@testdata/invalid-names/invalid-template-names.yaml")
 	require.ErrorContains(t, err, invalidErr)
 }
 
-var invalidArgParamNames = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: hello-world-
-spec:
-  entrypoint: whalesay
-  arguments:
-    parameters:
-    - name: param#1
-      value: paramValue
-  templates:
-  - name: whalesay
-    inputs:
-      parameters:
-      - name: message
-    container:
-      image: docker/whalesay:latest
-`
-
 func TestInvalidArgParamName(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), invalidArgParamNames)
+	err := validate(logging.TestContext(t.Context()), "@testdata/invalid-names/invalid-arg-param-names.yaml")
 	require.Error(t, err)
 }
 
-var invalidArgArtNames = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: arguments-artifacts-
-spec:
-  entrypoint: kubectl-input-artifact
-  arguments:
-    artifacts:
-    - name: "&-kubectl"
-      http:
-        url: https://storage.googleapis.com/kubernetes-release/release/v1.8.0/bin/linux/amd64/kubectl
-
-  templates:
-  - name: kubectl-input-artifact
-    inputs:
-      artifacts:
-      - name: "&-kubectl"
-        path: /usr/local/bin/kubectl
-        mode: 0755
-    container:
-      image: debian:9.4
-      command: [sh, -c]
-      args: ["kubectl version"]
-`
-
 func TestInvalidArgArtName(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), invalidArgArtNames)
+	err := validate(logging.TestContext(t.Context()), "@testdata/invalid-names/invalid-arg-art-names.yaml")
 	require.ErrorContains(t, err, invalidErr)
 }
-
-var invalidStepNames = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: steps-
-spec:
-  entrypoint: hello-hello-hello
-
-  templates:
-  - name: hello-hello-hello
-    steps:
-    - - name: hello1.blah
-        template: whalesay
-        arguments:
-          parameters:
-          - name: message
-            value: "hello1"
-    - - name: hello2a
-        template: whalesay
-        arguments:
-          parameters:
-          - name: message
-            value: "hello2a"
-      - name: hello2b
-        template: whalesay
-        arguments:
-          parameters:
-          - name: message
-            value: "hello2b"
-
-  - name: whalesay
-    inputs:
-      parameters:
-      - name: message
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["{{inputs.parameters.message}}"]
-`
 
 func TestInvalidStepName(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), invalidStepNames)
+	err := validate(logging.TestContext(t.Context()), "@testdata/invalid-names/invalid-step-names.yaml")
 	require.ErrorContains(t, err, invalidErr)
 }
-
-var invalidInputParamNames = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: steps-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    inputs:
-      parameters:
-      - name: message+123
-        default: "abc"
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["{{inputs.parameters.message+123}}"]
-`
 
 func TestInvalidInputParamName(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), invalidInputParamNames)
+	err := validate(logging.TestContext(t.Context()), "@testdata/invalid-names/invalid-input-param-names.yaml")
 	require.ErrorContains(t, err, invalidErr)
 }
-
-var invalidInputArtNames = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: steps-
-spec:
-  entrypoint: hello-hello-hello
-
-  templates:
-  - name: hello-hello-hello
-    steps:
-    - - name: hello1
-        template: whalesay
-        arguments:
-          parameters:
-          - name: message
-            value: "hello1"
-    - - name: hello2a
-        template: whalesay
-        arguments:
-          parameters:
-          - name: message
-            value: "hello2a"
-      - name: hello2b
-        template: whalesay
-        arguments:
-          parameters:
-          - name: message
-            value: "hello2b"
-
-  - name: whalesay
-    inputs:
-      parameters:
-      - name: message
-      artifacts:
-      - name: test(jpg
-        path: /test.jpg
-        http:
-          url: https://commons.wikimedia.org/wiki/File:Example.jpg
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["{{inputs.parameters.message}}"]
-`
 
 func TestInvalidInputArtName(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), invalidInputArtNames)
+	err := validate(logging.TestContext(t.Context()), "@testdata/invalid-names/invalid-input-art-names.yaml")
 	require.ErrorContains(t, err, invalidErr)
 }
 
-var invalidOutputArtNames = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: output-artifact-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-      command: [sh, -c]
-      args: ["cowsay hello world | tee /tmp/hello_world.txt"]
-    outputs:
-      artifacts:
-      - name: "!1"
-        path: /tmp/hello_world.txt
-`
-
 func TestInvalidOutputArtName(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), invalidOutputArtNames)
+	err := validate(logging.TestContext(t.Context()), "@testdata/invalid-names/invalid-output-art-names.yaml")
 	require.Error(t, err, invalidErr)
 }
 
-var invalidOutputParamNames = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: output-artifact-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-      command: [sh, -c]
-      args: ["cowsay hello world | tee /tmp/hello_world.txt"]
-    outputs:
-      parameters:
-      - name: blah-122lsfj}
-        valueFrom:
-          path: /tmp/hello_world.txt
-`
-
-var invalidOutputMissingValueFrom = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: output-param-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-      command: [sh, -c]
-      args: ["cowsay hello world | tee /tmp/hello_world.txt"]
-    outputs:
-      parameters:
-      - name: outparam
-`
-
-var invalidOutputMultipleValueFrom = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: output-param-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-      command: [sh, -c]
-      args: ["cowsay hello world | tee /tmp/hello_world.txt"]
-    outputs:
-      parameters:
-      - name: outparam
-        valueFrom:
-          path: /abc
-          jqFilter: abc
-`
-
-var invalidOutputIncompatibleValueFromPath = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: output-param-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-      command: [sh, -c]
-      args: ["cowsay hello world | tee /tmp/hello_world.txt"]
-    outputs:
-      parameters:
-      - name: outparam
-        valueFrom:
-          parameter: abc
-`
-
-var invalidOutputIncompatibleValueFromParam = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: output-param-
-spec:
-  entrypoint: my-steps
-  templates:
-  - name: my-steps
-    steps:
-    - - name: step1
-        template: whalesay
-    outputs:
-      parameters:
-      - name: myoutput
-        valueFrom:
-          path: /abc
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-      command: [sh, -c]
-      args: ["cowsay hello world | tee /tmp/hello_world.txt"]
-    outputs:
-      parameters:
-      - name: outparam
-        valueFrom:
-          path: /abc
-`
-
 func TestInvalidOutputParam(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), invalidOutputParamNames)
+	err := validate(logging.TestContext(t.Context()), "@testdata/invalid-names/invalid-output-param-names.yaml")
 	require.ErrorContains(t, err, invalidErr)
 
-	err = validate(logging.TestContext(t.Context()), invalidOutputMissingValueFrom)
+	err = validate(logging.TestContext(t.Context()), "@testdata/invalid-names/invalid-output-missing-value-from.yaml")
 	require.ErrorContains(t, err, "does not have valueFrom or value specified")
 
-	err = validate(logging.TestContext(t.Context()), invalidOutputMultipleValueFrom)
+	err = validate(logging.TestContext(t.Context()), "@testdata/invalid-names/invalid-output-multiple-value-from.yaml")
 	require.ErrorContains(t, err, "multiple valueFrom")
 
-	err = validate(logging.TestContext(t.Context()), invalidOutputIncompatibleValueFromPath)
+	err = validate(logging.TestContext(t.Context()), "@testdata/invalid-names/invalid-output-incompatible-value-from-path.yaml")
 	require.ErrorContains(t, err, ".path must be specified for Container templates")
 
-	err = validate(logging.TestContext(t.Context()), invalidOutputIncompatibleValueFromParam)
+	err = validate(logging.TestContext(t.Context()), "@testdata/invalid-names/invalid-output-incompatible-value-from-param.yaml")
 	require.ErrorContains(t, err, ".parameter or expression must be specified for Steps templates")
 }
 
-var multipleTemplateTypes = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: multiple-template-types-
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-      command: [sh, -c]
-      args: ["cowsay hello world | tee /tmp/hello_world.txt"]
-    script:
-      image: python:alpine3.23
-      command: [python]
-      source: |
-        import random
-        i = random.randint(1, 100)
-        print(i)
-`
-
 func TestMultipleTemplateTypes(t *testing.T) {
-	err := validate(logging.TestContext(t.Context()), multipleTemplateTypes)
+	err := validate(logging.TestContext(t.Context()), "@testdata/invalid-names/multiple-template-types.yaml")
 	require.ErrorContains(t, err, "multiple template types specified")
 }
 
@@ -1445,6 +643,54 @@ spec:
 
 func TestPodNameVariable(t *testing.T) {
 	err := validate(logging.TestContext(t.Context()), podNameVariable)
+	require.NoError(t, err)
+}
+
+var nodeTaskNameVariable = `
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: node-task-name-variable
+spec:
+  entrypoint: node-task-name-variable
+  templates:
+  - name: node-task-name-variable
+    retryStrategy:
+      limit: 1
+    archiveLocation:
+      s3:
+        endpoint: s3.amazonaws.com
+        bucket: my-bucket
+        key: archive/{{workflow.name}}/{{node.taskName}}
+    container:
+      image: debian:9.4
+      command: [sh, -c]
+      args: ["echo {{node.taskName}}"]
+    outputs:
+      parameters:
+      - name: task-name
+        value: "{{node.taskName}}"
+      artifacts:
+      - name: my-out
+        path: /tmp/hello_world.txt
+        s3:
+          endpoint: s3.amazonaws.com
+          bucket: my-bucket
+          key: path/{{node.taskName}}/hello_world.tgz
+          accessKeySecret:
+            name: my-s3-credentials
+            key: accessKey
+          secretKeySecret:
+            name: my-s3-credentials
+            key: secretKey
+`
+
+// TestNodeTaskNameVariable records that a template using {{node.taskName}}
+// passes lint. It can't fail yet: lint skips variables whose root isn't in
+// common.GlobalVarValidWorkflowVariablePrefix, which has no node. entry. It
+// guards against lint rejecting the variable once node. variables are checked.
+func TestNodeTaskNameVariable(t *testing.T) {
+	err := validate(logging.TestContext(t.Context()), nodeTaskNameVariable)
 	require.NoError(t, err)
 }
 
@@ -3633,6 +2879,86 @@ func TestDynamicWorkflowTemplateRef(t *testing.T) {
 	_ = deleteWorkflowTemplate(ctx, wftmplB.Name)
 }
 
+var dynamicTemplateRefName = `
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: dynamic-template-ref-name
+spec:
+  templates:
+  - name: main
+    inputs:
+      parameters:
+        - name: workflow-name
+    steps:
+      - - name: run
+          templateRef:
+            name: "{{inputs.parameters.workflow-name}}"
+            template: main
+`
+
+func TestDynamicTemplateRefName(t *testing.T) {
+	err := validateWorkflowTemplate(logging.TestContext(t.Context()), dynamicTemplateRefName, Opts{})
+	require.NoError(t, err)
+}
+
+var dynamicClusterTemplateRefName = `
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: dynamic-cluster-template-ref-name
+spec:
+  templates:
+  - name: main
+    inputs:
+      parameters:
+        - name: workflow-name
+    dag:
+      tasks:
+        - name: run
+          templateRef:
+            name: "prefix-{{inputs.parameters.workflow-name}}"
+            template: main
+            clusterScope: true
+`
+
+// plainErrorWorkflowTemplateGetter returns an uncoded error like the offline lint client.
+type plainErrorWorkflowTemplateGetter struct{}
+
+func (plainErrorWorkflowTemplateGetter) Get(_ context.Context, name string) (*wfv1.WorkflowTemplate, error) {
+	return nil, fmt.Errorf("couldn't find workflow template %q", name)
+}
+
+// plainErrorClusterWorkflowTemplateGetter returns an uncoded error like the offline lint client.
+type plainErrorClusterWorkflowTemplateGetter struct{}
+
+func (plainErrorClusterWorkflowTemplateGetter) Get(_ context.Context, name string) (*wfv1.ClusterWorkflowTemplate, error) {
+	return nil, fmt.Errorf("couldn't find cluster workflow template %q", name)
+}
+
+func TestDynamicTemplateRefNameWithUncodedGetterErrors(t *testing.T) {
+	getters := map[string]struct {
+		wftmplGetter  templateresolution.WorkflowTemplateNamespacedGetter
+		cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter
+	}{
+		"offline":   {plainErrorWorkflowTemplateGetter{}, plainErrorClusterWorkflowTemplateGetter{}},
+		"forbidden": {plainErrorWorkflowTemplateGetter{}, &templateresolution.NullClusterWorkflowTemplateGetter{}},
+	}
+	specs := map[string]string{
+		"steps":             dynamicTemplateRefName,
+		"dag cluster scope": dynamicClusterTemplateRefName,
+	}
+	for getterName, g := range getters {
+		for specName, spec := range specs {
+			t.Run(getterName+"/"+specName, func(t *testing.T) {
+				wftmpl := unmarshalWftmpl(spec)
+				err := WorkflowTemplate(logging.TestContext(t.Context()), g.wftmplGetter, g.cwftmplGetter, wftmpl, nil, Opts{})
+				require.NoError(t, err)
+			})
+		}
+	}
+}
+
 var inlineWorkflowTemplate14329 = `
 apiVersion: argoproj.io/v1alpha1
 kind: WorkflowTemplate
@@ -4190,4 +3516,66 @@ func TestPodResourceClaimsValidation(t *testing.T) {
 	require.ErrorContains(t, err, "templates.main.resourceClaims is not supported for HTTP templates")
 	err = validate(ctx, resourceClaimsOnStepsTemplate)
 	require.ErrorContains(t, err, "templates.main.resourceClaims is not supported for Steps templates, which do not create a pod")
+}
+
+// Expression keywords are not task names: validation rejects them as undefined
+// dependencies, so the DAG evaluator never has to special-case them.
+func TestDAGDependsKeywordIsNotATask(t *testing.T) {
+	err := validate(logging.TestContext(t.Context()), `
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: dag-depends-keyword-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: A
+        template: echo
+      - name: B
+        template: echo
+        depends: "A.Succeeded || false"
+  - name: echo
+    container:
+      image: alpine:3.23
+`)
+	require.ErrorContains(t, err, "invalid dependency false")
+}
+
+var malformedGitRepo = `
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: malformed-git-repo-
+spec:
+  entrypoint: main
+  arguments:
+    parameters:
+    - name: repo
+      value: https://github.com/argoproj/argo-workflows.git
+  templates:
+  - name: main
+    inputs:
+      artifacts:
+      - name: src
+        path: /src
+        git:
+          repo: REPO
+    container:
+      image: alpine:3.23
+`
+
+func TestValidateGitRepoURL(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	t.Run("Malformed", func(t *testing.T) {
+		err := validate(ctx, strings.ReplaceAll(malformedGitRepo, "REPO", "git@github.com/argoproj/argo-workflows.git"))
+		require.ErrorContains(t, err, "git.repo")
+		require.ErrorContains(t, err, "not a valid SSH URL")
+	})
+	t.Run("Parameterised", func(t *testing.T) {
+		err := validate(ctx, strings.ReplaceAll(malformedGitRepo, "REPO", `"{{workflow.parameters.repo}}"`))
+		require.NoError(t, err)
+	})
 }

@@ -91,7 +91,8 @@ func NewMetrics(ctx context.Context, serviceName, prometheusName string, config 
 			}
 			options = append(options, metricsdk.WithReader(metricsdk.NewPeriodicReader(httpExporter)))
 		default:
-			logger.WithFatal().WithField("protocol", otlpProtocol).Error(ctx, "OTEL metric protocol invalid")
+			logger.WithField("protocol", otlpProtocol).Error(ctx, "OTEL metric protocol invalid")
+			os.Exit(1)
 		}
 	}
 
@@ -110,7 +111,7 @@ func NewMetrics(ctx context.Context, serviceName, prometheusName string, config 
 	otel.SetMeterProvider(provider)
 
 	// Add runtime metrics
-	err := runtime.Start(runtime.WithMinimumReadMemStatsInterval(time.Second))
+	err := runtime.Start(runtime.WithMinimumRefreshInterval(time.Second))
 	if err != nil {
 		return nil, err
 	}

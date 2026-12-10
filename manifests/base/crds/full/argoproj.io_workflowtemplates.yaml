@@ -1377,7 +1377,9 @@ spec:
                                 It must be set if either ccache or keytab is used.
                               properties:
                                 key:
-                                  description: The key to select.
+                                  description: |-
+                                    The key to select from the ConfigMap's Data field.
+                                    Keys in the BinaryData field are not currently propagated to container env vars.
                                   type: string
                                 name:
                                   default: ""
@@ -2124,7 +2126,9 @@ spec:
                                 input parameter configuration
                               properties:
                                 key:
-                                  description: The key to select.
+                                  description: |-
+                                    The key to select from the ConfigMap's Data field.
+                                    Keys in the BinaryData field are not currently propagated to container env vars.
                                   type: string
                                 name:
                                   default: ""
@@ -2416,7 +2420,9 @@ spec:
                                             description: Selects a key of a ConfigMap.
                                             properties:
                                               key:
-                                                description: The key to select.
+                                                description: |-
+                                                  The key to select from the ConfigMap's Data field.
+                                                  Keys in the BinaryData field are not currently propagated to container env vars.
                                                 type: string
                                               name:
                                                 default: ""
@@ -2695,6 +2701,11 @@ spec:
                                                 Number must be in the range 1 to 65535.
                                                 Name must be an IANA_SVC_NAME.
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              description: |-
+                                                Protocol selects the wire protocol for the probe connection.
+                                                Nil defaults to HTTP/1.1.
+                                              type: string
                                             scheme:
                                               description: |-
                                                 Scheme to use for connecting to the host.
@@ -2812,6 +2823,11 @@ spec:
                                                 Number must be in the range 1 to 65535.
                                                 Name must be an IANA_SVC_NAME.
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              description: |-
+                                                Protocol selects the wire protocol for the probe connection.
+                                                Nil defaults to HTTP/1.1.
+                                              type: string
                                             scheme:
                                               description: |-
                                                 Scheme to use for connecting to the host.
@@ -2894,6 +2910,13 @@ spec:
                                     grpc:
                                       description: GRPC specifies a GRPC HealthCheckRequest.
                                       properties:
+                                        mode:
+                                          description: |-
+                                            mode specifies the connection mode for the gRPC health probe.
+                                            Set to "TLS" to use TLS without certificate verification.
+                                            Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                            If not specified, the probe uses a plaintext (insecure) connection.
+                                          type: string
                                         port:
                                           description: Port number of the gRPC service.
                                             Number must be in the range 1 to 65535.
@@ -2953,6 +2976,11 @@ spec:
                                             Number must be in the range 1 to 65535.
                                             Name must be an IANA_SVC_NAME.
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          description: |-
+                                            Protocol selects the wire protocol for the probe connection.
+                                            Nil defaults to HTTP/1.1.
+                                          type: string
                                         scheme:
                                           description: |-
                                             Scheme to use for connecting to the host.
@@ -3110,6 +3138,13 @@ spec:
                                     grpc:
                                       description: GRPC specifies a GRPC HealthCheckRequest.
                                       properties:
+                                        mode:
+                                          description: |-
+                                            mode specifies the connection mode for the gRPC health probe.
+                                            Set to "TLS" to use TLS without certificate verification.
+                                            Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                            If not specified, the probe uses a plaintext (insecure) connection.
+                                          type: string
                                         port:
                                           description: Port number of the gRPC service.
                                             Number must be in the range 1 to 65535.
@@ -3169,6 +3204,11 @@ spec:
                                             Number must be in the range 1 to 65535.
                                             Name must be an IANA_SVC_NAME.
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          description: |-
+                                            Protocol selects the wire protocol for the probe connection.
+                                            Nil defaults to HTTP/1.1.
+                                          type: string
                                         scheme:
                                           description: |-
                                             Scheme to use for connecting to the host.
@@ -3470,7 +3510,6 @@ spec:
                                         procMount denotes the type of proc mount to use for the containers.
                                         The default value is Default which uses the container runtime defaults for
                                         readonly paths and masked paths.
-                                        This requires the ProcMountType feature flag to be enabled.
                                         Note that this field cannot be set when spec.os.name is windows.
                                       type: string
                                     readOnlyRootFilesystem:
@@ -3625,6 +3664,13 @@ spec:
                                     grpc:
                                       description: GRPC specifies a GRPC HealthCheckRequest.
                                       properties:
+                                        mode:
+                                          description: |-
+                                            mode specifies the connection mode for the gRPC health probe.
+                                            Set to "TLS" to use TLS without certificate verification.
+                                            Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                            If not specified, the probe uses a plaintext (insecure) connection.
+                                          type: string
                                         port:
                                           description: Port number of the gRPC service.
                                             Number must be in the range 1 to 65535.
@@ -3684,6 +3730,11 @@ spec:
                                             Number must be in the range 1 to 65535.
                                             Name must be an IANA_SVC_NAME.
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          description: |-
+                                            Protocol selects the wire protocol for the probe connection.
+                                            Nil defaults to HTTP/1.1.
+                                          type: string
                                         scheme:
                                           description: |-
                                             Scheme to use for connecting to the host.
@@ -3825,10 +3876,21 @@ spec:
                                     description: VolumeMount describes a mounting
                                       of a Volume within a container.
                                     properties:
-                                      mountPath:
+                                      bindMountOptions:
                                         description: |-
-                                          Path within the container at which the volume should be mounted.  Must
-                                          not contain ':'.
+                                          bindMountOptions is the list of additional bind mount options to apply when
+                                          mounting this volume into the container. Allowed values are noexec,
+                                          nodev, and nosuid. These are Linux mount options and have no effect on
+                                          Windows nodes.
+                                          This field is not supported with image volumes.
+                                          This is an alpha field and requires enabling the VolumeBindMountOptions feature gate.
+                                        items:
+                                          type: string
+                                        type: array
+                                        x-kubernetes-list-type: set
+                                      mountPath:
+                                        description: Path within the container at
+                                          which the volume should be mounted.
                                         type: string
                                       mountPropagation:
                                         description: |-
@@ -4324,7 +4386,9 @@ spec:
                                       It must be set if either ccache or keytab is used.
                                     properties:
                                       key:
-                                        description: The key to select.
+                                        description: |-
+                                          The key to select from the ConfigMap's Data field.
+                                          Keys in the BinaryData field are not currently propagated to container env vars.
                                         type: string
                                       name:
                                         default: ""
@@ -5096,7 +5160,9 @@ spec:
                                       for input parameter configuration
                                     properties:
                                       key:
-                                        description: The key to select.
+                                        description: |-
+                                          The key to select from the ConfigMap's Data field.
+                                          Keys in the BinaryData field are not currently propagated to container env vars.
                                         type: string
                                       name:
                                         default: ""
@@ -5369,7 +5435,7 @@ spec:
                     - type: integer
                     - type: string
                     description: |-
-                      An eviction is allowed if at most "maxUnavailable" pods selected by
+                      maxUnavailable indicates that an eviction is allowed if at most "maxUnavailable" pods selected by
                       "selector" are unavailable after the eviction, i.e. even in absence of
                       the evicted pod. For example, one can prevent all voluntary evictions
                       by specifying 0. This is a mutually exclusive setting with "minAvailable".
@@ -5379,14 +5445,14 @@ spec:
                     - type: integer
                     - type: string
                     description: |-
-                      An eviction is allowed if at least "minAvailable" pods selected by
+                      minAvailable indicates that an eviction is allowed if at least "minAvailable" pods selected by
                       "selector" will still be available after the eviction, i.e. even in the
                       absence of the evicted pod.  So for example you can prevent all voluntary
                       evictions by specifying "100%".
                     x-kubernetes-int-or-string: true
                   selector:
                     description: |-
-                      Label query over pods whose evictions are managed by the disruption
+                      selector is a label query over pods whose evictions are managed by the disruption
                       budget.
                       A null selector will match no pods, while an empty ({}) selector will select
                       all pods within the namespace.
@@ -5436,7 +5502,7 @@ spec:
                     x-kubernetes-map-type: atomic
                   unhealthyPodEvictionPolicy:
                     description: |-
-                      UnhealthyPodEvictionPolicy defines the criteria for when unhealthy pods
+                      unhealthyPodEvictionPolicy defines the criteria for when unhealthy pods
                       should be considered for eviction. Current implementation considers healthy pods,
                       as pods that have status.conditions item with type="Ready",status="True".
 
@@ -5632,6 +5698,14 @@ spec:
 
                     It adds a name to it that uniquely identifies the ResourceClaim inside the Pod.
                     Containers that need access to the ResourceClaim reference it with this name.
+
+                    When the DRAWorkloadResourceClaims feature gate is enabled and this Pod
+                    belongs to a PodGroup, a PodResourceClaim is matched to a
+                    PodGroupResourceClaim if all of their fields are equal (Name,
+                    ResourceClaimName, and ResourceClaimTemplateName). A matched claim references
+                    a single ResourceClaim shared across all Pods in the PodGroup, reserved for
+                    the PodGroup in ResourceClaimStatus.ReservedFor rather than for individual
+                    Pods.
                   properties:
                     name:
                       description: |-
@@ -5656,6 +5730,16 @@ spec:
                         will also be deleted. The pod name and resource name, along with a
                         generated component, will be used to form a unique name for the
                         ResourceClaim, which will be recorded in pod.status.resourceClaimStatuses.
+
+                        When the DRAWorkloadResourceClaims feature gate is enabled and the pod
+                        belongs to a PodGroup that defines a PodGroupResourceClaim with the same
+                        Name and ResourceClaimTemplateName, this PodResourceClaim resolves to the
+                        ResourceClaim generated for the PodGroup. All pods in the group that
+                        define an equivalent PodResourceClaim matching the
+                        PodGroupResourceClaim's Name and ResourceClaimTemplateName share the same
+                        generated ResourceClaim. ResourceClaims generated for a PodGroup are
+                        owned by the PodGroup and their lifecycles are tied to the PodGroup
+                        instead of any individual pod.
 
                         This field is immutable and no changes will be made to the
                         corresponding ResourceClaim by the control plane after creating the
@@ -5835,11 +5919,8 @@ spec:
                       Eligible volumes are in-tree FibreChannel and iSCSI volumes, and all CSI volumes
                       whose CSI driver announces SELinux support by setting spec.seLinuxMount: true in their
                       CSIDriver instance. Other volumes are always re-labelled recursively.
-                      "MountOption" value is allowed only when SELinuxMount feature gate is enabled.
 
-                      If not specified and SELinuxMount feature gate is enabled, "MountOption" is used.
-                      If not specified and SELinuxMount feature gate is disabled, "MountOption" is used for ReadWriteOncePod volumes
-                      and "Recursive" for all other volumes.
+                      If not specified, "MountOption" is used.
 
                       This field affects only Pods that have SELinux label set, either in PodSecurityContext or in SecurityContext of all containers.
 
@@ -5990,8 +6071,7 @@ spec:
                   for this Workflow
                 properties:
                   mutexes:
-                    description: 'v3.6 and after: Mutexes holds the list of Mutex
-                      lock details'
+                    description: Mutexes holds the list of Mutex lock details
                     items:
                       description: Mutex holds Mutex configuration
                       properties:
@@ -6009,8 +6089,7 @@ spec:
                       type: object
                     type: array
                   semaphores:
-                    description: 'v3.6 and after: Semaphores holds the list of Semaphores
-                      configuration'
+                    description: Semaphores holds the list of Semaphores configuration
                     items:
                       description: SemaphoreRef is a reference of Semaphore
                       properties:
@@ -6019,7 +6098,9 @@ spec:
                             Semaphore configuration
                           properties:
                             key:
-                              description: The key to select.
+                              description: |-
+                                The key to select from the ConfigMap's Data field.
+                                Keys in the BinaryData field are not currently propagated to container env vars.
                               type: string
                             name:
                               default: ""
@@ -7214,6 +7295,8 @@ spec:
                                     - type: integer
                                     - type: string
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    type: string
                                   scheme:
                                     type: string
                                 required:
@@ -7274,6 +7357,8 @@ spec:
                                     - type: integer
                                     - type: string
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    type: string
                                   scheme:
                                     type: string
                                 required:
@@ -7318,6 +7403,8 @@ spec:
                             type: integer
                           grpc:
                             properties:
+                              mode:
+                                type: string
                               port:
                                 format: int32
                                 type: integer
@@ -7351,6 +7438,8 @@ spec:
                                 - type: integer
                                 - type: string
                                 x-kubernetes-int-or-string: true
+                              protocol:
+                                type: string
                               scheme:
                                 type: string
                             required:
@@ -7425,6 +7514,8 @@ spec:
                             type: integer
                           grpc:
                             properties:
+                              mode:
+                                type: string
                               port:
                                 format: int32
                                 type: integer
@@ -7458,6 +7549,8 @@ spec:
                                 - type: integer
                                 - type: string
                                 x-kubernetes-int-or-string: true
+                              protocol:
+                                type: string
                               scheme:
                                 type: string
                             required:
@@ -7649,6 +7742,8 @@ spec:
                             type: integer
                           grpc:
                             properties:
+                              mode:
+                                type: string
                               port:
                                 format: int32
                                 type: integer
@@ -7682,6 +7777,8 @@ spec:
                                 - type: integer
                                 - type: string
                                 x-kubernetes-int-or-string: true
+                              protocol:
+                                type: string
                               scheme:
                                 type: string
                             required:
@@ -7743,6 +7840,11 @@ spec:
                       volumeMounts:
                         items:
                           properties:
+                            bindMountOptions:
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: set
                             mountPath:
                               type: string
                             mountPropagation:
@@ -7939,6 +8041,8 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       required:
@@ -7999,6 +8103,8 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       required:
@@ -8043,6 +8149,8 @@ spec:
                                   type: integer
                                 grpc:
                                   properties:
+                                    mode:
+                                      type: string
                                     port:
                                       format: int32
                                       type: integer
@@ -8076,6 +8184,8 @@ spec:
                                       - type: integer
                                       - type: string
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      type: string
                                     scheme:
                                       type: string
                                   required:
@@ -8150,6 +8260,8 @@ spec:
                                   type: integer
                                 grpc:
                                   properties:
+                                    mode:
+                                      type: string
                                     port:
                                       format: int32
                                       type: integer
@@ -8183,6 +8295,8 @@ spec:
                                       - type: integer
                                       - type: string
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      type: string
                                     scheme:
                                       type: string
                                   required:
@@ -8374,6 +8488,8 @@ spec:
                                   type: integer
                                 grpc:
                                   properties:
+                                    mode:
+                                      type: string
                                     port:
                                       format: int32
                                       type: integer
@@ -8407,6 +8523,8 @@ spec:
                                       - type: integer
                                       - type: string
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      type: string
                                     scheme:
                                       type: string
                                   required:
@@ -8468,6 +8586,11 @@ spec:
                             volumeMounts:
                               items:
                                 properties:
+                                  bindMountOptions:
+                                    items:
+                                      type: string
+                                    type: array
+                                    x-kubernetes-list-type: set
                                   mountPath:
                                     type: string
                                   mountPropagation:
@@ -8511,6 +8634,11 @@ spec:
                       volumeMounts:
                         items:
                           properties:
+                            bindMountOptions:
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: set
                             mountPath:
                               type: string
                             mountPropagation:
@@ -10832,6 +10960,8 @@ spec:
                                       - type: integer
                                       - type: string
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      type: string
                                     scheme:
                                       type: string
                                   required:
@@ -10892,6 +11022,8 @@ spec:
                                       - type: integer
                                       - type: string
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      type: string
                                     scheme:
                                       type: string
                                   required:
@@ -10936,6 +11068,8 @@ spec:
                               type: integer
                             grpc:
                               properties:
+                                mode:
+                                  type: string
                                 port:
                                   format: int32
                                   type: integer
@@ -10969,6 +11103,8 @@ spec:
                                   - type: integer
                                   - type: string
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  type: string
                                 scheme:
                                   type: string
                               required:
@@ -11045,6 +11181,8 @@ spec:
                               type: integer
                             grpc:
                               properties:
+                                mode:
+                                  type: string
                                 port:
                                   format: int32
                                   type: integer
@@ -11078,6 +11216,8 @@ spec:
                                   - type: integer
                                   - type: string
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  type: string
                                 scheme:
                                   type: string
                               required:
@@ -11269,6 +11409,8 @@ spec:
                               type: integer
                             grpc:
                               properties:
+                                mode:
+                                  type: string
                                 port:
                                   format: int32
                                   type: integer
@@ -11302,6 +11444,8 @@ spec:
                                   - type: integer
                                   - type: string
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  type: string
                                 scheme:
                                   type: string
                               required:
@@ -11363,6 +11507,11 @@ spec:
                         volumeMounts:
                           items:
                             properties:
+                              bindMountOptions:
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: set
                               mountPath:
                                 type: string
                               mountPropagation:
@@ -12888,6 +13037,21 @@ spec:
                     type: object
                   podSpecPatch:
                     type: string
+                  pool:
+                    properties:
+                      initialReplicas:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        x-kubernetes-int-or-string: true
+                      name:
+                        type: string
+                      retentionSeconds:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        x-kubernetes-int-or-string: true
+                    type: object
                   priorityClassName:
                     type: string
                   resource:
@@ -13751,6 +13915,8 @@ spec:
                                     - type: integer
                                     - type: string
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    type: string
                                   scheme:
                                     type: string
                                 required:
@@ -13811,6 +13977,8 @@ spec:
                                     - type: integer
                                     - type: string
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    type: string
                                   scheme:
                                     type: string
                                 required:
@@ -13855,6 +14023,8 @@ spec:
                             type: integer
                           grpc:
                             properties:
+                              mode:
+                                type: string
                               port:
                                 format: int32
                                 type: integer
@@ -13888,6 +14058,8 @@ spec:
                                 - type: integer
                                 - type: string
                                 x-kubernetes-int-or-string: true
+                              protocol:
+                                type: string
                               scheme:
                                 type: string
                             required:
@@ -13962,6 +14134,8 @@ spec:
                             type: integer
                           grpc:
                             properties:
+                              mode:
+                                type: string
                               port:
                                 format: int32
                                 type: integer
@@ -13995,6 +14169,8 @@ spec:
                                 - type: integer
                                 - type: string
                                 x-kubernetes-int-or-string: true
+                              protocol:
+                                type: string
                               scheme:
                                 type: string
                             required:
@@ -14188,6 +14364,8 @@ spec:
                             type: integer
                           grpc:
                             properties:
+                              mode:
+                                type: string
                               port:
                                 format: int32
                                 type: integer
@@ -14221,6 +14399,8 @@ spec:
                                 - type: integer
                                 - type: string
                                 x-kubernetes-int-or-string: true
+                              protocol:
+                                type: string
                               scheme:
                                 type: string
                             required:
@@ -14282,6 +14462,11 @@ spec:
                       volumeMounts:
                         items:
                           properties:
+                            bindMountOptions:
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: set
                             mountPath:
                               type: string
                             mountPropagation:
@@ -14553,6 +14738,8 @@ spec:
                                       - type: integer
                                       - type: string
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      type: string
                                     scheme:
                                       type: string
                                   required:
@@ -14613,6 +14800,8 @@ spec:
                                       - type: integer
                                       - type: string
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      type: string
                                     scheme:
                                       type: string
                                   required:
@@ -14657,6 +14846,8 @@ spec:
                               type: integer
                             grpc:
                               properties:
+                                mode:
+                                  type: string
                                 port:
                                   format: int32
                                   type: integer
@@ -14690,6 +14881,8 @@ spec:
                                   - type: integer
                                   - type: string
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  type: string
                                 scheme:
                                   type: string
                               required:
@@ -14766,6 +14959,8 @@ spec:
                               type: integer
                             grpc:
                               properties:
+                                mode:
+                                  type: string
                                 port:
                                   format: int32
                                   type: integer
@@ -14799,6 +14994,8 @@ spec:
                                   - type: integer
                                   - type: string
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  type: string
                                 scheme:
                                   type: string
                               required:
@@ -14990,6 +15187,8 @@ spec:
                               type: integer
                             grpc:
                               properties:
+                                mode:
+                                  type: string
                                 port:
                                   format: int32
                                   type: integer
@@ -15023,6 +15222,8 @@ spec:
                                   - type: integer
                                   - type: string
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  type: string
                                 scheme:
                                   type: string
                               required:
@@ -15084,6 +15285,11 @@ spec:
                         volumeMounts:
                           items:
                             properties:
+                              bindMountOptions:
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: set
                               mountPath:
                                 type: string
                               mountPropagation:
@@ -16685,6 +16891,9 @@ spec:
                             defaultMode:
                               format: int32
                               type: integer
+                            defaultUser:
+                              format: int64
+                              type: integer
                             items:
                               items:
                                 properties:
@@ -16695,6 +16904,9 @@ spec:
                                     type: integer
                                   path:
                                     type: string
+                                  user:
+                                    format: int64
+                                    type: integer
                                 required:
                                 - key
                                 - path
@@ -16735,6 +16947,9 @@ spec:
                             defaultMode:
                               format: int32
                               type: integer
+                            defaultUser:
+                              format: int64
+                              type: integer
                             items:
                               items:
                                 properties:
@@ -16769,6 +16984,9 @@ spec:
                                     - resource
                                     type: object
                                     x-kubernetes-map-type: atomic
+                                  user:
+                                    format: int64
+                                    type: integer
                                 required:
                                 - path
                                 type: object
@@ -16779,6 +16997,9 @@ spec:
                           properties:
                             medium:
                               type: string
+                            mode:
+                              format: int32
+                              type: integer
                             sizeLimit:
                               anyOf:
                               - type: integer
@@ -17092,6 +17313,9 @@ spec:
                             defaultMode:
                               format: int32
                               type: integer
+                            defaultUser:
+                              format: int64
+                              type: integer
                             sources:
                               items:
                                 properties:
@@ -17131,6 +17355,9 @@ spec:
                                         type: string
                                       signerName:
                                         type: string
+                                      user:
+                                        format: int64
+                                        type: integer
                                     required:
                                     - path
                                     type: object
@@ -17146,6 +17373,9 @@ spec:
                                               type: integer
                                             path:
                                               type: string
+                                            user:
+                                              format: int64
+                                              type: integer
                                           required:
                                           - key
                                           - path
@@ -17195,6 +17425,9 @@ spec:
                                               - resource
                                               type: object
                                               x-kubernetes-map-type: atomic
+                                            user:
+                                              format: int64
+                                              type: integer
                                           required:
                                           - path
                                           type: object
@@ -17216,6 +17449,9 @@ spec:
                                         type: integer
                                       signerName:
                                         type: string
+                                      user:
+                                        format: int64
+                                        type: integer
                                       userAnnotations:
                                         additionalProperties:
                                           type: string
@@ -17236,6 +17472,9 @@ spec:
                                               type: integer
                                             path:
                                               type: string
+                                            user:
+                                              format: int64
+                                              type: integer
                                           required:
                                           - key
                                           - path
@@ -17258,6 +17497,9 @@ spec:
                                         type: integer
                                       path:
                                         type: string
+                                      user:
+                                        format: int64
+                                        type: integer
                                     required:
                                     - path
                                     type: object
@@ -17355,6 +17597,9 @@ spec:
                             defaultMode:
                               format: int32
                               type: integer
+                            defaultUser:
+                              format: int64
+                              type: integer
                             items:
                               items:
                                 properties:
@@ -17365,6 +17610,9 @@ spec:
                                     type: integer
                                   path:
                                     type: string
+                                  user:
+                                    format: int64
+                                    type: integer
                                 required:
                                 - key
                                 - path
@@ -18691,7 +18939,9 @@ spec:
                                 It must be set if either ccache or keytab is used.
                               properties:
                                 key:
-                                  description: The key to select.
+                                  description: |-
+                                    The key to select from the ConfigMap's Data field.
+                                    Keys in the BinaryData field are not currently propagated to container env vars.
                                   type: string
                                 name:
                                   default: ""
@@ -19428,7 +19678,9 @@ spec:
                                     description: Selects a key of a ConfigMap.
                                     properties:
                                       key:
-                                        description: The key to select.
+                                        description: |-
+                                          The key to select from the ConfigMap's Data field.
+                                          Keys in the BinaryData field are not currently propagated to container env vars.
                                         type: string
                                       name:
                                         default: ""
@@ -19699,6 +19951,11 @@ spec:
                                         Number must be in the range 1 to 65535.
                                         Name must be an IANA_SVC_NAME.
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      description: |-
+                                        Protocol selects the wire protocol for the probe connection.
+                                        Nil defaults to HTTP/1.1.
+                                      type: string
                                     scheme:
                                       description: |-
                                         Scheme to use for connecting to the host.
@@ -19812,6 +20069,11 @@ spec:
                                         Number must be in the range 1 to 65535.
                                         Name must be an IANA_SVC_NAME.
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      description: |-
+                                        Protocol selects the wire protocol for the probe connection.
+                                        Nil defaults to HTTP/1.1.
+                                      type: string
                                     scheme:
                                       description: |-
                                         Scheme to use for connecting to the host.
@@ -19894,6 +20156,13 @@ spec:
                             grpc:
                               description: GRPC specifies a GRPC HealthCheckRequest.
                               properties:
+                                mode:
+                                  description: |-
+                                    mode specifies the connection mode for the gRPC health probe.
+                                    Set to "TLS" to use TLS without certificate verification.
+                                    Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                    If not specified, the probe uses a plaintext (insecure) connection.
+                                  type: string
                                 port:
                                   description: Port number of the gRPC service. Number
                                     must be in the range 1 to 65535.
@@ -19952,6 +20221,11 @@ spec:
                                     Number must be in the range 1 to 65535.
                                     Name must be an IANA_SVC_NAME.
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  description: |-
+                                    Protocol selects the wire protocol for the probe connection.
+                                    Nil defaults to HTTP/1.1.
+                                  type: string
                                 scheme:
                                   description: |-
                                     Scheme to use for connecting to the host.
@@ -20109,6 +20383,13 @@ spec:
                             grpc:
                               description: GRPC specifies a GRPC HealthCheckRequest.
                               properties:
+                                mode:
+                                  description: |-
+                                    mode specifies the connection mode for the gRPC health probe.
+                                    Set to "TLS" to use TLS without certificate verification.
+                                    Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                    If not specified, the probe uses a plaintext (insecure) connection.
+                                  type: string
                                 port:
                                   description: Port number of the gRPC service. Number
                                     must be in the range 1 to 65535.
@@ -20167,6 +20448,11 @@ spec:
                                     Number must be in the range 1 to 65535.
                                     Name must be an IANA_SVC_NAME.
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  description: |-
+                                    Protocol selects the wire protocol for the probe connection.
+                                    Nil defaults to HTTP/1.1.
+                                  type: string
                                 scheme:
                                   description: |-
                                     Scheme to use for connecting to the host.
@@ -20468,7 +20754,6 @@ spec:
                                 procMount denotes the type of proc mount to use for the containers.
                                 The default value is Default which uses the container runtime defaults for
                                 readonly paths and masked paths.
-                                This requires the ProcMountType feature flag to be enabled.
                                 Note that this field cannot be set when spec.os.name is windows.
                               type: string
                             readOnlyRootFilesystem:
@@ -20623,6 +20908,13 @@ spec:
                             grpc:
                               description: GRPC specifies a GRPC HealthCheckRequest.
                               properties:
+                                mode:
+                                  description: |-
+                                    mode specifies the connection mode for the gRPC health probe.
+                                    Set to "TLS" to use TLS without certificate verification.
+                                    Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                    If not specified, the probe uses a plaintext (insecure) connection.
+                                  type: string
                                 port:
                                   description: Port number of the gRPC service. Number
                                     must be in the range 1 to 65535.
@@ -20681,6 +20973,11 @@ spec:
                                     Number must be in the range 1 to 65535.
                                     Name must be an IANA_SVC_NAME.
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  description: |-
+                                    Protocol selects the wire protocol for the probe connection.
+                                    Nil defaults to HTTP/1.1.
+                                  type: string
                                 scheme:
                                   description: |-
                                     Scheme to use for connecting to the host.
@@ -20821,10 +21118,21 @@ spec:
                             description: VolumeMount describes a mounting of a Volume
                               within a container.
                             properties:
-                              mountPath:
+                              bindMountOptions:
                                 description: |-
-                                  Path within the container at which the volume should be mounted.  Must
-                                  not contain ':'.
+                                  bindMountOptions is the list of additional bind mount options to apply when
+                                  mounting this volume into the container. Allowed values are noexec,
+                                  nodev, and nosuid. These are Linux mount options and have no effect on
+                                  Windows nodes.
+                                  This field is not supported with image volumes.
+                                  This is an alpha field and requires enabling the VolumeBindMountOptions feature gate.
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: set
+                              mountPath:
+                                description: Path within the container at which the
+                                  volume should be mounted.
                                 type: string
                               mountPropagation:
                                 description: |-
@@ -20962,7 +21270,9 @@ spec:
                                           description: Selects a key of a ConfigMap.
                                           properties:
                                             key:
-                                              description: The key to select.
+                                              description: |-
+                                                The key to select from the ConfigMap's Data field.
+                                                Keys in the BinaryData field are not currently propagated to container env vars.
                                               type: string
                                             name:
                                               default: ""
@@ -21238,6 +21548,11 @@ spec:
                                               Number must be in the range 1 to 65535.
                                               Name must be an IANA_SVC_NAME.
                                             x-kubernetes-int-or-string: true
+                                          protocol:
+                                            description: |-
+                                              Protocol selects the wire protocol for the probe connection.
+                                              Nil defaults to HTTP/1.1.
+                                            type: string
                                           scheme:
                                             description: |-
                                               Scheme to use for connecting to the host.
@@ -21352,6 +21667,11 @@ spec:
                                               Number must be in the range 1 to 65535.
                                               Name must be an IANA_SVC_NAME.
                                             x-kubernetes-int-or-string: true
+                                          protocol:
+                                            description: |-
+                                              Protocol selects the wire protocol for the probe connection.
+                                              Nil defaults to HTTP/1.1.
+                                            type: string
                                           scheme:
                                             description: |-
                                               Scheme to use for connecting to the host.
@@ -21434,6 +21754,13 @@ spec:
                                   grpc:
                                     description: GRPC specifies a GRPC HealthCheckRequest.
                                     properties:
+                                      mode:
+                                        description: |-
+                                          mode specifies the connection mode for the gRPC health probe.
+                                          Set to "TLS" to use TLS without certificate verification.
+                                          Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                          If not specified, the probe uses a plaintext (insecure) connection.
+                                        type: string
                                       port:
                                         description: Port number of the gRPC service.
                                           Number must be in the range 1 to 65535.
@@ -21492,6 +21819,11 @@ spec:
                                           Number must be in the range 1 to 65535.
                                           Name must be an IANA_SVC_NAME.
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        description: |-
+                                          Protocol selects the wire protocol for the probe connection.
+                                          Nil defaults to HTTP/1.1.
+                                        type: string
                                       scheme:
                                         description: |-
                                           Scheme to use for connecting to the host.
@@ -21649,6 +21981,13 @@ spec:
                                   grpc:
                                     description: GRPC specifies a GRPC HealthCheckRequest.
                                     properties:
+                                      mode:
+                                        description: |-
+                                          mode specifies the connection mode for the gRPC health probe.
+                                          Set to "TLS" to use TLS without certificate verification.
+                                          Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                          If not specified, the probe uses a plaintext (insecure) connection.
+                                        type: string
                                       port:
                                         description: Port number of the gRPC service.
                                           Number must be in the range 1 to 65535.
@@ -21707,6 +22046,11 @@ spec:
                                           Number must be in the range 1 to 65535.
                                           Name must be an IANA_SVC_NAME.
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        description: |-
+                                          Protocol selects the wire protocol for the probe connection.
+                                          Nil defaults to HTTP/1.1.
+                                        type: string
                                       scheme:
                                         description: |-
                                           Scheme to use for connecting to the host.
@@ -22008,7 +22352,6 @@ spec:
                                       procMount denotes the type of proc mount to use for the containers.
                                       The default value is Default which uses the container runtime defaults for
                                       readonly paths and masked paths.
-                                      This requires the ProcMountType feature flag to be enabled.
                                       Note that this field cannot be set when spec.os.name is windows.
                                     type: string
                                   readOnlyRootFilesystem:
@@ -22163,6 +22506,13 @@ spec:
                                   grpc:
                                     description: GRPC specifies a GRPC HealthCheckRequest.
                                     properties:
+                                      mode:
+                                        description: |-
+                                          mode specifies the connection mode for the gRPC health probe.
+                                          Set to "TLS" to use TLS without certificate verification.
+                                          Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                          If not specified, the probe uses a plaintext (insecure) connection.
+                                        type: string
                                       port:
                                         description: Port number of the gRPC service.
                                           Number must be in the range 1 to 65535.
@@ -22221,6 +22571,11 @@ spec:
                                           Number must be in the range 1 to 65535.
                                           Name must be an IANA_SVC_NAME.
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        description: |-
+                                          Protocol selects the wire protocol for the probe connection.
+                                          Nil defaults to HTTP/1.1.
+                                        type: string
                                       scheme:
                                         description: |-
                                           Scheme to use for connecting to the host.
@@ -22362,10 +22717,21 @@ spec:
                                   description: VolumeMount describes a mounting of
                                     a Volume within a container.
                                   properties:
-                                    mountPath:
+                                    bindMountOptions:
                                       description: |-
-                                        Path within the container at which the volume should be mounted.  Must
-                                        not contain ':'.
+                                        bindMountOptions is the list of additional bind mount options to apply when
+                                        mounting this volume into the container. Allowed values are noexec,
+                                        nodev, and nosuid. These are Linux mount options and have no effect on
+                                        Windows nodes.
+                                        This field is not supported with image volumes.
+                                        This is an alpha field and requires enabling the VolumeBindMountOptions feature gate.
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: set
+                                    mountPath:
+                                      description: Path within the container at which
+                                        the volume should be mounted.
                                       type: string
                                     mountPropagation:
                                       description: |-
@@ -22460,10 +22826,21 @@ spec:
                             description: VolumeMount describes a mounting of a Volume
                               within a container.
                             properties:
-                              mountPath:
+                              bindMountOptions:
                                 description: |-
-                                  Path within the container at which the volume should be mounted.  Must
-                                  not contain ':'.
+                                  bindMountOptions is the list of additional bind mount options to apply when
+                                  mounting this volume into the container. Allowed values are noexec,
+                                  nodev, and nosuid. These are Linux mount options and have no effect on
+                                  Windows nodes.
+                                  This field is not supported with image volumes.
+                                  This is an alpha field and requires enabling the VolumeBindMountOptions feature gate.
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: set
+                              mountPath:
+                                description: Path within the container at which the
+                                  volume should be mounted.
                                 type: string
                               mountPropagation:
                                 description: |-
@@ -22989,7 +23366,9 @@ spec:
                                                 It must be set if either ccache or keytab is used.
                                               properties:
                                                 key:
-                                                  description: The key to select.
+                                                  description: |-
+                                                    The key to select from the ConfigMap's Data field.
+                                                    Keys in the BinaryData field are not currently propagated to container env vars.
                                                   type: string
                                                 name:
                                                   default: ""
@@ -23815,7 +24194,9 @@ spec:
                                                 selector for input parameter configuration
                                               properties:
                                                 key:
-                                                  description: The key to select.
+                                                  description: |-
+                                                    The key to select from the ConfigMap's Data field.
+                                                    Keys in the BinaryData field are not currently propagated to container env vars.
                                                   type: string
                                                 name:
                                                   default: ""
@@ -24367,7 +24748,9 @@ spec:
                                                       It must be set if either ccache or keytab is used.
                                                     properties:
                                                       key:
-                                                        description: The key to select.
+                                                        description: |-
+                                                          The key to select from the ConfigMap's Data field.
+                                                          Keys in the BinaryData field are not currently propagated to container env vars.
                                                         type: string
                                                       name:
                                                         default: ""
@@ -25247,7 +25630,9 @@ spec:
                                                       parameter configuration
                                                     properties:
                                                       key:
-                                                        description: The key to select.
+                                                        description: |-
+                                                          The key to select from the ConfigMap's Data field.
+                                                          Keys in the BinaryData field are not currently propagated to container env vars.
                                                         type: string
                                                       name:
                                                         default: ""
@@ -25871,7 +26256,9 @@ spec:
                                         It must be set if either ccache or keytab is used.
                                       properties:
                                         key:
-                                          description: The key to select.
+                                          description: |-
+                                            The key to select from the ConfigMap's Data field.
+                                            Keys in the BinaryData field are not currently propagated to container env vars.
                                           type: string
                                         name:
                                           default: ""
@@ -26793,7 +27180,9 @@ spec:
                                       description: Selects a key of a ConfigMap.
                                       properties:
                                         key:
-                                          description: The key to select.
+                                          description: |-
+                                            The key to select from the ConfigMap's Data field.
+                                            Keys in the BinaryData field are not currently propagated to container env vars.
                                           type: string
                                         name:
                                           default: ""
@@ -27065,6 +27454,11 @@ spec:
                                           Number must be in the range 1 to 65535.
                                           Name must be an IANA_SVC_NAME.
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        description: |-
+                                          Protocol selects the wire protocol for the probe connection.
+                                          Nil defaults to HTTP/1.1.
+                                        type: string
                                       scheme:
                                         description: |-
                                           Scheme to use for connecting to the host.
@@ -27178,6 +27572,11 @@ spec:
                                           Number must be in the range 1 to 65535.
                                           Name must be an IANA_SVC_NAME.
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        description: |-
+                                          Protocol selects the wire protocol for the probe connection.
+                                          Nil defaults to HTTP/1.1.
+                                        type: string
                                       scheme:
                                         description: |-
                                           Scheme to use for connecting to the host.
@@ -27260,6 +27659,13 @@ spec:
                               grpc:
                                 description: GRPC specifies a GRPC HealthCheckRequest.
                                 properties:
+                                  mode:
+                                    description: |-
+                                      mode specifies the connection mode for the gRPC health probe.
+                                      Set to "TLS" to use TLS without certificate verification.
+                                      Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                      If not specified, the probe uses a plaintext (insecure) connection.
+                                    type: string
                                   port:
                                     description: Port number of the gRPC service.
                                       Number must be in the range 1 to 65535.
@@ -27318,6 +27724,11 @@ spec:
                                       Number must be in the range 1 to 65535.
                                       Name must be an IANA_SVC_NAME.
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    description: |-
+                                      Protocol selects the wire protocol for the probe connection.
+                                      Nil defaults to HTTP/1.1.
+                                    type: string
                                   scheme:
                                     description: |-
                                       Scheme to use for connecting to the host.
@@ -27482,6 +27893,13 @@ spec:
                               grpc:
                                 description: GRPC specifies a GRPC HealthCheckRequest.
                                 properties:
+                                  mode:
+                                    description: |-
+                                      mode specifies the connection mode for the gRPC health probe.
+                                      Set to "TLS" to use TLS without certificate verification.
+                                      Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                      If not specified, the probe uses a plaintext (insecure) connection.
+                                    type: string
                                   port:
                                     description: Port number of the gRPC service.
                                       Number must be in the range 1 to 65535.
@@ -27540,6 +27958,11 @@ spec:
                                       Number must be in the range 1 to 65535.
                                       Name must be an IANA_SVC_NAME.
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    description: |-
+                                      Protocol selects the wire protocol for the probe connection.
+                                      Nil defaults to HTTP/1.1.
+                                    type: string
                                   scheme:
                                     description: |-
                                       Scheme to use for connecting to the host.
@@ -27841,7 +28264,6 @@ spec:
                                   procMount denotes the type of proc mount to use for the containers.
                                   The default value is Default which uses the container runtime defaults for
                                   readonly paths and masked paths.
-                                  This requires the ProcMountType feature flag to be enabled.
                                   Note that this field cannot be set when spec.os.name is windows.
                                 type: string
                               readOnlyRootFilesystem:
@@ -27996,6 +28418,13 @@ spec:
                               grpc:
                                 description: GRPC specifies a GRPC HealthCheckRequest.
                                 properties:
+                                  mode:
+                                    description: |-
+                                      mode specifies the connection mode for the gRPC health probe.
+                                      Set to "TLS" to use TLS without certificate verification.
+                                      Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                      If not specified, the probe uses a plaintext (insecure) connection.
+                                    type: string
                                   port:
                                     description: Port number of the gRPC service.
                                       Number must be in the range 1 to 65535.
@@ -28054,6 +28483,11 @@ spec:
                                       Number must be in the range 1 to 65535.
                                       Name must be an IANA_SVC_NAME.
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    description: |-
+                                      Protocol selects the wire protocol for the probe connection.
+                                      Nil defaults to HTTP/1.1.
+                                    type: string
                                   scheme:
                                     description: |-
                                       Scheme to use for connecting to the host.
@@ -28194,10 +28628,21 @@ spec:
                               description: VolumeMount describes a mounting of a Volume
                                 within a container.
                               properties:
-                                mountPath:
+                                bindMountOptions:
                                   description: |-
-                                    Path within the container at which the volume should be mounted.  Must
-                                    not contain ':'.
+                                    bindMountOptions is the list of additional bind mount options to apply when
+                                    mounting this volume into the container. Allowed values are noexec,
+                                    nodev, and nosuid. These are Linux mount options and have no effect on
+                                    Windows nodes.
+                                    This field is not supported with image volumes.
+                                    This is an alpha field and requires enabling the VolumeBindMountOptions feature gate.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: set
+                                mountPath:
+                                  description: Path within the container at which
+                                    the volume should be mounted.
                                   type: string
                                 mountPropagation:
                                   description: |-
@@ -28680,7 +29125,9 @@ spec:
                                       It must be set if either ccache or keytab is used.
                                     properties:
                                       key:
-                                        description: The key to select.
+                                        description: |-
+                                          The key to select from the ConfigMap's Data field.
+                                          Keys in the BinaryData field are not currently propagated to container env vars.
                                         type: string
                                       name:
                                         default: ""
@@ -29453,7 +29900,9 @@ spec:
                                       for input parameter configuration
                                     properties:
                                       key:
-                                        description: The key to select.
+                                        description: |-
+                                          The key to select from the ConfigMap's Data field.
+                                          Keys in the BinaryData field are not currently propagated to container env vars.
                                         type: string
                                       name:
                                         default: ""
@@ -30098,7 +30547,9 @@ spec:
                                       It must be set if either ccache or keytab is used.
                                     properties:
                                       key:
-                                        description: The key to select.
+                                        description: |-
+                                          The key to select from the ConfigMap's Data field.
+                                          Keys in the BinaryData field are not currently propagated to container env vars.
                                         type: string
                                       name:
                                         default: ""
@@ -30873,7 +31324,9 @@ spec:
                                       for input parameter configuration
                                     properties:
                                       key:
-                                        description: The key to select.
+                                        description: |-
+                                          The key to select from the ConfigMap's Data field.
+                                          Keys in the BinaryData field are not currently propagated to container env vars.
                                         type: string
                                       name:
                                         default: ""
@@ -31027,6 +31480,42 @@ spec:
                         PodSpecPatch holds strategic merge patch to apply against the pod spec. Allows parameterization of
                         container fields which are not strings (e.g. resource limits).
                       type: string
+                    pool:
+                      description: |-
+                        Pool runs this template's tasks on a pool of long-lived worker pods
+                        instead of a pod per task. Only container and script templates can be pooled.
+                        Experimental: it needs hotWorkers.enabled in the workflow controller configmap when the controller starts, and without it the template's nodes fail.
+                        See https://argo-workflows.readthedocs.io/en/latest/hot-workers/
+                      properties:
+                        initialReplicas:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: |-
+                            InitialReplicas is the number of worker pods a new pool starts with, at
+                            least 1. It applies only when the pool is created. Defaults to 1. It is a
+                            whole number, or a template variable that resolves to one.
+                          x-kubernetes-int-or-string: true
+                        name:
+                          description: |-
+                            Name of the pool. Templates with the same pool name and the same pod
+                            settings share a pool. Defaults to `<workflowtemplate>-<template>` for a
+                            template from a WorkflowTemplate or ClusterWorkflowTemplate, otherwise to
+                            the template's name. It must be a DNS label of at most 35 characters. It
+                            may hold a template variable, such as `inputs.parameters.pool`, and is
+                            then checked once substituted.
+                          type: string
+                        retentionSeconds:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: |-
+                            RetentionSeconds is how long the pool is kept once no task uses it, at
+                            least 0. The most recently dispatched task's value applies. Defaults to
+                            the controller's hot workers retention. It is a whole number, or a
+                            template variable that resolves to one.
+                          x-kubernetes-int-or-string: true
+                      type: object
                     priorityClassName:
                       description: PriorityClassName to apply to workflow pods.
                       type: string
@@ -31477,7 +31966,9 @@ spec:
                                         It must be set if either ccache or keytab is used.
                                       properties:
                                         key:
-                                          description: The key to select.
+                                          description: |-
+                                            The key to select from the ConfigMap's Data field.
+                                            Keys in the BinaryData field are not currently propagated to container env vars.
                                           type: string
                                         name:
                                           default: ""
@@ -32248,6 +32739,14 @@ spec:
 
                           It adds a name to it that uniquely identifies the ResourceClaim inside the Pod.
                           Containers that need access to the ResourceClaim reference it with this name.
+
+                          When the DRAWorkloadResourceClaims feature gate is enabled and this Pod
+                          belongs to a PodGroup, a PodResourceClaim is matched to a
+                          PodGroupResourceClaim if all of their fields are equal (Name,
+                          ResourceClaimName, and ResourceClaimTemplateName). A matched claim references
+                          a single ResourceClaim shared across all Pods in the PodGroup, reserved for
+                          the PodGroup in ResourceClaimStatus.ReservedFor rather than for individual
+                          Pods.
                         properties:
                           name:
                             description: |-
@@ -32272,6 +32771,16 @@ spec:
                               will also be deleted. The pod name and resource name, along with a
                               generated component, will be used to form a unique name for the
                               ResourceClaim, which will be recorded in pod.status.resourceClaimStatuses.
+
+                              When the DRAWorkloadResourceClaims feature gate is enabled and the pod
+                              belongs to a PodGroup that defines a PodGroupResourceClaim with the same
+                              Name and ResourceClaimTemplateName, this PodResourceClaim resolves to the
+                              ResourceClaim generated for the PodGroup. All pods in the group that
+                              define an equivalent PodResourceClaim matching the
+                              PodGroupResourceClaim's Name and ResourceClaimTemplateName share the same
+                              generated ResourceClaim. ResourceClaims generated for a PodGroup are
+                              owned by the PodGroup and their lifecycles are tied to the PodGroup
+                              instead of any individual pod.
 
                               This field is immutable and no changes will be made to the
                               corresponding ResourceClaim by the control plane after creating the
@@ -32421,7 +32930,9 @@ spec:
                                     description: Selects a key of a ConfigMap.
                                     properties:
                                       key:
-                                        description: The key to select.
+                                        description: |-
+                                          The key to select from the ConfigMap's Data field.
+                                          Keys in the BinaryData field are not currently propagated to container env vars.
                                         type: string
                                       name:
                                         default: ""
@@ -32692,6 +33203,11 @@ spec:
                                         Number must be in the range 1 to 65535.
                                         Name must be an IANA_SVC_NAME.
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      description: |-
+                                        Protocol selects the wire protocol for the probe connection.
+                                        Nil defaults to HTTP/1.1.
+                                      type: string
                                     scheme:
                                       description: |-
                                         Scheme to use for connecting to the host.
@@ -32805,6 +33321,11 @@ spec:
                                         Number must be in the range 1 to 65535.
                                         Name must be an IANA_SVC_NAME.
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      description: |-
+                                        Protocol selects the wire protocol for the probe connection.
+                                        Nil defaults to HTTP/1.1.
+                                      type: string
                                     scheme:
                                       description: |-
                                         Scheme to use for connecting to the host.
@@ -32887,6 +33408,13 @@ spec:
                             grpc:
                               description: GRPC specifies a GRPC HealthCheckRequest.
                               properties:
+                                mode:
+                                  description: |-
+                                    mode specifies the connection mode for the gRPC health probe.
+                                    Set to "TLS" to use TLS without certificate verification.
+                                    Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                    If not specified, the probe uses a plaintext (insecure) connection.
+                                  type: string
                                 port:
                                   description: Port number of the gRPC service. Number
                                     must be in the range 1 to 65535.
@@ -32945,6 +33473,11 @@ spec:
                                     Number must be in the range 1 to 65535.
                                     Name must be an IANA_SVC_NAME.
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  description: |-
+                                    Protocol selects the wire protocol for the probe connection.
+                                    Nil defaults to HTTP/1.1.
+                                  type: string
                                 scheme:
                                   description: |-
                                     Scheme to use for connecting to the host.
@@ -33102,6 +33635,13 @@ spec:
                             grpc:
                               description: GRPC specifies a GRPC HealthCheckRequest.
                               properties:
+                                mode:
+                                  description: |-
+                                    mode specifies the connection mode for the gRPC health probe.
+                                    Set to "TLS" to use TLS without certificate verification.
+                                    Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                    If not specified, the probe uses a plaintext (insecure) connection.
+                                  type: string
                                 port:
                                   description: Port number of the gRPC service. Number
                                     must be in the range 1 to 65535.
@@ -33160,6 +33700,11 @@ spec:
                                     Number must be in the range 1 to 65535.
                                     Name must be an IANA_SVC_NAME.
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  description: |-
+                                    Protocol selects the wire protocol for the probe connection.
+                                    Nil defaults to HTTP/1.1.
+                                  type: string
                                 scheme:
                                   description: |-
                                     Scheme to use for connecting to the host.
@@ -33461,7 +34006,6 @@ spec:
                                 procMount denotes the type of proc mount to use for the containers.
                                 The default value is Default which uses the container runtime defaults for
                                 readonly paths and masked paths.
-                                This requires the ProcMountType feature flag to be enabled.
                                 Note that this field cannot be set when spec.os.name is windows.
                               type: string
                             readOnlyRootFilesystem:
@@ -33620,6 +34164,13 @@ spec:
                             grpc:
                               description: GRPC specifies a GRPC HealthCheckRequest.
                               properties:
+                                mode:
+                                  description: |-
+                                    mode specifies the connection mode for the gRPC health probe.
+                                    Set to "TLS" to use TLS without certificate verification.
+                                    Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                    If not specified, the probe uses a plaintext (insecure) connection.
+                                  type: string
                                 port:
                                   description: Port number of the gRPC service. Number
                                     must be in the range 1 to 65535.
@@ -33678,6 +34229,11 @@ spec:
                                     Number must be in the range 1 to 65535.
                                     Name must be an IANA_SVC_NAME.
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  description: |-
+                                    Protocol selects the wire protocol for the probe connection.
+                                    Nil defaults to HTTP/1.1.
+                                  type: string
                                 scheme:
                                   description: |-
                                     Scheme to use for connecting to the host.
@@ -33818,10 +34374,21 @@ spec:
                             description: VolumeMount describes a mounting of a Volume
                               within a container.
                             properties:
-                              mountPath:
+                              bindMountOptions:
                                 description: |-
-                                  Path within the container at which the volume should be mounted.  Must
-                                  not contain ':'.
+                                  bindMountOptions is the list of additional bind mount options to apply when
+                                  mounting this volume into the container. Allowed values are noexec,
+                                  nodev, and nosuid. These are Linux mount options and have no effect on
+                                  Windows nodes.
+                                  This field is not supported with image volumes.
+                                  This is an alpha field and requires enabling the VolumeBindMountOptions feature gate.
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: set
+                              mountPath:
+                                description: Path within the container at which the
+                                  volume should be mounted.
                                 type: string
                               mountPropagation:
                                 description: |-
@@ -33983,11 +34550,8 @@ spec:
                             Eligible volumes are in-tree FibreChannel and iSCSI volumes, and all CSI volumes
                             whose CSI driver announces SELinux support by setting spec.seLinuxMount: true in their
                             CSIDriver instance. Other volumes are always re-labelled recursively.
-                            "MountOption" value is allowed only when SELinuxMount feature gate is enabled.
 
-                            If not specified and SELinuxMount feature gate is enabled, "MountOption" is used.
-                            If not specified and SELinuxMount feature gate is disabled, "MountOption" is used for ReadWriteOncePod volumes
-                            and "Recursive" for all other volumes.
+                            If not specified, "MountOption" is used.
 
                             This field affects only Pods that have SELinux label set, either in PodSecurityContext or in SecurityContext of all containers.
 
@@ -34192,7 +34756,9 @@ spec:
                                       description: Selects a key of a ConfigMap.
                                       properties:
                                         key:
-                                          description: The key to select.
+                                          description: |-
+                                            The key to select from the ConfigMap's Data field.
+                                            Keys in the BinaryData field are not currently propagated to container env vars.
                                           type: string
                                         name:
                                           default: ""
@@ -34464,6 +35030,11 @@ spec:
                                           Number must be in the range 1 to 65535.
                                           Name must be an IANA_SVC_NAME.
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        description: |-
+                                          Protocol selects the wire protocol for the probe connection.
+                                          Nil defaults to HTTP/1.1.
+                                        type: string
                                       scheme:
                                         description: |-
                                           Scheme to use for connecting to the host.
@@ -34577,6 +35148,11 @@ spec:
                                           Number must be in the range 1 to 65535.
                                           Name must be an IANA_SVC_NAME.
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        description: |-
+                                          Protocol selects the wire protocol for the probe connection.
+                                          Nil defaults to HTTP/1.1.
+                                        type: string
                                       scheme:
                                         description: |-
                                           Scheme to use for connecting to the host.
@@ -34659,6 +35235,13 @@ spec:
                               grpc:
                                 description: GRPC specifies a GRPC HealthCheckRequest.
                                 properties:
+                                  mode:
+                                    description: |-
+                                      mode specifies the connection mode for the gRPC health probe.
+                                      Set to "TLS" to use TLS without certificate verification.
+                                      Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                      If not specified, the probe uses a plaintext (insecure) connection.
+                                    type: string
                                   port:
                                     description: Port number of the gRPC service.
                                       Number must be in the range 1 to 65535.
@@ -34717,6 +35300,11 @@ spec:
                                       Number must be in the range 1 to 65535.
                                       Name must be an IANA_SVC_NAME.
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    description: |-
+                                      Protocol selects the wire protocol for the probe connection.
+                                      Nil defaults to HTTP/1.1.
+                                    type: string
                                   scheme:
                                     description: |-
                                       Scheme to use for connecting to the host.
@@ -34881,6 +35469,13 @@ spec:
                               grpc:
                                 description: GRPC specifies a GRPC HealthCheckRequest.
                                 properties:
+                                  mode:
+                                    description: |-
+                                      mode specifies the connection mode for the gRPC health probe.
+                                      Set to "TLS" to use TLS without certificate verification.
+                                      Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                      If not specified, the probe uses a plaintext (insecure) connection.
+                                    type: string
                                   port:
                                     description: Port number of the gRPC service.
                                       Number must be in the range 1 to 65535.
@@ -34939,6 +35534,11 @@ spec:
                                       Number must be in the range 1 to 65535.
                                       Name must be an IANA_SVC_NAME.
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    description: |-
+                                      Protocol selects the wire protocol for the probe connection.
+                                      Nil defaults to HTTP/1.1.
+                                    type: string
                                   scheme:
                                     description: |-
                                       Scheme to use for connecting to the host.
@@ -35240,7 +35840,6 @@ spec:
                                   procMount denotes the type of proc mount to use for the containers.
                                   The default value is Default which uses the container runtime defaults for
                                   readonly paths and masked paths.
-                                  This requires the ProcMountType feature flag to be enabled.
                                   Note that this field cannot be set when spec.os.name is windows.
                                 type: string
                               readOnlyRootFilesystem:
@@ -35395,6 +35994,13 @@ spec:
                               grpc:
                                 description: GRPC specifies a GRPC HealthCheckRequest.
                                 properties:
+                                  mode:
+                                    description: |-
+                                      mode specifies the connection mode for the gRPC health probe.
+                                      Set to "TLS" to use TLS without certificate verification.
+                                      Set to "Plaintext" to use a plaintext (insecure) connection explicitly.
+                                      If not specified, the probe uses a plaintext (insecure) connection.
+                                    type: string
                                   port:
                                     description: Port number of the gRPC service.
                                       Number must be in the range 1 to 65535.
@@ -35453,6 +36059,11 @@ spec:
                                       Number must be in the range 1 to 65535.
                                       Name must be an IANA_SVC_NAME.
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    description: |-
+                                      Protocol selects the wire protocol for the probe connection.
+                                      Nil defaults to HTTP/1.1.
+                                    type: string
                                   scheme:
                                     description: |-
                                       Scheme to use for connecting to the host.
@@ -35593,10 +36204,21 @@ spec:
                               description: VolumeMount describes a mounting of a Volume
                                 within a container.
                               properties:
-                                mountPath:
+                                bindMountOptions:
                                   description: |-
-                                    Path within the container at which the volume should be mounted.  Must
-                                    not contain ':'.
+                                    bindMountOptions is the list of additional bind mount options to apply when
+                                    mounting this volume into the container. Allowed values are noexec,
+                                    nodev, and nosuid. These are Linux mount options and have no effect on
+                                    Windows nodes.
+                                    This field is not supported with image volumes.
+                                    This is an alpha field and requires enabling the VolumeBindMountOptions feature gate.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: set
+                                mountPath:
+                                  description: Path within the container at which
+                                    the volume should be mounted.
                                   type: string
                                 mountPropagation:
                                   description: |-
@@ -36114,7 +36736,9 @@ spec:
                                               It must be set if either ccache or keytab is used.
                                             properties:
                                               key:
-                                                description: The key to select.
+                                                description: |-
+                                                  The key to select from the ConfigMap's Data field.
+                                                  Keys in the BinaryData field are not currently propagated to container env vars.
                                                 type: string
                                               name:
                                                 default: ""
@@ -36932,7 +37556,9 @@ spec:
                                               selector for input parameter configuration
                                             properties:
                                               key:
-                                                description: The key to select.
+                                                description: |-
+                                                  The key to select from the ConfigMap's Data field.
+                                                  Keys in the BinaryData field are not currently propagated to container env vars.
                                                 type: string
                                               name:
                                                 default: ""
@@ -37468,7 +38094,9 @@ spec:
                                                     It must be set if either ccache or keytab is used.
                                                   properties:
                                                     key:
-                                                      description: The key to select.
+                                                      description: |-
+                                                        The key to select from the ConfigMap's Data field.
+                                                        Keys in the BinaryData field are not currently propagated to container env vars.
                                                       type: string
                                                     name:
                                                       default: ""
@@ -38330,7 +38958,9 @@ spec:
                                                     configuration
                                                   properties:
                                                     key:
-                                                      description: The key to select.
+                                                      description: |-
+                                                        The key to select from the ConfigMap's Data field.
+                                                        Keys in the BinaryData field are not currently propagated to container env vars.
                                                       type: string
                                                     name:
                                                       default: ""
@@ -38536,8 +39166,7 @@ spec:
                         for this template
                       properties:
                         mutexes:
-                          description: 'v3.6 and after: Mutexes holds the list of
-                            Mutex lock details'
+                          description: Mutexes holds the list of Mutex lock details
                           items:
                             description: Mutex holds Mutex configuration
                             properties:
@@ -38555,8 +39184,7 @@ spec:
                             type: object
                           type: array
                         semaphores:
-                          description: 'v3.6 and after: Semaphores holds the list
-                            of Semaphores configuration'
+                          description: Semaphores holds the list of Semaphores configuration
                           items:
                             description: SemaphoreRef is a reference of Semaphore
                             properties:
@@ -38565,7 +39193,9 @@ spec:
                                   for Semaphore configuration
                                 properties:
                                   key:
-                                    description: The key to select.
+                                    description: |-
+                                      The key to select from the ConfigMap's Data field.
+                                      Keys in the BinaryData field are not currently propagated to container env vars.
                                     type: string
                                   name:
                                     default: ""
@@ -38864,6 +39494,13 @@ spec:
                                   mode, like fsGroup, and the result can be other mode bits set.
                                 format: int32
                                 type: integer
+                              defaultUser:
+                                description: |-
+                                  defaultUser is Optional: The owner UID of the created files by default.
+                                  The defaultUser field is only used as a fallback when the item-level user field is unset.
+                                  (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                format: int64
+                                type: integer
                               items:
                                 description: |-
                                   items if unspecified, each key-value pair in the Data field of the referenced
@@ -38897,6 +39534,13 @@ spec:
                                         May not contain the path element '..'.
                                         May not start with the string '..'.
                                       type: string
+                                    user:
+                                      description: |-
+                                        user is Optional: The owner UID of the created file.
+                                        If specified, the item-level user field takes precedence over defaultUser.
+                                        (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                      format: int64
+                                      type: integer
                                   required:
                                   - key
                                   - path
@@ -38984,6 +39628,13 @@ spec:
                                   mode, like fsGroup, and the result can be other mode bits set.
                                 format: int32
                                 type: integer
+                              defaultUser:
+                                description: |-
+                                  defaultUser is Optional: The owner UID of the created files by default.
+                                  The defaultUser field is only used as a fallback when the item-level user field is unset.
+                                  (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                format: int64
+                                type: integer
                               items:
                                 description: Items is a list of downward API volume
                                   file
@@ -39050,6 +39701,13 @@ spec:
                                       - resource
                                       type: object
                                       x-kubernetes-map-type: atomic
+                                    user:
+                                      description: |-
+                                        user is Optional: The owner UID of the created file.
+                                        If specified, the item-level user field takes precedence over defaultUser.
+                                        (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                      format: int64
+                                      type: integer
                                   required:
                                   - path
                                   type: object
@@ -39068,6 +39726,18 @@ spec:
                                   Must be an empty string (default) or Memory.
                                   More info: https://kubernetes.io/docs/concepts/storage/volumes#emptydir
                                 type: string
+                              mode:
+                                description: |-
+                                  mode specifies the permission bits for the emptyDir directory, in numeric
+                                  notation (e.g., 0755, 01777). Must be a value between 0000 and 01777.
+                                  If not specified, defaults to 0777.
+                                  This might be in conflict with other options that affect the file
+                                  mode, like fsGroup. If fsGroup is specified, the fsGroup permissions
+                                  will override the mode specified here.
+                                  This field has no effect on Windows.
+                                  This field is alpha and requires EmptyDirVolumeMode featuregate to be enabled.
+                                format: int32
+                                type: integer
                               sizeLimit:
                                 anyOf:
                                 - type: integer
@@ -39180,8 +39850,8 @@ spec:
                                           * An existing PVC (PersistentVolumeClaim)
                                           If the provisioner or an external controller can support the specified data source,
                                           it will create a new volume based on the contents of the specified data source.
-                                          When the AnyVolumeDataSource feature gate is enabled, dataSource contents will be copied to dataSourceRef,
-                                          and dataSourceRef contents will be copied to dataSource when dataSourceRef.namespace is not specified.
+                                          dataSource contents will be copied to dataSourceRef, and dataSourceRef contents will be
+                                          copied to dataSource when dataSourceRef.namespace is not specified.
                                           If the namespace is specified, then dataSourceRef will not be copied to dataSource.
                                         properties:
                                           apiGroup:
@@ -39226,7 +39896,6 @@ spec:
                                             specified.
                                           * While dataSource only allows local objects, dataSourceRef allows objects
                                             in any namespaces.
-                                          (Beta) Using this field requires the AnyVolumeDataSource feature gate to be enabled.
                                           (Alpha) Using the namespace field of dataSourceRef requires the CrossNamespaceVolumeDataSource feature gate to be enabled.
                                         properties:
                                           apiGroup:
@@ -39588,7 +40257,7 @@ spec:
                               A failure to resolve or pull the image during pod startup will block containers from starting and may add significant latency. Failures will be retried using normal volume backoff and will be reported on the pod reason and message.
                               The types of objects that may be mounted by this volume are defined by the container runtime implementation on a host machine and at minimum must include all valid types supported by the container image field.
                               The OCI object gets mounted in a single directory (spec.containers[*].volumeMounts.mountPath) by merging the manifest layers in the same way as for container images.
-                              The volume will be mounted read-only (ro) and non-executable files (noexec).
+                              The volume will be mounted read-only (ro).
                               Sub path mounts for containers are not supported (spec.containers[*].volumeMounts.subpath) before 1.33.
                               The field spec.securityContext.fsGroupChangePolicy has no effect on this volume type.
                             properties:
@@ -39760,8 +40429,7 @@ spec:
                             description: |-
                               portworxVolume represents a portworx volume attached and mounted on kubelets host machine.
                               Deprecated: PortworxVolume is deprecated. All operations for the in-tree portworxVolume type
-                              are redirected to the pxd.portworx.com CSI driver when the CSIMigrationPortworx feature-gate
-                              is on.
+                              are redirected to the pxd.portworx.com CSI driver.
                             properties:
                               fsType:
                                 description: |-
@@ -39794,6 +40462,13 @@ spec:
                                   This might be in conflict with other options that affect the file
                                   mode, like fsGroup, and the result can be other mode bits set.
                                 format: int32
+                                type: integer
+                              defaultUser:
+                                description: |-
+                                  defaultUser is Optional: The owner UID of the created files by default.
+                                  The defaultUser field is only used as a fallback when the item-level user field is unset.
+                                  (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                format: int64
                                 type: integer
                               sources:
                                 description: |-
@@ -39895,6 +40570,13 @@ spec:
                                             Mutually-exclusive with name.  The contents of all selected
                                             ClusterTrustBundles will be unified and deduplicated.
                                           type: string
+                                        user:
+                                          description: |-
+                                            user is Optional: The owner UID of the created file.
+                                            If specified, the item-level user field takes precedence over defaultUser.
+                                            (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                          format: int64
+                                          type: integer
                                       required:
                                       - path
                                       type: object
@@ -39935,6 +40617,13 @@ spec:
                                                   May not contain the path element '..'.
                                                   May not start with the string '..'.
                                                 type: string
+                                              user:
+                                                description: |-
+                                                  user is Optional: The owner UID of the created file.
+                                                  If specified, the item-level user field takes precedence over defaultUser.
+                                                  (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                                format: int64
+                                                type: integer
                                             required:
                                             - key
                                             - path
@@ -40034,6 +40723,13 @@ spec:
                                                 - resource
                                                 type: object
                                                 x-kubernetes-map-type: atomic
+                                              user:
+                                                description: |-
+                                                  user is Optional: The owner UID of the created file.
+                                                  If specified, the item-level user field takes precedence over defaultUser.
+                                                  (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                                format: int64
+                                                type: integer
                                             required:
                                             - path
                                             type: object
@@ -40141,6 +40837,13 @@ spec:
                                           description: Kubelet's generated CSRs will
                                             be addressed to this signer.
                                           type: string
+                                        user:
+                                          description: |-
+                                            user is Optional: The owner UID of the created file.
+                                            If specified, the item-level user field takes precedence over defaultUser.
+                                            (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                          format: int64
+                                          type: integer
                                         userAnnotations:
                                           additionalProperties:
                                             type: string
@@ -40200,6 +40903,13 @@ spec:
                                                   May not contain the path element '..'.
                                                   May not start with the string '..'.
                                                 type: string
+                                              user:
+                                                description: |-
+                                                  user is Optional: The owner UID of the created file.
+                                                  If specified, the item-level user field takes precedence over defaultUser.
+                                                  (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                                format: int64
+                                                type: integer
                                             required:
                                             - key
                                             - path
@@ -40247,6 +40957,13 @@ spec:
                                             path is the path relative to the mount point of the file to project the
                                             token into.
                                           type: string
+                                        user:
+                                          description: |-
+                                            user is Optional: The owner UID of the created file.
+                                            If specified, the item-level user field takes precedence over defaultUser.
+                                            (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                          format: int64
+                                          type: integer
                                       required:
                                       - path
                                       type: object
@@ -40453,6 +41170,13 @@ spec:
                                   mode, like fsGroup, and the result can be other mode bits set.
                                 format: int32
                                 type: integer
+                              defaultUser:
+                                description: |-
+                                  defaultUser is Optional: The owner UID of the created files by default.
+                                  The defaultUser field is only used as a fallback when the item-level user field is unset.
+                                  (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                format: int64
+                                type: integer
                               items:
                                 description: |-
                                   items If unspecified, each key-value pair in the Data field of the referenced
@@ -40486,6 +41210,13 @@ spec:
                                         May not contain the path element '..'.
                                         May not start with the string '..'.
                                       type: string
+                                    user:
+                                      description: |-
+                                        user is Optional: The owner UID of the created file.
+                                        If specified, the item-level user field takes precedence over defaultUser.
+                                        (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                      format: int64
+                                      type: integer
                                   required:
                                   - key
                                   - path
@@ -40737,8 +41468,8 @@ spec:
                             * An existing PVC (PersistentVolumeClaim)
                             If the provisioner or an external controller can support the specified data source,
                             it will create a new volume based on the contents of the specified data source.
-                            When the AnyVolumeDataSource feature gate is enabled, dataSource contents will be copied to dataSourceRef,
-                            and dataSourceRef contents will be copied to dataSource when dataSourceRef.namespace is not specified.
+                            dataSource contents will be copied to dataSourceRef, and dataSourceRef contents will be
+                            copied to dataSource when dataSourceRef.namespace is not specified.
                             If the namespace is specified, then dataSourceRef will not be copied to dataSource.
                           properties:
                             apiGroup:
@@ -40781,7 +41512,6 @@ spec:
                               specified.
                             * While dataSource only allows local objects, dataSourceRef allows objects
                               in any namespaces.
-                            (Beta) Using this field requires the AnyVolumeDataSource feature gate to be enabled.
                             (Alpha) Using the namespace field of dataSourceRef requires the CrossNamespaceVolumeDataSource feature gate to be enabled.
                           properties:
                             apiGroup:
@@ -41062,6 +41792,61 @@ spec:
                             currentVolumeAttributesClassName is the current name of the VolumeAttributesClass the PVC is using.
                             When unset, there is no VolumeAttributeClass applied to this PersistentVolumeClaim
                           type: string
+                        healthStatus:
+                          description: |-
+                            healthStatus contains the latest controller-reported health information
+                            for the volume bound to this claim.
+                          properties:
+                            healthConditions:
+                              description: |-
+                                conditions is the set of adverse conditions reported by
+                                the CSI controller plugin. An empty list means no adverse condition.
+                                At most 16 conditions may be reported.
+                              items:
+                                description: VolumeHealthCondition represents an adverse
+                                  health condition reported for a volume.
+                                properties:
+                                  message:
+                                    description: |-
+                                      message is a human-readable description.
+                                      Maximum permitted length of a message is 1024 bytes.
+                                    type: string
+                                  reason:
+                                    description: |-
+                                      reason is a brief CamelCase machine-parseable reason.
+                                      Together with status it forms the unique identity of a condition entry.
+                                      Maximum permitted length of a reason is 256 bytes.
+                                    minLength: 1
+                                    type: string
+                                  status:
+                                    description: |-
+                                      status is the machine-parseable health category.
+                                      Possible values:
+                                      - "Inaccessible": the volume cannot be accessed.
+                                      - "DataLoss": data loss has been detected on the volume.
+                                      - "Degraded": the volume is functioning with reduced capability.
+                                    enum:
+                                    - DataLoss
+                                    - Degraded
+                                    - Inaccessible
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - reason
+                                - status
+                                type: object
+                              maxItems: 16
+                              type: array
+                              x-kubernetes-list-map-keys:
+                              - status
+                              - reason
+                              x-kubernetes-list-type: map
+                            lastTransitionTime:
+                              description: lastTransitionTime is when the current
+                                set of conditions first appeared.
+                              format: date-time
+                              type: string
+                          type: object
                         modifyVolumeStatus:
                           description: |-
                             ModifyVolumeStatus represents the status object of ControllerModifyVolume operation.
@@ -41312,6 +42097,13 @@ spec:
                             mode, like fsGroup, and the result can be other mode bits set.
                           format: int32
                           type: integer
+                        defaultUser:
+                          description: |-
+                            defaultUser is Optional: The owner UID of the created files by default.
+                            The defaultUser field is only used as a fallback when the item-level user field is unset.
+                            (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                          format: int64
+                          type: integer
                         items:
                           description: |-
                             items if unspecified, each key-value pair in the Data field of the referenced
@@ -41344,6 +42136,13 @@ spec:
                                   May not contain the path element '..'.
                                   May not start with the string '..'.
                                 type: string
+                              user:
+                                description: |-
+                                  user is Optional: The owner UID of the created file.
+                                  If specified, the item-level user field takes precedence over defaultUser.
+                                  (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                format: int64
+                                type: integer
                             required:
                             - key
                             - path
@@ -41430,6 +42229,13 @@ spec:
                             mode, like fsGroup, and the result can be other mode bits set.
                           format: int32
                           type: integer
+                        defaultUser:
+                          description: |-
+                            defaultUser is Optional: The owner UID of the created files by default.
+                            The defaultUser field is only used as a fallback when the item-level user field is unset.
+                            (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                          format: int64
+                          type: integer
                         items:
                           description: Items is a list of downward API volume file
                           items:
@@ -41494,6 +42300,13 @@ spec:
                                 - resource
                                 type: object
                                 x-kubernetes-map-type: atomic
+                              user:
+                                description: |-
+                                  user is Optional: The owner UID of the created file.
+                                  If specified, the item-level user field takes precedence over defaultUser.
+                                  (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                format: int64
+                                type: integer
                             required:
                             - path
                             type: object
@@ -41512,6 +42325,18 @@ spec:
                             Must be an empty string (default) or Memory.
                             More info: https://kubernetes.io/docs/concepts/storage/volumes#emptydir
                           type: string
+                        mode:
+                          description: |-
+                            mode specifies the permission bits for the emptyDir directory, in numeric
+                            notation (e.g., 0755, 01777). Must be a value between 0000 and 01777.
+                            If not specified, defaults to 0777.
+                            This might be in conflict with other options that affect the file
+                            mode, like fsGroup. If fsGroup is specified, the fsGroup permissions
+                            will override the mode specified here.
+                            This field has no effect on Windows.
+                            This field is alpha and requires EmptyDirVolumeMode featuregate to be enabled.
+                          format: int32
+                          type: integer
                         sizeLimit:
                           anyOf:
                           - type: integer
@@ -41624,8 +42449,8 @@ spec:
                                     * An existing PVC (PersistentVolumeClaim)
                                     If the provisioner or an external controller can support the specified data source,
                                     it will create a new volume based on the contents of the specified data source.
-                                    When the AnyVolumeDataSource feature gate is enabled, dataSource contents will be copied to dataSourceRef,
-                                    and dataSourceRef contents will be copied to dataSource when dataSourceRef.namespace is not specified.
+                                    dataSource contents will be copied to dataSourceRef, and dataSourceRef contents will be
+                                    copied to dataSource when dataSourceRef.namespace is not specified.
                                     If the namespace is specified, then dataSourceRef will not be copied to dataSource.
                                   properties:
                                     apiGroup:
@@ -41670,7 +42495,6 @@ spec:
                                       specified.
                                     * While dataSource only allows local objects, dataSourceRef allows objects
                                       in any namespaces.
-                                    (Beta) Using this field requires the AnyVolumeDataSource feature gate to be enabled.
                                     (Alpha) Using the namespace field of dataSourceRef requires the CrossNamespaceVolumeDataSource feature gate to be enabled.
                                   properties:
                                     apiGroup:
@@ -42032,7 +42856,7 @@ spec:
                         A failure to resolve or pull the image during pod startup will block containers from starting and may add significant latency. Failures will be retried using normal volume backoff and will be reported on the pod reason and message.
                         The types of objects that may be mounted by this volume are defined by the container runtime implementation on a host machine and at minimum must include all valid types supported by the container image field.
                         The OCI object gets mounted in a single directory (spec.containers[*].volumeMounts.mountPath) by merging the manifest layers in the same way as for container images.
-                        The volume will be mounted read-only (ro) and non-executable files (noexec).
+                        The volume will be mounted read-only (ro).
                         Sub path mounts for containers are not supported (spec.containers[*].volumeMounts.subpath) before 1.33.
                         The field spec.securityContext.fsGroupChangePolicy has no effect on this volume type.
                       properties:
@@ -42204,8 +43028,7 @@ spec:
                       description: |-
                         portworxVolume represents a portworx volume attached and mounted on kubelets host machine.
                         Deprecated: PortworxVolume is deprecated. All operations for the in-tree portworxVolume type
-                        are redirected to the pxd.portworx.com CSI driver when the CSIMigrationPortworx feature-gate
-                        is on.
+                        are redirected to the pxd.portworx.com CSI driver.
                       properties:
                         fsType:
                           description: |-
@@ -42237,6 +43060,13 @@ spec:
                             This might be in conflict with other options that affect the file
                             mode, like fsGroup, and the result can be other mode bits set.
                           format: int32
+                          type: integer
+                        defaultUser:
+                          description: |-
+                            defaultUser is Optional: The owner UID of the created files by default.
+                            The defaultUser field is only used as a fallback when the item-level user field is unset.
+                            (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                          format: int64
                           type: integer
                         sources:
                           description: |-
@@ -42337,6 +43167,13 @@ spec:
                                       Mutually-exclusive with name.  The contents of all selected
                                       ClusterTrustBundles will be unified and deduplicated.
                                     type: string
+                                  user:
+                                    description: |-
+                                      user is Optional: The owner UID of the created file.
+                                      If specified, the item-level user field takes precedence over defaultUser.
+                                      (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                    format: int64
+                                    type: integer
                                 required:
                                 - path
                                 type: object
@@ -42377,6 +43214,13 @@ spec:
                                             May not contain the path element '..'.
                                             May not start with the string '..'.
                                           type: string
+                                        user:
+                                          description: |-
+                                            user is Optional: The owner UID of the created file.
+                                            If specified, the item-level user field takes precedence over defaultUser.
+                                            (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                          format: int64
+                                          type: integer
                                       required:
                                       - key
                                       - path
@@ -42472,6 +43316,13 @@ spec:
                                           - resource
                                           type: object
                                           x-kubernetes-map-type: atomic
+                                        user:
+                                          description: |-
+                                            user is Optional: The owner UID of the created file.
+                                            If specified, the item-level user field takes precedence over defaultUser.
+                                            (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                          format: int64
+                                          type: integer
                                       required:
                                       - path
                                       type: object
@@ -42579,6 +43430,13 @@ spec:
                                     description: Kubelet's generated CSRs will be
                                       addressed to this signer.
                                     type: string
+                                  user:
+                                    description: |-
+                                      user is Optional: The owner UID of the created file.
+                                      If specified, the item-level user field takes precedence over defaultUser.
+                                      (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                    format: int64
+                                    type: integer
                                   userAnnotations:
                                     additionalProperties:
                                       type: string
@@ -42638,6 +43496,13 @@ spec:
                                             May not contain the path element '..'.
                                             May not start with the string '..'.
                                           type: string
+                                        user:
+                                          description: |-
+                                            user is Optional: The owner UID of the created file.
+                                            If specified, the item-level user field takes precedence over defaultUser.
+                                            (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                          format: int64
+                                          type: integer
                                       required:
                                       - key
                                       - path
@@ -42685,6 +43550,13 @@ spec:
                                       path is the path relative to the mount point of the file to project the
                                       token into.
                                     type: string
+                                  user:
+                                    description: |-
+                                      user is Optional: The owner UID of the created file.
+                                      If specified, the item-level user field takes precedence over defaultUser.
+                                      (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                    format: int64
+                                    type: integer
                                 required:
                                 - path
                                 type: object
@@ -42891,6 +43763,13 @@ spec:
                             mode, like fsGroup, and the result can be other mode bits set.
                           format: int32
                           type: integer
+                        defaultUser:
+                          description: |-
+                            defaultUser is Optional: The owner UID of the created files by default.
+                            The defaultUser field is only used as a fallback when the item-level user field is unset.
+                            (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                          format: int64
+                          type: integer
                         items:
                           description: |-
                             items If unspecified, each key-value pair in the Data field of the referenced
@@ -42923,6 +43802,13 @@ spec:
                                   May not contain the path element '..'.
                                   May not start with the string '..'.
                                 type: string
+                              user:
+                                description: |-
+                                  user is Optional: The owner UID of the created file.
+                                  If specified, the item-level user field takes precedence over defaultUser.
+                                  (Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled.
+                                format: int64
+                                type: integer
                             required:
                             - key
                             - path

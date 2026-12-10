@@ -39,6 +39,148 @@ spec:
             type: object
           spec:
             properties:
+              dispatch:
+                properties:
+                  activeDeadlineSeconds:
+                    format: int64
+                    type: integer
+                  command:
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  deadline:
+                    format: date-time
+                    type: string
+                  includeScriptOutput:
+                    type: boolean
+                  inputArtifactPlugins:
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  progressFileTickDuration:
+                    type: string
+                  progressPatchTickDuration:
+                    type: string
+                  taskName:
+                    type: string
+                  traceContext:
+                    additionalProperties:
+                      type: string
+                    type: object
+                required:
+                - taskName
+                type: object
+              pool:
+                properties:
+                  artifactPlugins:
+                    items:
+                      properties:
+                        command:
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        connectionTimeoutSeconds:
+                          format: int32
+                          type: integer
+                        image:
+                          type: string
+                        name:
+                          type: string
+                      required:
+                      - image
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  artifactRepository:
+                    x-kubernetes-preserve-unknown-fields: true
+                  artifactSecrets:
+                    items:
+                      properties:
+                        key:
+                          type: string
+                        name:
+                          default: ""
+                          type: string
+                        optional:
+                          type: boolean
+                      required:
+                      - key
+                      type: object
+                      x-kubernetes-map-type: atomic
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  automountServiceAccountToken:
+                    type: boolean
+                  controllerVersion:
+                    type: string
+                  executor:
+                    x-kubernetes-preserve-unknown-fields: true
+                  executorImage:
+                    type: string
+                  executorImagePullPolicy:
+                    type: string
+                  executorLogArgs:
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  executorServiceAccountTokenSecretName:
+                    type: string
+                  initialReplicas:
+                    format: int32
+                    type: integer
+                  initlessPod:
+                    type: boolean
+                  instanceID:
+                    type: string
+                  kubeConfig:
+                    properties:
+                      mountPath:
+                        type: string
+                      secretKey:
+                        type: string
+                      secretName:
+                        type: string
+                      volumeName:
+                        type: string
+                    required:
+                    - mountPath
+                    - secretKey
+                    - secretName
+                    - volumeName
+                    type: object
+                  mainContainer:
+                    x-kubernetes-preserve-unknown-fields: true
+                  name:
+                    type: string
+                  releaseReserveSeconds:
+                    format: int64
+                    type: integer
+                  retentionSeconds:
+                    format: int64
+                    type: integer
+                  serviceAccountName:
+                    type: string
+                  template:
+                    x-kubernetes-preserve-unknown-fields: true
+                  terminationGracePeriodSeconds:
+                    format: int64
+                    type: integer
+                  workflowSpec:
+                    x-kubernetes-preserve-unknown-fields: true
+                required:
+                - controllerVersion
+                - executorImage
+                - initialReplicas
+                - name
+                - releaseReserveSeconds
+                - retentionSeconds
+                - terminationGracePeriodSeconds
+                type: object
               tasks:
                 additionalProperties:
                   properties:
@@ -1190,6 +1332,8 @@ spec:
                                       - type: integer
                                       - type: string
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      type: string
                                     scheme:
                                       type: string
                                   required:
@@ -1250,6 +1394,8 @@ spec:
                                       - type: integer
                                       - type: string
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      type: string
                                     scheme:
                                       type: string
                                   required:
@@ -1294,6 +1440,8 @@ spec:
                               type: integer
                             grpc:
                               properties:
+                                mode:
+                                  type: string
                                 port:
                                   format: int32
                                   type: integer
@@ -1327,6 +1475,8 @@ spec:
                                   - type: integer
                                   - type: string
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  type: string
                                 scheme:
                                   type: string
                               required:
@@ -1401,6 +1551,8 @@ spec:
                               type: integer
                             grpc:
                               properties:
+                                mode:
+                                  type: string
                                 port:
                                   format: int32
                                   type: integer
@@ -1434,6 +1586,8 @@ spec:
                                   - type: integer
                                   - type: string
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  type: string
                                 scheme:
                                   type: string
                               required:
@@ -1625,6 +1779,8 @@ spec:
                               type: integer
                             grpc:
                               properties:
+                                mode:
+                                  type: string
                                 port:
                                   format: int32
                                   type: integer
@@ -1658,6 +1814,8 @@ spec:
                                   - type: integer
                                   - type: string
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  type: string
                                 scheme:
                                   type: string
                               required:
@@ -1719,6 +1877,11 @@ spec:
                         volumeMounts:
                           items:
                             properties:
+                              bindMountOptions:
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: set
                               mountPath:
                                 type: string
                               mountPropagation:
@@ -1917,6 +2080,8 @@ spec:
                                             - type: integer
                                             - type: string
                                             x-kubernetes-int-or-string: true
+                                          protocol:
+                                            type: string
                                           scheme:
                                             type: string
                                         required:
@@ -1977,6 +2142,8 @@ spec:
                                             - type: integer
                                             - type: string
                                             x-kubernetes-int-or-string: true
+                                          protocol:
+                                            type: string
                                           scheme:
                                             type: string
                                         required:
@@ -2021,6 +2188,8 @@ spec:
                                     type: integer
                                   grpc:
                                     properties:
+                                      mode:
+                                        type: string
                                       port:
                                         format: int32
                                         type: integer
@@ -2054,6 +2223,8 @@ spec:
                                         - type: integer
                                         - type: string
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        type: string
                                       scheme:
                                         type: string
                                     required:
@@ -2128,6 +2299,8 @@ spec:
                                     type: integer
                                   grpc:
                                     properties:
+                                      mode:
+                                        type: string
                                       port:
                                         format: int32
                                         type: integer
@@ -2161,6 +2334,8 @@ spec:
                                         - type: integer
                                         - type: string
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        type: string
                                       scheme:
                                         type: string
                                     required:
@@ -2352,6 +2527,8 @@ spec:
                                     type: integer
                                   grpc:
                                     properties:
+                                      mode:
+                                        type: string
                                       port:
                                         format: int32
                                         type: integer
@@ -2385,6 +2562,8 @@ spec:
                                         - type: integer
                                         - type: string
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        type: string
                                       scheme:
                                         type: string
                                     required:
@@ -2446,6 +2625,11 @@ spec:
                               volumeMounts:
                                 items:
                                   properties:
+                                    bindMountOptions:
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: set
                                     mountPath:
                                       type: string
                                     mountPropagation:
@@ -2489,6 +2673,11 @@ spec:
                         volumeMounts:
                           items:
                             properties:
+                              bindMountOptions:
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: set
                               mountPath:
                                 type: string
                               mountPropagation:
@@ -4770,6 +4959,8 @@ spec:
                                         - type: integer
                                         - type: string
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        type: string
                                       scheme:
                                         type: string
                                     required:
@@ -4830,6 +5021,8 @@ spec:
                                         - type: integer
                                         - type: string
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        type: string
                                       scheme:
                                         type: string
                                     required:
@@ -4874,6 +5067,8 @@ spec:
                                 type: integer
                               grpc:
                                 properties:
+                                  mode:
+                                    type: string
                                   port:
                                     format: int32
                                     type: integer
@@ -4907,6 +5102,8 @@ spec:
                                     - type: integer
                                     - type: string
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    type: string
                                   scheme:
                                     type: string
                                 required:
@@ -4983,6 +5180,8 @@ spec:
                                 type: integer
                               grpc:
                                 properties:
+                                  mode:
+                                    type: string
                                   port:
                                     format: int32
                                     type: integer
@@ -5016,6 +5215,8 @@ spec:
                                     - type: integer
                                     - type: string
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    type: string
                                   scheme:
                                     type: string
                                 required:
@@ -5207,6 +5408,8 @@ spec:
                                 type: integer
                               grpc:
                                 properties:
+                                  mode:
+                                    type: string
                                   port:
                                     format: int32
                                     type: integer
@@ -5240,6 +5443,8 @@ spec:
                                     - type: integer
                                     - type: string
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    type: string
                                   scheme:
                                     type: string
                                 required:
@@ -5301,6 +5506,11 @@ spec:
                           volumeMounts:
                             items:
                               properties:
+                                bindMountOptions:
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: set
                                 mountPath:
                                   type: string
                                 mountPropagation:
@@ -6806,6 +7016,21 @@ spec:
                       type: object
                     podSpecPatch:
                       type: string
+                    pool:
+                      properties:
+                        initialReplicas:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          x-kubernetes-int-or-string: true
+                        name:
+                          type: string
+                        retentionSeconds:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          x-kubernetes-int-or-string: true
+                      type: object
                     priorityClassName:
                       type: string
                     resource:
@@ -7657,6 +7882,8 @@ spec:
                                       - type: integer
                                       - type: string
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      type: string
                                     scheme:
                                       type: string
                                   required:
@@ -7717,6 +7944,8 @@ spec:
                                       - type: integer
                                       - type: string
                                       x-kubernetes-int-or-string: true
+                                    protocol:
+                                      type: string
                                     scheme:
                                       type: string
                                   required:
@@ -7761,6 +7990,8 @@ spec:
                               type: integer
                             grpc:
                               properties:
+                                mode:
+                                  type: string
                                 port:
                                   format: int32
                                   type: integer
@@ -7794,6 +8025,8 @@ spec:
                                   - type: integer
                                   - type: string
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  type: string
                                 scheme:
                                   type: string
                               required:
@@ -7868,6 +8101,8 @@ spec:
                               type: integer
                             grpc:
                               properties:
+                                mode:
+                                  type: string
                                 port:
                                   format: int32
                                   type: integer
@@ -7901,6 +8136,8 @@ spec:
                                   - type: integer
                                   - type: string
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  type: string
                                 scheme:
                                   type: string
                               required:
@@ -8094,6 +8331,8 @@ spec:
                               type: integer
                             grpc:
                               properties:
+                                mode:
+                                  type: string
                                 port:
                                   format: int32
                                   type: integer
@@ -8127,6 +8366,8 @@ spec:
                                   - type: integer
                                   - type: string
                                   x-kubernetes-int-or-string: true
+                                protocol:
+                                  type: string
                                 scheme:
                                   type: string
                               required:
@@ -8188,6 +8429,11 @@ spec:
                         volumeMounts:
                           items:
                             properties:
+                              bindMountOptions:
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: set
                               mountPath:
                                 type: string
                               mountPropagation:
@@ -8461,6 +8707,8 @@ spec:
                                         - type: integer
                                         - type: string
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        type: string
                                       scheme:
                                         type: string
                                     required:
@@ -8521,6 +8769,8 @@ spec:
                                         - type: integer
                                         - type: string
                                         x-kubernetes-int-or-string: true
+                                      protocol:
+                                        type: string
                                       scheme:
                                         type: string
                                     required:
@@ -8565,6 +8815,8 @@ spec:
                                 type: integer
                               grpc:
                                 properties:
+                                  mode:
+                                    type: string
                                   port:
                                     format: int32
                                     type: integer
@@ -8598,6 +8850,8 @@ spec:
                                     - type: integer
                                     - type: string
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    type: string
                                   scheme:
                                     type: string
                                 required:
@@ -8674,6 +8928,8 @@ spec:
                                 type: integer
                               grpc:
                                 properties:
+                                  mode:
+                                    type: string
                                   port:
                                     format: int32
                                     type: integer
@@ -8707,6 +8963,8 @@ spec:
                                     - type: integer
                                     - type: string
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    type: string
                                   scheme:
                                     type: string
                                 required:
@@ -8898,6 +9156,8 @@ spec:
                                 type: integer
                               grpc:
                                 properties:
+                                  mode:
+                                    type: string
                                   port:
                                     format: int32
                                     type: integer
@@ -8931,6 +9191,8 @@ spec:
                                     - type: integer
                                     - type: string
                                     x-kubernetes-int-or-string: true
+                                  protocol:
+                                    type: string
                                   scheme:
                                     type: string
                                 required:
@@ -8992,6 +9254,11 @@ spec:
                           volumeMounts:
                             items:
                               properties:
+                                bindMountOptions:
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: set
                                 mountPath:
                                   type: string
                                 mountPropagation:
@@ -10576,6 +10843,9 @@ spec:
                               defaultMode:
                                 format: int32
                                 type: integer
+                              defaultUser:
+                                format: int64
+                                type: integer
                               items:
                                 items:
                                   properties:
@@ -10586,6 +10856,9 @@ spec:
                                       type: integer
                                     path:
                                       type: string
+                                    user:
+                                      format: int64
+                                      type: integer
                                   required:
                                   - key
                                   - path
@@ -10626,6 +10899,9 @@ spec:
                               defaultMode:
                                 format: int32
                                 type: integer
+                              defaultUser:
+                                format: int64
+                                type: integer
                               items:
                                 items:
                                   properties:
@@ -10660,6 +10936,9 @@ spec:
                                       - resource
                                       type: object
                                       x-kubernetes-map-type: atomic
+                                    user:
+                                      format: int64
+                                      type: integer
                                   required:
                                   - path
                                   type: object
@@ -10670,6 +10949,9 @@ spec:
                             properties:
                               medium:
                                 type: string
+                              mode:
+                                format: int32
+                                type: integer
                               sizeLimit:
                                 anyOf:
                                 - type: integer
@@ -10983,6 +11265,9 @@ spec:
                               defaultMode:
                                 format: int32
                                 type: integer
+                              defaultUser:
+                                format: int64
+                                type: integer
                               sources:
                                 items:
                                   properties:
@@ -11022,6 +11307,9 @@ spec:
                                           type: string
                                         signerName:
                                           type: string
+                                        user:
+                                          format: int64
+                                          type: integer
                                       required:
                                       - path
                                       type: object
@@ -11037,6 +11325,9 @@ spec:
                                                 type: integer
                                               path:
                                                 type: string
+                                              user:
+                                                format: int64
+                                                type: integer
                                             required:
                                             - key
                                             - path
@@ -11086,6 +11377,9 @@ spec:
                                                 - resource
                                                 type: object
                                                 x-kubernetes-map-type: atomic
+                                              user:
+                                                format: int64
+                                                type: integer
                                             required:
                                             - path
                                             type: object
@@ -11107,6 +11401,9 @@ spec:
                                           type: integer
                                         signerName:
                                           type: string
+                                        user:
+                                          format: int64
+                                          type: integer
                                         userAnnotations:
                                           additionalProperties:
                                             type: string
@@ -11127,6 +11424,9 @@ spec:
                                                 type: integer
                                               path:
                                                 type: string
+                                              user:
+                                                format: int64
+                                                type: integer
                                             required:
                                             - key
                                             - path
@@ -11149,6 +11449,9 @@ spec:
                                           type: integer
                                         path:
                                           type: string
+                                        user:
+                                          format: int64
+                                          type: integer
                                       required:
                                       - path
                                       type: object
@@ -11246,6 +11549,9 @@ spec:
                               defaultMode:
                                 format: int32
                                 type: integer
+                              defaultUser:
+                                format: int64
+                                type: integer
                               items:
                                 items:
                                   properties:
@@ -11256,6 +11562,9 @@ spec:
                                       type: integer
                                     path:
                                       type: string
+                                    user:
+                                      format: int64
+                                      type: integer
                                   required:
                                   - key
                                   - path
@@ -11726,7 +12035,9 @@ spec:
                                       It must be set if either ccache or keytab is used.
                                     properties:
                                       key:
-                                        description: The key to select.
+                                        description: |-
+                                          The key to select from the ConfigMap's Data field.
+                                          Keys in the BinaryData field are not currently propagated to container env vars.
                                         type: string
                                       name:
                                         default: ""
@@ -12493,7 +12804,9 @@ spec:
                                       for input parameter configuration
                                     properties:
                                       key:
-                                        description: The key to select.
+                                        description: |-
+                                          The key to select from the ConfigMap's Data field.
+                                          Keys in the BinaryData field are not currently propagated to container env vars.
                                         type: string
                                       name:
                                         default: ""
