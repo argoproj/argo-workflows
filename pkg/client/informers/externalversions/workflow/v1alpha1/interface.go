@@ -14,6 +14,8 @@ type Interface interface {
 	CronWorkflows() TypedCronWorkflowInformer
 	// Workflows returns a WorkflowInformer.
 	Workflows() TypedWorkflowInformer
+	// WorkflowActions returns a WorkflowActionInformer.
+	WorkflowActions() TypedWorkflowActionInformer
 	// WorkflowArtifactGCTasks returns a WorkflowArtifactGCTaskInformer.
 	WorkflowArtifactGCTasks() TypedWorkflowArtifactGCTaskInformer
 	// WorkflowEventBindings returns a WorkflowEventBindingInformer.
@@ -50,6 +52,11 @@ func (v *version) CronWorkflows() TypedCronWorkflowInformer {
 // Workflows returns a TypedWorkflowInformer.
 func (v *version) Workflows() TypedWorkflowInformer {
 	return &workflowInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
+}
+
+// WorkflowActions returns a TypedWorkflowActionInformer.
+func (v *version) WorkflowActions() TypedWorkflowActionInformer {
+	return &workflowActionInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
 }
 
 // WorkflowArtifactGCTasks returns a TypedWorkflowArtifactGCTaskInformer.

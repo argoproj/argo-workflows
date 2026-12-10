@@ -287,6 +287,24 @@ This version of client-java has a newer API interface, so if your project also c
 The generated `IoK8sApiPolicyV1PodDisruptionBudgetSpec` model is gone.
 If you set this field, construct a `V1PodDisruptionBudgetSpec` instead.
 
+### Workflow actions go through a WorkflowAction resource
+
+Stop, terminate, suspend and resume are now performed by the workflow controller from a new namespaced WorkflowAction custom resource ([#16920](https://github.com/argoproj/argo-workflows/pull/16920)); see the Workflow Actions page for how to use it.
+Install the updated CRDs (they include `workflowactions.argoproj.io`) before upgrading the workflow controller.
+The controller waits for its WorkflowAction informer to sync before it processes anything, so without the CRD, or without `list` and `watch` on `workflowactions` in the controller's role, no workflows run at all.
+Upgrade the workflow controller before, or together with, the Argo Server: a new server against an old controller cannot perform these actions.
+The same applies to the `argo` CLI when used without an Argo Server, which now also needs a running controller for these four commands.
+
+If you maintain your own RBAC rather than using the bundled roles: the workflow controller needs `create`, `get`, `list`, `watch` and `delete` on `workflowactions` and `update` on `workflowactions/status`; the Argo Server needs `create`, `get` and `watch` on `workflowactions`.
+In `client` auth mode the action is created with the caller's identity, and with SSO or header RBAC with the service account the caller maps to, so roles bound to those users or service accounts that could `patch` `workflows` need `create`, `get` and `watch` on `workflowactions` too, or the four endpoints fail with a permission error.
+`argo node set`, and setting the output parameters of a suspended node in the UI, still update the Workflow directly, so they still need `get` and `update` on `workflows`.
+Without an Argo Server, the credentials the `argo` CLI runs with need `create`, `get` and `watch` on `workflowactions` for `argo stop`, `argo terminate`, `argo suspend` and `argo resume`.
+That includes a workflow step that runs one of these commands under its pod's service account.
+Roles that use a resource wildcard in the `argoproj.io` group silently gain the ability to create actions.
+
+The four endpoints now wait up to 30 seconds for the controller to apply the action and return `DeadlineExceeded` if it has not; the action stays recorded, the controller may still apply it, and its `status` shows the outcome.
+Setting `spec.shutdown` or `spec.suspend` on a running Workflow directly is deprecated.
+
 ## Upgrading to v4.1.2
 
 ### SSO users are logged out once on upgrade
