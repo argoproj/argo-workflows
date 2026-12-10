@@ -1,6 +1,6 @@
 module github.com/argoproj/argo-workflows/v4
 
-go 1.26.10
+go 1.26.12
 
 // Keep the Go 1.25 runtime defaults (TLS key exchanges, URL parsing, ...) so
 // moving release-4.0 to Go 1.26 doesn't change behaviour in a patch release.
