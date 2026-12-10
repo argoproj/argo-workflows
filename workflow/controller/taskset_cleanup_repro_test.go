@@ -431,6 +431,76 @@ spec:
 	assert.Equal(t, "false", ts.Labels[common.LabelKeyCompleted])
 }
 
+// A successful fallback update does not guarantee a terminal workflow: while a
+// task result is still syncing, markWorkflowPhase refuses the completed
+// transition, so the persisted workflow stays Running and reconciles again.
+// The removed entries must be restored for that next reconcile to re-merge.
+func TestTaskSetEntriesRestoredWhenSizeErrPersistIsNonterminal(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(`
+metadata:
+  name: http-chain
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: driver
+        template: http
+      - name: component
+        template: http
+        depends: driver
+  - name: http
+    http:
+      url: https://example.com
+`)
+	cancel, controller := newController(ctx, wf, defaultServiceAccount)
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
+	require.NotNil(t, driver)
+	r4SetPodsPhase(t, ctx, woc, apiv1.PodRunning, func(pod *apiv1.Pod) bool { return pod.Name == woc.getAgentPodName() })
+
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{driver.ID: {Phase: wfv1.NodeSucceeded}})
+	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
+	woc.operate(ctx)
+	component := woc.wf.Status.Nodes.FindByDisplayName("component")
+	require.NotNil(t, component)
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{component.ID: {Phase: wfv1.NodeSucceeded}})
+
+	// A task result still syncing blocks the completed-phase transition, so
+	// the fallback's markWorkflowError leaves the workflow Running.
+	next := woc.wf.DeepCopy()
+	next.Status.TaskResultsCompletionStatus = map[string]bool{component.ID: false}
+
+	// The completing update is too large; the fallback update succeeds.
+	tooLarge := true
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if tooLarge {
+			tooLarge = false
+			return true, nil, apierr.NewRequestEntityTooLargeError("limit is 3145728")
+		}
+		return false, nil, nil
+	})
+
+	woc = newWorkflowOperationCtx(ctx, next, controller)
+	woc.operate(ctx)
+
+	stored, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, wfv1.WorkflowRunning, stored.Status.Phase)
+
+	ts, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Len(t, ts.Spec.Tasks, 1, "restored taskset lost its remaining task")
+	assert.Len(t, ts.Status.Nodes, 1, "restored taskset lost the reported result")
+	assert.Equal(t, "false", ts.Labels[common.LabelKeyCompleted])
+}
+
 // A merge patch replaces every supplied member, so restoring the whole
 // pre-removal snapshot would roll back a result the agent reported for a
 // still-running task after the snapshot was taken. Only the entries the

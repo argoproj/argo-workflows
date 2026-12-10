@@ -895,9 +895,9 @@ func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 	if wf, err := wfClient.Update(ctx, woc.wf, metav1.UpdateOptions{}); err != nil {
 		woc.log.WithField("error", err).WithField("reason", apierr.ReasonForError(err)).Info(ctx, "Error updating workflow")
 		if argokubeerr.IsRequestEntityTooLargeErr(err) {
-			// A successfully persisted terminal-Error workflow is never
-			// reconciled again, so the removed entries must stay removed;
-			// restore them only if the fallback persist fails.
+			// A persisted terminal workflow is never reconciled again, so the
+			// removed entries must stay removed; restore them when the fallback
+			// fails or the workflow it persisted keeps running.
 			if !woc.persistWorkflowSizeLimitErr(ctx, wfClient, err) {
 				woc.restoreTaskSetEntries(ctx, removed)
 			}
@@ -989,7 +989,10 @@ func (woc *wfOperationCtx) deleteTaskResults(ctx context.Context) error {
 
 // persistWorkflowSizeLimitErr will fail a the workflow with an error when we hit the resource size limit
 // See https://github.com/argoproj/argo-workflows/issues/913
-// It reports whether the terminal-Error update was persisted.
+// It reports whether a terminal workflow was persisted: markWorkflowPhase can
+// refuse the completed transition while a task result is still syncing or a
+// daemon or pooled task set remains, in which case the update persists a
+// workflow that keeps reconciling.
 func (woc *wfOperationCtx) persistWorkflowSizeLimitErr(ctx context.Context, wfClient v1alpha1.WorkflowInterface, err error) bool {
 	// The ledgers this operation recorded are lost with its status, but the
 	// TaskSets it enqueued exist, and must be deleted before it completes.
@@ -1010,7 +1013,7 @@ func (woc *wfOperationCtx) persistWorkflowSizeLimitErr(ctx context.Context, wfCl
 	}
 	woc.recordPendingPhaseChanges(ctx)
 	woc.controller.recordWorkflowWrite(wf)
-	return true
+	return wf.Status.Phase.Completed()
 }
 
 // reapplyUpdate GETs the latest version of the workflow, re-applies the updates and
