@@ -937,6 +937,9 @@ schema = 3
   [mod."go.yaml.in/yaml/v3"]
     version = "v3.0.6"
     hash = "sha256-4XBaZyVp0pU1FzRY+M/juXISzENKJ+v189aVvU0mvqM="
+  [mod."go.yaml.in/yaml/v4"]
+    version = "v4.0.0"
+    hash = "sha256-QW79npXNAVF7ASc5myWf8i9uVzDHe52YJXuch3wwCDg="
   [mod."golang.org/x/crypto"]
     version = "v0.61.0"
     hash = "sha256-VVBxzXw1XWn4/DnX40pFzu9nOnY02Kji77yJ8M73PQA="
