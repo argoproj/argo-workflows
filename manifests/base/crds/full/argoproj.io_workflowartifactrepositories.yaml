@@ -21,7 +21,7 @@ spec:
           WorkflowArtifactRepository is an artifact repository that workflows can refer to by name.
           A workflow that does not set artifactRepositoryRef uses the first of these that exists:
           a WorkflowArtifactRepository named "default" in the workflow's namespace,
-          the deprecated artifact repository config map in the workflow's namespace that has the default annotation,
+          the deprecated "artifact-repositories" config map in the workflow's namespace, if its default annotation names one of its keys,
           a WorkflowArtifactRepository named "default" in the controller's namespace,
           then the deprecated artifactRepository in the workflow-controller-configmap.
         properties:
@@ -111,8 +111,12 @@ spec:
                     x-kubernetes-map-type: atomic
                 type: object
                 x-kubernetes-validations:
-                - message: usernameSecret and passwordSecret are required
-                  rule: has(self.usernameSecret) && has(self.passwordSecret)
+                - message: usernameSecret and passwordSecret with a name and key are
+                    required
+                  rule: has(self.usernameSecret) && size(self.usernameSecret.name)
+                    > 0 && size(self.usernameSecret.key) > 0 && has(self.passwordSecret)
+                    && size(self.passwordSecret.name) > 0 && size(self.passwordSecret.key)
+                    > 0
                 - message: repoURL is required
                   rule: has(self.repoURL) && size(self.repoURL) > 0
               azure:
@@ -163,6 +167,15 @@ spec:
                 - container
                 - endpoint
                 type: object
+                x-kubernetes-validations:
+                - message: endpoint and container are required
+                  rule: has(self.endpoint) && size(self.endpoint) > 0 && has(self.container)
+                    && size(self.container) > 0
+                - message: accountKeySecret with a name and key is required unless
+                    useSDKCreds is true
+                  rule: (has(self.useSDKCreds) && self.useSDKCreds) || (has(self.accountKeySecret)
+                    && size(self.accountKeySecret.name) > 0 && size(self.accountKeySecret.key)
+                    > 0)
               gcs:
                 description: GCS stores artifact in a GCS object store
                 properties:
@@ -325,6 +338,10 @@ spec:
                 x-kubernetes-validations:
                 - message: addresses is required
                   rule: has(self.addresses) && size(self.addresses) > 0
+                - message: hdfsUser is required unless krbCCacheSecret or krbKeytabSecret
+                    is set
+                  rule: (has(self.hdfsUser) && size(self.hdfsUser) > 0) || has(self.krbCCacheSecret)
+                    || has(self.krbKeytabSecret)
                 - message: krbConfigConfigMap, krbServicePrincipalName, krbUsername
                     and krbRealm are required with krbKeytabSecret
                   rule: '!has(self.krbKeytabSecret) || (has(self.krbConfigConfigMap)
@@ -452,6 +469,9 @@ spec:
                 - configuration
                 - name
                 type: object
+                x-kubernetes-validations:
+                - message: name is required
+                  rule: has(self.name) && size(self.name) > 0
               s3:
                 description: S3 stores artifact in a S3-compliant object store
                 properties:
@@ -678,11 +698,16 @@ spec:
                     be true
                   rule: '!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret)
                     || !has(self.insecure) || !self.insecure'
+                - message: serverSideCustomerKeySecret requires enableEncryption,
+                    otherwise the secret is not mounted
+                  rule: '!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret)
+                    || (has(self.encryptionOptions.enableEncryption) && self.encryptionOptions.enableEncryption)'
+                - message: serverSideCustomerKeySecret requires a name and key
+                  rule: '!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret)
+                    || (size(self.encryptionOptions.serverSideCustomerKeySecret.name)
+                    > 0 && size(self.encryptionOptions.serverSideCustomerKeySecret.key)
+                    > 0)'
             type: object
-            x-kubernetes-validations:
-            - message: one artifact repository type is required
-              rule: has(self.s3) || has(self.artifactory) || has(self.hdfs) || has(self.oss)
-                || has(self.gcs) || has(self.azure) || has(self.plugin)
         required:
         - metadata
         - spec

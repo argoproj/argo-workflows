@@ -698,7 +698,8 @@ You can also use a [Shared Access Signature (SAS)](https://learn.microsoft.com/e
 
 In order for Argo to use your artifact repository, you can configure it as the default repository.
 Create a WorkflowArtifactRepository named `default` with the correct endpoint and access/secret keys for your repository.
-Create it in the controller's namespace to make it the default for every namespace, or in a workflow's namespace to make it the default for that namespace.
+Create it in the controller's namespace to make it the default for every namespace that has no default of its own, or in a workflow's namespace to make it the default for that namespace.
+See [the lookup order](artifact-repository-ref.md#default-artifact-repository).
 The `artifactRepository` in the `workflow-controller-configmap` is [deprecated](deprecations.md#controller-configmap-artifactrepository).
 
 The key format (`keyFormat`, `blobNameFormat` for Azure, `pathFormat` for HDFS) can reference workflow variables.
@@ -822,6 +823,7 @@ metadata:
   namespace: argo # assumes argo was installed in the argo namespace
 spec:
   azure:
+    endpoint: https://mystorageaccountname.blob.core.windows.net
     container: my-container
     blobNameFormat: prefix/in/container/{{workflow.name}}/{{node.taskName}}     #it should reference workflow variables, such as "{{workflow.name}}/{{node.taskName}}"
     accountKeySecret:

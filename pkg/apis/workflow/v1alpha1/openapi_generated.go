@@ -954,7 +954,7 @@ func schema_pkg_apis_workflow_v1alpha1_ArtifactRepositoryRef(ref common.Referenc
 					},
 					"name": {
 						SchemaProps: spec.SchemaProps{
-							Description: "The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace. If set, configMap and key are ignored.",
+							Description: "The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace. If nonempty, configMap and key are ignored.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -988,7 +988,7 @@ func schema_pkg_apis_workflow_v1alpha1_ArtifactRepositoryRefStatus(ref common.Re
 					},
 					"name": {
 						SchemaProps: spec.SchemaProps{
-							Description: "The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace. If set, configMap and key are ignored.",
+							Description: "The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace. If nonempty, configMap and key are ignored.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -8231,7 +8231,7 @@ func schema_pkg_apis_workflow_v1alpha1_WorkflowArtifactRepository(ref common.Ref
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "WorkflowArtifactRepository is an artifact repository that workflows can refer to by name. A workflow that does not set artifactRepositoryRef uses the first of these that exists: a WorkflowArtifactRepository named \"default\" in the workflow's namespace, the deprecated artifact repository config map in the workflow's namespace that has the default annotation, a WorkflowArtifactRepository named \"default\" in the controller's namespace, then the deprecated artifactRepository in the workflow-controller-configmap.",
+				Description: "WorkflowArtifactRepository is an artifact repository that workflows can refer to by name. A workflow that does not set artifactRepositoryRef uses the first of these that exists: a WorkflowArtifactRepository named \"default\" in the workflow's namespace, the deprecated \"artifact-repositories\" config map in the workflow's namespace, if its default annotation names one of its keys, a WorkflowArtifactRepository named \"default\" in the controller's namespace, then the deprecated artifactRepository in the workflow-controller-configmap.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -8688,7 +8688,7 @@ func schema_pkg_apis_workflow_v1alpha1_WorkflowSpec(ref common.ReferenceCallback
 					},
 					"artifactRepositoryRef": {
 						SchemaProps: spec.SchemaProps{
-							Description: "ArtifactRepositoryRef specifies the configMap name and key containing the artifact repository config.",
+							Description: "ArtifactRepositoryRef specifies the artifact repository to use: the name of a WorkflowArtifactRepository, or the deprecated configMap name and key containing the artifact repository config.",
 							Ref:         ref("github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ArtifactRepositoryRef"),
 						},
 					},

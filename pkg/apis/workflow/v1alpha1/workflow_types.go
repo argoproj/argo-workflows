@@ -339,7 +339,8 @@ type WorkflowSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	Parallelism *int64 `json:"parallelism,omitempty" protobuf:"bytes,7,opt,name=parallelism"`
 
-	// ArtifactRepositoryRef specifies the configMap name and key containing the artifact repository config.
+	// ArtifactRepositoryRef specifies the artifact repository to use: the name of a WorkflowArtifactRepository,
+	// or the deprecated configMap name and key containing the artifact repository config.
 	ArtifactRepositoryRef *ArtifactRepositoryRef `json:"artifactRepositoryRef,omitempty" protobuf:"bytes,8,opt,name=artifactRepositoryRef"`
 
 	// Suspend will suspend the workflow and prevent execution of any future steps in the workflow
@@ -1554,7 +1555,7 @@ type ArtifactRepositoryRef struct {
 	// The config map is deprecated in v4.2, use name instead.
 	Key string `json:"key,omitempty" protobuf:"bytes,2,opt,name=key"`
 	// The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace.
-	// If set, configMap and key are ignored.
+	// If nonempty, configMap and key are ignored.
 	Name string `json:"name,omitempty" protobuf:"bytes,3,opt,name=name"`
 }
 

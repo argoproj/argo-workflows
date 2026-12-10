@@ -2216,8 +2216,9 @@ spec:
                     type: string
                 type: object
               artifactRepositoryRef:
-                description: ArtifactRepositoryRef specifies the configMap name and
-                  key containing the artifact repository config.
+                description: |-
+                  ArtifactRepositoryRef specifies the artifact repository to use: the name of a WorkflowArtifactRepository,
+                  or the deprecated configMap name and key containing the artifact repository config.
                 properties:
                   configMap:
                     description: |-
@@ -2232,7 +2233,7 @@ spec:
                   name:
                     description: |-
                       The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace.
-                      If set, configMap and key are ignored.
+                      If nonempty, configMap and key are ignored.
                     type: string
                 type: object
               automountServiceAccountToken:

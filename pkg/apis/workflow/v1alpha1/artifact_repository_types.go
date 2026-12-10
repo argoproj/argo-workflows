@@ -13,7 +13,6 @@ const (
 )
 
 // ArtifactRepository represents an artifact repository in which a controller will store its artifacts
-// +kubebuilder:validation:XValidation:rule="has(self.s3) || has(self.artifactory) || has(self.hdfs) || has(self.oss) || has(self.gcs) || has(self.azure) || has(self.plugin)",message="one artifact repository type is required"
 type ArtifactRepository struct {
 	// ArchiveLogs enables log archiving
 	ArchiveLogs *bool `json:"archiveLogs,omitempty" protobuf:"varint,1,opt,name=archiveLogs"`
@@ -84,6 +83,8 @@ func (a *ArtifactRepository) ToArtifactLocation() *ArtifactLocation {
 // +kubebuilder:validation:XValidation:rule="!has(self.sessionTokenSecret) || size(self.sessionTokenSecret.name) == 0 || (has(self.accessKeySecret) && size(self.accessKeySecret.name) > 0)",message="sessionTokenSecret requires accessKeySecret, otherwise it is ignored"
 // +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || !has(self.encryptionOptions.kmsKeyId) || size(self.encryptionOptions.kmsKeyId) == 0",message="serverSideCustomerKeySecret and kmsKeyId cannot be set together"
 // +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || !has(self.insecure) || !self.insecure",message="serverSideCustomerKeySecret requires TLS, so insecure cannot be true"
+// +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || (has(self.encryptionOptions.enableEncryption) && self.encryptionOptions.enableEncryption)",message="serverSideCustomerKeySecret requires enableEncryption, otherwise the secret is not mounted"
+// +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || (size(self.encryptionOptions.serverSideCustomerKeySecret.name) > 0 && size(self.encryptionOptions.serverSideCustomerKeySecret.key) > 0)",message="serverSideCustomerKeySecret requires a name and key"
 type S3ArtifactRepository struct {
 	S3Bucket `json:",inline" protobuf:"bytes,1,opt,name=s3Bucket"`
 
@@ -140,7 +141,7 @@ func (r *GCSArtifactRepository) IntoArtifactLocation(l *ArtifactLocation) {
 }
 
 // ArtifactoryArtifactRepository defines the controller configuration for an artifactory artifact repository
-// +kubebuilder:validation:XValidation:rule="has(self.usernameSecret) && has(self.passwordSecret)",message="usernameSecret and passwordSecret are required"
+// +kubebuilder:validation:XValidation:rule="has(self.usernameSecret) && size(self.usernameSecret.name) > 0 && size(self.usernameSecret.key) > 0 && has(self.passwordSecret) && size(self.passwordSecret.name) > 0 && size(self.passwordSecret.key) > 0",message="usernameSecret and passwordSecret with a name and key are required"
 // +kubebuilder:validation:XValidation:rule="has(self.repoURL) && size(self.repoURL) > 0",message="repoURL is required"
 type ArtifactoryArtifactRepository struct {
 	ArtifactoryAuth `json:",inline" protobuf:"bytes,1,opt,name=artifactoryAuth"`
@@ -163,6 +164,8 @@ func (r *ArtifactoryArtifactRepository) IntoArtifactLocation(l *ArtifactLocation
 }
 
 // AzureArtifactRepository defines the controller configuration for an Azure Blob Storage artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.endpoint) && size(self.endpoint) > 0 && has(self.container) && size(self.container) > 0",message="endpoint and container are required"
+// +kubebuilder:validation:XValidation:rule="(has(self.useSDKCreds) && self.useSDKCreds) || (has(self.accountKeySecret) && size(self.accountKeySecret.name) > 0 && size(self.accountKeySecret.key) > 0)",message="accountKeySecret with a name and key is required unless useSDKCreds is true"
 type AzureArtifactRepository struct {
 	AzureBlobContainer `json:",inline" protobuf:"bytes,1,opt,name=blobContainer"`
 
@@ -180,6 +183,7 @@ func (r *AzureArtifactRepository) IntoArtifactLocation(l *ArtifactLocation) {
 
 // HDFSArtifactRepository defines the controller configuration for an HDFS artifact repository
 // +kubebuilder:validation:XValidation:rule="has(self.addresses) && size(self.addresses) > 0",message="addresses is required"
+// +kubebuilder:validation:XValidation:rule="(has(self.hdfsUser) && size(self.hdfsUser) > 0) || has(self.krbCCacheSecret) || has(self.krbKeytabSecret)",message="hdfsUser is required unless krbCCacheSecret or krbKeytabSecret is set"
 // +kubebuilder:validation:XValidation:rule="!has(self.krbKeytabSecret) || (has(self.krbConfigConfigMap) && has(self.krbServicePrincipalName) && size(self.krbServicePrincipalName) > 0 && has(self.krbUsername) && size(self.krbUsername) > 0 && has(self.krbRealm) && size(self.krbRealm) > 0)",message="krbConfigConfigMap, krbServicePrincipalName, krbUsername and krbRealm are required with krbKeytabSecret"
 // +kubebuilder:validation:XValidation:rule="!has(self.krbCCacheSecret) || (has(self.krbConfigConfigMap) && has(self.krbServicePrincipalName) && size(self.krbServicePrincipalName) > 0)",message="krbConfigConfigMap and krbServicePrincipalName are required with krbCCacheSecret"
 type HDFSArtifactRepository struct {
@@ -201,6 +205,7 @@ func (r *HDFSArtifactRepository) IntoArtifactLocation(l *ArtifactLocation) {
 }
 
 // PluginArtifactRepository defines the controller configuration for a plugin artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.name) && size(self.name) > 0",message="name is required"
 type PluginArtifactRepository struct {
 	Name          ArtifactPluginName `json:"name" protobuf:"bytes,1,opt,name=name"`
 	KeyFormat     string             `json:"keyFormat,omitempty" protobuf:"bytes,2,opt,name=keyFormat"`

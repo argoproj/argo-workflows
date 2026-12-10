@@ -30,6 +30,7 @@ data:
   my-key: |
     s3:
       bucket: my-bucket
+      endpoint: s3.amazonaws.com
 ```
 
 is replaced with
@@ -42,6 +43,7 @@ metadata:
 spec:
   s3:
     bucket: my-bucket
+    endpoint: s3.amazonaws.com
 ```
 
 and `artifactRepositoryRef` with `key: my-key` is replaced with `name: my-key`.

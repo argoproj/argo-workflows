@@ -34,7 +34,7 @@ spec:
 ```
 
 The controller looks for `my-repo` in the workflow's namespace first, then in the controller's namespace.
-If `name` is set, `configMap` and `key` are ignored.
+If `name` is nonempty, `configMap` and `key` are ignored.
 
 This feature gives maximum benefit when used with [key-only artifacts](key-only-artifacts.md).
 
@@ -43,7 +43,7 @@ This feature gives maximum benefit when used with [key-only artifacts](key-only-
 A workflow without `artifactRepositoryRef` uses the first of these that exists:
 
 1. A WorkflowArtifactRepository named `default` in the workflow's namespace.
-1. The deprecated `artifact-repositories` config map in the workflow's namespace, if it has the `workflows.argoproj.io/default-artifact-repository` annotation.
+1. The deprecated `artifact-repositories` config map in the workflow's namespace, if its `workflows.argoproj.io/default-artifact-repository` annotation names one of its keys.
 1. A WorkflowArtifactRepository named `default` in the controller's namespace.
 1. The deprecated `artifactRepository` in the `workflow-controller-configmap`.
 
