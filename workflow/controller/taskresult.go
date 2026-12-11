@@ -285,10 +285,12 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 			case podExist || old.Completed():
 				// Pod reconciliation's missing-pod path ("pod deleted") owns
 				// a pod node whose pod is gone, so the rescue only covers a
-				// pod node while its pod still exists. A completed node
-				// without a pod of its own — a daemoned node, or a node
-				// carrying a legacy completion-map entry — still reaches the
-				// mark through old.Completed().
+				// pod node while its pod still exists. A node carrying a
+				// legacy completion-map entry has no pod of its own and
+				// reaches the mark through old.Completed() once its pod is
+				// deleted. A daemoned node without that map is not marked
+				// here: the mark below only fires while the node's sync
+				// state is incomplete.
 				rescue = true
 			}
 		}
