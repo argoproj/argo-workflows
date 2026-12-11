@@ -107,7 +107,8 @@ export function WorkflowCreator({namespace, onCreate, history}: {namespace: stri
                     </a>
                 </>
             )}
-            {stage === 'full-editor' && workflow && (
+            {/* An empty YAML document parses to null, but must remain editable. */}
+            {stage === 'full-editor' && serialization !== null && (
                 <>
                     <div>
                         <UploadButton onUpload={setWorkflow} onError={setError} />
@@ -115,7 +116,7 @@ export function WorkflowCreator({namespace, onCreate, history}: {namespace: stri
                             icon='plus'
                             onClick={async () => {
                                 try {
-                                    const newWorkflow = await services.workflows.create(workflow, nsUtils.getNamespaceWithDefault(workflow.metadata.namespace));
+                                    const newWorkflow = await services.workflows.create(workflow, nsUtils.getNamespaceWithDefault(workflow?.metadata?.namespace || namespace));
                                     onCreate(newWorkflow);
                                 } catch (err) {
                                     setError(err);
