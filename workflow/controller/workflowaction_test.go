@@ -20,8 +20,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/reference"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
@@ -34,6 +37,38 @@ import (
 	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
+
+// capturingRecorder keeps the object it was last asked to record an event on.
+type capturingRecorder struct {
+	record.EventRecorder
+	obj runtime.Object
+}
+
+func (c *capturingRecorder) Event(obj runtime.Object, _, _, _ string) { c.obj = obj }
+
+type capturingRecorderManager struct{ r *capturingRecorder }
+
+func (m capturingRecorderManager) Get(context.Context, string) record.EventRecorder { return m.r }
+
+// TestRecordActionEventBuildsReference guards against the event recorder silently dropping the
+// event because the object has no TypeMeta: the recorder's scheme has no Argo types, so it can
+// only build the object reference from the object's own kind/apiVersion. A fake recorder ignores
+// the object, so this uses a capturing recorder and builds the reference the way the recorder does.
+func TestRecordActionEventBuildsReference(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	rec := &capturingRecorder{}
+	wfc := &WorkflowController{eventRecorderManager: capturingRecorderManager{rec}}
+	a := &wfv1.WorkflowAction{
+		ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "argo"},
+		Spec:       wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeResume, WorkflowRef: wfv1.WorkflowActionRef{Name: "wf"}},
+		Status:     wfv1.WorkflowActionStatus{Phase: wfv1.WorkflowActionSucceeded},
+	}
+	wfc.recordActionEvent(ctx, a)
+	require.NotNil(t, rec.obj)
+	ref, err := reference.GetReference(clientgoscheme.Scheme, rec.obj)
+	require.NoError(t, err)
+	assert.Equal(t, workflow.WorkflowActionKind, ref.Kind)
+}
 
 func newTestAction(name, wfName string, action wfv1.WorkflowActionType, opts ...func(*wfv1.WorkflowAction)) *wfv1.WorkflowAction {
 	a := &wfv1.WorkflowAction{

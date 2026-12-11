@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/resourceversion"
 	"k8s.io/client-go/tools/cache"
 
+	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	wfextvv1alpha1 "github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/deprecation"
@@ -275,6 +276,10 @@ func (wfc *WorkflowController) recordActionOutcome(ctx context.Context, a *wfv1.
 // shows why it failed without needing access to the controller logs or the target workflow.
 func (wfc *WorkflowController) recordActionEvent(ctx context.Context, a *wfv1.WorkflowAction) {
 	recorder := wfc.eventRecorderManager.Get(ctx, a.Namespace)
+	// the typed client leaves TypeMeta empty and the event recorder's scheme has no Argo types,
+	// so without this the recorder can't build the object reference and drops the event. The
+	// Workflow path relies on the same invariant (its TypeMeta is kept populated on woc.wf).
+	a.TypeMeta = metav1.TypeMeta{Kind: workflow.WorkflowActionKind, APIVersion: workflow.APIVersion}
 	if a.Status.Phase == wfv1.WorkflowActionFailed {
 		recorder.Event(a, apiv1.EventTypeWarning, "WorkflowActionFailed",
 			fmt.Sprintf("%s of workflow %s failed: %s", a.Spec.Action, a.Spec.WorkflowRef.Name, a.Status.Message))
