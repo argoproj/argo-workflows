@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"slices"
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -176,5 +177,29 @@ func BenchmarkDAGEvaluator(b *testing.B) {
 				_ = NewDAGEvaluator(wf, tmpl, "", "dag")
 			}
 		})
+	}
+}
+
+// BenchmarkExpandTask expands a task over a 1000-item withParam of maps. The
+// substitutor returns its input, so this measures the item handling
+// (decoding, GetType, accessors, String) rather than template substitution.
+func BenchmarkExpandTask(b *testing.B) {
+	items := make([]string, 1000)
+	for i := range items {
+		items[i] = fmt.Sprintf(`{"name":"item-%d","size":%d,"tags":["a","b"]}`, i, i)
+	}
+	task := wfv1.DAGTask{
+		Name:      "fan-out",
+		Template:  "work",
+		WithParam: "[" + strings.Join(items, ",") + "]",
+		Arguments: wfv1.Arguments{Parameters: []wfv1.Parameter{{Name: "name", Value: wfv1.AnyStringPtr("{{item.name}}")}}},
+	}
+	passThrough := substitutorFunc(func(s string, _ map[string]string, _ []string) (string, error) { return s, nil })
+	ctx := testCtx(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := ExpandTask(ctx, task, nil, passThrough); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
