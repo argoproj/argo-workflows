@@ -8,6 +8,7 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 
 	"k8s.io/apimachinery/pkg/selection"
@@ -25,6 +26,26 @@ import (
 var (
 	workflowReq, _ = labels.NewRequirement(common.LabelKeyWorkflow, selection.Exists, nil)
 )
+
+// completeTaskResult marks a node's task result completed on behalf of an executor that will never
+// complete it, and labels its WorkflowTaskResult completed too. An in-memory mark alone does not
+// stick: the next taskResultReconciliation reads the stale report-outputs-completed=false label and
+// marks the result incomplete again, and once the pod is gone (e.g. podGC) pod reconciliation turns
+// the node into a "pod deleted" Error.
+func (woc *wfOperationCtx) completeTaskResult(ctx context.Context, nodeID string) {
+	woc.wf.Status.MarkTaskResultComplete(ctx, nodeID)
+	obj, exists, err := woc.controller.taskResultInformer.GetIndexer().GetByKey(cache.NewObjectName(woc.wf.Namespace, nodeID).String())
+	if err != nil || !exists || obj.(*wfv1.WorkflowTaskResult).Labels[common.LabelKeyReportOutputsCompleted] != "false" {
+		return
+	}
+	patch := []byte(`{"metadata":{"labels":{"` + common.LabelKeyReportOutputsCompleted + `":"true"}}}`)
+	if _, err := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults(woc.wf.Namespace).
+		Patch(ctx, nodeID, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		// Keep the in-memory mark: blocking the node on this write (e.g. a controller role that
+		// predates the patch verb) would leave the workflow Running for ever.
+		woc.log.WithError(err).WithField("nodeID", nodeID).Warn(ctx, "failed to label task result completed")
+	}
+}
 
 func (wfc *WorkflowController) newWorkflowTaskResultInformer(ctx context.Context) cache.SharedIndexInformer {
 	log := logging.RequireLoggerFromContext(ctx)

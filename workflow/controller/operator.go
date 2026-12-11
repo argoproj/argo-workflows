@@ -1830,8 +1830,25 @@ func (woc *wfOperationCtx) assessNodeStatus(ctx context.Context, pod *apiv1.Pod,
 				if woc.wf.Status.IsTaskResultIncomplete(nodeID) {
 					woc.log.WithFields(logging.Fields{"nodeID": nodeID, "container": c.Name, "exitCode": c.State.Terminated.ExitCode, "reason": c.State.Terminated.Reason}).
 						Warn(ctx, "marking its taskResult as completed since aux container did not exit normally")
-					woc.wf.Status.MarkTaskResultComplete(ctx, nodeID)
+					woc.completeTaskResult(ctx, nodeID)
 				}
+			}
+		}
+	}
+	if exitCode := getExitCode(pod); auxContainerCleanedUp && exitCode != nil && *exitCode != 0 {
+		// Without an aux container (resource and data templates), argoexec runs as main and writes the
+		// final taskResult itself on its way out. Once main has exited non-zero nothing will write it
+		// any more: either main wrote it while failing, or main was killed (e.g. OOMKilled) before it
+		// could, and its outputs were never reported. Either way the taskResult is complete.
+		nodeID := woc.nodeID(pod)
+		if woc.wf.Status.IsTaskResultIncomplete(nodeID) {
+			woc.log.WithFields(logging.Fields{"nodeID": nodeID, "exitCode": *exitCode}).
+				Warn(ctx, "marking its taskResult as completed since main container did not exit normally and there is no aux container")
+			woc.completeTaskResult(ctx, nodeID)
+			// updated is written back over the node, so mark it too, or the node is not fulfilled
+			// (and gets no FinishedAt) until the next reconciliation.
+			if updated.TaskResultSynced != nil {
+				updated.TaskResultSynced = new(true)
 			}
 		}
 	}
@@ -1842,7 +1859,7 @@ func (woc *wfOperationCtx) assessNodeStatus(ctx context.Context, pod *apiv1.Pod,
 		if woc.wf.Status.IsTaskResultIncomplete(nodeID) {
 			woc.log.WithFields(logging.Fields{"nodeID": nodeID}).
 				Warn(ctx, "marking its taskResult as completed since aux container has been cleaned up.")
-			woc.wf.Status.MarkTaskResultComplete(ctx, nodeID)
+			woc.completeTaskResult(ctx, nodeID)
 		}
 	}
 

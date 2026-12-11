@@ -196208,6 +196208,7 @@ rules:
   - patch
   - delete
   - deletecollection
+  - patch
 - apiGroups:
   - ""
   resources:
