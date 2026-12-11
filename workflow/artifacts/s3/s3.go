@@ -559,11 +559,11 @@ func (s *s3client) getFromEnvS3UploadNbThreads() int {
 	return nbThreads
 }
 
-// Gets the S3 upload part size from env var. Default if not set: -1, which means we let Minio dynamically calculate
-// the part size (https://github.com/minio/minio-go/blob/v7.0.98/api-put-object-common.go#L71).
+// Gets the S3 upload part size from env var. Default if not set: -1, which means uploadPartSize computes
+// the part size from the file size with minio.OptimalPartInfo.
 // This value must be between 5MiB and 5GiB or Minio will reject in error (https://github.com/minio/minio-go/blob/v7.0.98/api-put-object-common.go#L101)
 func (s *s3client) getFromEnvS3UploadPartSizeMiB() int64 {
-	// Special value to let Minio calculate the part size.
+	// Special value: uploadPartSize computes the part size from the file size.
 	// However if the object size is <= 156GiB, then the part size is always the default Minio min part size of 16MiB.
 	const defaultPartSizeMiB = -1
 
@@ -647,24 +647,44 @@ func (s *s3client) PutFile(bucket, key, path string) error {
 	nbThreadsU := uint(nbThreads)
 	opts.NumThreads = nbThreadsU
 
-	partSizeMiB := s.getFromEnvS3UploadPartSizeMiB()
-	if partSizeMiB > 0 {
-		checkedPartSize, err2 := s.getCheckedPartSize(path, partSizeMiB)
-		if err2 != nil {
-			return err2
-		}
-		if checkedPartSize > 0 {
-			logging.RequireLoggerFromContext(s.ctx).WithFields(logging.Fields{"checkedPartSize": checkedPartSize}).Info(s.ctx, "Part size MiB for S3 multipart upload")
-			opts.PartSize = uint64(checkedPartSize)
-		}
-	} else {
-		logging.RequireLoggerFromContext(s.ctx).Info(s.ctx, "Part size not configured from env var. Letting Minio calculate it.")
+	partSize, err := s.uploadPartSize(path)
+	if err != nil {
+		return err
 	}
+	opts.PartSize = partSize
 	_, err3 := s.minioClient.FPutObject(s.ctx, bucket, key, path, opts)
 	if err3 != nil {
 		return err3
 	}
 	return nil
+}
+
+// uploadPartSize returns the part size from the env var when it is valid for this file,
+// otherwise the part size computed from the file size.
+func (s *s3client) uploadPartSize(path string) (uint64, error) {
+	partSizeMiB := s.getFromEnvS3UploadPartSizeMiB()
+	if partSizeMiB > 0 {
+		checkedPartSize, err := s.getCheckedPartSize(path, partSizeMiB)
+		if err != nil {
+			return 0, err
+		}
+		if checkedPartSize > 0 {
+			logging.RequireLoggerFromContext(s.ctx).WithFields(logging.Fields{"checkedPartSize": checkedPartSize}).Info(s.ctx, "Part size MiB for S3 multipart upload")
+			return uint64(checkedPartSize), nil
+		}
+	}
+	fileInfo, err := os.Stat(path)
+	if err != nil {
+		return 0, err
+	}
+	// minio-go v7.4.1 plans ConcurrentStreamParts uploads for an unknown size (5 TiB) when PartSize is 0.
+	// minio/minio-go#2330 plans them from the declared size; drop this fallback once go.mod includes it.
+	_, partSize, _, err := minio.OptimalPartInfo(fileInfo.Size(), 0)
+	if err != nil {
+		return 0, err
+	}
+	logging.RequireLoggerFromContext(s.ctx).WithFields(logging.Fields{"partSize": partSize}).Info(s.ctx, "Part size for S3 multipart upload computed from the file size")
+	return uint64(partSize), nil
 }
 
 func (s *s3client) BucketExists(bucketName string) (bool, error) {
