@@ -1358,6 +1358,9 @@ func (woc *wfOperationCtx) podReconciliation(ctx context.Context) (bool, error) 
 					woc.updated = true
 				}
 				// Check whether its taskresult is in an incompleted state.
+				// The node keeps its Running phase until the result lands,
+				// so the task-result timeout — which needs a completed
+				// phase — does not cover this path (#17380).
 				if newState.Succeeded() && woc.wf.Status.IsTaskResultIncomplete(node.ID) {
 					woc.log.WithFields(logging.Fields{"nodeID": newState.ID}).Debug(ctx, "Taskresult of the node not yet completed")
 					taskResultIncomplete = true
@@ -1906,7 +1909,10 @@ func (woc *wfOperationCtx) assessNodeStatus(ctx context.Context, pod *apiv1.Pod,
 		updated.Message = ""
 	}
 
-	if updated.Fulfilled() && updated.FinishedAt.IsZero() {
+	// A node whose task result has not synced is not fulfilled, but its pod
+	// still finished: record the pod's finish time on the completed phase too,
+	// so the task-result timeout is measured from a real timestamp.
+	if (updated.Fulfilled() || updated.Phase.Completed()) && updated.FinishedAt.IsZero() {
 		updated.FinishedAt = getLatestFinishedAt(pod)
 		updated.ResourcesDuration = resource.DurationForPod(pod)
 	}

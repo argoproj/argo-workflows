@@ -175,12 +175,25 @@ func (wfc *WorkflowController) enqueueWorkflowOfDeletedClaim(obj any) {
 	}
 }
 
-func recentlyDeleted(ctx context.Context, node *wfv1.NodeStatus) bool {
-	return time.Since(node.FinishedAt.Time) <= envutil.LookupEnvDurationOr(ctx, "RECENTLY_DELETED_POD_DURATION", 2*time.Minute)
+func recentlyDeletedDuration(ctx context.Context) time.Duration {
+	return envutil.LookupEnvDurationOr(ctx, "RECENTLY_DELETED_POD_DURATION", 2*time.Minute)
 }
 
+func recentlyDeleted(ctx context.Context, node *wfv1.NodeStatus) bool {
+	return time.Since(node.FinishedAt.Time) <= recentlyDeletedDuration(ctx)
+}
+
+func taskResultTimeout(ctx context.Context) time.Duration {
+	return envutil.LookupEnvDurationOr(ctx, "TASK_RESULT_TIMEOUT_DURATION", 10*time.Minute)
+}
+
+// recentlyCompleted reports whether the node is still inside its task-result
+// timeout, measured from its finish time. A completed node with no finish
+// time — one marked Failed by a workflow shutdown or deadline while its pod
+// was still running — counts as inside it: pod assessment stamps the pod's
+// finish time when the pod actually ends, and the timer starts then.
 func recentlyCompleted(ctx context.Context, node *wfv1.NodeStatus) bool {
-	return time.Since(node.FinishedAt.Time) <= envutil.LookupEnvDurationOr(ctx, "TASK_RESULT_TIMEOUT_DURATION", 10*time.Minute)
+	return node.FinishedAt.IsZero() || time.Since(node.FinishedAt.Time) <= taskResultTimeout(ctx)
 }
 
 func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
@@ -204,35 +217,82 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 			span.End()
 			continue
 		}
-		// If the task result is completed, set the state to true.
-		switch label {
-		case "true":
-			woc.log.WithField("resultName", resultName).Debug(ctx, "Marking task result complete")
-			woc.wf.Status.MarkTaskResultComplete(ctx, resultName)
-		case "false":
-			woc.log.WithField("resultName", resultName).Debug(ctx, "Marking task result incomplete")
-			woc.wf.Status.MarkTaskResultIncomplete(ctx, resultName)
-		}
-
 		nodeID := result.Name
 		old, err := woc.wf.Status.Nodes.Get(nodeID)
 		if err != nil {
 			span.End()
 			continue
 		}
-		// Mark task result as completed if it has no chance to be completed, we use phase here to avoid caring about the sync status.
-		if label == "false" && old.Completed() {
-			if (!woc.nodePodExist(*old) && recentlyDeleted(ctx, old)) || recentlyCompleted(ctx, old) {
+		// If the task result is completed, set the state to true.
+		switch label {
+		case "true":
+			woc.log.WithField("resultName", resultName).Debug(ctx, "Marking task result complete")
+			woc.wf.Status.MarkTaskResultComplete(ctx, resultName)
+		case "false":
+			// A result whose final write never arrives keeps the "false"
+			// label until the workflow ends. The mark is skipped only for a
+			// node the rescue below has already completed — its phase
+			// completed and its task-result timeout elapsed: the stale
+			// label must not un-sync it again, or it would un-fulfill a
+			// finished task and let pod reconciliation's missing-pod path
+			// turn a rescued Failed node into "pod deleted" Error once its
+			// pod is gone. Every other node is still marked — a completed
+			// node that was never marked (the pod informer ran ahead of the
+			// task-result informer) is un-synced here rather than letting
+			// the workflow end while the executor's write is still pending.
+			if !old.Phase.Completed() || recentlyCompleted(ctx, old) {
+				woc.log.WithField("resultName", resultName).Debug(ctx, "Marking task result incomplete")
+				woc.wf.Status.MarkTaskResultIncomplete(ctx, resultName)
+			}
+		}
+		// old is re-read after the marks: the merge below stores a copy of
+		// it over the node, and a pre-mark snapshot would undo the flag the
+		// switch just set or cleared.
+		old, err = woc.wf.Status.Nodes.Get(nodeID)
+		if err != nil {
+			span.End()
+			continue
+		}
+
+		// Decide whether the node is rescued — its result marked completed
+		// because it has no chance to be completed — once it has waited out
+		// its timeout. The phase is used here to avoid caring about the
+		// sync status. The wait does not skip the outputs merge below: a
+		// result carrying outputs or progress still merges while waiting.
+		rescue := false
+		if label == "false" && old.Phase.Completed() {
+			podExist := woc.nodePodExist(*old)
+			switch {
+			case !podExist && recentlyDeleted(ctx, old):
 				woc.log.WithField("nodeID", nodeID).Debug(ctx, "Wait for marking task result as completed because pod is recently deleted.")
 				// If the pod was deleted, then it is possible that the controller never get another informer message about it.
 				// In this case, the workflow will only be requeued after the resync period (20m). This means
 				// workflow will not update for 20m. Requeuing here prevents that happening.
-				woc.requeue()
-				span.End()
-				continue
+				if !woc.requeueUntil(old.FinishedAt.Add(recentlyDeletedDuration(ctx))) {
+					woc.requeue()
+				}
+			case recentlyCompleted(ctx, old):
+				// The node completed inside the task-result timeout: the
+				// executor's final write may still land, so wait out the
+				// rest of it. A completed node with no finish time — failed
+				// by a shutdown or deadline while its pod still ran — waits
+				// for pod assessment to stamp one, which the pod's own
+				// informer event delivers.
+				woc.log.WithField("nodeID", nodeID).Debug(ctx, "Wait for marking task result as completed because the node is within the task-result timeout.")
+				if old.FinishedAt.IsZero() || !woc.requeueUntil(old.FinishedAt.Add(taskResultTimeout(ctx))) {
+					woc.requeue()
+				}
+			case podExist || old.Completed():
+				// Pod reconciliation's missing-pod path ("pod deleted") owns
+				// a pod node whose pod is gone, so the rescue only covers a
+				// pod node while its pod still exists. A node carrying a
+				// legacy completion-map entry has no pod of its own and
+				// reaches the mark through old.Completed() once its pod is
+				// deleted. A daemoned node without that map is not marked
+				// here: the mark below only fires while the node's sync
+				// state is incomplete.
+				rescue = true
 			}
-			woc.log.WithField("nodeID", nodeID).Info(ctx, "Marking task result as completed because pod has been deleted for a while.")
-			woc.wf.Status.MarkTaskResultComplete(ctx, nodeID)
 		}
 		newNode := old.DeepCopy()
 		if result.Outputs.HasOutputs() {
@@ -252,6 +312,19 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 				WithField("nodeID", nodeID).
 				Debug(ctx, "task-result changed")
 			woc.wf.Status.Nodes.Set(ctx, nodeID, *newNode)
+			woc.updated = true
+		}
+		if rescue && woc.wf.Status.IsTaskResultIncomplete(nodeID) {
+			// Mark after the merge: newNode is rebuilt from the pre-mark
+			// snapshot, so a result carrying outputs or progress would store
+			// TaskResultSynced=false again and undo the rescue. The mark
+			// covers either store of the sync state — the node's flag or a
+			// legacy completion-map entry, in which a false value keeps
+			// TaskResultsInProgress() true and markWorkflowPhase refuses to
+			// complete the workflow — and it must persist even when it is
+			// the pass's only change.
+			woc.log.WithField("nodeID", nodeID).Info(ctx, "Marking task result as completed because it has no chance to be completed.")
+			woc.wf.Status.MarkTaskResultComplete(ctx, nodeID)
 			woc.updated = true
 		}
 		span.End()
