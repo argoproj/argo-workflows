@@ -1205,6 +1205,9 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 			maxDurationDeadline = firstChildNode.StartedAt.Add(maxDuration)
 			if time.Now().After(maxDurationDeadline) {
 				woc.log.Info(ctx, "Max duration limit exceeded. Failing...")
+				if verdict, err := woc.retryStop(ctx, node, lastChildNode, childNodeIds, retryStrategy); err == nil && !verdict.stop {
+					woc.controller.metrics.RetryStrategyTerminated(ctx, metrics.RetryTerminationMaxDurationExceeded, woc.wf.Namespace)
+				}
 				return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, "Max duration limit exceeded"), true, nil
 			}
 		}
@@ -1219,6 +1222,9 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 		// If the waiting deadline is after the max duration deadline, then it's futile to wait until then. Stop early
 		if !maxDurationDeadline.IsZero() && waitingDeadline.After(maxDurationDeadline) {
 			woc.log.Info(ctx, "Backoff would exceed max duration limit. Failing...")
+			if verdict, err := woc.retryStop(ctx, node, lastChildNode, childNodeIds, retryStrategy); err == nil && !verdict.stop {
+				woc.controller.metrics.RetryStrategyTerminated(ctx, metrics.RetryTerminationBackoffWouldExceedMaxDuration, woc.wf.Namespace)
+			}
 			return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, "Backoff would exceed max duration limit"), true, nil
 		}
 
@@ -1235,43 +1241,21 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 		node = woc.markNodePhase(ctx, node.Name, node.Phase, "")
 	}
 
-	retryOnFailed, retryOnError, err := retryPolicyAllows(ctx, lastChildNode, retryStrategy)
-	if err != nil {
-		return nil, false, err
-	}
-	woc.log.WithFields(logging.Fields{"policy": retryStrategy.RetryPolicyActual(), "onFailed": retryOnFailed, "onError": retryOnError}).Info(ctx, "Retry Policy")
-
-	if ((lastChildNode.Phase == wfv1.NodeFailed || lastChildNode.IsDaemoned() && (lastChildNode.Phase == wfv1.NodeSucceeded)) && !retryOnFailed) || (lastChildNode.Phase == wfv1.NodeError && !retryOnError) {
-		woc.log.WithField("phase", lastChildNode.Phase).Info(ctx, "Node not set to be retried")
-		return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, lastChildNode.Message), true, nil
-	}
-
 	if !lastChildNode.CanRetry() {
 		woc.log.Info(ctx, "Node cannot be retried, marking it failed")
 		return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, lastChildNode.Message), true, nil
 	}
 
-	limit, err := intstr.Int32(retryStrategy.Limit)
+	verdict, err := woc.retryStop(ctx, node, lastChildNode, childNodeIds, retryStrategy)
 	if err != nil {
 		return nil, false, err
 	}
-	if retryStrategy.Limit != nil && limit != nil && int32(len(childNodeIds)) > *limit {
-		woc.log.Info(ctx, "No more retries left. Failing...")
-		return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, "No more retries left"), true, nil
+	if verdict.stop {
+		woc.log.WithFields(logging.Fields{"phase": lastChildNode.Phase, "policy": retryStrategy.RetryPolicyActual()}).Info(ctx, verdict.reason)
+		return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, verdict.message), true, nil
 	}
 
-	if retryStrategy.Expression != "" && len(childNodeIds) > 0 {
-		localScope := buildRetryStrategyLocalScope(node, woc.wf.Status.Nodes)
-		shouldContinue, err := argoexpr.EvalBool(retryStrategy.Expression, env.GetFuncMap(localScope))
-		if err != nil {
-			return nil, false, err
-		}
-		if !shouldContinue && lastChildNode.Fulfilled() {
-			return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, "retryStrategy.expression evaluated to false"), true, nil
-		}
-	}
-
-	woc.log.WithFields(logging.Fields{"count": len(childNodeIds), "nodeName": node.Name}).Info(ctx, "child nodes failed, trying again")
+	woc.log.WithFields(logging.Fields{"count": len(childNodeIds), "nodeName": node.Name, "policy": retryStrategy.RetryPolicyActual()}).Info(ctx, "child nodes failed, trying again")
 	return node, true, nil
 }
 
@@ -1308,6 +1292,55 @@ func retryPolicyAllows(ctx context.Context, lastChild *wfv1.NodeStatus, retryStr
 	default:
 		return false, false, fmt.Errorf("%s is not a valid RetryPolicy", retryStrategy.RetryPolicyActual())
 	}
+}
+
+// retryVerdict is retryStop's answer.
+type retryVerdict struct {
+	// stop is set when the retry policy, limit or expression stops the next
+	// attempt.
+	stop bool
+	// message is what the node stops with. A policy stop keeps the last
+	// child's message, which can be empty.
+	message string
+	// reason says which check stopped it, for the controller log.
+	reason string
+}
+
+// retryStop reports whether the retry policy, limit or expression stops the
+// next attempt. processNodeRetries uses it to decide. The two
+// backoff.maxDuration checks run before it, so they call it too, and count a
+// duration-budget stop only when it would not have stopped the retry anyway.
+// It logs nothing, so that a duration stop logs only its own reason.
+func (woc *wfOperationCtx) retryStop(ctx context.Context, node *wfv1.NodeStatus, lastChildNode *wfv1.NodeStatus, childNodeIds []string, retryStrategy wfv1.RetryStrategy) (retryVerdict, error) {
+	retryOnFailed, retryOnError, err := retryPolicyAllows(ctx, lastChildNode, retryStrategy)
+	if err != nil {
+		return retryVerdict{}, err
+	}
+
+	if ((lastChildNode.Phase == wfv1.NodeFailed || lastChildNode.IsDaemoned() && (lastChildNode.Phase == wfv1.NodeSucceeded)) && !retryOnFailed) || (lastChildNode.Phase == wfv1.NodeError && !retryOnError) {
+		return retryVerdict{stop: true, message: lastChildNode.Message, reason: "Node not set to be retried"}, nil
+	}
+
+	limit, err := intstr.Int32(retryStrategy.Limit)
+	if err != nil {
+		return retryVerdict{}, err
+	}
+	if retryStrategy.Limit != nil && limit != nil && int32(len(childNodeIds)) > *limit {
+		return retryVerdict{stop: true, message: "No more retries left", reason: "No more retries left. Failing..."}, nil
+	}
+
+	if retryStrategy.Expression != "" && len(childNodeIds) > 0 {
+		localScope := buildRetryStrategyLocalScope(node, woc.wf.Status.Nodes)
+		shouldContinue, err := argoexpr.EvalBool(retryStrategy.Expression, env.GetFuncMap(localScope))
+		if err != nil {
+			return retryVerdict{}, err
+		}
+		if !shouldContinue && lastChildNode.Fulfilled() {
+			return retryVerdict{stop: true, message: "retryStrategy.expression evaluated to false", reason: "retryStrategy.expression evaluated to false. Failing..."}, nil
+		}
+	}
+
+	return retryVerdict{}, nil
 }
 
 // podReconciliation is the process by which a workflow will examine all its related
