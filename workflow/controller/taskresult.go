@@ -240,7 +240,7 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 			// node that was never marked (the pod informer ran ahead of the
 			// task-result informer) is un-synced here rather than letting
 			// the workflow end while the executor's write is still pending.
-			if !(old.Phase.Completed() && !recentlyCompleted(ctx, old)) {
+			if !old.Phase.Completed() || recentlyCompleted(ctx, old) {
 				woc.log.WithField("resultName", resultName).Debug(ctx, "Marking task result incomplete")
 				woc.wf.Status.MarkTaskResultIncomplete(ctx, resultName)
 			}
@@ -268,7 +268,7 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 				// If the pod was deleted, then it is possible that the controller never get another informer message about it.
 				// In this case, the workflow will only be requeued after the resync period (20m). This means
 				// workflow will not update for 20m. Requeuing here prevents that happening.
-				if !woc.requeueUntil(old.FinishedAt.Time.Add(recentlyDeletedDuration(ctx))) {
+				if !woc.requeueUntil(old.FinishedAt.Add(recentlyDeletedDuration(ctx))) {
 					woc.requeue()
 				}
 			case recentlyCompleted(ctx, old):
@@ -279,7 +279,7 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 				// for pod assessment to stamp one, which the pod's own
 				// informer event delivers.
 				woc.log.WithField("nodeID", nodeID).Debug(ctx, "Wait for marking task result as completed because the node is within the task-result timeout.")
-				if old.FinishedAt.IsZero() || !woc.requeueUntil(old.FinishedAt.Time.Add(taskResultTimeout(ctx))) {
+				if old.FinishedAt.IsZero() || !woc.requeueUntil(old.FinishedAt.Add(taskResultTimeout(ctx))) {
 					woc.requeue()
 				}
 			case podExist || old.Completed():
