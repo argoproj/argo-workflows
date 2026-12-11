@@ -106,6 +106,7 @@
     "Unbuildable",
     "Triaging",
     "wftmpl",
+    "workflowartifactrepositories",
     "workflowkey",
     "workflowtaskresults",
     "workflowtasksets",

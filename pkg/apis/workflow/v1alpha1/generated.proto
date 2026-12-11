@@ -211,14 +211,20 @@ message ArtifactRepository {
   optional PluginArtifactRepository plugin = 8;
 }
 
-// ArtifactRepositoryRef is a reference to an artifact repository config map.
+// ArtifactRepositoryRef is a reference to an artifact repository.
 // +protobuf.options.(gogoproto.goproto_stringer)=false
 message ArtifactRepositoryRef {
   // The name of the config map. Defaults to "artifact-repositories".
+  // The config map is deprecated in v4.2, use name instead.
   optional string configMap = 1;
 
   // The config map key. Defaults to the value of the "workflows.argoproj.io/default-artifact-repository" annotation.
+  // The config map is deprecated in v4.2, use name instead.
   optional string key = 2;
+
+  // The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace.
+  // If nonempty, configMap and key are ignored.
+  optional string name = 3;
 }
 
 // ArtifactRepositoryRefStatus is the resolved artifact repository reference with namespace info.
@@ -226,7 +232,7 @@ message ArtifactRepositoryRef {
 message ArtifactRepositoryRefStatus {
   optional ArtifactRepositoryRef artifactRepositoryRef = 1;
 
-  // The namespace of the config map. Defaults to the workflow's namespace, or the controller's namespace (if found).
+  // The namespace of the config map or WorkflowArtifactRepository. Defaults to the workflow's namespace, or the controller's namespace (if found).
   optional string namespace = 2;
 
   // If this ref represents the default artifact repository, rather than a config map.
@@ -283,6 +289,8 @@ message ArtifactoryArtifact {
 }
 
 // ArtifactoryArtifactRepository defines the controller configuration for an artifactory artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.usernameSecret) && size(self.usernameSecret.name) > 0 && size(self.usernameSecret.key) > 0 && has(self.passwordSecret) && size(self.passwordSecret.name) > 0 && size(self.passwordSecret.key) > 0",message="usernameSecret and passwordSecret with a name and key are required"
+// +kubebuilder:validation:XValidation:rule="has(self.repoURL) && size(self.repoURL) > 0",message="repoURL is required"
 message ArtifactoryArtifactRepository {
   optional ArtifactoryAuth artifactoryAuth = 1;
 
@@ -311,6 +319,8 @@ message AzureArtifact {
 }
 
 // AzureArtifactRepository defines the controller configuration for an Azure Blob Storage artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.endpoint) && size(self.endpoint) > 0 && has(self.container) && size(self.container) > 0",message="endpoint and container are required"
+// +kubebuilder:validation:XValidation:rule="(has(self.useSDKCreds) && self.useSDKCreds) || (has(self.accountKeySecret) && size(self.accountKeySecret.name) > 0 && size(self.accountKeySecret.key) > 0)",message="accountKeySecret with a name and key is required unless useSDKCreds is true"
 message AzureArtifactRepository {
   optional AzureBlobContainer blobContainer = 1;
 
@@ -700,6 +710,7 @@ message GCSArtifact {
 }
 
 // GCSArtifactRepository defines the controller configuration for a GCS artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.bucket) && size(self.bucket) > 0",message="bucket is required"
 message GCSArtifactRepository {
   optional GCSBucket gCSBucket = 1;
 
@@ -786,6 +797,10 @@ message HDFSArtifact {
 }
 
 // HDFSArtifactRepository defines the controller configuration for an HDFS artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.addresses) && size(self.addresses) > 0",message="addresses is required"
+// +kubebuilder:validation:XValidation:rule="(has(self.hdfsUser) && size(self.hdfsUser) > 0) || has(self.krbCCacheSecret) || has(self.krbKeytabSecret)",message="hdfsUser is required unless krbCCacheSecret or krbKeytabSecret is set"
+// +kubebuilder:validation:XValidation:rule="!has(self.krbKeytabSecret) || (has(self.krbConfigConfigMap) && has(self.krbServicePrincipalName) && size(self.krbServicePrincipalName) > 0 && has(self.krbUsername) && size(self.krbUsername) > 0 && has(self.krbRealm) && size(self.krbRealm) > 0)",message="krbConfigConfigMap, krbServicePrincipalName, krbUsername and krbRealm are required with krbKeytabSecret"
+// +kubebuilder:validation:XValidation:rule="!has(self.krbCCacheSecret) || (has(self.krbConfigConfigMap) && has(self.krbServicePrincipalName) && size(self.krbServicePrincipalName) > 0)",message="krbConfigConfigMap and krbServicePrincipalName are required with krbCCacheSecret"
 message HDFSArtifactRepository {
   optional HDFSConfig hDFSConfig = 1;
 
@@ -1264,6 +1279,8 @@ message OSSArtifact {
 }
 
 // OSSArtifactRepository defines the controller configuration for an OSS artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.bucket) && size(self.bucket) > 0 && has(self.endpoint) && size(self.endpoint) > 0",message="bucket and endpoint are required"
+// +kubebuilder:validation:XValidation:rule="(has(self.useSDKCreds) && self.useSDKCreds) || !has(self.accessKeySecret) || size(self.accessKeySecret.name) == 0 || (has(self.secretKeySecret) && size(self.secretKeySecret.name) > 0)",message="secretKeySecret with a name is required with accessKeySecret unless useSDKCreds is true"
 message OSSArtifactRepository {
   optional OSSBucket oSSBucket = 1;
 
@@ -1391,6 +1408,7 @@ message PluginArtifact {
 }
 
 // PluginArtifactRepository defines the controller configuration for a plugin artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.name) && size(self.name) > 0",message="name is required"
 message PluginArtifactRepository {
   optional string name = 1;
 
@@ -1748,6 +1766,13 @@ message S3Artifact {
 }
 
 // S3ArtifactRepository defines the controller configuration for an S3 artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.bucket) && size(self.bucket) > 0 && has(self.endpoint) && size(self.endpoint) > 0",message="bucket and endpoint are required"
+// +kubebuilder:validation:XValidation:rule="!has(self.accessKeySecret) || size(self.accessKeySecret.name) == 0 || (has(self.secretKeySecret) && size(self.secretKeySecret.name) > 0)",message="secretKeySecret with a name is required with accessKeySecret"
+// +kubebuilder:validation:XValidation:rule="!has(self.sessionTokenSecret) || size(self.sessionTokenSecret.name) == 0 || (has(self.accessKeySecret) && size(self.accessKeySecret.name) > 0)",message="sessionTokenSecret requires accessKeySecret, otherwise it is ignored"
+// +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || !has(self.encryptionOptions.kmsKeyId) || size(self.encryptionOptions.kmsKeyId) == 0",message="serverSideCustomerKeySecret and kmsKeyId cannot be set together"
+// +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || !has(self.insecure) || !self.insecure",message="serverSideCustomerKeySecret requires TLS, so insecure cannot be true"
+// +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || (has(self.encryptionOptions.enableEncryption) && self.encryptionOptions.enableEncryption)",message="serverSideCustomerKeySecret requires enableEncryption, otherwise the secret is not mounted"
+// +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || (size(self.encryptionOptions.serverSideCustomerKeySecret.name) > 0 && size(self.encryptionOptions.serverSideCustomerKeySecret.key) > 0)",message="serverSideCustomerKeySecret requires a name and key"
 message S3ArtifactRepository {
   optional S3Bucket s3Bucket = 1;
 
@@ -2343,6 +2368,29 @@ message WorkflowArtifactGCTaskList {
   repeated WorkflowArtifactGCTask items = 2;
 }
 
+// WorkflowArtifactRepository is an artifact repository that workflows can refer to by name.
+// A workflow that does not set artifactRepositoryRef uses the first of these that exists:
+// a WorkflowArtifactRepository named "default" in the workflow's namespace,
+// the deprecated "artifact-repositories" config map in the workflow's namespace, if its default annotation names one of its keys,
+// a WorkflowArtifactRepository named "default" in the controller's namespace,
+// then the deprecated artifactRepository in the workflow-controller-configmap.
+// +genclient
+// +kubebuilder:resource:shortName=wfar
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+message WorkflowArtifactRepository {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ObjectMeta metadata = 1;
+
+  optional ArtifactRepository spec = 2;
+}
+
+// WorkflowArtifactRepositoryList is list of WorkflowArtifactRepository resources
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+message WorkflowArtifactRepositoryList {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ListMeta metadata = 1;
+
+  repeated WorkflowArtifactRepository items = 2;
+}
+
 // WorkflowEventBinding is the definition of an event resource
 // +genclient
 // +genclient:noStatus
@@ -2443,7 +2491,8 @@ message WorkflowSpec {
   // +kubebuilder:validation:Minimum=1
   optional int64 parallelism = 7;
 
-  // ArtifactRepositoryRef specifies the configMap name and key containing the artifact repository config.
+  // ArtifactRepositoryRef specifies the artifact repository to use: the name of a WorkflowArtifactRepository,
+  // or the deprecated configMap name and key containing the artifact repository config.
   optional ArtifactRepositoryRef artifactRepositoryRef = 8;
 
   // Suspend will suspend the workflow and prevent execution of any future steps in the workflow

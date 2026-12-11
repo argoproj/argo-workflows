@@ -8784,15 +8784,19 @@
       }
     },
     "io.argoproj.workflow.v1alpha1.ArtifactRepositoryRef": {
-      "description": "ArtifactRepositoryRef is a reference to an artifact repository config map.",
+      "description": "ArtifactRepositoryRef is a reference to an artifact repository.",
       "type": "object",
       "properties": {
         "configMap": {
-          "description": "The name of the config map. Defaults to \"artifact-repositories\".",
+          "description": "The name of the config map. Defaults to \"artifact-repositories\". The config map is deprecated in v4.2, use name instead.",
           "type": "string"
         },
         "key": {
-          "description": "The config map key. Defaults to the value of the \"workflows.argoproj.io/default-artifact-repository\" annotation.",
+          "description": "The config map key. Defaults to the value of the \"workflows.argoproj.io/default-artifact-repository\" annotation. The config map is deprecated in v4.2, use name instead.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace. If nonempty, configMap and key are ignored.",
           "type": "string"
         }
       }
@@ -8806,7 +8810,7 @@
           "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ArtifactRepository"
         },
         "configMap": {
-          "description": "The name of the config map. Defaults to \"artifact-repositories\".",
+          "description": "The name of the config map. Defaults to \"artifact-repositories\". The config map is deprecated in v4.2, use name instead.",
           "type": "string"
         },
         "default": {
@@ -8814,11 +8818,15 @@
           "type": "boolean"
         },
         "key": {
-          "description": "The config map key. Defaults to the value of the \"workflows.argoproj.io/default-artifact-repository\" annotation.",
+          "description": "The config map key. Defaults to the value of the \"workflows.argoproj.io/default-artifact-repository\" annotation. The config map is deprecated in v4.2, use name instead.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace. If nonempty, configMap and key are ignored.",
           "type": "string"
         },
         "namespace": {
-          "description": "The namespace of the config map. Defaults to the workflow's namespace, or the controller's namespace (if found).",
+          "description": "The namespace of the config map or WorkflowArtifactRepository. Defaults to the workflow's namespace, or the controller's namespace (if found).",
           "type": "string"
         }
       }
@@ -12662,7 +12670,7 @@
           "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.WorkflowLevelArtifactGC"
         },
         "artifactRepositoryRef": {
-          "description": "ArtifactRepositoryRef specifies the configMap name and key containing the artifact repository config.",
+          "description": "ArtifactRepositoryRef specifies the artifact repository to use: the name of a WorkflowArtifactRepository, or the deprecated configMap name and key containing the artifact repository config.",
           "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ArtifactRepositoryRef"
         },
         "automountServiceAccountToken": {
