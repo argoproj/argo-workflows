@@ -123,12 +123,39 @@ func (woc *wfOperationCtx) hasTaskSetNodes() bool {
 	})
 }
 
-func (woc *wfOperationCtx) removeCompletedTaskSetStatus(ctx context.Context, nodes wfv1.Nodes) error {
+// removeCompletedTaskSetStatus removes the status and task of every fulfilled
+// task set node. It returns only the entries it removed, so a failed workflow
+// update can put them back.
+func (woc *wfOperationCtx) removeCompletedTaskSetStatus(ctx context.Context, nodes wfv1.Nodes) (*wfv1.WorkflowTaskSet, error) {
+	completed := map[string]bool{}
+	for _, node := range nodes {
+		if node.IsTaskSetNode() && node.Fulfilled() {
+			completed[node.ID] = true
+		}
+	}
 	// Avoid sending empty patches when there are no completed taskset nodes to remove.
-	if !nodes.Any(func(node wfv1.NodeStatus) bool {
-		return node.IsTaskSetNode() && node.Fulfilled()
-	}) {
-		return nil
+	if len(completed) == 0 {
+		return nil, nil
+	}
+	removed, err := woc.getWorkflowTaskSet()
+	if err != nil {
+		return nil, err
+	}
+	if removed != nil {
+		// Keep only the entries this call removes: a merge patch replaces every
+		// supplied member, so restoring the whole snapshot would roll back a
+		// result the agent reported for a task still running.
+		removed = removed.DeepCopy()
+		for id := range removed.Spec.Tasks {
+			if !completed[id] {
+				delete(removed.Spec.Tasks, id)
+			}
+		}
+		for id := range removed.Status.Nodes {
+			if !completed[id] {
+				delete(removed.Status.Nodes, id)
+			}
+		}
 	}
 	tasksPatch, nodesPatch := woc.getDeleteTaskAndNodePatch(nodes)
 	if woc.wf.Status.Fulfilled() {
@@ -139,9 +166,34 @@ func (woc *wfOperationCtx) removeCompletedTaskSetStatus(ctx context.Context, nod
 		}
 	}
 	if err := woc.mergePatchTaskSet(ctx, nodesPatch, "status"); err != nil {
-		return err
+		return removed, err
 	}
-	return woc.mergePatchTaskSet(ctx, tasksPatch)
+	return removed, woc.mergePatchTaskSet(ctx, tasksPatch)
+}
+
+// restoreTaskSetEntries puts back the task set entries removed before a
+// workflow update that failed. The agent runs each task once, so a result
+// dropped here would never be re-merged and its node would stay pending
+// forever.
+func (woc *wfOperationCtx) restoreTaskSetEntries(ctx context.Context, removed *wfv1.WorkflowTaskSet) {
+	if removed == nil || (len(removed.Spec.Tasks) == 0 && len(removed.Status.Nodes) == 0) {
+		return
+	}
+	tasksPatch := map[string]any{
+		"metadata": metav1.ObjectMeta{
+			Labels: map[string]string{
+				common.LabelKeyCompleted: "false",
+			},
+		},
+		"spec": wfv1.WorkflowTaskSetSpec{Tasks: removed.Spec.Tasks},
+	}
+	if err := woc.mergePatchTaskSet(ctx, tasksPatch); err != nil {
+		woc.log.WithError(err).Warn(ctx, "failed to restore removed taskset tasks")
+	}
+	nodesPatch := map[string]any{"status": wfv1.WorkflowTaskSetStatus{Nodes: removed.Status.Nodes}}
+	if err := woc.mergePatchTaskSet(ctx, nodesPatch, "status"); err != nil {
+		woc.log.WithError(err).Warn(ctx, "failed to restore removed taskset status")
+	}
 }
 
 func (woc *wfOperationCtx) getWorkflowTaskSet() (*wfv1.WorkflowTaskSet, error) {
