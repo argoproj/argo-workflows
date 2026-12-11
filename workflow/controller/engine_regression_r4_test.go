@@ -6348,20 +6348,7 @@ func TestRegressionR4_C28_PodDeletedWhileFailedUnsynced(t *testing.T) {
 	t.Setenv("RECENTLY_DELETED_POD_DURATION", "0s")
 	t.Setenv("TASK_RESULT_TIMEOUT_DURATION", "0s")
 	ctx := logging.TestContext(t.Context())
-	wf := wfv1.MustUnmarshalWorkflow(r4C28DAG)
-	require.NoError(t, validate.Workflow(ctx, nil, nil, wf.DeepCopy(), nil, validate.Opts{}))
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := r4Operate(t, ctx, controller, wf)
-	makePodsPhase(ctx, woc, apiv1.PodRunning, r4IncompleteTaskResult(ctx, t))
-	woc = r4Operate(t, ctx, controller, woc.wf)
-	makePodsPhase(ctx, woc, apiv1.PodFailed)
-	woc = r4Operate(t, ctx, controller, woc.wf)
-	a := woc.wf.Status.Nodes.FindByDisplayName("A")
-	require.NotNil(t, a)
-	require.Equal(t, wfv1.NodeFailed, a.Phase)
-	require.False(t, a.Fulfilled(), "A must be unsynced: its task result is incomplete")
+	controller, woc, a := r4FailedUnsyncedPodNode(t, ctx)
 
 	deletePods(ctx, woc)
 	for range 3 {

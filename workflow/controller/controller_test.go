@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	gosync "sync"
 	"sync/atomic"
 	"testing"
@@ -515,9 +516,14 @@ func forceNodePhaseForTest(woc *wfOperationCtx, nodeName string, phase wfv1.Node
 	woc.wf.Status.Nodes[nodeID] = node
 }
 
-func deletePods(ctx context.Context, woc *wfOperationCtx) {
+// deletePods deletes every pod in the informer store, or only the pods
+// belonging to the given node IDs.
+func deletePods(ctx context.Context, woc *wfOperationCtx, nodeIDs ...string) {
 	for _, obj := range woc.controller.PodController.TestingPodInformer().GetStore().List() {
 		pod := obj.(*apiv1.Pod)
+		if len(nodeIDs) > 0 && !slices.Contains(nodeIDs, woc.nodeID(pod)) {
+			continue
+		}
 		err := woc.controller.kubeclientset.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{})
 		if err != nil {
 			panic(err)
