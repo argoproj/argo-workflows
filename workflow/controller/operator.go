@@ -502,13 +502,8 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			taskName := wfutil.GeneratePodName(woc.wf.Name, node.Name, wfutil.GetTemplateFromNode(node), node.ID, wfutil.GetPodNameVersion())
 			podName := taskName
 			if isPooled(&node) {
-				// A pooled node ran in the worker pod holding it, or in no pod
-				// if no worker holds it (never claimed, or released).
 				taskName = node.PooledTask.TaskName
-				podName = ""
-				if node.PooledTask.State() != wfv1.PooledTaskEnqueued {
-					podName = node.PooledTask.WorkerPodName
-				}
+				podName = pooledPodName(&node)
 			}
 			failures = append(failures,
 				failedNodeStatus{
@@ -3734,6 +3729,17 @@ func (woc *wfOperationCtx) buildLocalScope(scope *wfScope, ref varkeys.NodeRefKe
 	}
 	if node.HostNodeName != "" {
 		ref.HostNodeName.Set(scope.scope, node.HostNodeName, name)
+	}
+	switch {
+	case node.MemoizationStatus != nil && node.MemoizationStatus.Hit, node.Phase == wfv1.NodeSkipped, node.Phase == wfv1.NodeOmitted:
+		// A cache hit, or a skipped or omitted node, runs no pod, so there is
+		// no pod name to give.
+		ref.PodName.Set(scope.scope, "", name)
+	case isPooled(node):
+		// A pooled node has no pod of its own.
+		ref.PodName.Set(scope.scope, pooledPodName(node), name)
+	case node.Type == wfv1.NodeTypePod:
+		ref.PodName.Set(scope.scope, woc.getPodName(node.Name, wfutil.GetTemplateFromNode(*node)), name)
 	}
 	woc.addNodeOutputsToLocalScope(ref, name, node.Outputs, scope)
 }
