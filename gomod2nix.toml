@@ -818,8 +818,8 @@ schema = 3
     version = "v0.12.0"
     hash = "sha256-jxPbfsDXNqpx4qR+BSw0wmthRf9D1MV7CD1mK7ZSbbQ="
   [mod."github.com/upper/db/v4"]
-    version = "v4.19.4"
-    hash = "sha256-0ORCMZJY24QvOm5BAbbldEv2uewqSx5B9Y9tsWBdleo="
+    version = "v4.19.5"
+    hash = "sha256-yANyRcsyC1mJF3kiFOpdXBZIEwIIlgyPDAg1AjnmQ/c="
   [mod."github.com/valyala/bytebufferpool"]
     version = "v1.0.0"
     hash = "sha256-I9FPZ3kCNRB+o0dpMwBnwZ35Fj9+ThvITn8a3Jr8mAY="
