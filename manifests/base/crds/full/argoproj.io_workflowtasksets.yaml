@@ -7624,6 +7624,11 @@ spec:
                           - merge
                           - json
                           type: string
+                        mode:
+                          enum:
+                          - pod
+                          - agent
+                          type: string
                         setOwnerReference:
                           type: boolean
                         successCondition:

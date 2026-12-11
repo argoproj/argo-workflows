@@ -1,0 +1,73 @@
+# This example is a workflow of workflows in agent mode: one DAG task creates
+# several child Workflows, and the Workflow's agent pod watches each of them
+# until it completes, instead of one pod per child.
+# The service account needs create, get, list, watch and patch on Workflows,
+# and the agent role. See docs/workflow-rbac.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: resource-agent-wow-
+  labels:
+    workflows.argoproj.io/no-test: "environment"
+  annotations:
+    workflows.argoproj.io/no-test-reasons: |
+      The service account needs create, get, list, watch and patch on Workflows.
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: children
+        template: create-child
+        arguments:
+          parameters:
+          - name: message
+            value: "{{item}}"
+        withItems:
+        - hello
+        - world
+        - goodbye
+      - name: report
+        depends: children
+        template: echo
+        arguments:
+          parameters:
+          - name: message
+            value: "{{tasks.children.outputs.parameters.child-name}}"
+
+  - name: create-child
+    inputs:
+      parameters:
+      - name: message
+    resource:
+      action: create
+      mode: agent
+      setOwnerReference: true
+      successCondition: status.phase == Succeeded
+      failureCondition: status.phase in (Failed, Error)
+      manifest: |
+        apiVersion: argoproj.io/v1alpha1
+        kind: Workflow
+        metadata:
+          generateName: resource-agent-child-
+        spec:
+          entrypoint: echo
+          templates:
+          - name: echo
+            container:
+              image: busybox
+              command: [echo, "{{inputs.parameters.message}}"]
+    outputs:
+      parameters:
+      - name: child-name
+        valueFrom:
+          jsonPath: '{.metadata.name}'
+
+  - name: echo
+    inputs:
+      parameters:
+      - name: message
+    container:
+      image: busybox
+      command: [echo, "{{inputs.parameters.message}}"]

@@ -2881,6 +2881,11 @@ func (in *ResourceTemplate) DeepCopyInto(out *ResourceTemplate) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.Mode != nil {
+		in, out := &in.Mode, &out.Mode
+		*out = new(ResourceTemplateMode)
+		**out = **in
+	}
 	return
 }
 

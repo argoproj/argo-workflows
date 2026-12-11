@@ -353,6 +353,7 @@ func TestRoles_Finally(t *testing.T) {
 		return out
 	}
 	assert.Empty(t, names(InitRole.Finally))
+	assert.Equal(t, []string{"remove-resource-task"}, names(ResourceRole.Finally))
 	assert.Equal(t, []string{"kill-artifact-sidecars", "finalize-output"}, names(WaitRole.Finally))
 	assert.Equal(t, []string{"kill-artifact-sidecars", "finalize-output"}, names(SupervisorRole.Finally))
 	assert.Equal(t, []string{"complete-pool-task", "remove-pool-task", "wipe-empty-dirs"}, names(PoolRole.Finally))

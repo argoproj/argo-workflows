@@ -44,11 +44,12 @@ func TestAgent(t *testing.T) {
 	taskSet := &v1alpha1.WorkflowTaskSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-wf", Namespace: "my-ns"},
 		Spec: v1alpha1.WorkflowTaskSetSpec{Tasks: map[string]v1alpha1.Template{
-			"http":    {HTTP: &v1alpha1.HTTP{Method: http.MethodGet, URL: server.URL}},
-			"plugin":  pluginTemplate("succeed"),
-			"requeue": pluginTemplate("requeue"),
-			"panic":   pluginTemplate("panic"),
-			"dag":     {DAG: &v1alpha1.DAGTemplate{}},
+			"http":     {HTTP: &v1alpha1.HTTP{Method: http.MethodGet, URL: server.URL}},
+			"plugin":   pluginTemplate("succeed"),
+			"requeue":  pluginTemplate("requeue"),
+			"panic":    pluginTemplate("panic"),
+			"dag":      {DAG: &v1alpha1.DAGTemplate{}},
+			"resource": {Resource: &v1alpha1.ResourceTemplate{Action: "create"}},
 		}},
 	}
 	wfClient := argofake.NewClientset(taskSet)
@@ -88,6 +89,7 @@ func TestAgent(t *testing.T) {
 	assert.Equal(t, "error processing task: kaboom", nodes["panic"].Message)
 	assert.Equal(t, v1alpha1.NodeError, nodes["dag"].Phase)
 	assert.Contains(t, nodes["dag"].Message, "error processing task: agent cannot execute: unknown task type")
+	assert.NotContains(t, nodes, "resource")
 	assert.Equal(t, map[string]int{"succeed": 1, "requeue": 2, "panic": 1}, plugin.callCounts())
 
 	completed := taskSet.DeepCopy()

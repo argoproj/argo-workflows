@@ -2600,7 +2600,11 @@ func (woc *wfOperationCtx) executeProcessedTemplate(ctx context.Context, nodeNam
 		case wfv1.TemplateTypeHTTP:
 			dispatchNode = woc.executeHTTPTemplate(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
 		case wfv1.TemplateTypeResource:
-			dispatchNode, dispatchErr = woc.executeResource(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
+			if tmpl.Resource.IsAgent() {
+				dispatchNode, dispatchErr = woc.executeResourceAgent(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
+			} else {
+				dispatchNode, dispatchErr = woc.executeResource(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
+			}
 		case wfv1.TemplateTypeData:
 			dispatchNode, dispatchErr = woc.executeData(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
 		case wfv1.TemplateTypePlugin:
@@ -3466,7 +3470,7 @@ func (woc *wfOperationCtx) getOutboundNodes(ctx context.Context, nodeID string) 
 		woc.log.WithPanic().WithField("nodeID", nodeID).Error(ctx, "was unable to obtain node")
 	}
 	switch node.Type {
-	case wfv1.NodeTypeSkipped, wfv1.NodeTypeSuspend, wfv1.NodeTypeHTTP, wfv1.NodeTypePlugin:
+	case wfv1.NodeTypeSkipped, wfv1.NodeTypeSuspend, wfv1.NodeTypeHTTP, wfv1.NodeTypePlugin, wfv1.NodeTypeResourceAgent:
 		return []string{node.ID}
 	case wfv1.NodeTypePod:
 
@@ -4002,22 +4006,9 @@ func (woc *wfOperationCtx) executeResource(ctx context.Context, nodeName string,
 		return node, nil
 	}
 
-	tmpl = tmpl.DeepCopy()
-
-	if tmpl.Resource.SetOwnerReference {
-		obj := unstructured.Unstructured{}
-		unmarshalErr := yaml.Unmarshal([]byte(tmpl.Resource.Manifest), &obj)
-		if unmarshalErr != nil {
-			return node, unmarshalErr
-		}
-
-		ownerReferences := obj.GetOwnerReferences()
-		obj.SetOwnerReferences(append(ownerReferences, *metav1.NewControllerRef(woc.wf, wfv1.SchemeGroupVersion.WithKind(workflow.WorkflowKind))))
-		bytes, marshalErr := yaml.Marshal(obj.Object)
-		if marshalErr != nil {
-			return node, marshalErr
-		}
-		tmpl.Resource.Manifest = string(bytes)
+	tmpl, err = woc.withOwnerReference(tmpl)
+	if err != nil {
+		return node, err
 	}
 
 	mainCtr := woc.newExecContainer(common.MainContainerName, tmpl)
@@ -4028,6 +4019,24 @@ func (woc *wfOperationCtx) executeResource(ctx context.Context, nodeName string,
 	}
 
 	return node, err
+}
+
+func (woc *wfOperationCtx) withOwnerReference(tmpl *wfv1.Template) (*wfv1.Template, error) {
+	tmpl = tmpl.DeepCopy()
+	if !tmpl.Resource.SetOwnerReference {
+		return tmpl, nil
+	}
+	obj := unstructured.Unstructured{}
+	if err := yaml.Unmarshal([]byte(tmpl.Resource.Manifest), &obj); err != nil {
+		return nil, err
+	}
+	obj.SetOwnerReferences(append(obj.GetOwnerReferences(), *metav1.NewControllerRef(woc.wf, wfv1.SchemeGroupVersion.WithKind(workflow.WorkflowKind))))
+	bytes, err := yaml.Marshal(obj.Object)
+	if err != nil {
+		return nil, err
+	}
+	tmpl.Resource.Manifest = string(bytes)
+	return tmpl, nil
 }
 
 func (woc *wfOperationCtx) executeData(ctx context.Context, nodeName string, templateScope string, tmpl *wfv1.Template, orgTmpl wfv1.TemplateReferenceHolder, opts *executeTemplateOpts) (*wfv1.NodeStatus, error) {

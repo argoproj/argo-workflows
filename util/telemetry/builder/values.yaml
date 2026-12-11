@@ -725,6 +725,12 @@ spans:
     attributes:
       - name: WorkflowName
       - name: WorkflowNamespace
+  - name: RunResourceTask
+    description: Issue one resource task's request in the resource agent
+    root: true
+    attributes:
+      - name: WorkflowName
+      - name: WorkflowNamespace
   - name: RunSupervisorContainer
     description: Run the supervisor container of a workload (init-less mode)
     parents: [CreateWorkflowPod]
@@ -767,7 +773,7 @@ spans:
     parents: [RunWaitContainer, RunSupervisorContainer, RunWorkerTask]
   - name: StageFiles
     description: Staging script or manifest files for execution
-    parents: [RunInitContainer, RunResourceContainer, RunSupervisorContainer, RunWorkerTask]
+    parents: [RunInitContainer, RunResourceContainer, RunResourceTask, RunSupervisorContainer, RunWorkerTask]
   - name: StartupCacheSync
     description: Controllers informer caches have been synchronized
     parents: [StartupController]

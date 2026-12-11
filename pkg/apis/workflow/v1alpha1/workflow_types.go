@@ -102,17 +102,18 @@ type NodeType string
 
 // Node types
 const (
-	NodeTypePod       NodeType = "Pod"
-	NodeTypeContainer NodeType = "Container"
-	NodeTypeSteps     NodeType = "Steps"
-	NodeTypeStepGroup NodeType = "StepGroup"
-	NodeTypeDAG       NodeType = "DAG"
-	NodeTypeTaskGroup NodeType = "TaskGroup"
-	NodeTypeRetry     NodeType = "Retry"
-	NodeTypeSkipped   NodeType = "Skipped"
-	NodeTypeSuspend   NodeType = "Suspend"
-	NodeTypeHTTP      NodeType = "HTTP"
-	NodeTypePlugin    NodeType = "Plugin"
+	NodeTypePod           NodeType = "Pod"
+	NodeTypeContainer     NodeType = "Container"
+	NodeTypeSteps         NodeType = "Steps"
+	NodeTypeStepGroup     NodeType = "StepGroup"
+	NodeTypeDAG           NodeType = "DAG"
+	NodeTypeTaskGroup     NodeType = "TaskGroup"
+	NodeTypeRetry         NodeType = "Retry"
+	NodeTypeSkipped       NodeType = "Skipped"
+	NodeTypeSuspend       NodeType = "Suspend"
+	NodeTypeHTTP          NodeType = "HTTP"
+	NodeTypePlugin        NodeType = "Plugin"
+	NodeTypeResourceAgent NodeType = "ResourceAgent"
 )
 
 // ArtifactGCStrategy is the strategy when to delete artifacts for GC.
@@ -305,6 +306,7 @@ type WorkflowSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self.all(t, (has(t.container) ? 1 : 0) + (has(t.script) ? 1 : 0) + (has(t.dag) ? 1 : 0) + (has(t.steps) ? 1 : 0) + (has(t.resource) ? 1 : 0) + (has(t.suspend) ? 1 : 0) + (has(t.containerSet) ? 1 : 0) + (has(t.data) ? 1 : 0) + (has(t.http) ? 1 : 0) + (has(t.plugin) ? 1 : 0) <= 1)",message="template must have at most one template type"
 	// +kubebuilder:validation:XValidation:rule="self.all(t, !(has(t.timeout) && t.timeout != \"\" && (has(t.steps) || has(t.dag))))",message="timeout cannot be applied to steps or dag templates"
 	// +kubebuilder:validation:XValidation:rule="self.all(t, !(has(t.activeDeadlineSeconds) && (has(t.steps) || has(t.dag))))",message="activeDeadlineSeconds is only valid for leaf templates"
+	// +kubebuilder:validation:XValidation:rule="self.all(t, !(has(t.resource) && has(t.resource.mode) && t.resource.mode == 'agent' && (has(t.serviceAccountName) || (has(t.executor) && has(t.executor.serviceAccountName)))))",message="serviceAccountName cannot be used with resource.mode agent: the agent pod uses the workflow's service account"
 	Templates []Template `json:"templates,omitempty" patchStrategy:"merge" patchMergeKey:"name" protobuf:"bytes,1,opt,name=templates"`
 
 	// Entrypoint is a template reference to the starting point of the workflow.
@@ -2860,7 +2862,7 @@ func (n *NodeStatus) IsActiveSuspendNode() bool {
 
 // IsTaskSetNode returns whether this node uses the taskset
 func (n *NodeStatus) IsTaskSetNode() bool {
-	return n.Type == NodeTypeHTTP || n.Type == NodeTypePlugin
+	return n.Type == NodeTypeHTTP || n.Type == NodeTypePlugin || n.Type == NodeTypeResourceAgent
 }
 
 func (n NodeStatus) GetDuration() time.Duration {
@@ -3476,6 +3478,21 @@ type ResourceTemplate struct {
 	// 	"--validate=false"  # disable resource validation
 	// ]
 	Flags []string `json:"flags,omitempty" protobuf:"varint,7,opt,name=flags"`
+
+	// Mode is where the template runs: "pod" (the default) is its own pod, "agent" is the workflow's agent pod.
+	// +kubebuilder:validation:Enum=pod;agent
+	Mode *ResourceTemplateMode `json:"mode,omitempty" protobuf:"bytes,9,opt,name=mode,casttype=ResourceTemplateMode"`
+}
+
+type ResourceTemplateMode string
+
+const (
+	ResourceTemplateModePod   ResourceTemplateMode = "pod"
+	ResourceTemplateModeAgent ResourceTemplateMode = "agent"
+)
+
+func (in *ResourceTemplate) IsAgent() bool {
+	return in != nil && in.Mode != nil && *in.Mode == ResourceTemplateModeAgent
 }
 
 type ManifestFrom struct {
@@ -3522,6 +3539,9 @@ func (tmpl *Template) GetNodeType() NodeType {
 	if tmpl.RetryStrategy != nil {
 		return NodeTypeRetry
 	}
+	if tmpl.Resource.IsAgent() {
+		return NodeTypeResourceAgent
+	}
 	switch tmpl.GetType() {
 	case TemplateTypeContainer, TemplateTypeContainerSet, TemplateTypeScript, TemplateTypeResource, TemplateTypeData:
 		return NodeTypePod
@@ -3541,6 +3561,9 @@ func (tmpl *Template) GetNodeType() NodeType {
 
 // IsPodType returns whether or not the template is a pod type
 func (tmpl *Template) IsPodType() bool {
+	if tmpl.Resource.IsAgent() {
+		return false
+	}
 	switch tmpl.GetType() {
 	case TemplateTypeContainer, TemplateTypeContainerSet, TemplateTypeScript, TemplateTypeResource, TemplateTypeData:
 		return true

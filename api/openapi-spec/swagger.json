@@ -11169,6 +11169,10 @@
           "description": "MergeStrategy is the strategy used to merge a patch. It defaults to \"strategic\" Must be one of: strategic, merge, json",
           "type": "string"
         },
+        "mode": {
+          "description": "Mode is where the template runs: \"pod\" (the default) is its own pod, \"agent\" is the workflow's agent pod.",
+          "type": "string"
+        },
         "setOwnerReference": {
           "description": "SetOwnerReference sets the reference to the workflow on the OwnerReference of generated resource.",
           "type": "boolean"
