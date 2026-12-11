@@ -22,3 +22,19 @@ test('lists submitted workflows, filters by name, and opens details', async ({ap
     await workflowListPage.openWorkflow(wanted);
     await expect(page).toHaveURL(new RegExp(`/workflows/${api.namespace}/${wanted}`));
 });
+
+// remark-gfm 4 needs react-markdown 9 or later: with react-markdown 8, any GFM
+// table threw and the error panel replaced the page (argoproj/argo-workflows#17948).
+// The row itself flattens the description to one line, so the table only
+// renders in the drawer.
+test('renders a Markdown table in a workflow description', async ({api, workflowListPage}) => {
+    const workflow = echoWorkflow('markdown e2e');
+    workflow.metadata.annotations = {'workflows.argoproj.io/description': '| a | b |\n|---|---|\n| 1 | 2 |'};
+    const name = await api.submitWorkflow(workflow);
+    await api.waitForPhase(name, 'Succeeded');
+
+    await workflowListPage.goto();
+    await workflowListPage.toggleDrawer(name);
+
+    await expect(workflowListPage.drawer(name).getByRole('cell', {name: '2'})).toBeVisible();
+});

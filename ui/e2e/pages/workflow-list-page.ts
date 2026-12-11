@@ -23,23 +23,21 @@ export class WorkflowListPage {
         return this.page.locator(`a[href*="/workflows/${NAMESPACE}/${name}"]`);
     }
 
+    /** The whole list row: its name link, status cell, SHOW/HIDE toggle and drawer. */
+    rowContainer(name: string): Locator {
+        return this.page.locator('.workflows-list__row-container').filter({has: this.row(name)});
+    }
+
     /** The phase icon within a given row's status cell. */
     rowStatusIcon(name: string): Locator {
         // Scope to the row container holding this workflow's name link, then its
         // status cell (a stable data-testid), rather than walking the row markup.
-        return this.page
-            .locator('.workflows-list__row-container')
-            .filter({has: this.row(name)})
-            .getByTestId('workflow-status')
-            .locator('i');
+        return this.rowContainer(name).getByTestId('workflow-status').locator('i');
     }
 
     /** A given row's ARCHIVED cell: `true` for a workflow served from the archive. */
     rowArchived(name: string): Locator {
-        return this.page
-            .locator('.workflows-list__row-container')
-            .filter({has: this.row(name)})
-            .getByTestId('workflow-archived');
+        return this.rowContainer(name).getByTestId('workflow-archived');
     }
 
     async filterByName(name: string): Promise<void> {
@@ -73,10 +71,17 @@ export class WorkflowListPage {
 
     /** The selection checkbox in a given workflow's row, which arms the bulk toolbar. */
     rowCheckbox(name: string): Locator {
-        return this.page
-            .locator('.workflows-list__row-container')
-            .filter({has: this.row(name)})
-            .locator('input[type=checkbox]');
+        return this.rowContainer(name).locator('input[type=checkbox]');
+    }
+
+    /** Clicks a given row's SHOW/HIDE toggle, which opens or closes its drawer. */
+    async toggleDrawer(name: string): Promise<void> {
+        await this.rowContainer(name).locator('.workflows-row__action').click();
+    }
+
+    /** A given row's drawer, which renders the title and description annotations as Markdown. */
+    drawer(name: string): Locator {
+        return this.rowContainer(name).locator('.workflow-drawer');
     }
 
     /** A bulk action button, enabled only while at least one row is selected. */
