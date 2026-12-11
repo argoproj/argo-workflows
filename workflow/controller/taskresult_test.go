@@ -20,6 +20,8 @@ import (
 // state the task-result timeout rescues: A's pod failed while its
 // WorkflowTaskResult stayed incomplete, so A is Failed and unsynced — and
 // pod assessment has recorded the pod's finish time on the node.
+//
+//nolint:revive // t before ctx, as every r4 helper takes them, for its many callers
 func r4FailedUnsyncedPodNode(t *testing.T, ctx context.Context) (*WorkflowController, *wfOperationCtx, *wfv1.NodeStatus) {
 	t.Helper()
 	wf := wfv1.MustUnmarshalWorkflow(r4C28DAG)
@@ -43,6 +45,8 @@ func r4FailedUnsyncedPodNode(t *testing.T, ctx context.Context) (*WorkflowContro
 // r4BackDateFinish rewinds a node's finish time and persists the workflow,
 // as if the pod had finished ago earlier — the task-result timeout is
 // measured from this stamp.
+//
+//nolint:revive // t before ctx, as every r4 helper takes them, for its many callers
 func r4BackDateFinish(t *testing.T, ctx context.Context, controller *WorkflowController, woc *wfOperationCtx, nodeID string, ago time.Duration) {
 	t.Helper()
 	node := woc.wf.Status.Nodes[nodeID]

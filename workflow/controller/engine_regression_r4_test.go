@@ -6348,14 +6348,14 @@ func TestRegressionR4_C28_PodDeletedWhileFailedUnsynced(t *testing.T) {
 	t.Setenv("RECENTLY_DELETED_POD_DURATION", "0s")
 	t.Setenv("TASK_RESULT_TIMEOUT_DURATION", "0s")
 	ctx := logging.TestContext(t.Context())
-	controller, woc, a := r4FailedUnsyncedPodNode(t, ctx)
+	controller, woc, _ := r4FailedUnsyncedPodNode(t, ctx)
 
 	deletePods(ctx, woc)
 	for range 3 {
 		woc = r4Operate(t, ctx, controller, woc.wf)
 	}
 	dumpNodes(t, "after pod deleted", woc.wf)
-	a = woc.wf.Status.Nodes.FindByDisplayName("A")
+	a := woc.wf.Status.Nodes.FindByDisplayName("A")
 	require.NotNil(t, a)
 	assert.Equal(t, wfv1.NodeError, a.Phase)
 	assert.Equal(t, "pod deleted", a.Message)
