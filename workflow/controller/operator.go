@@ -920,11 +920,10 @@ func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 	woc.recordPendingPhaseChanges(ctx)
 
 	woc.controller.recordWorkflowWrite(woc.wf)
-	// The workflow returned from wfClient.Update doesn't have a TypeMeta associated
-	// with it, so copy from the original workflow.
-	woc.wf.TypeMeta = woc.orig.TypeMeta
 
-	// Create WorkflowNode* events for nodes that have changed phase
+	// Create WorkflowNode* events for nodes that have changed phase. These record on woc.wf,
+	// whose TypeMeta wfClient.Update strips; the event recorder resolves the kind from its
+	// scheme (which has the Argo types) instead, so no restore is needed here.
 	woc.recordNodePhaseChangeEvents(ctx, woc.orig.Status.Nodes, woc.wf.Status.Nodes)
 
 	if !woc.controller.hydrator.IsHydrated(woc.wf) {
