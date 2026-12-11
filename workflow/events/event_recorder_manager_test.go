@@ -4,8 +4,13 @@ import (
 	"testing"
 
 	apiv1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/reference"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 )
 
 const aggregationWithAnnotationsEnvKey = "EVENT_AGGREGATION_WITH_ANNOTATIONS"
@@ -41,4 +46,14 @@ func TestCustomEventAggregatorFuncWithAnnotations(t *testing.T) {
 	key, msg = customEventAggregatorFuncWithAnnotations(&event)
 	assert.Equal(t, "component1host1name1val1val2", key)
 	assert.Equal(t, "message1", msg)
+}
+
+// TestRecorderSchemeResolvesArgoTypes guards that the recorder scheme can build an object
+// reference for an Argo CRD that carries no TypeMeta (as typed-client results do). The default
+// client-go scheme cannot, which silently drops events on such objects.
+func TestRecorderSchemeResolvesArgoTypes(t *testing.T) {
+	wf := &wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{Name: "wf", Namespace: "argo"}}
+	ref, err := reference.GetReference(recorderScheme, wf)
+	require.NoError(t, err)
+	assert.Equal(t, "Workflow", ref.Kind)
 }

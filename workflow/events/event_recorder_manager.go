@@ -6,9 +6,12 @@ import (
 	"strings"
 	"sync"
 
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/env"
 
 	apiv1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -18,6 +21,17 @@ import (
 
 // by default, allow a source to send 10000 events about an object
 const defaultSpamBurst = 10000
+
+// recorderScheme lets the event recorder build object references for Argo CRDs, whose types are
+// not in the default client-go scheme. The recorder resolves an object's GroupVersionKind from
+// the scheme when the object itself carries no TypeMeta, as objects returned by the typed Argo
+// clients do; without the Argo types registered here it cannot, and silently drops the event.
+var recorderScheme = func() *runtime.Scheme {
+	s := runtime.NewScheme()
+	utilruntime.Must(scheme.AddToScheme(s))
+	utilruntime.Must(wfv1.AddToScheme(s))
+	return s
+}()
 
 type EventRecorderManager interface {
 	Get(ctx context.Context, namespace string) record.EventRecorder
@@ -74,7 +88,7 @@ func (m *eventRecorderManager) Get(ctx context.Context, namespace string) record
 
 	eventBroadcaster.StartStructuredLogging(klog.Level(0)) // Info level
 	eventBroadcaster.StartRecordingToSink(&typedcorev1.EventSinkImpl{Interface: m.kubernetes.CoreV1().Events(namespace)})
-	m.eventRecorders[namespace] = eventBroadcaster.NewRecorder(scheme.Scheme, apiv1.EventSource{Component: "workflow-controller"})
+	m.eventRecorders[namespace] = eventBroadcaster.NewRecorder(recorderScheme, apiv1.EventSource{Component: "workflow-controller"})
 	return m.eventRecorders[namespace]
 }
 
