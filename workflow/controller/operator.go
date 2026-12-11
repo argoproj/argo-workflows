@@ -291,7 +291,8 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	reconcileCtx, span := woc.controller.tracing.StartReconcileWorkflow(ctx)
 	defer span.End()
 
-	if woc.wf.Status.ArtifactRepositoryRef == nil {
+	firstResolve := woc.wf.Status.ArtifactRepositoryRef == nil
+	if firstResolve {
 		ref, resolveErr := woc.controller.artifactRepositories.Resolve(reconcileCtx, woc.execWf.Spec.ArtifactRepositoryRef, woc.wf.Namespace)
 		if resolveErr != nil {
 			ctx = woc.markWorkflowError(ctx, fmt.Errorf("failed to resolve artifact repository: %w", resolveErr))
@@ -307,6 +308,13 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		return
 	}
 	woc.artifactRepository = repo
+	if firstResolve {
+		// E15b, once, at the workflow's first reconcile.
+		if checkErr := woc.checkActorArtifactRepository(); checkErr != nil {
+			woc.markWorkflowError(ctx, checkErr)
+			return
+		}
+	}
 
 	woc.addArtifactGCFinalizer(reconcileCtx)
 
