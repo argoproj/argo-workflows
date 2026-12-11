@@ -3,7 +3,7 @@ import React, {useContext, useState} from 'react';
 
 import {uiUrl} from '../../shared/base';
 import {ErrorNotice} from '../../shared/components/error-notice';
-import {getValueFromParameter, hasInvalidParameters, ParametersInput} from '../../shared/components/parameters-input';
+import {getValueFromParameter, hasInvalidParameters, inheritParameterPatterns, ParametersInput} from '../../shared/components/parameters-input';
 import {Context} from '../../shared/context';
 import {Parameter, RetryOpts, Workflow} from '../../shared/models';
 import {services} from '../../shared/services';
@@ -18,7 +18,12 @@ export function RetryWorkflowPanel(props: Props) {
     const {navigation} = useContext(Context);
     const [overrideParameters, setOverrideParameters] = useState(false);
     const [restartSuccessful, setRestartSuccessful] = useState(false);
-    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(JSON.parse(JSON.stringify(props.workflow.spec.arguments.parameters || [])));
+    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(() =>
+        inheritParameterPatterns(
+            JSON.parse(JSON.stringify(props.workflow.spec.arguments.parameters || [])),
+            props.workflow.status?.storedWorkflowTemplateSpec?.arguments?.parameters
+        )
+    );
     const [nodeFieldSelector, setNodeFieldSelector] = useState('');
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);

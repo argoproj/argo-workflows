@@ -2,7 +2,7 @@ import {fireEvent, render, screen} from '@testing-library/react';
 import React from 'react';
 
 import {Parameter} from '../models';
-import {getParameterValidationError, hasInvalidParameters, ParametersInput} from './parameters-input';
+import {getParameterValidationError, hasInvalidParameters, inheritParameterPatterns, ParametersInput} from './parameters-input';
 
 describe('getParameterValidationError', () => {
     it('returns undefined when the parameter has no pattern', () => {
@@ -46,6 +46,26 @@ describe('hasInvalidParameters', () => {
         expect(hasInvalidParameters([])).toBe(false);
         expect(hasInvalidParameters([valid])).toBe(false);
         expect(hasInvalidParameters([valid, invalid])).toBe(true);
+    });
+});
+
+describe('inheritParameterPatterns', () => {
+    it('copies the pattern of a parameter with the same name', () => {
+        const defined: Parameter[] = [
+            {name: 'env', value: 'dev', pattern: '^(dev|prod)$'},
+            {name: 'other', pattern: '^x$'}
+        ];
+        expect(inheritParameterPatterns([{name: 'env', value: 'stg'}], defined)).toEqual([{name: 'env', value: 'stg', pattern: '^(dev|prod)$'}]);
+    });
+
+    it('keeps a pattern the parameter already has', () => {
+        const params: Parameter[] = [{name: 'env', value: 'dev', pattern: '^dev$'}];
+        expect(inheritParameterPatterns(params, [{name: 'env', pattern: '^prod$'}])).toEqual(params);
+    });
+
+    it('returns the parameters unchanged without definitions', () => {
+        const params: Parameter[] = [{name: 'env', value: 'dev'}];
+        expect(inheritParameterPatterns(params)).toEqual(params);
     });
 });
 

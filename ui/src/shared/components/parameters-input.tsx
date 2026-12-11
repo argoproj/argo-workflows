@@ -45,6 +45,12 @@ export function hasInvalidParameters(parameters: Parameter[]): boolean {
     return parameters.some(p => getParameterValidationError(p) !== undefined);
 }
 
+// Same as InheritParameterPatterns in util/util.go.
+export function inheritParameterPatterns(params: Parameter[], defined: Parameter[] = []): Parameter[] {
+    const patterns = new Map(defined.filter(p => p.pattern).map(p => [p.name, p.pattern]));
+    return params.map(p => (!p.pattern && patterns.has(p.name) ? {...p, pattern: patterns.get(p.name)} : p));
+}
+
 interface ParametersInputProps {
     parameters: Parameter[];
     onChange: (parameters: Parameter[]) => void;

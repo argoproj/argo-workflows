@@ -2,7 +2,7 @@ import {Checkbox} from 'argo-ui/src/components/checkbox';
 import React, {useState} from 'react';
 
 import {ErrorNotice} from '../../shared/components/error-notice';
-import {getValueFromParameter, hasInvalidParameters, ParametersInput} from '../../shared/components/parameters-input';
+import {getValueFromParameter, hasInvalidParameters, inheritParameterPatterns, ParametersInput} from '../../shared/components/parameters-input';
 import {Tooltip} from '../../shared/components/tooltip';
 import {Parameter, RetryOpts, Workflow} from '../../shared/models';
 import {services} from '../../shared/services';
@@ -18,7 +18,12 @@ interface Props {
 export function RetryWorkflowNode(props: Props) {
     const [overrideParameters, setOverrideParameters] = useState(false);
     const [restartSuccessful, setRestartSuccessful] = useState(false);
-    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(JSON.parse(JSON.stringify(props.workflow.spec.arguments.parameters || [])));
+    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(() =>
+        inheritParameterPatterns(
+            JSON.parse(JSON.stringify(props.workflow.spec.arguments.parameters || [])),
+            props.workflow.status?.storedWorkflowTemplateSpec?.arguments?.parameters
+        )
+    );
     const [error, setError] = useState<Error>();
 
     async function submit() {
