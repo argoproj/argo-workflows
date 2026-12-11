@@ -5552,13 +5552,13 @@ func TestPodFailureWithContainerOOM(t *testing.T) {
 // A clean exit 0 must not be marked complete: the task result may still arrive.
 func TestResourcePodMainExitTaskResult(t *testing.T) {
 	tests := []struct {
-		name           string
-		podPhase       apiv1.PodPhase
-		exitCode       int32
-		reason         string
-		wantComplete   bool
-		wantWfPhase    wfv1.WorkflowPhase
-		wantNodeFinish bool
+		name          string
+		podPhase      apiv1.PodPhase
+		exitCode      int32
+		reason        string
+		wantComplete  bool
+		wantWfPhase   wfv1.WorkflowPhase
+		wantFulfilled bool
 	}{
 		{"OOMKilled", apiv1.PodFailed, 137, "OOMKilled", true, wfv1.WorkflowFailed, true},
 		{"Completed", apiv1.PodSucceeded, 0, "Completed", false, wfv1.WorkflowRunning, false},
@@ -5607,9 +5607,101 @@ spec:
 			node := woc.wf.Status.Nodes.FindByDisplayName("create")
 			require.NotNil(t, node)
 			assert.Equal(t, tt.wantComplete, !woc.wf.Status.IsTaskResultIncomplete(node.ID))
-			assert.Equal(t, tt.wantNodeFinish, !node.FinishedAt.IsZero())
+			assert.Equal(t, tt.wantFulfilled, node.Fulfilled())
 		})
 	}
+}
+
+// When a main-only pod fails before reporting its outputs, the controller completes its task
+// result. That completion must outlive the pod: once podGC deletes it, a stale
+// report-outputs-completed=false label must not un-sync the node and let pod reconciliation's
+// missing-pod path turn the Failed node into a "pod deleted" Error.
+func TestResourcePodMainExitTaskResultSurvivesPodGC(t *testing.T) {
+	wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: resource-main-exit-podgc
+spec:
+  entrypoint: main
+  podGC:
+    strategy: OnPodCompletion
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: apply
+        template: apply
+      - name: slow
+        template: slow
+  - name: apply
+    resource:
+      action: create
+      manifest: |
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          generateName: cm-
+  - name: slow
+    container:
+      image: busybox
+`)
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	applyID := woc.wf.Status.Nodes.FindByDisplayName("apply").ID
+	injectPlaceholderTaskResult(ctx, t, woc, applyID)
+	setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if node.ID == applyID {
+			return apiv1.PodFailed
+		}
+		return apiv1.PodRunning
+	}, func(pod *apiv1.Pod, woc *wfOperationCtx) {
+		if woc.nodeID(pod) != applyID {
+			return
+		}
+		pod.Status.ContainerStatuses = []apiv1.ContainerStatus{{
+			Name:  common.MainContainerName,
+			State: apiv1.ContainerState{Terminated: &apiv1.ContainerStateTerminated{ExitCode: 137, Reason: "OOMKilled", FinishedAt: metav1.Now()}},
+		}}
+	})
+
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	apply := woc.wf.Status.Nodes.FindByDisplayName("apply")
+	require.NotNil(t, apply)
+	require.Equal(t, wfv1.NodeFailed, apply.Phase)
+	require.True(t, apply.Fulfilled())
+
+	// Let the task result informer catch up with whatever the controller wrote.
+	tr, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults(woc.wf.Namespace).Get(ctx, applyID, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "true", tr.Labels[common.LabelKeyReportOutputsCompleted], "the completion must be recorded on the WorkflowTaskResult")
+	waitForInformer(ctx, controller.taskResultInformer, tr, func(obj any) bool {
+		return obj.(*wfv1.WorkflowTaskResult).Labels[common.LabelKeyReportOutputsCompleted] == tr.Labels[common.LabelKeyReportOutputsCompleted]
+	})
+
+	// podGC deletes apply's pod once its node is fulfilled.
+	for _, obj := range controller.PodController.TestingPodInformer().GetStore().List() {
+		pod := obj.(*apiv1.Pod)
+		if woc.nodeID(pod) != applyID {
+			continue
+		}
+		require.NoError(t, controller.kubeclientset.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{}))
+		require.NoError(t, controller.PodController.TestingPodInformer().GetStore().Delete(obj))
+	}
+	t.Setenv("RECENTLY_STARTED_POD_DURATION", "0")
+
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	apply = woc.wf.Status.Nodes.FindByDisplayName("apply")
+	require.NotNil(t, apply)
+	assert.Equal(t, wfv1.NodeFailed, apply.Phase, apply.Message)
+	assert.True(t, apply.Fulfilled())
+	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 }
 
 // TestInferFailedReason_SupervisorPreMainFailure exercises the init-less mode failure path

@@ -192176,6 +192176,7 @@ rules:
   - list
   - watch
   - deletecollection
+  - patch
 - apiGroups:
   - ""
   resources:
