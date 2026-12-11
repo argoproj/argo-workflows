@@ -331,6 +331,12 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		woc.log.Debug(reconcileCtx, "Skipping artifact GC")
 	}
 
+	// A finished or deleted workflow's actors are deleted, and its actors
+	// finalizer removed, before the early return below.
+	if woc.wf.Status.Fulfilled() || woc.wf.DeletionTimestamp != nil {
+		woc.finishWorkflowActors(reconcileCtx)
+	}
+
 	if woc.wf.Labels[common.LabelKeyCompleted] == "true" { // abort now, we do not want to perform any more processing on a complete workflow because we could corrupt it
 		return
 	}
@@ -2906,7 +2912,9 @@ func (woc *wfOperationCtx) markWorkflowPhase(ctx context.Context, phase wfv1.Wor
 			}
 		}
 		woc.updated = true
-		if woc.hasTaskSetNodes() {
+		// argo-agent stays while the workflow's actors are cleaned up, so
+		// an interrupted actor step gets its interrupt (finishWorkflowActors).
+		if woc.hasTaskSetNodes() && !slices.Contains(woc.wf.GetFinalizers(), common.FinalizerActors) {
 			woc.controller.PodController.DeletePod(ctx, woc.wf.Namespace, woc.getAgentPodName())
 		}
 	}

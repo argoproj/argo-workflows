@@ -321,9 +321,13 @@ func actorInUse(rec *wfv1.ActorStatus) bool {
 	return rec.State == wfv1.ActorCreating || rec.State == wfv1.ActorRunning
 }
 
-// addActorRecord appends rec to status.actors.
+// addActorRecord appends rec to status.actors, and the actors finalizer to
+// the workflow, which holds it until every recorded actor is deleted.
 func (woc *wfOperationCtx) addActorRecord(rec wfv1.ActorStatus) int {
 	woc.wf.Status.Actors = append(woc.wf.Status.Actors, rec)
+	if !slices.Contains(woc.wf.GetFinalizers(), common.FinalizerActors) {
+		woc.wf.SetFinalizers(append(woc.wf.GetFinalizers(), common.FinalizerActors))
+	}
 	woc.updated = true
 	return len(woc.wf.Status.Actors) - 1
 }

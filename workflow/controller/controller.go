@@ -1300,8 +1300,13 @@ func workflowFromInformerObj(obj any) (*unstructured.Unstructured, bool) {
 	return nil, false
 }
 
+// reconciliationNeeded reports whether the workflow must be reconciled: it
+// hasn't completed, or it still holds a finalizer a reconcile removes, the
+// artifact GC one or the actors one.
 func reconciliationNeeded(wf metav1.Object) bool {
-	return wf.GetLabels()[common.LabelKeyCompleted] != "true" || slices.Contains(wf.GetFinalizers(), common.FinalizerArtifactGC)
+	return wf.GetLabels()[common.LabelKeyCompleted] != "true" ||
+		slices.Contains(wf.GetFinalizers(), common.FinalizerArtifactGC) ||
+		slices.Contains(wf.GetFinalizers(), common.FinalizerActors)
 }
 
 // enqueueWfFromPodLabel will extract the workflow name from pod label and
