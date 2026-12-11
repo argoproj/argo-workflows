@@ -20,9 +20,11 @@ var (
 	installQueryLogger sync.Once
 )
 
-// useOurLoggerForQueries makes upper/db log through the logger in ctx.
-// upper/db keeps its logger in a global that it reads without a lock, so it is
-// only set once; later calls just swap the logger queryLogger forwards to.
+// useOurLoggerForQueries makes upper/db log through our logger. A query is
+// logged with the logger in its own context; the logger in ctx is only the
+// fallback for lines that carry no context. upper/db keeps its logger in a
+// global that it reads without a lock, so it is only set once; later calls
+// just swap the fallback.
 func useOurLoggerForQueries(ctx context.Context) {
 	logger := logging.RequireLoggerFromContext(ctx)
 	queryLogTarget.Store(&logger)
@@ -72,19 +74,27 @@ func (q queryLogger) Panicf(format string, v ...any) {
 // logQuery logs the query text and how long it took. It leaves out the
 // arguments, which can be a whole node status, and the stack.
 func (q queryLogger) logQuery(status *db.QueryStatus) {
-	logger := q.logger().WithFields(logging.Fields{
+	ctx := status.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	logger := logging.GetLoggerFromContextOrNil(ctx)
+	if logger == nil {
+		logger = q.logger()
+	}
+	logger = logger.WithFields(logging.Fields{
 		"query":    status.Query(),
 		"duration": status.End.Sub(status.Start),
 	})
 	switch {
 	case errors.Is(status.Err, db.ErrWarnSlowQuery):
-		logger.Warn(context.Background(), "Slow database query")
+		logger.Warn(ctx, "Slow database query")
 	case status.Err != nil:
 		// The error is also returned to the caller, which decides whether it
 		// matters. Some are expected, like a duplicate key on the node offload
 		// insert, so this is only logged at debug.
-		logger.WithError(status.Err).Debug(context.Background(), "Database query failed")
+		logger.WithError(status.Err).Debug(ctx, "Database query failed")
 	default:
-		logger.Debug(context.Background(), "Database query")
+		logger.Debug(ctx, "Database query")
 	}
 }

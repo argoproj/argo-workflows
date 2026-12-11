@@ -117,7 +117,6 @@ func validateProxyParams(proxy *SessionProxy) error {
 
 // NewSessionProxy creates a new SessionProxy with the given configuration
 func NewSessionProxy(ctx context.Context, config SessionProxyConfig) (*SessionProxy, error) {
-	useOurLoggerForQueries(ctx)
 	dbType := dbTypeFromConfig(&config.DBConfig)
 	proxy := &SessionProxy{
 		kubectlConfig: config.KubectlConfig,
@@ -143,6 +142,7 @@ func NewSessionProxy(ctx context.Context, config SessionProxyConfig) (*SessionPr
 	if err := validateProxyParams(proxy); err != nil {
 		return nil, err
 	}
+	useOurLoggerForQueries(ctx)
 
 	if proxy.maxRetries == 0 {
 		proxy.maxRetries = 5

@@ -85,3 +85,60 @@ func TestQueryLoggerLevels(t *testing.T) {
 	assert.Equal(t, logging.Warn, last.Level)
 	assert.Equal(t, "something else", last.Msg)
 }
+
+// TestQueryLogUsesTheQuerysLogger checks that a query is logged with the
+// logger in its own context, not with the one from the last NewSessionProxy.
+func TestQueryLogUsesTheQuerysLogger(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("This test uses the Linux container image and therefore cannot be performed on the Windows platform")
+	}
+
+	hookA := logging.NewTestHook()
+	ctxA := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Debug, logging.Text, hookA).WithField("proxy", "a"))
+	hookB := logging.NewTestHook()
+	ctxB := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Debug, logging.Text, hookB).WithField("proxy", "b"))
+	cfg, cancel, err := setupPostgresContainer(ctxA, t)
+	require.NoError(t, err)
+	defer cancel()
+
+	proxyA, err := NewSessionProxy(ctxA, SessionProxyConfig{DBConfig: cfg, Username: userName, Password: password})
+	require.NoError(t, err)
+	defer func() { _ = proxyA.Close() }()
+	proxyB, err := NewSessionProxy(ctxB, SessionProxyConfig{DBConfig: cfg, Username: userName, Password: password})
+	require.NoError(t, err)
+	defer func() { _ = proxyB.Close() }()
+	hookA.Reset()
+	hookB.Reset()
+
+	_, err = proxyA.Session(ctxA).SQL().Exec(`select * from no_such_table`)
+	require.Error(t, err)
+
+	var failed []logging.TestEntry
+	for _, e := range hookA.AllEntries() {
+		if e.Msg == "Database query failed" {
+			failed = append(failed, e)
+		}
+	}
+	require.Len(t, failed, 1, "proxy A's failed query should be logged with proxy A's logger")
+	assert.Equal(t, "a", failed[0].Fields["proxy"])
+	for _, e := range hookB.AllEntries() {
+		assert.NotEqual(t, "Database query failed", e.Msg, "proxy A's failed query was logged with proxy B's logger")
+	}
+}
+
+// TestFailedNewSessionProxyKeepsQueryLogger checks that a NewSessionProxy call
+// that fails validation does not replace the fallback query logger.
+func TestFailedNewSessionProxyKeepsQueryLogger(t *testing.T) {
+	hookA := logging.NewTestHook()
+	useOurLoggerForQueries(logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Debug, logging.Text, hookA)))
+	hookB := logging.NewTestHook()
+	ctxB := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Debug, logging.Text, hookB))
+
+	_, err := NewSessionProxy(ctxB, SessionProxyConfig{MaxRetries: -1})
+	require.Error(t, err)
+
+	queryLogger{}.Printf("after a failed %s", "NewSessionProxy")
+	require.NotNil(t, hookA.LastEntry())
+	assert.Equal(t, "after a failed NewSessionProxy", hookA.LastEntry().Msg)
+	assert.Empty(t, hookB.AllEntries())
+}
