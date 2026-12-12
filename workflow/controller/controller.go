@@ -669,14 +669,26 @@ func (wfc *WorkflowController) initManagers(ctx context.Context) error {
 	// possibly acquired by someone else since). The database is the source of
 	// truth, so these workflows must not keep running on a hold it does not
 	// back: fail them; persistUpdates releases any locks they still hold.
+	failed := make(map[string]bool)
 	for _, stale := range staleHolds {
 		woc := newWorkflowOperationCtx(ctx, stale.WF, wfc)
 		wocCtx := logging.WithLogger(ctx, woc.log)
 		wocCtx = woc.markWorkflowFailed(wocCtx, fmt.Sprintf("Failed to re-establish synchronization lock at controller startup: %s", stale.Reason))
 		woc.persistUpdates(wocCtx)
+		if !woc.reapplyFailed && woc.wf.Status.Fulfilled() {
+			failed[woc.wf.Namespace+"/"+woc.wf.Name] = true
+		}
 	}
 
-	if err := wfc.throttler.Init(wfList.Items); err != nil {
+	// Workflows saved as failed above are completed, so nothing would ever remove
+	// them from the throttler: leave them out rather than count them as running.
+	running := make([]wfv1.Workflow, 0, len(wfList.Items))
+	for _, wf := range wfList.Items {
+		if !failed[wf.Namespace+"/"+wf.Name] {
+			running = append(running, wf)
+		}
+	}
+	if err := wfc.throttler.Init(running); err != nil {
 		return err
 	}
 
