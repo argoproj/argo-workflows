@@ -189,6 +189,7 @@ Currently, the following organizations are **officially** using Argo Workflows:
 1. [Semgrep](https://semgrep.com)
 1. [Sendible](https://sendible.com)
 1. [Sidecar Technologies](https://hello.getsidecar.com/)
+1. [Simafri](https://www.simafri.com/en/)
 1. [smallcase](https://smallcase.com/)
 1. [Softonic](https://hello.softonic.com/)
 1. [Sohu](https://www.sohu.com/)
