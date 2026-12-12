@@ -39,6 +39,29 @@ spec:
      args: ["hello world"]
 `
 
+const wfWithMixedSemaphores = `
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+ name: hello-world-mixed-sems
+ namespace: default
+spec:
+ entrypoint: whalesay
+ synchronization:
+   semaphores:
+     - configMapKeyRef:
+         name: my-config
+         key: workflow
+     - database:
+         key: sem-b
+ templates:
+ - name: whalesay
+   container:
+     image: docker/whalesay:latest
+     command: [cowsay]
+     args: ["hello world"]
+`
+
 // stubLock reuses poisonedLock's inert semaphore implementation, overriding
 // just the acquisition path so a test can drive TryAcquire's database retry
 // loop into exactly the failure it wants while the transaction itself runs
@@ -142,6 +165,23 @@ func TestTryAcquireSurfacesSerializationConflict(t *testing.T) {
 				assert.False(t, acquired)
 				assert.Equal(t, 1, semB.tryAcquireN, "a non-retryable error must fail fast")
 				assert.Empty(t, *requeued)
+			})
+
+			t.Run("FailedTransactionReleasesInMemoryLock", func(t *testing.T) {
+				syncManager, _, _, _ := newManagerWithStubs(errors.New("duplicate key value violates unique constraint"))
+				mem := newInternalMutex("default/ConfigMap/my-config/workflow", func(string) {})
+				syncManager.syncLockMap["default/ConfigMap/my-config/workflow"] = mem
+
+				wf := wfv1.MustUnmarshalWorkflow(wfWithMixedSemaphores)
+				acquired, _, _, _, err := syncManager.TryAcquire(ctx, wf, "", wf.Spec.Synchronization)
+
+				require.Error(t, err)
+				assert.False(t, acquired)
+				holderKey := getHolderKey(wf, "")
+				assert.NotContains(t, mem.lockHolder, holderKey, "a failed transaction must not keep the in-memory lock")
+				pending, err := mem.getCurrentPending(ctx)
+				require.NoError(t, err)
+				assert.Contains(t, pending, holderKey, "the holder must wait in the queue again")
 			})
 		})
 	}

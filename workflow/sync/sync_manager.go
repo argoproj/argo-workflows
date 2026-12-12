@@ -523,6 +523,7 @@ func (sm *Manager) TryAcquire(ctx context.Context, wf *wfv1.Workflow, nodeName s
 		// for a row the database rolled back, which would be persisted and then
 		// failed as a stale hold on the next controller restart.
 		syncStatus := wf.Status.Synchronization.DeepCopy()
+		heldBefore := sm.heldInMemory(holderKey, lockKeys)
 		attempt := 0
 		err = retry.OnError(backoff, IsRetryableSyncError, func() error {
 			attempt++
@@ -536,6 +537,8 @@ func (sm *Manager) TryAcquire(ctx context.Context, wf *wfv1.Workflow, nodeName s
 				return implErr
 			}, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: false})
 			if txErr != nil {
+				// In-memory locks are not covered by the rollback, so undo them here.
+				sm.undoInMemoryAcquire(ctx, wf, holderKey, lockKeys, heldBefore)
 				wf.Status.Synchronization = syncStatus.DeepCopy()
 				sm.log.WithFields(logging.Fields{
 					"holderKey": holderKey,
@@ -701,6 +704,33 @@ func (sm *Manager) tryAcquireImpl(ctx context.Context, wf *wfv1.Workflow, tx *sq
 			}
 		}
 		return false, updated, msg, failedLockName, nil, nil
+	}
+}
+
+func (sm *Manager) heldInMemory(holderKey string, lockKeys []string) map[string]bool {
+	held := make(map[string]bool)
+	for _, lockKey := range lockKeys {
+		if s, ok := sm.syncLockMap[lockKey].(*prioritySemaphore); ok && s.lockHolder[holderKey] {
+			held[lockKey] = true
+		}
+	}
+	return held
+}
+
+func (sm *Manager) undoInMemoryAcquire(ctx context.Context, wf *wfv1.Workflow, holderKey string, lockKeys []string, heldBefore map[string]bool) {
+	var priority int32
+	if wf.Spec.Priority != nil {
+		priority = *wf.Spec.Priority
+	}
+	for _, lockKey := range lockKeys {
+		s, ok := sm.syncLockMap[lockKey].(*prioritySemaphore)
+		if !ok || heldBefore[lockKey] || !s.lockHolder[holderKey] {
+			continue
+		}
+		s.release(ctx, holderKey)
+		if err := s.addToQueue(ctx, holderKey, priority, wf.CreationTimestamp.Time); err != nil {
+			sm.log.WithField("holderKey", holderKey).WithError(err).Warn(ctx, "Error re-adding to queue")
+		}
 	}
 }
 
