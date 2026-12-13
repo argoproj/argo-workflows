@@ -1,0 +1,35 @@
+# The fake Agent Substrate's CA and a projected token, at the paths
+# actors.substrate.caFile and tokenFile name, and COMPLETED_REQUEUE_TIME_MS,
+# so a workflow moves on soon after an actor step's result is written.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workflow-controller
+spec:
+  template:
+    spec:
+      containers:
+        - name: workflow-controller
+          env:
+            - name: COMPLETED_REQUEUE_TIME_MS
+              value: "500"
+          volumeMounts:
+            - name: ate-trust-bundle
+              mountPath: /var/run/ate
+              readOnly: true
+            - name: ate-token
+              mountPath: /var/run/secrets/ate
+              readOnly: true
+      volumes:
+        - name: ate-trust-bundle
+          secret:
+            secretName: fake-substrate-tls
+            items:
+              - key: ca.crt
+                path: trust-bundle.pem
+        - name: ate-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: api.ate-system.svc
+                  path: token

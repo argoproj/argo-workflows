@@ -196,6 +196,17 @@ Tests often fail: that's good. To diagnose failure:
 
 If tests run slowly or time out, factory reset your Kubernetes cluster.
 
+#### Running The Actor Tests
+
+The actor tests run actor templates on a fake Agent Substrate, which runs each actor as a pod:
+
+```bash
+make start PROFILE=actors
+make test-actors
+```
+
+The `actors` profile needs a cluster that serves the `ClusterTrustBundle` API, as Kubernetes v1.37 does by default.
+
 ### Running UI E2E tests locally
 
 The UI has browser-level end-to-end tests written with [Playwright](https://playwright.dev), separate from the

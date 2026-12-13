@@ -1,0 +1,116 @@
+# The fake Agent Substrate (test/e2e/fakesubstrate): control API, actor token
+# issuer, egress gateway and test controls in one pod, which runs each actor
+# as a pod in this namespace. The pod is the egress gateway, which reaches
+# argo-agent through the namespace's argo-agents Service.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fake-substrate
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fake-substrate
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - create
+      - delete
+      - deletecollection
+      - get
+      - list
+  - apiGroups:
+      - ""
+    resources:
+      - pods/exec
+    verbs:
+      - create
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - create
+      - deletecollection
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fake-substrate
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fake-substrate
+subjects:
+  - kind: ServiceAccount
+    name: fake-substrate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fake-substrate
+spec:
+  selector:
+    app: fake-substrate
+  ports:
+    - name: control-api
+      port: 443
+    - name: issuer
+      port: 8443
+    - name: gateway
+      port: 3128
+    - name: controls
+      port: 8081
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fake-substrate
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fake-substrate
+  template:
+    metadata:
+      labels:
+        app: fake-substrate
+    spec:
+      serviceAccountName: fake-substrate
+      containers:
+        - name: fake-substrate
+          image: argoproj/fakesubstrate:latest
+          # Tilt imports the image before it deploys this.
+          imagePullPolicy: IfNotPresent
+          args:
+            - --atespaces=argo-e2e
+            - --issuer=https://fake-substrate.argo.svc:8443
+            - --gateway-url=http://fake-substrate.argo.svc:3128
+            # The executor image Tilt imports, in place of the configured
+            # one, whose digest is a placeholder.
+            - --executor-image=quay.io/argoproj/argoexec:latest
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          ports:
+            - containerPort: 443
+            - containerPort: 8443
+            - containerPort: 3128
+            - containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8081
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/fake-substrate
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: fake-substrate-tls

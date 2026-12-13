@@ -1,0 +1,702 @@
+//go:build actors
+
+package e2e
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/test/e2e/fixtures"
+	"github.com/argoproj/argo-workflows/v4/util/logging"
+)
+
+// ActorsSuite runs actor templates (`make test-actors`) on the fake Agent
+// Substrate of the actors profile, which runs each actor as a pod.
+type ActorsSuite struct {
+	fixtures.E2ESuite
+}
+
+// actorImage is the image the tests' actors are created from.
+const actorImage = "alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
+
+// actorTimeout bounds the wait for a workflow with actor steps: a new actor
+// pulls its image, and a real Agent Substrate snapshots it first.
+const actorTimeout = 3 * time.Minute
+
+// fakeControl calls one of the fake Agent Substrate's test controls
+// (test/e2e/fakesubstrate) through the API server's service proxy.
+func (s *ActorsSuite) fakeControl(path string, params map[string]string) {
+	t := s.T()
+	t.Helper()
+	ctx := logging.TestContext(t.Context())
+	_, err := s.KubeClient.CoreV1().Services(fixtures.Namespace).ProxyGet("http", "fake-substrate", "8081", path, params).DoRaw(ctx)
+	require.NoError(t, err, "fake Agent Substrate control %s", path)
+}
+
+// setUnavailable makes the fake's control API answer every call
+// Unavailable, or answer again.
+func (s *ActorsSuite) setUnavailable(unavailable bool) {
+	value := "false"
+	if unavailable {
+		value = "true"
+	}
+	s.fakeControl("/unavailable", map[string]string{"value": value})
+}
+
+// actorNodes returns the workflow's Actor nodes, by display name.
+func actorNodes(status *wfv1.WorkflowStatus) map[string]wfv1.NodeStatus {
+	nodes := map[string]wfv1.NodeStatus{}
+	for _, n := range status.Nodes {
+		if n.Type == wfv1.NodeTypeActor {
+			nodes[n.DisplayName] = n
+		}
+	}
+	return nodes
+}
+
+func nodeByName(status *wfv1.WorkflowStatus, displayName string) *wfv1.NodeStatus {
+	for _, n := range status.Nodes {
+		if n.DisplayName == displayName {
+			return &n
+		}
+	}
+	return nil
+}
+
+func (s *ActorsSuite) TestActorStepWithOutputs() {
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-outputs-
+spec:
+  entrypoint: main
+  templates:
+  # A step's result is captured only when something refers to it, as for
+  # pod steps.
+  - name: main
+    steps:
+    - - name: run
+        template: actor
+    outputs:
+      parameters:
+      - name: result
+        valueFrom:
+          parameter: "{{steps.run.outputs.result}}"
+  - name: actor
+    actor:
+      image: `+actorImage+`
+      command: [sh]
+      source: |
+        printf hello > /tmp/message
+        echo from-the-actor
+    outputs:
+      parameters:
+      - name: message
+        valueFrom:
+          path: /tmp/message
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			nodes := actorNodes(status)
+			require.Len(t, nodes, 1)
+			for _, n := range nodes {
+				assert.Equal(t, wfv1.NodeSucceeded, n.Phase)
+				require.NotNil(t, n.Outputs)
+				require.NotNil(t, n.Outputs.Result)
+				assert.Equal(t, "from-the-actor", *n.Outputs.Result)
+				require.Len(t, n.Outputs.Parameters, 1)
+				assert.Equal(t, "hello", n.Outputs.Parameters[0].Value.String())
+				require.NotNil(t, n.ActorTask)
+				assert.NotEmpty(t, n.ActorTask.ActorName)
+			}
+		})
+}
+
+// TestKeyedActorReused checks that steps with one key run in one actor,
+// which keeps its files and its processes from one step to the next.
+func (s *ActorsSuite) TestKeyedActorReused() {
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-keyed-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: first
+        template: first
+    - - name: second
+        template: second
+    outputs:
+      parameters:
+      - name: result
+        valueFrom:
+          parameter: "{{steps.second.outputs.result}}"
+  - name: first
+    actor:
+      key: session
+      image: `+actorImage+`
+      command: [sh]
+      source: |
+        mkdir -p /work
+        echo "from the first step" > /work/state
+        (sleep 600) > /dev/null 2>&1 &
+        echo $! > /work/pid
+  - name: second
+    actor:
+      key: session
+      command: [sh]
+      source: |
+        cat /work/state
+        kill -0 "$(cat /work/pid)" && echo still-running
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			nodes := actorNodes(status)
+			require.Len(t, nodes, 2)
+			first, second := nodes["first"], nodes["second"]
+			require.NotNil(t, first.ActorTask)
+			require.NotNil(t, second.ActorTask)
+			assert.Equal(t, first.ActorTask.ActorName, second.ActorTask.ActorName, "both steps ran in one actor")
+			require.NotNil(t, second.Outputs)
+			require.NotNil(t, second.Outputs.Result)
+			assert.Equal(t, "from the first step\nstill-running", *second.Outputs.Result)
+			keyed := slices.IndexFunc(status.Actors, func(a wfv1.ActorStatus) bool { return a.Key == "session" })
+			require.GreaterOrEqual(t, keyed, 0, "status.actors records the keyed actor")
+			assert.Equal(t, first.ActorTask.ActorName, status.Actors[keyed].Name)
+		})
+}
+
+// mixedWorkflow has a pod step and an actor step, independent of each
+// other, and the actor step's pendingTimeout.
+func mixedWorkflow(pendingTimeout string) string {
+	return `
+metadata:
+  generateName: actor-mixed-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: pod
+        template: pod
+      - name: actor
+        template: actor
+    outputs:
+      parameters:
+      - name: result
+        valueFrom:
+          parameter: "{{tasks.actor.outputs.result}}"
+  - name: pod
+    container:
+      image: argoproj/argosay:v2
+      args: [echo, from-a-pod]
+  - name: actor
+    pendingTimeout: ` + pendingTimeout + `
+    actor:
+      image: ` + actorImage + `
+      command: [sh, -c, "echo from-an-actor"]
+`
+}
+
+func (s *ActorsSuite) TestPodAndActorSteps() {
+	s.Given().
+		Workflow(mixedWorkflow("2m")).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			pod := nodeByName(status, "pod")
+			require.NotNil(t, pod)
+			assert.Equal(t, wfv1.NodeTypePod, pod.Type)
+			assert.Equal(t, wfv1.NodeSucceeded, pod.Phase)
+			actor := nodeByName(status, "actor")
+			require.NotNil(t, actor)
+			assert.Equal(t, wfv1.NodeTypeActor, actor.Type)
+			assert.Equal(t, wfv1.NodeSucceeded, actor.Phase)
+			require.NotNil(t, actor.Outputs)
+			require.NotNil(t, actor.Outputs.Result)
+			assert.Equal(t, "from-an-actor", *actor.Outputs.Result)
+		})
+}
+
+// TestSubstrateUnavailable checks that while Agent Substrate is unavailable
+// a pod step runs as usual, and an actor step waits Pending until its
+// pendingTimeout fails it.
+func (s *ActorsSuite) TestSubstrateUnavailable() {
+	s.setUnavailable(true)
+	defer s.setUnavailable(false)
+	s.Given().
+		Workflow(mixedWorkflow("30s")).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
+			pod := nodeByName(&wf.Status, "pod")
+			actor := nodeByName(&wf.Status, "actor")
+			return pod != nil && pod.Phase == wfv1.NodeSucceeded && actor != nil && actor.Phase == wfv1.NodePending,
+				"the pod step to succeed while the actor step is Pending"
+		}), actorTimeout).
+		WaitForWorkflow(fixtures.ToBeFailed, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			pod := nodeByName(status, "pod")
+			require.NotNil(t, pod)
+			assert.Equal(t, wfv1.NodeSucceeded, pod.Phase)
+			actor := nodeByName(status, "actor")
+			require.NotNil(t, actor)
+			assert.Equal(t, wfv1.NodeFailed, actor.Phase)
+			assert.Equal(t, "timeout", actor.Message)
+			assert.Nil(t, actor.ActorTask, "the task was never handed to an actor")
+		})
+}
+
+// TestVanishedActor checks that a running step whose actor goes away fails,
+// and that the actor is not created again.
+func (s *ActorsSuite) TestVanishedActor() {
+	var atespace, name string
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-vanished-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    actor:
+      key: session
+      image: `+actorImage+`
+      command: [sh, -c, "sleep 600"]
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
+			n := nodeByName(&wf.Status, wf.Name)
+			ok := n != nil && n.Phase == wfv1.NodeRunning && n.ActorTask != nil && len(wf.Status.Actors) == 1
+			if ok {
+				atespace, name = wf.Status.Actors[0].Scope, wf.Status.Actors[0].Name
+			}
+			return ok, "the actor step to run"
+		}), actorTimeout).
+		And(func() {
+			s.fakeControl("/delete-actor", map[string]string{"atespace": atespace, "name": name})
+		}).
+		WaitForWorkflow(fixtures.ToBeCompleted, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			assert.NotEqual(t, wfv1.WorkflowSucceeded, status.Phase)
+			n := nodeByName(status, metadata.Name)
+			require.NotNil(t, n)
+			assert.Equal(t, wfv1.NodeError, n.Phase)
+			assert.True(t, strings.HasSuffix(n.Message, "has run and is now missing; it is not created again"), n.Message)
+			assert.Len(t, status.Actors, 1, "the actor is not created again")
+		})
+}
+
+// TestActorThroughApproval checks that a keyed actor keeps its files while
+// the workflow waits at an approval.
+func (s *ActorsSuite) TestActorThroughApproval() {
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-approval-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: plan
+        template: plan
+    - - name: approve
+        template: approve
+    - - name: implement
+        template: implement
+    # A step's result is captured only when something refers to it.
+    outputs:
+      parameters:
+      - name: implement
+        valueFrom:
+          parameter: "{{steps.implement.outputs.result}}"
+  - name: approve
+    suspend:
+      duration: "5"
+  - name: plan
+    actor:
+      key: session
+      image: `+actorImage+`
+      command: [sh, -c, "mkdir -p /work && echo the-plan > /work/plan"]
+  - name: implement
+    actor:
+      key: session
+      command: [sh, -c, "cat /work/plan"]
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			implement := nodeByName(status, "implement")
+			require.NotNil(t, implement)
+			require.NotNil(t, implement.Outputs)
+			require.NotNil(t, implement.Outputs.Result)
+			assert.Equal(t, "the-plan", *implement.Outputs.Result)
+		})
+}
+
+// TestActorForkFanOut checks that forks of one key run at the same time,
+// each see the source's files, and change nothing in the source.
+func (s *ActorsSuite) TestActorForkFanOut() {
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-fork-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: base
+        template: base
+      # Two tasks rather than withItems: the aggregated result of a
+      # withItems task must be JSON, and a fork's result is plain text.
+      - name: fork-1
+        depends: base
+        template: fork
+        arguments:
+          parameters:
+          - name: index
+            value: "1"
+      - name: fork-2
+        depends: base
+        template: fork
+        arguments:
+          parameters:
+          - name: index
+            value: "2"
+      - name: check
+        depends: fork-1 && fork-2
+        template: check
+    # A step's result is captured only when something refers to it.
+    outputs:
+      parameters:
+      - name: fork-1
+        valueFrom:
+          parameter: "{{tasks.fork-1.outputs.result}}"
+      - name: fork-2
+        valueFrom:
+          parameter: "{{tasks.fork-2.outputs.result}}"
+      - name: check
+        valueFrom:
+          parameter: "{{tasks.check.outputs.result}}"
+  - name: base
+    actor:
+      key: base
+      image: `+actorImage+`
+      command: [sh, -c, "mkdir -p /work && echo base > /work/base"]
+  - name: fork
+    inputs:
+      parameters:
+      - name: index
+    actor:
+      forkFrom: base
+      command: [sh, -c, "echo fork >> /work/base && echo fork > /work/fork-{{inputs.parameters.index}} && cat /work/base"]
+  - name: check
+    actor:
+      key: base
+      command: [sh, -c, "cat /work/base; ls /work"]
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			forks := 0
+			for _, n := range status.Nodes {
+				if n.Type == wfv1.NodeTypeActor && strings.HasPrefix(n.DisplayName, "fork-") {
+					forks++
+					require.NotNil(t, n.Outputs)
+					require.NotNil(t, n.Outputs.Result)
+					assert.Equal(t, "base\nfork", *n.Outputs.Result, "a fork sees the source's files")
+				}
+			}
+			assert.Equal(t, 2, forks)
+			check := nodeByName(status, "check")
+			require.NotNil(t, check)
+			require.NotNil(t, check.Outputs)
+			require.NotNil(t, check.Outputs.Result)
+			assert.Equal(t, "base\nbase", *check.Outputs.Result, "the forks changed nothing in the source")
+		})
+}
+
+// TestActorRetryFromCheckpoint checks that a retried step restarts from
+// the checkpoint taken before its first attempt.
+func (s *ActorsSuite) TestActorRetryFromCheckpoint() {
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-retry-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: setup
+        template: setup
+    - - name: work
+        template: work
+    # A step's result is captured only when something refers to it.
+    outputs:
+      parameters:
+      - name: work
+        valueFrom:
+          parameter: "{{steps.work.outputs.result}}"
+  - name: setup
+    actor:
+      key: session
+      image: `+actorImage+`
+      command: [sh, -c, "mkdir -p /work && echo base > /work/base"]
+  - name: work
+    retryStrategy:
+      limit: 1
+      retryPolicy: Always
+    actor:
+      key: session
+      command: [sh]
+      source: |
+        if [ "{{retries}}" = 0 ]; then
+          echo dirty > /work/dirty
+          exit 1
+        fi
+        test ! -e /work/dirty && cat /work/base
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			var attempts []wfv1.NodeStatus
+			for _, n := range status.Nodes {
+				if n.Type == wfv1.NodeTypeActor && strings.HasPrefix(n.DisplayName, "work(") {
+					attempts = append(attempts, n)
+				}
+			}
+			require.Len(t, attempts, 2)
+			for _, n := range attempts {
+				if n.Phase == wfv1.NodeSucceeded {
+					require.NotNil(t, n.Outputs)
+					require.NotNil(t, n.Outputs.Result)
+					assert.Equal(t, "base", *n.Outputs.Result, "the retry started from the checkpoint")
+				}
+			}
+		})
+}
+
+// TestActorArtifacts checks that an actor step gets its input artifact and
+// saves its output artifact through pre-signed URLs to the artifact
+// repository.
+func (s *ActorsSuite) TestActorArtifacts() {
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-artifacts-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    outputs:
+      parameters:
+      - name: consumed
+        valueFrom:
+          parameter: "{{steps.consume.outputs.result}}"
+    steps:
+    - - name: produce
+        template: produce
+    - - name: consume
+        template: consume
+        arguments:
+          artifacts:
+          - name: in
+            from: "{{steps.produce.outputs.artifacts.out}}"
+  - name: produce
+    actor:
+      image: `+actorImage+`
+      command: [sh, -c, "echo hello-artifact > /tmp/out.txt"]
+    outputs:
+      artifacts:
+      - name: out
+        path: /tmp/out.txt
+  - name: consume
+    inputs:
+      artifacts:
+      - name: in
+        path: /tmp/in.txt
+    actor:
+      image: `+actorImage+`
+      command: [sh, -c, "cat /tmp/in.txt"]
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			consume := nodeByName(status, "consume")
+			require.NotNil(t, consume)
+			require.NotNil(t, consume.Outputs)
+			require.NotNil(t, consume.Outputs.Result)
+			assert.Equal(t, "hello-artifact", *consume.Outputs.Result)
+		})
+}
+
+// TestActorTimeout checks that a step that outlives its timeout fails, and
+// that the workflow completes with its actor deleted.
+func (s *ActorsSuite) TestActorTimeout() {
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-timeout-
+spec:
+  entrypoint: main
+  templates:
+  # The timeout counts from the node's start, and a node still pending at
+  # its deadline errors instead of failing, so leave time for argo-agent.
+  - name: main
+    timeout: 30s
+    actor:
+      key: session
+      image: `+actorImage+`
+      command: [sh, -c, "sleep 600"]
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeFailed, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			n := nodeByName(status, metadata.Name)
+			require.NotNil(t, n)
+			assert.Equal(t, wfv1.NodeFailed, n.Phase)
+			assert.NotEmpty(t, n.Message)
+		}).
+		When().
+		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
+			return len(wf.Status.Actors) == 1 && wf.Status.Actors[0].State == wfv1.ActorDeleted, "the actor to be deleted"
+		}), fixtures.WorkflowCompletionOkay(true), actorTimeout)
+}
+
+// TestActorStop checks that argo stop fails the running actor step at
+// once, and that the exit handler runs in the same actor once the stopped
+// step has let go of it.
+func (s *ActorsSuite) TestActorStop() {
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-stop-
+spec:
+  entrypoint: main
+  onExit: exit
+  templates:
+  - name: main
+    actor:
+      key: session
+      image: `+actorImage+`
+      command: [sh, -c, "mkdir -p /work && echo before-stop > /work/state && sleep 600"]
+  # The exit handler reads the state in a step of its own, because a
+  # step's result is captured only when something refers to it.
+  - name: exit
+    steps:
+    - - name: read
+        template: read
+    outputs:
+      parameters:
+      - name: state
+        valueFrom:
+          parameter: "{{steps.read.outputs.result}}"
+  - name: read
+    actor:
+      key: session
+      command: [sh, -c, "cat /work/state"]
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
+			n := nodeByName(&wf.Status, wf.Name)
+			return n != nil && n.Phase == wfv1.NodeRunning && n.ActorTask != nil, "the actor step to run"
+		}), actorTimeout).
+		Wait(5*time.Second).
+		ShutdownWorkflow(wfv1.ShutdownStrategyStop).
+		WaitForWorkflow(fixtures.ToBeFailed, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			main := nodeByName(status, metadata.Name)
+			require.NotNil(t, main)
+			assert.Equal(t, wfv1.NodeFailed, main.Phase)
+			exit := nodeByName(status, metadata.Name+".onExit")
+			require.NotNil(t, exit)
+			assert.Equal(t, wfv1.NodeSucceeded, exit.Phase)
+			read := nodeByName(status, "read")
+			require.NotNil(t, read)
+			require.NotNil(t, read.Outputs)
+			require.NotNil(t, read.Outputs.Result)
+			assert.Equal(t, "before-stop", *read.Outputs.Result)
+		})
+}
+
+// TestActorCrash checks that a step whose actor crashes errors with the
+// crash's reason.
+func (s *ActorsSuite) TestActorCrash() {
+	var atespace, name string
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-crash-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    actor:
+      key: session
+      image: `+actorImage+`
+      command: [sh, -c, "sleep 600"]
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
+			n := nodeByName(&wf.Status, wf.Name)
+			ok := n != nil && n.Phase == wfv1.NodeRunning && n.ActorTask != nil && len(wf.Status.Actors) == 1
+			if ok {
+				atespace, name = wf.Status.Actors[0].Scope, wf.Status.Actors[0].Name
+			}
+			return ok, "the actor step to run"
+		}), actorTimeout).
+		And(func() {
+			s.fakeControl("/crash", map[string]string{"atespace": atespace, "name": name, "reason": "out of memory"})
+		}).
+		WaitForWorkflow(fixtures.ToBeErrored, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			n := nodeByName(status, metadata.Name)
+			require.NotNil(t, n)
+			assert.Equal(t, wfv1.NodeError, n.Phase)
+			assert.Equal(t, "actor crashed: out of memory", n.Message)
+		})
+}
+
+func TestActorsSuite(t *testing.T) {
+	suite.Run(t, new(ActorsSuite))
+}

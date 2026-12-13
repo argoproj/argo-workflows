@@ -360,6 +360,12 @@ jobs:
             profile: hotworkers
             use-api: false
             initless: true
+          # Actor templates on the fake Agent Substrate. The max version only:
+          # argo-agent projects the issuer's ClusterTrustBundle, which older
+          # versions do not serve by default.
+          - test: test-actors
+            profile: actors
+            use-api: false
           - test: test-go-sdk
             profile: minimal
             use-api: true

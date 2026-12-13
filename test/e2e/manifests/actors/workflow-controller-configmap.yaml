@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: workflow-controller-configmap
+data:
+  # Actor templates on the fake Agent Substrate (fake-substrate.yaml).
+  actors: |
+    substrate:
+      address: fake-substrate.argo.svc:443
+      caFile: /var/run/ate/trust-bundle.pem
+      tokenFile: /var/run/secrets/ate/token
+      issuer:
+        url: https://fake-substrate.argo.svc:8443
+        trustBundle:
+          signerName: fake.ate.dev/issuer
+      # Placeholder digest: the fake mounts quay.io/argoproj/argoexec:latest,
+      # which Tilt imports, instead.
+      executorImage: quay.io/argoproj/argoexec:latest@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      atespaces:
+        argo: argo-e2e
