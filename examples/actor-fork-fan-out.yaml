@@ -1,0 +1,64 @@
+# Forks one prepared actor three times, and tries an approach in each copy at
+# the same time. Each copy is deleted when its step ends; the actor of key
+# "repo" is unchanged until the "pick" step writes to it. Needs Agent
+# Substrate: see https://argo-workflows.readthedocs.io/en/latest/actor-template/
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: fork-fan-out-
+  labels:
+    workflows.argoproj.io/no-test: "environment"
+  annotations:
+    workflows.argoproj.io/description: |
+      Fans out over copies of one actor with forkFrom.
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: setup
+        template: setup
+      - name: try
+        template: try
+        depends: setup
+        withItems: [fast, safe, small]
+        arguments:
+          parameters:
+          - name: approach
+            value: "{{item}}"
+      - name: pick
+        template: pick
+        depends: try
+        arguments:
+          parameters:
+          - name: scores
+            value: "{{tasks.try.outputs.parameters.score}}"
+  - name: setup
+    actor:
+      key: repo
+      image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+      command: [sh, -c]
+      args: ["mkdir -p /work && echo base > /work/state"]
+  - name: try
+    inputs:
+      parameters:
+      - name: approach
+    actor:
+      # A one-off copy of the actor of key "repo".
+      forkFrom: repo
+      command: [sh, -c]
+      args: ["echo {{inputs.parameters.approach}} >> /work/state && wc -c < /work/state > /tmp/score"]
+    outputs:
+      parameters:
+      - name: score
+        valueFrom:
+          path: /tmp/score
+  - name: pick
+    inputs:
+      parameters:
+      - name: scores
+    actor:
+      key: repo
+      command: [sh, -c]
+      args: ["echo '{{inputs.parameters.scores}}' > /work/scores.json"]

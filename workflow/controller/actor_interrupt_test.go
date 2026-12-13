@@ -234,7 +234,7 @@ func TestActorWorkflowDeadlineFails(t *testing.T) {
 }
 
 func TestActorBackstop(t *testing.T) {
-	defaults := ActorSettings{}.withDefaults()
+	defaults := actorSettingsFromConfig(nil)
 	grace := defaults.gracePeriod + defaults.backstopSlack
 	t.Run("Deadline", func(t *testing.T) {
 		h := newActorHarness(t, keyedSteps)

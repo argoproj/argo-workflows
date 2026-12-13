@@ -244,6 +244,9 @@ type WorkflowController struct {
 
 	// actorRuntime runs actor steps; see SetActorRuntime.
 	actorRuntime actorRuntimeHolder
+	// actorsConfig is the actors configuration last applied; see
+	// configureActors.
+	actorsConfig actorsConfigState
 }
 
 const (

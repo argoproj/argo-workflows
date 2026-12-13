@@ -138,6 +138,7 @@ nav:
           - node-field-selector.md
           - pod-restarts.md
           - hot-workers.md
+          - actor-template.md
       - Status:
           - resource-duration.md
           - estimated-duration.md

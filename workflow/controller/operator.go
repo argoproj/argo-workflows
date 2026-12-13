@@ -137,6 +137,13 @@ type wfOperationCtx struct {
 	// actorDispatch holds, beside taskSet, the hand-out settings of the actor
 	// nodes this operation offers to argo-agent (spec.actorDispatch).
 	actorDispatch map[string]wfv1.ActorTask
+
+	// actorDecodeErr is the strict decoding of the actor templates of a
+	// workflow at its first reconcile (validate.StrictActorTemplates).
+	actorDecodeErr error
+	// actorsCrashed are the actors this operation found crashed: their
+	// steps' tasks need no grace period to stop.
+	actorsCrashed []string
 	// actorAgent is set when an actor node waits for argo-agent, which must
 	// then exist, and serve actors as it says, although no task is offered
 	// yet.
@@ -148,13 +155,6 @@ type wfOperationCtx struct {
 	// this operation started; actorRuntime is nil when none is configured.
 	actorRuntime  actors.Runtime
 	actorSettings ActorSettings
-
-	// actorDecodeErr is the strict decoding of the actor templates of a
-	// workflow at its first reconcile (validate.StrictActorTemplates).
-	actorDecodeErr error
-	// actorsCrashed are the actors this operation found crashed: their
-	// steps' tasks need no grace period to stop.
-	actorsCrashed []string
 	// mergedTaskSetNodes holds the HTTP and plugin nodes mergeTaskSetResults
 	// completed in this operation, with the template each was dispatched
 	// with, for finishMergedTaskSetNodes.

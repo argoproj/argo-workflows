@@ -9,8 +9,11 @@ import (
 
 // ActorTemplate runs a command in an Agent Substrate actor instead of a pod.
 // An actor keeps its memory, files and processes from one step to the next.
-// EXPERIMENTAL and not yet functional: validation refuses every actor
-// template. See https://github.com/argoproj/argo-workflows/issues/00000
+// Actor templates are available only when the workflow controller is
+// configured with Agent Substrate (`actors.substrate` in
+// workflow-controller-configmap); otherwise a workflow with one is refused.
+// Beta: may change in incompatible ways in future minor releases. See
+// https://argo-workflows.readthedocs.io/en/latest/actor-template/
 type ActorTemplate struct {
 	// Key names the workflow's actor this step runs in. Keys are scoped to
 	// one workflow. With Image or ForkFrom, the step creates the actor if it
@@ -66,8 +69,7 @@ type ActorTemplate struct {
 
 // ActorGC says what happens to a workflow's keyed actors when it completes.
 // An actor without a key is always deleted when its step finishes.
-// EXPERIMENTAL and not yet functional. See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 type ActorGC struct {
 	// Strategy is OnWorkflowCompletion, the default: the keyed actors are
 	// deleted when the workflow completes. Or Retain: they are suspended and
@@ -108,8 +110,7 @@ const (
 )
 
 // ActorStatus records an actor the workflow is responsible for.
-// EXPERIMENTAL and not yet functional. See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 type ActorStatus struct {
 	// Name is the actor's runtime name. Each re-creation gets a new name.
 	Name string `json:"name" protobuf:"bytes,1,opt,name=name"`
@@ -170,8 +171,7 @@ type ActorCheckpoint struct {
 }
 
 // ActorTaskStatus records the task of a node whose template is an actor
-// template. EXPERIMENTAL and not yet functional. See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// template. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 type ActorTaskStatus struct {
 	// ActorName is the runtime name of the actor the task was handed to.
 	ActorName string `json:"actorName" protobuf:"bytes,1,opt,name=actorName"`
@@ -191,8 +191,7 @@ type ActorTaskStatus struct {
 
 // ActorTask is what argo-agent needs to hand one actor step to its actor.
 // Field names follow TaskDispatch where they mean the same thing.
-// EXPERIMENTAL and not yet functional. See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 type ActorTask struct {
 	// ActorName is the runtime name of the actor that runs the task.
 	ActorName string `json:"actorName" protobuf:"bytes,1,opt,name=actorName"`

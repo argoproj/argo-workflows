@@ -58,8 +58,9 @@ import (
 // one fails transiently, so an unreachable or slow runtime holds a worker
 // for little longer than one call.
 //
-// EXPERIMENTAL and not yet functional: validation refuses every actor
-// template. See https://github.com/argoproj/argo-workflows/issues/00000
+// Beta. Actor templates are available while `actors.substrate` is set in
+// workflow-controller-configmap (configureActors). See
+// https://github.com/argoproj/argo-workflows/issues/00000
 
 const (
 	// actorRuntimeNotConfiguredMessage is check E1, run again for each actor
@@ -76,8 +77,11 @@ const (
 )
 
 // ActorSettings tune how the controller runs actor steps.
-// EXPERIMENTAL and not yet functional.
+// Beta.
 type ActorSettings struct {
+	// SignedURLLifetime is the longest an actor step's pre-signed artifact
+	// URL stays valid. Zero takes argo-agent's default, 6h.
+	SignedURLLifetime time.Duration
 
 	// crashPollInterval is how often the actor of a step whose task is out
 	// is polled for a crash, gracePeriod how long an interrupted step has to
@@ -86,9 +90,6 @@ type ActorSettings struct {
 	crashPollInterval time.Duration
 	gracePeriod       time.Duration
 	backstopSlack     time.Duration
-	// SignedURLLifetime is the longest an actor step's pre-signed artifact
-	// URL stays valid. Zero takes argo-agent's default, 6h.
-	SignedURLLifetime time.Duration
 }
 
 func (s ActorSettings) withDefaults() ActorSettings {
@@ -118,7 +119,7 @@ type actorRuntimeHolder struct {
 // SetActorRuntime makes the controller run actor steps with rt, or, with a
 // nil rt, refuse them (check E1). Each workflow operation uses the runtime
 // set when it started.
-// EXPERIMENTAL and not yet functional.
+// Beta.
 func (wfc *WorkflowController) SetActorRuntime(rt actors.Runtime, settings ActorSettings) {
 	h := &wfc.actorRuntime
 	h.mu.Lock()

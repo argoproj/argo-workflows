@@ -2,13 +2,13 @@ package validate
 
 import (
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	"github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 )
@@ -16,11 +16,13 @@ import (
 // ActorRuntimeInfo is what validation needs to know about the workflow
 // controller's actor runtime: whether one is configured, which namespaces
 // may run actor steps, and how large their actors may be.
-// EXPERIMENTAL and not yet functional. See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// Beta. See https://github.com/argoproj/argo-workflows/issues/00000
 type ActorRuntimeInfo struct {
 	// Configured says whether the workflow controller has an actor runtime.
 	Configured bool
+	// Reason says why there is no actor runtime when the `actors` key is
+	// set but cannot be used.
+	Reason string
 	// Namespaces maps each namespace whose workflows may run actor steps to
 	// its actor size caps.
 	Namespaces map[string]ActorNamespaceLimits
@@ -33,9 +35,34 @@ type ActorNamespaceLimits struct {
 	MaxMemory *resource.Quantity
 }
 
-// actorImageDigest matches an image pinned by digest: name@sha256:<digest>
-// or name:tag@sha256:<digest>.
-var actorImageDigest = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
+// ActorRuntimeFromConfig returns what validation knows of the actor runtime
+// that cfg, the `actors` key of workflow-controller-configmap, describes: no
+// `actors` key means no runtime, and an invalid one no runtime with the
+// error as the reason.
+func ActorRuntimeFromConfig(cfg *config.ActorsConfig) *ActorRuntimeInfo {
+	if cfg == nil {
+		return &ActorRuntimeInfo{}
+	}
+	if err := cfg.Validate(); err != nil {
+		return &ActorRuntimeInfo{Reason: err.Error()}
+	}
+	info := &ActorRuntimeInfo{Configured: true, Namespaces: map[string]ActorNamespaceLimits{}}
+	for namespace := range cfg.Substrate.Atespaces {
+		limits := cfg.Limits.For(namespace)
+		info.Namespaces[namespace] = ActorNamespaceLimits{MaxCPU: limits.Max.CPU, MaxMemory: limits.Max.Memory}
+	}
+	return info
+}
+
+// actorRuntimeNotConfigured is check E1's message, with the reason the
+// runtime is missing if one is known.
+func actorRuntimeNotConfigured(reason string) error {
+	msg := "actor templates are not available: the workflow controller has no actor runtime configured (actors.substrate in workflow-controller-configmap)"
+	if reason != "" {
+		msg += ": " + reason
+	}
+	return errors.New(errors.CodeBadRequest, msg)
+}
 
 // isTemplated says whether s holds a template variable, so its value is only
 // known at run time.
@@ -107,7 +134,7 @@ func hasActorResources(r apiv1.ResourceRequirements) bool {
 // templated one is checked by the controller once substituted.
 func checkActorImage(tmpl *wfv1.Template) error {
 	image := tmpl.Actor.Image
-	if image == "" || isTemplated(image) || actorImageDigest.MatchString(image) {
+	if image == "" || isTemplated(image) || config.CheckImageDigest(image) == nil {
 		return nil
 	}
 	name, _, _ := strings.Cut(image, "@")
@@ -230,7 +257,7 @@ func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error 
 		return nil
 	}
 	if !rt.Configured {
-		return errors.New(errors.CodeBadRequest, "actor templates are not available: the workflow controller has no actor runtime configured (actors.substrate in workflow-controller-configmap)")
+		return actorRuntimeNotConfigured(rt.Reason)
 	}
 	if tctx.wf == nil || tctx.wf.Namespace == "" {
 		return nil

@@ -8424,7 +8424,7 @@
       }
     },
     "io.argoproj.workflow.v1alpha1.ActorGC": {
-      "description": "ActorGC says what happens to a workflow's keyed actors when it completes. An actor without a key is always deleted when its step finishes. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+      "description": "ActorGC says what happens to a workflow's keyed actors when it completes. An actor without a key is always deleted when its step finishes. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
       "type": "object",
       "properties": {
         "strategy": {
@@ -8452,7 +8452,7 @@
       }
     },
     "io.argoproj.workflow.v1alpha1.ActorStatus": {
-      "description": "ActorStatus records an actor the workflow is responsible for. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+      "description": "ActorStatus records an actor the workflow is responsible for. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
       "type": "object",
       "required": [
         "name",
@@ -8499,7 +8499,7 @@
       }
     },
     "io.argoproj.workflow.v1alpha1.ActorTaskStatus": {
-      "description": "ActorTaskStatus records the task of a node whose template is an actor template. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+      "description": "ActorTaskStatus records the task of a node whose template is an actor template. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
       "type": "object",
       "required": [
         "actorName",
@@ -8525,7 +8525,7 @@
       }
     },
     "io.argoproj.workflow.v1alpha1.ActorTemplate": {
-      "description": "ActorTemplate runs a command in an Agent Substrate actor instead of a pod. An actor keeps its memory, files and processes from one step to the next. EXPERIMENTAL and not yet functional: validation refuses every actor template. See https://github.com/argoproj/argo-workflows/issues/00000",
+      "description": "ActorTemplate runs a command in an Agent Substrate actor instead of a pod. An actor keeps its memory, files and processes from one step to the next. Actor templates are available only when the workflow controller is configured with Agent Substrate (`actors.substrate` in workflow-controller-configmap); otherwise a workflow with one is refused. Beta: may change in incompatible ways in future minor releases. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
       "type": "object",
       "required": [
         "command"
@@ -10740,7 +10740,7 @@
       ],
       "properties": {
         "actorTask": {
-          "description": "ActorTask records the task of a node whose template is an actor template, which runs in an actor instead of a pod. Nil for other nodes. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+          "description": "ActorTask records the task of a node whose template is an actor template, which runs in an actor instead of a pod. Nil for other nodes. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
           "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorTaskStatus"
         },
         "boundaryID": {
@@ -12132,7 +12132,7 @@
           "$ref": "#/definitions/io.k8s.apimachinery.pkg.util.intstr.IntOrString"
         },
         "actor": {
-          "description": "Actor runs a command in an Agent Substrate actor instead of a pod. EXPERIMENTAL and not yet functional: validation refuses every actor template. See https://github.com/argoproj/argo-workflows/issues/00000",
+          "description": "Actor runs a command in an Agent Substrate actor instead of a pod. Available only when the workflow controller is configured with Agent Substrate. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
           "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorTemplate"
         },
         "affinity": {
@@ -12843,7 +12843,7 @@
           "type": "integer"
         },
         "actorGC": {
-          "description": "ActorGC says what happens to the workflow's keyed actors when it completes. Defaults to deleting them. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+          "description": "ActorGC says what happens to the workflow's keyed actors when it completes. Defaults to deleting them. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
           "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorGC"
         },
         "affinity": {
@@ -13065,7 +13065,7 @@
       "type": "object",
       "properties": {
         "actors": {
-          "description": "Actors records every actor the workflow is responsible for. Each is recorded before it starts. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+          "description": "Actors records every actor the workflow is responsible for. Each is recorded before it starts. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
           "type": "array",
           "items": {
             "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorStatus"

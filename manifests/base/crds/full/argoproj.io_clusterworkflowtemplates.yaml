@@ -52,8 +52,7 @@ spec:
                 description: |-
                   ActorGC says what happens to the workflow's keyed actors when it
                   completes. Defaults to deleting them.
-                  EXPERIMENTAL and not yet functional. See
-                  https://github.com/argoproj/argo-workflows/issues/00000
+                  Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                 properties:
                   strategy:
                     description: |-
@@ -17847,8 +17846,8 @@ spec:
                     actor:
                       description: |-
                         Actor runs a command in an Agent Substrate actor instead of a pod.
-                        EXPERIMENTAL and not yet functional: validation refuses every actor
-                        template. See https://github.com/argoproj/argo-workflows/issues/00000
+                        Available only when the workflow controller is configured with Agent
+                        Substrate. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                       properties:
                         args:
                           description: Args are the command's arguments, as for a

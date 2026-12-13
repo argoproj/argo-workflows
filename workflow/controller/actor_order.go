@@ -25,7 +25,7 @@ import (
 // depends on its failure or an exit handler, finds the actor as the failure
 // left it.
 //
-// EXPERIMENTAL and not yet functional. See
+// Beta. See
 // https://github.com/argoproj/argo-workflows/issues/00000
 
 // refuseActorNode fails the unended node with message, and its Retry parent

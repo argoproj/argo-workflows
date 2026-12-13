@@ -16,7 +16,7 @@ import (
 // logs are not archived yet. Each notice's PodName is that pod name, as the
 // UI and CLI look for. matchedOnly reports whether podName is set and names
 // only Actor nodes, so no pod's logs could be streamed for it.
-// EXPERIMENTAL and not yet functional. See
+// Beta. See
 // https://github.com/argoproj/argo-workflows/issues/00000
 func actorLogNotices(wf *wfv1.Workflow, podName string) (notices []*workflowpkg.LogEntry, matchedOnly bool) {
 	version := util.GetWorkflowPodNameVersion(wf)

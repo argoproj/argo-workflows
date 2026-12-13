@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 )
 
 const actorsDigest = "@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -48,8 +50,9 @@ limits:
     memory: 8Gi
   namespaces:
     team-a:
-      defaultMemory: 2Gi
-crashPollInterval: 5s
+      max:
+        memory: 16Gi
+signedURLLifetime: 2h
 `
 
 func parseActors(t *testing.T, yaml string) (*ActorsConfig, error) {
@@ -67,7 +70,7 @@ func TestActorsConfig(t *testing.T) {
 	assert.Equal(t, "cluster.local", s.GetClusterDomain())
 	assert.Equal(t, 5*time.Second, s.GetCallTimeout())
 	assert.Equal(t, map[string]string{"team-a": "team-a-2026"}, s.Atespaces)
-	assert.Equal(t, 5*time.Second, c.GetCrashPollInterval())
+	assert.Equal(t, 2*time.Hour, c.GetSignedURLLifetime())
 	assert.Equal(t, []SubstrateEgressRule{
 		{Host: "llm-gateway.example.com", Credential: &SubstrateEgressCredential{Prefix: "Bearer ", SecretKeyRef: SubstrateSecretKeyRef{Name: "llm-token", Key: "token"}}},
 		{Host: "registry.example.com"},
@@ -86,7 +89,7 @@ func TestActorsConfig(t *testing.T) {
 
 	var nilConfig *ActorsConfig
 	require.NoError(t, nilConfig.Validate())
-	assert.Equal(t, 10*time.Second, nilConfig.GetCrashPollInterval())
+	assert.Equal(t, 6*time.Hour, nilConfig.GetSignedURLLifetime())
 	assert.Equal(t, 10*time.Second, (&SubstrateConfig{}).GetCallTimeout(), "default call timeout")
 	empty := ActorLimits{}.For("x")
 	assert.Equal(t, "1", empty.Default.CPU.String())
@@ -144,6 +147,13 @@ func TestActorsConfigValidate(t *testing.T) {
 		{"bad atespace", func(c *ActorsConfig) { c.Substrate.Atespaces["team-b"] = "Team_B" }, "actors.substrate.atespaces.team-b: "},
 		{"wildcard namespace", func(c *ActorsConfig) { c.Substrate.Atespaces["*"] = "shared" }, `actors.substrate.atespaces: "*" is not implemented yet`},
 		{"templated atespace", func(c *ActorsConfig) { c.Substrate.Atespaces["team-b"] = "argo-{{namespace}}" }, "actors.substrate.atespaces.team-b: {{namespace}} is not implemented yet"},
+		{"egress host in the cluster domain", func(c *ActorsConfig) {
+			c.Substrate.Egress = []SubstrateEgressRule{{Host: "minio.argo.svc.cluster.local"}}
+		}, `actors.substrate.egress[0].host: "minio.argo.svc.cluster.local" is in the cluster domain svc.cluster.local`},
+		{"egress host in a custom cluster domain", func(c *ActorsConfig) {
+			c.Substrate.ClusterDomain = "example.internal"
+			c.Substrate.Egress = []SubstrateEgressRule{{Host: "x.svc.example.internal"}}
+		}, `is in the cluster domain svc.example.internal`},
 		{"bad namespace", func(c *ActorsConfig) { c.Substrate.Atespaces["Team"] = "b" }, `actors.substrate.atespaces: "Team" is not a namespace name`},
 		{"zero max", func(c *ActorsConfig) { c.Limits.Max.CPU = new(resource.MustParse("0")) }, "actors.limits.max.cpu must be positive, got 0"},
 		{"zero default", func(c *ActorsConfig) { c.Limits.Default.Memory = new(resource.MustParse("0")) }, "actors.limits.default.memory must be positive, got 0"},
@@ -162,7 +172,8 @@ func TestActorsConfigValidate(t *testing.T) {
 		{"egress host twice", func(c *ActorsConfig) { c.Substrate.Egress[1].Host = c.Substrate.Egress[0].Host }, `actors.substrate.egress[1].host: "llm-gateway.example.com" is listed twice`},
 		{"egress credential without secret", func(c *ActorsConfig) { c.Substrate.Egress[0].Credential.SecretKeyRef = SubstrateSecretKeyRef{} }, "actors.substrate.egress[0].credential.secretKeyRef.name and key are required"},
 		{"egress credential optional", func(c *ActorsConfig) { c.Substrate.Egress[2].Credential.SecretKeyRef.Optional = new(true) }, "actors.substrate.egress[2].credential.secretKeyRef.optional: true is not supported"},
-		{"short crash poll", func(c *ActorsConfig) { c.CrashPollInterval.Duration = 100 * time.Millisecond }, "actors.crashPollInterval must be at least 1s, got 100ms"},
+		{"short URL lifetime", func(c *ActorsConfig) { c.SignedURLLifetime.Duration = time.Second }, "actors.signedURLLifetime must be between 1m0s and 168h0m0s, got 1s"},
+		{"long URL lifetime", func(c *ActorsConfig) { c.SignedURLLifetime.Duration = 8 * 24 * time.Hour }, "actors.signedURLLifetime must be between 1m0s and 168h0m0s, got 192h0m0s"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := valid()
@@ -170,6 +181,21 @@ func TestActorsConfigValidate(t *testing.T) {
 			require.ErrorContains(t, c.Validate(), tc.err)
 		})
 	}
+}
+
+// TestActorsConfigSample checks that the documented sample of the actors key
+// parses, and is valid once its executor image has a digest.
+func TestActorsConfigSample(t *testing.T) {
+	data, err := os.ReadFile("../docs/workflow-controller-configmap.yaml")
+	require.NoError(t, err)
+	var cm apiv1.ConfigMap
+	require.NoError(t, yaml.Unmarshal(data, &cm))
+	require.NotEmpty(t, cm.Data["actors"])
+	c, err := parseActors(t, cm.Data["actors"])
+	require.NoError(t, err)
+	require.NotNil(t, c.Substrate)
+	c.Substrate.ExecutorImage = "quay.io/argoproj/argoexec:v4.2.0" + actorsDigest
+	require.NoError(t, c.Validate())
 }
 
 func TestActorsConfigOptionalFalse(t *testing.T) {

@@ -26,8 +26,8 @@ import (
 )
 
 // The actor tests run workflows whose status says they are already Running:
-// until actor templates are implemented, validation, which the controller
-// runs once on a new workflow, refuses them.
+// the controller validates a new workflow against its configuration, which
+// these tests leave without `actors`, setting the runtime directly instead.
 
 const (
 	actorImage      = "my/agent@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

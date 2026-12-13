@@ -2,8 +2,7 @@
 // steps: long-lived sandboxes that keep their memory, processes and files
 // between steps.
 //
-// EXPERIMENTAL and not yet functional: nothing calls this package yet, and it
-// may change in incompatible ways.
+// Beta: it may change in incompatible ways.
 package actors
 
 import (
@@ -32,7 +31,7 @@ import (
 // Errors wrap the sentinels below, and IsTransient reports the ones worth
 // retrying with backoff.
 //
-// EXPERIMENTAL and not yet functional.
+// Beta.
 type Runtime interface {
 	// Start makes the actor exist and run: it creates it from an image, forks
 	// it from another actor, or resumes it. It is repeatable;

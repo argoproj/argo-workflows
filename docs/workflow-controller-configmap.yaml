@@ -581,3 +581,55 @@ data:
     terminationGracePeriodSeconds: 30
     # How long before the end of the grace period a stopping worker stops its running task, so it can hand the task back. At least 3, and less than terminationGracePeriodSeconds.
     releaseReserveSeconds: 10
+
+  # actors runs the steps of actor templates in Agent Substrate actors instead of pods. Beta, off by default:
+  # actor templates are available only while actors.substrate is set. The workflow controller applies a change
+  # without a restart. See docs/actor-template.md. >= v4.2
+  actors: |
+    substrate:
+      # Agent Substrate's control API, the CA file of its TLS certificate, and a projected ServiceAccount token
+      # with audience api.ate-system.svc.
+      address: api.ate-system.svc:443
+      caFile: /var/run/ate/trust-bundle.pem
+      tokenFile: /var/run/secrets/ate/token
+      # How long to wait for Agent Substrate to answer a call before retrying with backoff.
+      callTimeout: 10s
+      # The issuer of the actor tokens argo-agent verifies, and the ClusterTrustBundle signer of its CA.
+      issuer:
+        url: https://idp.ate-system.svc
+        trustBundle:
+          signerName: servicedns.podcert.ate.dev/identity
+      # The argoexec image mounted into every actor, pinned by digest. Default: the controller's
+      # executor image (--executor-image), which must then be pinned by digest.
+      executorImage: quay.io/argoproj/argoexec:v4.2.0@sha256:<digest>
+      # The cluster's DNS domain.
+      clusterDomain: cluster.local
+      # The namespaces whose workflows may run actor steps, and the atespace each maps to.
+      atespaces:
+        argo: argo
+      # Hosts every actor may reach over HTTPS, optionally with a credential from a Secret in a request header.
+      egress:
+      - host: llm-gateway.example.com
+        credential:
+          # The header the credential goes in. Default: Authorization.
+          header: Authorization
+          prefix: "Bearer "
+          secretKeyRef:
+            name: llm-token
+            key: token
+    limits:
+      # The size of an actor whose template sets none.
+      default:
+        cpu: "1"
+        memory: 1Gi
+      # The largest size an actor may ask for.
+      max:
+        cpu: "4"
+        memory: 8Gi
+      # Overrides of the max, key by key, per namespace.
+      namespaces:
+        argo:
+          max:
+            memory: 16Gi
+    # The longest an actor step's pre-signed S3 artifact URLs stay valid.
+    signedURLLifetime: 6h

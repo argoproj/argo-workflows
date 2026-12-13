@@ -20,9 +20,7 @@
 // the actor in the scope the controller recorded for it, and drops it from the request: argo-agent's own calls to the
 // Kubernetes API carry only argo-agent's credentials.
 //
-// EXPERIMENTAL and not yet functional: the controller doesn't create actors
-// or dispatch actor steps yet. See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// Beta. See https://github.com/argoproj/argo-workflows/issues/00000
 package actoragent
 
 import (

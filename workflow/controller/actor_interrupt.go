@@ -35,7 +35,7 @@ import (
 // backstopSlack is ended by the controller, in the kubelet's role: its node
 // fails, and its actor is settled the same way.
 //
-// EXPERIMENTAL and not yet functional. See
+// Beta. See
 // https://github.com/argoproj/argo-workflows/issues/00000
 
 // actorTaskHandedOut reports whether argo-agent has handed the actor node's

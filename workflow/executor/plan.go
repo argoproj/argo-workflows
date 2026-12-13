@@ -27,7 +27,7 @@ const (
 	// LayoutActor is an actor's executor (`argoexec actor`): one process
 	// prepares each task it pulls from argo-agent in a directory tree of
 	// its own, runs the task's command as its child, and collects it.
-	// EXPERIMENTAL and not yet functional.
+	// Beta.
 	LayoutActor
 )
 

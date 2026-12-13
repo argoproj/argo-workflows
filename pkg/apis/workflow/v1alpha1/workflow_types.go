@@ -505,8 +505,7 @@ type WorkflowSpec struct {
 
 	// ActorGC says what happens to the workflow's keyed actors when it
 	// completes. Defaults to deleting them.
-	// EXPERIMENTAL and not yet functional. See
-	// https://github.com/argoproj/argo-workflows/issues/00000
+	// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 	// +optional
 	ActorGC *ActorGC `json:"actorGC,omitempty" protobuf:"bytes,48,opt,name=actorGC"`
 }
@@ -908,8 +907,8 @@ type Template struct {
 	Pool *Pool `json:"pool,omitempty" protobuf:"bytes,48,opt,name=pool"`
 
 	// Actor runs a command in an Agent Substrate actor instead of a pod.
-	// EXPERIMENTAL and not yet functional: validation refuses every actor
-	// template. See https://github.com/argoproj/argo-workflows/issues/00000
+	// Available only when the workflow controller is configured with Agent
+	// Substrate. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 	// +optional
 	Actor *ActorTemplate `json:"actor,omitempty" protobuf:"bytes,49,opt,name=actor"`
 }
@@ -2299,8 +2298,7 @@ type WorkflowStatus struct {
 
 	// Actors records every actor the workflow is responsible for. Each is
 	// recorded before it starts.
-	// EXPERIMENTAL and not yet functional. See
-	// https://github.com/argoproj/argo-workflows/issues/00000
+	// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 	// +listType=map
 	// +listMapKey=name
 	// +optional
@@ -2716,8 +2714,7 @@ type NodeStatus struct {
 
 	// ActorTask records the task of a node whose template is an actor
 	// template, which runs in an actor instead of a pod. Nil for other nodes.
-	// EXPERIMENTAL and not yet functional. See
-	// https://github.com/argoproj/argo-workflows/issues/00000
+	// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 	// +optional
 	ActorTask *ActorTaskStatus `json:"actorTask,omitempty" protobuf:"bytes,32,opt,name=actorTask"`
 }

@@ -19,27 +19,35 @@ import (
 // ActorsConfig configures actor templates: steps that run in long-lived
 // Agent Substrate actors, which keep their memory, processes and files
 // between steps, instead of in pods.
+// Actor templates are available only while `actors.substrate` is set; without
+// it, the workflow controller refuses every workflow with an actor template.
+// An invalid setting also leaves actor templates unavailable: the workflow
+// controller logs the error and keeps running.
+// The workflow controller applies a changed `actors` key without a restart.
+// See [Actor Templates](https://argo-workflows.readthedocs.io/en/latest/actor-template/) for more details.
 //
-// EXPERIMENTAL and not yet functional: the workflow controller refuses to
-// start while `actors` is set. Every key may change in incompatible ways.
+// BETA: off by default, and may change in incompatible ways in future minor
+// releases.
 type ActorsConfig struct {
 	// Substrate connects the workflow controller to the Agent Substrate that
-	// runs the actors.
+	// runs the actors. Required to use actor templates.
 	Substrate *SubstrateConfig `json:"substrate,omitempty"`
 
 	// Limits sizes actors.
 	Limits ActorLimits `json:"limits,omitzero"`
 
-	// CrashPollInterval is how often the workflow controller asks Agent
-	// Substrate whether the actor of a running step crashed. It must be at
-	// least 1s. Default is 10s.
-	CrashPollInterval *metav1.Duration `json:"crashPollInterval,omitempty"`
+	// SignedURLLifetime is the longest an actor step's pre-signed S3 artifact
+	// URLs stay valid. A step's URLs expire sooner when its deadline, plus
+	// its grace period, comes first. A step with artifacts must finish
+	// within it. It must be between 1m and 168h, the longest S3 allows.
+	// Default is 6h.
+	SignedURLLifetime *metav1.Duration `json:"signedURLLifetime,omitempty"`
 }
 
 // SubstrateConfig connects the workflow controller to Agent Substrate's
 // control API and says how actors are made.
 //
-// EXPERIMENTAL and not yet functional. See Config.Actors.
+// BETA. See Config.Actors.
 type SubstrateConfig struct {
 	// Address is the host and port of Agent Substrate's control API, for
 	// example `api.ate-system.svc:443`. Required.
@@ -109,7 +117,7 @@ type SubstrateConfig struct {
 
 // SubstrateEgressRule lets actors reach one host over HTTPS on port 443.
 //
-// EXPERIMENTAL and not yet functional. See Config.Actors.
+// BETA. See Config.Actors.
 type SubstrateEgressRule struct {
 	// Host is the host's DNS name, in lowercase, for example
 	// `llm-gateway.example.com`. Required.
@@ -124,7 +132,7 @@ type SubstrateEgressRule struct {
 
 // SubstrateEgressCredential puts a credential in a request header.
 //
-// EXPERIMENTAL and not yet functional. See Config.Actors.
+// BETA. See Config.Actors.
 type SubstrateEgressCredential struct {
 	// Header is the header's name. Default is `Authorization`.
 	Header string `json:"header,omitempty"`
@@ -153,7 +161,7 @@ func (c *SubstrateEgressCredential) GetHeader() string {
 
 // SubstrateSecretKeyRef names a key of a Secret in the workflow's namespace.
 //
-// EXPERIMENTAL and not yet functional. See Config.Actors.
+// BETA. See Config.Actors.
 type SubstrateSecretKeyRef struct {
 	// Name is the Secret's name. Required.
 	Name string `json:"name,omitempty"`
@@ -165,22 +173,9 @@ type SubstrateSecretKeyRef struct {
 	Optional *bool `json:"optional,omitempty"`
 }
 
-// SubstrateGateway selects Agent Substrate's egress gateway pods.
-//
-// EXPERIMENTAL and not yet functional. See Config.Actors.
-type SubstrateGateway struct {
-	// Namespace is the namespace of the egress gateway pods, for example
-	// `ate-system`. Required.
-	Namespace string `json:"namespace,omitempty"`
-
-	// PodSelector holds the labels of the egress gateway pods, for example
-	// `app: atenet-egress`. Required.
-	PodSelector map[string]string `json:"podSelector,omitempty"`
-}
-
 // SubstrateIssuer is the issuer of the JWTs that name actors.
 //
-// EXPERIMENTAL and not yet functional. See Config.Actors.
+// BETA. See Config.Actors.
 type SubstrateIssuer struct {
 	// URL identifies the issuer, for example `https://idp.ate-system.svc`.
 	// Required.
@@ -193,15 +188,16 @@ type SubstrateIssuer struct {
 // SubstrateTrustBundle names the ClusterTrustBundle that holds the issuer's
 // certificate authority.
 //
-// EXPERIMENTAL and not yet functional. See Config.Actors.
+// BETA. See Config.Actors.
 type SubstrateTrustBundle struct {
 	// SignerName is the ClusterTrustBundle signer name, for example
 	// `servicedns.podcert.ate.dev/identity`. Required.
 	SignerName string `json:"signerName,omitempty"`
 }
 
+// ActorLimits sizes actors.
 //
-// EXPERIMENTAL and not yet functional. See Config.Actors.
+// BETA. See Config.Actors.
 type ActorLimits struct {
 	// Default is the size of an actor whose template sets none, key by key.
 	// Default is 1 CPU and 1Gi of memory.
@@ -216,7 +212,7 @@ type ActorLimits struct {
 
 // ActorNamespaceLimits are a namespace's own limits.
 //
-// EXPERIMENTAL and not yet functional. See Config.Actors.
+// BETA. See Config.Actors.
 type ActorNamespaceLimits struct {
 	// Max overrides actors.limits.max, key by key, in the namespace.
 	Max ActorSize `json:"max,omitzero"`
@@ -224,7 +220,7 @@ type ActorNamespaceLimits struct {
 
 // ActorSize is an actor's CPU and memory.
 //
-// EXPERIMENTAL and not yet functional. See Config.Actors.
+// BETA. See Config.Actors.
 type ActorSize struct {
 	// CPU is the actor's CPU.
 	CPU *resource.Quantity `json:"cpu,omitempty"`
@@ -243,13 +239,14 @@ type ActorLimit struct {
 }
 
 const (
-	defaultActorsCrashPollInterval  = 10 * time.Second
-	minActorsCrashPollInterval      = time.Second
-	defaultSubstrateCallTimeout     = 10 * time.Second
-	maxSubstrateCallTimeout         = time.Minute
-	defaultSubstrateAgentPort       = 8080
-	defaultSubstrateClusterDomain   = "cluster.local"
-	maxSubstrateWorkerSelectorTerms = 10 // Agent Substrate's Selector.match_labels maxProperties
+	defaultActorsSignedURLLifetime = 6 * time.Hour
+	minActorsSignedURLLifetime     = time.Minute
+	// maxActorsSignedURLLifetime is the longest an S3 pre-signed URL
+	// (Signature Version 4) may last.
+	maxActorsSignedURLLifetime    = 7 * 24 * time.Hour
+	defaultSubstrateCallTimeout   = 10 * time.Second
+	maxSubstrateCallTimeout       = time.Minute
+	defaultSubstrateClusterDomain = "cluster.local"
 )
 
 var (
@@ -257,13 +254,13 @@ var (
 	defaultActorMemory = resource.MustParse("1Gi")
 )
 
-// GetCrashPollInterval returns the configured crash poll interval or its
+// GetSignedURLLifetime returns the configured signed URL lifetime or its
 // default.
-func (c *ActorsConfig) GetCrashPollInterval() time.Duration {
-	if c == nil || c.CrashPollInterval == nil {
-		return defaultActorsCrashPollInterval
+func (c *ActorsConfig) GetSignedURLLifetime() time.Duration {
+	if c == nil || c.SignedURLLifetime == nil {
+		return defaultActorsSignedURLLifetime
 	}
-	return c.CrashPollInterval.Duration
+	return c.SignedURLLifetime.Duration
 }
 
 // GetCallTimeout returns the configured control API call timeout or its
@@ -335,8 +332,8 @@ func (c *ActorsConfig) Validate() error {
 	if err := c.Limits.validate(); err != nil {
 		return err
 	}
-	if c.CrashPollInterval != nil && c.CrashPollInterval.Duration < minActorsCrashPollInterval {
-		return fmt.Errorf("actors.crashPollInterval must be at least %s, got %s", minActorsCrashPollInterval, c.CrashPollInterval.Duration)
+	if l := c.SignedURLLifetime; l != nil && (l.Duration < minActorsSignedURLLifetime || l.Duration > maxActorsSignedURLLifetime) {
+		return fmt.Errorf("actors.signedURLLifetime must be between %s and %s, got %s", minActorsSignedURLLifetime, maxActorsSignedURLLifetime, l.Duration)
 	}
 	return nil
 }

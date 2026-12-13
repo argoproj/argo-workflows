@@ -7,7 +7,7 @@
 // the file of Substrate's source (under cmd/ateapi/internal/ or internal/)
 // that it copies. It implements only the calls the driver makes.
 //
-// EXPERIMENTAL and not yet functional.
+// Beta.
 package fakesubstrate
 
 import (

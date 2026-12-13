@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"golang.org/x/time/rate"
@@ -84,14 +83,6 @@ func (wfc *WorkflowController) updateConfig(ctx context.Context) error {
 	if err := wfc.Config.HotWorkers.Validate(); err != nil {
 		return err
 	}
-	if err := wfc.Config.Actors.Validate(); err != nil {
-		return err
-	}
-	// Actor templates are being built behind this gate: nothing may use the
-	// runtime until the feature is complete.
-	if wfc.Config.Actors != nil {
-		return errors.New("actors is not implemented yet in this version")
-	}
 	logger.Info(ctx, "Configuration updated")
 	wfc.warnHotWorkersFlagChange(ctx)
 	wfc.artifactRepositories = artifactrepositories.New(wfc.kubeclientset, wfc.namespace, &wfc.Config.ArtifactRepository)
@@ -102,10 +93,11 @@ func (wfc *WorkflowController) updateConfig(ctx context.Context) error {
 		return wfc.typedConfigMapInformer.GetIndexer()
 	}, indexes.ConfigMapLabelsIndex)
 	// Validation options that depend on the configuration are derived here; call sites copy
-	// them and set their own per-call flags.
-	// No actor runtime can be configured until actor templates are implemented, so
-	// validation refuses every actor template (E1).
-	wfc.validateOpts = validate.Opts{ActorRuntime: &validate.ActorRuntimeInfo{}}
+	// them and set their own per-call flags. An actors configuration that cannot be used
+	// doesn't stop the controller: it leaves actor templates unavailable, and validation
+	// refuses them with the reason (E1).
+	wfc.dropActorTemplateDefaults(ctx)
+	wfc.validateOpts = validate.Opts{ActorRuntime: wfc.configureActors(ctx)}
 	wfc.offloadNodeStatusRepo = persist.ExplosiveOffloadNodeStatusRepo
 	wfc.wfArchive = persist.NullWorkflowArchive
 	wfc.archiveLabelSelector = labels.Everything()

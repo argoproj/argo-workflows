@@ -260,7 +260,7 @@ const (
 
 	// FinalizerActors blocks the deletion of a workflow until every actor it
 	// is responsible for (status.actors) is deleted or released.
-	// EXPERIMENTAL and not yet functional. See
+	// Beta. See
 	// https://github.com/argoproj/argo-workflows/issues/00000
 	FinalizerActors = workflow.WorkflowFullName + "/actors"
 

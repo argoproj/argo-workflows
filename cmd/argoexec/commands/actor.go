@@ -34,12 +34,12 @@ type actorOptions struct {
 // Substrate actor: it pulls the actor's tasks from the workflow's argo-agent
 // and runs each, one at a time, until the actor is deleted. It never exits
 // on its own, and survives SIGTERM, because Substrate treats an exited
-// process as a crashed actor. EXPERIMENTAL and not yet functional.
+// process as a crashed actor. Beta.
 func NewActorCommand() *cobra.Command {
 	var opts actorOptions
 	command := &cobra.Command{
 		Use:   "actor",
-		Short: "Run an actor's tasks, pulled from the workflow's argo-agent (EXPERIMENTAL, not yet functional)",
+		Short: "Run an actor's tasks, pulled from the workflow's argo-agent (beta)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runActor(cmd.Context(), opts)

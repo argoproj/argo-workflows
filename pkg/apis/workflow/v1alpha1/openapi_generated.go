@@ -219,7 +219,7 @@ func schema_pkg_apis_workflow_v1alpha1_ActorGC(ref common.ReferenceCallback) com
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ActorGC says what happens to a workflow's keyed actors when it completes. An actor without a key is always deleted when its step finishes. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+				Description: "ActorGC says what happens to a workflow's keyed actors when it completes. An actor without a key is always deleted when its step finishes. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"strategy": {
@@ -239,7 +239,7 @@ func schema_pkg_apis_workflow_v1alpha1_ActorResources(ref common.ReferenceCallba
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ActorGC says when a workflow's keyed actors are deleted. An actor without a key is always deleted when its step finishes. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+				Description: "ActorResources are an actor's CPU and memory.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"cpu": {
@@ -267,7 +267,7 @@ func schema_pkg_apis_workflow_v1alpha1_ActorStatus(ref common.ReferenceCallback)
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ActorStatus records an actor the workflow is responsible for. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+				Description: "ActorStatus records an actor the workflow is responsible for. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"name": {
@@ -347,7 +347,7 @@ func schema_pkg_apis_workflow_v1alpha1_ActorTask(ref common.ReferenceCallback) c
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ActorTask is what argo-agent needs to hand one actor step to its actor. Field names follow TaskDispatch where they mean the same thing. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+				Description: "ActorTask is what argo-agent needs to hand one actor step to its actor. Field names follow TaskDispatch where they mean the same thing. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"actorName": {
@@ -425,7 +425,7 @@ func schema_pkg_apis_workflow_v1alpha1_ActorTaskStatus(ref common.ReferenceCallb
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ActorTaskStatus records the task of a node whose template is an actor template. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+				Description: "ActorTaskStatus records the task of a node whose template is an actor template. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"actorName": {
@@ -468,7 +468,7 @@ func schema_pkg_apis_workflow_v1alpha1_ActorTemplate(ref common.ReferenceCallbac
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ActorTemplate runs a command in an Agent Substrate actor instead of a pod. An actor keeps its memory, files and processes from one step to the next. EXPERIMENTAL and not yet functional: validation refuses every actor template. See https://github.com/argoproj/argo-workflows/issues/00000",
+				Description: "ActorTemplate runs a command in an Agent Substrate actor instead of a pod. An actor keeps its memory, files and processes from one step to the next. Actor templates are available only when the workflow controller is configured with Agent Substrate (`actors.substrate` in workflow-controller-configmap); otherwise a workflow with one is refused. Beta: may change in incompatible ways in future minor releases. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"key": {
@@ -4890,7 +4890,7 @@ func schema_pkg_apis_workflow_v1alpha1_NodeStatus(ref common.ReferenceCallback) 
 					},
 					"actorTask": {
 						SchemaProps: spec.SchemaProps{
-							Description: "ActorTask records the task of a node whose template is an actor template, which runs in an actor instead of a pod. Nil for other nodes. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+							Description: "ActorTask records the task of a node whose template is an actor template, which runs in an actor instead of a pod. Nil for other nodes. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
 							Ref:         ref("github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ActorTaskStatus"),
 						},
 					},
@@ -7957,7 +7957,7 @@ func schema_pkg_apis_workflow_v1alpha1_Template(ref common.ReferenceCallback) co
 					},
 					"actor": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Actor runs a command in an Agent Substrate actor instead of a pod. EXPERIMENTAL and not yet functional: validation refuses every actor template. See https://github.com/argoproj/argo-workflows/issues/00000",
+							Description: "Actor runs a command in an Agent Substrate actor instead of a pod. Available only when the workflow controller is configured with Agent Substrate. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
 							Ref:         ref("github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ActorTemplate"),
 						},
 					},
@@ -9315,7 +9315,7 @@ func schema_pkg_apis_workflow_v1alpha1_WorkflowSpec(ref common.ReferenceCallback
 					},
 					"actorGC": {
 						SchemaProps: spec.SchemaProps{
-							Description: "ActorGC says what happens to the workflow's keyed actors when it completes. Defaults to deleting them. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+							Description: "ActorGC says what happens to the workflow's keyed actors when it completes. Defaults to deleting them. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
 							Ref:         ref("github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ActorGC"),
 						},
 					},
@@ -9512,7 +9512,7 @@ func schema_pkg_apis_workflow_v1alpha1_WorkflowStatus(ref common.ReferenceCallba
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "Actors records every actor the workflow is responsible for. Each is recorded before it starts. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+							Description: "Actors records every actor the workflow is responsible for. Each is recorded before it starts. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
@@ -9875,7 +9875,7 @@ func schema_pkg_apis_workflow_v1alpha1_WorkflowTaskSetSpec(ref common.ReferenceC
 					},
 					"actorDispatch": {
 						SchemaProps: spec.SchemaProps{
-							Description: "ActorDispatch holds, for each actor step handed out to argo-agent and keyed by its node ID, what argo-agent needs to hand it to its actor. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000",
+							Description: "ActorDispatch holds, for each actor step handed out to argo-agent and keyed by its node ID, what argo-agent needs to hand it to its actor. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
 							Type:        []string{"object"},
 							AdditionalProperties: &spec.SchemaOrBool{
 								Allows: true,

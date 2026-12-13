@@ -9,8 +9,8 @@
 // every request and replaces its Authorization header with a token naming
 // the actor, so the executor sends only a placeholder.
 //
-// EXPERIMENTAL and not yet functional: argo-agent doesn't serve this
-// protocol yet, and the controller doesn't create actors.
+// Beta: the protocol may change in incompatible ways in future minor
+// releases.
 package actor
 
 import (

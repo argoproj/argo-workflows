@@ -13,7 +13,7 @@ import (
 // state of an actor from before it ran, and re-running it is not
 // implemented yet. An actor step without them gets a new actor of its own,
 // as a pod step gets a new pod, so it is always allowed.
-// EXPERIMENTAL and not yet functional. See
+// Beta. See
 // https://github.com/argoproj/argo-workflows/issues/00000
 func refuseActorRerun(wf *wfv1.Workflow, plan resetPlan) error {
 	for _, node := range actorNodesToRerun(wf, plan) {

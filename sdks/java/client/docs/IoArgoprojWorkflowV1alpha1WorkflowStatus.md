@@ -8,7 +8,7 @@ WorkflowStatus contains overall status information about a workflow
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**actors** | [**List&lt;IoArgoprojWorkflowV1alpha1ActorStatus&gt;**](IoArgoprojWorkflowV1alpha1ActorStatus.md) | Actors records every actor the workflow is responsible for. Each is recorded before it starts. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000 |  [optional]
+**actors** | [**List&lt;IoArgoprojWorkflowV1alpha1ActorStatus&gt;**](IoArgoprojWorkflowV1alpha1ActorStatus.md) | Actors records every actor the workflow is responsible for. Each is recorded before it starts. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/ |  [optional]
 **artifactGCStatus** | [**IoArgoprojWorkflowV1alpha1ArtGCStatus**](IoArgoprojWorkflowV1alpha1ArtGCStatus.md) |  |  [optional]
 **artifactRepositoryRef** | [**IoArgoprojWorkflowV1alpha1ArtifactRepositoryRefStatus**](IoArgoprojWorkflowV1alpha1ArtifactRepositoryRefStatus.md) |  |  [optional]
 **compressedNodes** | **String** | Compressed and base64 decoded Nodes map |  [optional]

@@ -2,7 +2,7 @@
 
 # IoArgoprojWorkflowV1alpha1ActorTaskStatus
 
-ActorTaskStatus records the task of a node whose template is an actor template. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000
+ActorTaskStatus records the task of a node whose template is an actor template. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 
 ## Properties
 

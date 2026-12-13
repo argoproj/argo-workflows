@@ -2,7 +2,7 @@
 
 # IoArgoprojWorkflowV1alpha1ActorStatus
 
-ActorStatus records an actor the workflow is responsible for. EXPERIMENTAL and not yet functional. See https://github.com/argoproj/argo-workflows/issues/00000
+ActorStatus records an actor the workflow is responsible for. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 
 ## Properties
 

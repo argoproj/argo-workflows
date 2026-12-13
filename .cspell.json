@@ -51,6 +51,8 @@
     "argoexec",
     "artgc",
     "artifactgc",
+    "atespace",
+    "checkpointed",
     "clientset",
     "clusterworkflowtemplate",
     "Creds",

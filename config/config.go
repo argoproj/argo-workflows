@@ -158,8 +158,10 @@ type Config struct {
 
 	// Actors runs the steps of actor templates in long-lived Agent Substrate
 	// actors, which keep their memory, processes and files between steps,
-	// instead of in pods. EXPERIMENTAL and not yet functional: the workflow
-	// controller refuses to start while it is set.
+	// instead of in pods. Off by default: actor templates are available only
+	// while `actors.substrate` is set.
+	// BETA: may change in incompatible ways in future minor releases.
+	// See [Actor Templates](https://argo-workflows.readthedocs.io/en/latest/actor-template/) for more details.
 	Actors *ActorsConfig `json:"actors,omitempty"`
 }
 

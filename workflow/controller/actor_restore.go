@@ -33,7 +33,7 @@ import (
 // A step's own actor, and a one-off fork, are new for every attempt, so need
 // neither. retryStrategy {limit: 0} is a retryStrategy like any other.
 //
-// EXPERIMENTAL and not yet functional. See
+// Beta. See
 // https://github.com/argoproj/argo-workflows/issues/00000
 
 // actorCheckpointMessage is the message of a node waiting for its actor's

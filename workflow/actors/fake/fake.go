@@ -4,7 +4,7 @@
 // Agent Substrate does, and lets a test change an actor's contents, crash it,
 // remove it behind the controller's back, and inject errors.
 //
-// EXPERIMENTAL and not yet functional.
+// Beta.
 package fake
 
 import (
