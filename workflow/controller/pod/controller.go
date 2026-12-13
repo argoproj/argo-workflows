@@ -235,6 +235,8 @@ func (c *Controller) commonPodEvent(ctx context.Context, pod *apiv1.Pod, deletin
 		}
 		c.log.WithFields(logging.Fields{"action": action, "namespace": pod.Namespace, "podName": pod.Name, "podGC": podGC, "delay": delay}).Info(ctx, "queuing pod delay")
 		switch {
+		case action == deletePod:
+			c.queuePodForCleanupByUIDAfter(ctx, pod.Namespace, pod.Name, string(pod.UID), delay)
 		case delay > 0:
 			c.queuePodForCleanupAfter(ctx, pod.Namespace, pod.Name, action, delay)
 		default:
