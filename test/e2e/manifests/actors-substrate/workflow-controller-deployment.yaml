@@ -1,0 +1,35 @@
+# Agent Substrate's control API CA, from the ClusterTrustBundle of its signer,
+# and a token for it, at the paths hack/substrate/up.sh writes as
+# actors.substrate.caFile and tokenFile.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workflow-controller
+spec:
+  template:
+    spec:
+      containers:
+        - name: workflow-controller
+          volumeMounts:
+            - name: ate-trust-bundle
+              mountPath: /var/run/ate
+              readOnly: true
+            - name: ate-token
+              mountPath: /var/run/secrets/ate
+              readOnly: true
+      volumes:
+        - name: ate-trust-bundle
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
+        - name: ate-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: api.ate-system.svc
+                  path: token

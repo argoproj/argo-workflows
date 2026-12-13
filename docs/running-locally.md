@@ -207,6 +207,40 @@ make test-actors
 
 The `actors` profile needs a cluster that serves the `ClusterTrustBundle` API, as Kubernetes v1.37 does by default.
 
+#### Running The Actor Tests Against Agent Substrate
+
+The actor tests can also run against a real [Agent Substrate](https://github.com/agent-substrate/substrate) instead
+of the fake one. This is opt-in: nothing else installs or needs Substrate. It works in the dev container, including on
+macOS with Docker Desktop, and needs about 3 GB of memory and 5 GB of disk on top of the usual stack.
+
+```bash
+make substrate-up      # create the k3d cluster argo-substrate and install Substrate
+make substrate-smoke   # optional: run one actor to check the installation
+make start PROFILE=actors-substrate K3D_CLUSTER_NAME=argo-substrate
+make test-actors-substrate E2E_ACTOR_EXECUTOR_IMAGE=<registry>/argoexec@sha256:<digest>
+make substrate-down    # delete the cluster
+```
+
+`make substrate-up` fetches Substrate's source at the release pinned in `hack/substrate/env.sh` and installs it with
+Substrate's installer and release images, using gVisor sandboxes only. It creates a k3d cluster of its own, because
+Substrate needs Kubernetes features the default cluster does not enable. It maps the `argo` namespace to the Substrate
+`atespace` `argo-e2e`, grants the controller's service account `editor` there, and writes the controller configuration to
+`dist/substrate/actors-config.yaml`. Running it again is safe.
+
+The `actors-substrate` profile gives the workflow controller Substrate's CA and a token for it.
+`make test-actors-substrate` runs the tests with the `actors` build tag and passes them the path of that file as
+`E2E_SUBSTRATE_CONFIG`; the tests write it into the `workflow-controller-configmap`. It fails if no test has the tag.
+Substrate pulls the executor image itself, so `E2E_ACTOR_EXECUTOR_IMAGE` must name an `argoexec` image that you pushed
+to a registry Substrate can reach, pinned by digest. Locally, run a `registry:2` container named `kind-registry` on the
+cluster's Docker network `k3d-argo-substrate`, publish its port 5000 on `127.0.0.1`, add `kind-registry` with its
+address on that network to `NodeHosts` in the `kube-system/coredns` ConfigMap, push `argoexec` to
+`localhost:5000/argoexec` and pass `localhost:5000/argoexec@sha256:<digest>`: Substrate's local profile rewrites
+`localhost:5000` to `kind-registry:5000` and pulls from it over plain HTTP. The tests that need the fake's controls are
+skipped.
+
+The `Actors Substrate E2E` GitHub Actions workflow does the same nightly, and can be started by hand. It is not a
+required check.
+
 ### Running UI E2E tests locally
 
 The UI has browser-level end-to-end tests written with [Playwright](https://playwright.dev), separate from the
