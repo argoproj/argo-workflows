@@ -10,6 +10,7 @@ import (
 
 	clusterworkflowtmplpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/clusterworkflowtemplate"
 	cronworkflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/cronworkflow"
+	"github.com/argoproj/argo-workflows/v4/pkg/apiclient/http1"
 	infopkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/info"
 	syncpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/sync"
 	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
@@ -27,6 +28,8 @@ const (
 
 type argoServerClient struct {
 	*grpc.ClientConn
+	opts ArgoServerOpts
+	auth string
 }
 
 var _ Client = &argoServerClient{}
@@ -36,7 +39,7 @@ func newArgoServerClient(ctx context.Context, opts ArgoServerOpts, auth string) 
 	if err != nil {
 		return nil, nil, err
 	}
-	return newContext(ctx, auth), &argoServerClient{conn}, nil
+	return newContext(ctx, auth), &argoServerClient{ClientConn: conn, opts: opts, auth: auth}, nil
 }
 
 func (a *argoServerClient) NewWorkflowServiceClient(_ context.Context) workflowpkg.WorkflowServiceClient {
@@ -65,6 +68,22 @@ func (a *argoServerClient) NewInfoServiceClient() (infopkg.InfoServiceClient, er
 
 func (a *argoServerClient) NewSyncServiceClient(_ context.Context) (syncpkg.SyncServiceClient, error) {
 	return syncpkg.NewSyncServiceClient(a.ClientConn), nil
+}
+
+func (a *argoServerClient) NewInputArtifactUploader() (InputArtifactUploader, error) {
+	// The upload endpoint is plain HTTP, not gRPC; headers stay HTTP1-only as --header documents.
+	facade, err := http1.NewFacade(http1.FacadeConfig{
+		BaseURL:            a.opts.GetURL(),
+		Authorization:      a.auth,
+		InsecureSkipVerify: a.opts.InsecureSkipVerify,
+		ClientCert:         a.opts.ClientCert,
+		ClientKey:          a.opts.ClientKey,
+		CACert:             a.opts.CACert,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return facade, nil
 }
 
 func newClientConn(opts ArgoServerOpts) (*grpc.ClientConn, error) {

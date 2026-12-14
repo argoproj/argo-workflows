@@ -7,6 +7,8 @@ import (
 	cryptotls "crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -112,6 +114,63 @@ func (h Facade) Post(ctx context.Context, in, out any, path string) error {
 
 func (h Facade) Delete(ctx context.Context, in, out any, path string) error {
 	return h.do(ctx, in, out, "DELETE", path)
+}
+
+func (h Facade) PostFile(ctx context.Context, path, fieldName, filename string, content io.Reader, out any) error {
+	log := logging.RequireLoggerFromContext(ctx)
+	headers, err := ParseHeaders(h.headers)
+	if err != nil {
+		return err
+	}
+	u := h.baseURL + path
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, pr)
+	if err != nil {
+		return err
+	}
+	req.Header = headers
+	req.Header.Set("Authorization", h.authorization)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	log.WithFields(logging.Fields{"url": u, "filename": filename}).Debug(ctx, "curl -X POST -F")
+	client, err := h.client(req, true)
+	if err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pw.CloseWithError(writeMultipartFile(mw, fieldName, filename, content))
+	}()
+	defer func() {
+		// Closing the pipe before the response is read could abort the transport's final body write and the response with it.
+		_ = pr.Close()
+		<-done
+	}()
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(body)))
+	}
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	return nil
+}
+
+func writeMultipartFile(mw *multipart.Writer, fieldName, filename string, content io.Reader) error {
+	part, err := mw.CreateFormFile(fieldName, filename)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(part, content); err != nil {
+		return err
+	}
+	return mw.Close()
 }
 
 func (h Facade) EventStreamReader(ctx context.Context, in any, path string) (*bufio.Reader, error) {

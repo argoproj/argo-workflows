@@ -139,6 +139,10 @@ func (c *offlineClient) NewSyncServiceClient(_ context.Context) (syncpkg.SyncSer
 	return nil, ErrNoArgoServer
 }
 
+func (c *offlineClient) NewInputArtifactUploader() (InputArtifactUploader, error) {
+	return nil, ErrNoArgoServer
+}
+
 type offlineWorkflowTemplateNamespacedGetter struct {
 	namespace         string
 	workflowTemplates map[string]*wfv1.WorkflowTemplate
