@@ -227,6 +227,7 @@ params
 pprof
 pre-commit
 pre-install
+pre-release
 pre-upgrade
 programmatically
 proxying
