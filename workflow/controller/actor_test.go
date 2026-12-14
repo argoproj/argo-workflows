@@ -710,6 +710,41 @@ func TestActorStepFails(t *testing.T) {
 	assert.Equal(t, wfv1.WorkflowFailed, h.stored().Status.Phase)
 }
 
+// Only the result whose UID the node's task recorded when it was handed out
+// applies: one created in its place, for example by an earlier argo-agent
+// that lost the task, is ignored.
+func TestActorTaskResultUIDFence(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	h.reconcile()
+	require.Equal(t, types.UID("result-"+create.ID), h.node("create").ActorTask.TaskResultUID)
+
+	results := h.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults(h.wf.Namespace)
+	require.NoError(t, results.Delete(h.ctx(), create.ID, metav1.DeleteOptions{}))
+	other := &wfv1.WorkflowTaskResult{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      create.ID,
+			Namespace: h.wf.Namespace,
+			UID:       "other",
+			Labels: map[string]string{
+				common.LabelKeyWorkflow:               h.wf.Name,
+				common.LabelKeyReportOutputsCompleted: "true",
+			},
+		},
+		NodeResult: wfv1.NodeResult{Phase: wfv1.NodeSucceeded, Outputs: &wfv1.Outputs{ExitCode: new("0")}},
+	}
+	other, err := results.Create(h.ctx(), other, metav1.CreateOptions{})
+	require.NoError(t, err)
+	waitForInformer(h.ctx(), h.controller.taskResultInformer, other, func(obj any) bool {
+		return obj.(*wfv1.WorkflowTaskResult).UID == "other"
+	})
+	h.reconcile()
+	create = h.node("create")
+	assert.Equal(t, wfv1.NodeRunning, create.Phase, "a result with another UID does not end the node")
+	assert.Equal(t, types.UID("result-"+create.ID), create.ActorTask.TaskResultUID)
+}
+
 func TestActorResourcesDuration(t *testing.T) {
 	h := newActorHarness(t, actorWorkflow(`
   - name: main
@@ -883,8 +918,7 @@ func TestActorManyStarts(t *testing.T) {
 // With disableAgentPodCreation, no argo-agent pod is ever created, so an
 // actor step fails at once rather than wait for one.
 func TestActorAgentPodCreationDisabled(t *testing.T) {
-	h := newActorHarness(t, keyedSteps)
-	h.controller.Config.DisableAgentPodCreation = true
+	h := newActorHarness(t, keyedSteps, func(c *WorkflowController) { c.Config.DisableAgentPodCreation = true })
 	h.reconcile()
 	create := h.node("create")
 	assert.Equal(t, wfv1.NodeError, create.Phase)

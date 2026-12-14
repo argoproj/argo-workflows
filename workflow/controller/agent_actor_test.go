@@ -61,8 +61,7 @@ func actorArgs(args []string) []string {
 func TestActorAgentPod(t *testing.T) {
 	h := newActorHarness(t, keyedSteps, func(_ *fake.Runtime, s *ActorSettings) {
 		s.SignedURLLifetime = 2 * time.Hour
-	})
-	h.controller.Config.InstanceID = "my-instance"
+	}, func(c *WorkflowController) { c.Config.InstanceID = "my-instance" })
 	h.reconcile()
 	h.reconcile()
 	require.True(t, strings.HasPrefix(h.node("create").Message, "waiting for argo-agent to be ready"), h.node("create").Message)

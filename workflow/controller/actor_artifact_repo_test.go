@@ -50,14 +50,14 @@ var testS3Repository = &wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{S
 // repo as the default artifact repository, with admin egress hosts.
 func newArtifactRepoHarness(t *testing.T, manifest string, repo *wfv1.ArtifactRepository, egress ...string) *actorHarness {
 	t.Helper()
-	h := newActorHarness(t, manifest)
-	h.controller.artifactRepositories = armocks.DummyArtifactRepositories(repo)
 	cfg := &config.ActorsConfig{Substrate: &config.SubstrateConfig{}}
 	for _, host := range egress {
 		cfg.Substrate.Egress = append(cfg.Substrate.Egress, config.SubstrateEgressRule{Host: host})
 	}
-	h.controller.Config.Actors = cfg
-	return h
+	return newActorHarness(t, manifest, func(c *WorkflowController) {
+		c.artifactRepositories = armocks.DummyArtifactRepositories(repo)
+		c.Config.Actors = cfg
+	})
 }
 
 func TestActorArtifactRepositoryNotS3(t *testing.T) {
@@ -185,9 +185,10 @@ spec:
     steps:
     - - name: out
         templateRef: {name: shared-artifacts, template: main}
-`), shared)
-	h.controller.artifactRepositories = armocks.DummyArtifactRepositories(&wfv1.ArtifactRepository{GCS: &wfv1.GCSArtifactRepository{GCSBucket: wfv1.GCSBucket{Bucket: "my-bucket"}}})
-	h.controller.Config.Actors = &config.ActorsConfig{Substrate: &config.SubstrateConfig{}}
+`), shared, func(c *WorkflowController) {
+		c.artifactRepositories = armocks.DummyArtifactRepositories(&wfv1.ArtifactRepository{GCS: &wfv1.GCSArtifactRepository{GCSBucket: wfv1.GCSBucket{Bucket: "my-bucket"}}})
+		c.Config.Actors = &config.ActorsConfig{Substrate: &config.SubstrateConfig{}}
+	})
 	h.reconcile()
 	node := h.node("out")
 	assert.Equal(t, wfv1.NodeError, node.Phase)

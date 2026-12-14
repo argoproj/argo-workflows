@@ -79,7 +79,7 @@ func (h *actorHarness) failAttempt(name, value string) *wfv1.NodeStatus {
 	return node
 }
 
-const rm3 = `retrying in actor for key "s", reverted to its checkpoint from before attempt 1`
+const retryNotice = `retrying in actor for key "s", reverted to its checkpoint from before attempt 1`
 
 func TestActorRetryRevertsToCheckpoint(t *testing.T) {
 	h := newActorHarness(t, retriedJoin("      limit: 2"))
@@ -106,12 +106,12 @@ func TestActorRetryRevertsToCheckpoint(t *testing.T) {
 	second := h.dispatch("fix(1)")
 	require.NotNil(t, second.ActorTask, second.Message)
 	assert.Equal(t, name, second.ActorTask.ActorName, "the retry runs in the reverted actor")
-	assert.Equal(t, rm3, second.Message)
+	assert.Equal(t, retryNotice, second.Message)
 	h.handOut(second.ID)
 	h.complete(second.ID, wfv1.NodeSucceeded, "")
 	h.reconcile()
 	assert.Equal(t, wfv1.NodeSucceeded, h.node("fix").Phase)
-	assert.Equal(t, rm3, h.node("fix(1)").Message)
+	assert.Equal(t, retryNotice, h.node("fix(1)").Message)
 	assert.Equal(t, 1, countCalls(h.rt, fake.OpCheckpoint), "checkpoint only before attempt 1")
 	rec = h.sRecord()
 	assert.Nil(t, rec.Checkpoint, "the checkpoint is dropped once the Retry node ends")
@@ -420,6 +420,48 @@ func TestActorRetryCheckpointErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A checkpoint that fails for a transient reason is tried again: the attempt
+// waits, and is offered once the checkpoint is taken.
+func TestActorRetryCheckpointRetried(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 1"))
+	h.rt.FailNext(fake.OpCheckpoint, actors.Transient(errors.New("actor is suspending")))
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	fix := h.node("fix(0)")
+	assert.Equal(t, wfv1.NodePending, fix.Phase, fix.Message)
+	assert.Nil(t, fix.ActorTask, "not offered before the checkpoint is taken")
+	assert.Nil(t, h.sRecord().Checkpoint)
+	fix = h.dispatch("fix(0)")
+	require.NotNil(t, fix.ActorTask, fix.Message)
+	require.NotNil(t, h.sRecord().Checkpoint)
+	assert.Positive(t, h.sRecord().Checkpoint.Generation)
+	assert.Equal(t, 2, countCalls(h.rt, fake.OpCheckpoint), "asked again")
+}
+
+// A revert the runtime refuses is tried again at a later reconcile, and the
+// next attempt waits for it.
+func TestActorRetryRevertRefusedRetried(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 1"))
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	name := create.ActorTask.ActorName
+	require.NoError(t, h.rt.Write(h.ref(name), "state", "base"))
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	h.rt.FailNext(fake.OpRevert, errors.New("revert refused"))
+	h.failAttempt("fix(0)", "broken")
+	v, _ := h.rt.Read(h.ref(name), "state")
+	assert.Equal(t, "broken", v, "not reverted yet")
+	assert.Len(t, h.node("fix").Children, 1, "the next attempt waits for the revert")
+	assert.NotNil(t, h.sRecord().Checkpoint, "the checkpoint is kept for the revert")
+	second := h.dispatch("fix(1)")
+	require.NotNil(t, second.ActorTask, second.Message)
+	v, _ = h.rt.Read(h.ref(name), "state")
+	assert.Equal(t, "base", v, "reverted at a later reconcile")
 }
 
 // zeroCheckpoints is a runtime whose checkpoints have generation 0, which a

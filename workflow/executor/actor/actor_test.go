@@ -712,3 +712,31 @@ func TestRun_ArchiveLogsWithoutURL(t *testing.T) {
 	assert.Equal(t, wfv1.NodeError, got.result.Phase)
 	assert.Contains(t, got.result.Message, "main's log: argo-agent gives an actor's archived log a pre-signed URL, and gave this one none")
 }
+
+// A control poll answered 404 or 410 means the task has left the task set:
+// it was interrupted. Another error is not.
+func TestClient_InterruptedWhenTaskGone(t *testing.T) {
+	for _, tc := range []struct {
+		status      int
+		interrupted bool
+	}{
+		{http.StatusNotFound, true},
+		{http.StatusGone, true},
+		{http.StatusServiceUnavailable, false},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "answered", tc.status)
+			}))
+			t.Cleanup(srv.Close)
+			c := &Client{AgentURL: srv.URL}
+			interrupted, err := c.interrupted(logging.TestContext(t.Context()), "wf-1", time.Second)
+			assert.Equal(t, tc.interrupted, interrupted)
+			if tc.interrupted {
+				assert.NoError(t, err)
+			} else {
+				assert.Error(t, err)
+			}
+		})
+	}
+}

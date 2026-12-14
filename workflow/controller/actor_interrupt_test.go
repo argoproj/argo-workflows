@@ -304,8 +304,19 @@ func TestActorBackstop(t *testing.T) {
 	})
 }
 
+// A step whose executor reports its deadline has stopped: its actor needs
+// no grace period, so it is settled at once and the next step on its key
+// runs, unlike after an interrupt.
 func TestActorExecutorDeadlineResult(t *testing.T) {
-	h := newActorHarness(t, keyedSteps)
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+        continueOn: {failed: true}
+    - - name: join
+        template: join
+`+actorTemplates), func(_ *fake.Runtime, s *ActorSettings) { s.gracePeriod = time.Hour })
 	create := h.dispatch("create")
 	h.handOut(create.ID)
 	h.complete(create.ID, wfv1.NodeFailed, common.DeadlineExceededMessage)
@@ -313,4 +324,8 @@ func TestActorExecutorDeadlineResult(t *testing.T) {
 	create = h.node("create")
 	assert.Equal(t, wfv1.NodeFailed, create.Phase)
 	assert.Equal(t, common.DeadlineExceededMessage, create.Message)
+	assert.Zero(t, h.woc.actorGraceLeft(create), "the executor reported the end")
+	join := h.dispatch("join")
+	require.NotNil(t, join.ActorTask, join.Message)
+	assert.Equal(t, create.ActorTask.ActorName, join.ActorTask.ActorName)
 }

@@ -197,12 +197,10 @@ func taskSet(dispatch map[string]string) *wfv1.WorkflowTaskSet {
 	return ts
 }
 
-// existingResult is a result an earlier argo-agent created at
-// createdAt.
-func existingResult(nodeID string, createdAt time.Time, complete bool) *wfv1.WorkflowTaskResult {
+// existingResult is a result an earlier argo-agent created.
+func existingResult(nodeID string, complete bool) *wfv1.WorkflowTaskResult {
 	r := common.NewTaskResult(testNamespace, nodeID, testWorkflow, testUID, "")
 	r.UID = types.UID("uid-" + nodeID)
-	r.CreationTimestamp = metav1.NewTime(createdAt)
 	if complete {
 		r.Labels[common.LabelKeyReportOutputsCompleted] = "true"
 		r.Phase = wfv1.NodeSucceeded
@@ -308,9 +306,9 @@ func (r *recorder) Header() http.Header         { return r.header }
 func (r *recorder) Write(b []byte) (int, error) { return len(b), nil }
 func (r *recorder) WriteHeader(status int)      { r.status = status }
 
-// TestHandOut checks that an actor gets only its own tasks, each until its
-// result is written, and that each task's result is created as it is
-// handed out.
+// TestHandOut checks that an actor gets only its own tasks, in node ID
+// order, each until its result is written, and that each task's result is
+// created as it is handed out.
 func TestHandOut(t *testing.T) {
 	ts := taskSet(map[string]string{
 		"wf-10": "a-1",
@@ -320,6 +318,11 @@ func TestHandOut(t *testing.T) {
 		"wf-3":  "b-1",
 	})
 	h := newHarness(t, ts)
+	want := []string{"wf-1", "wf-10", "wf-2", "wf-7"}
+	// Ties are never broken in map order.
+	for range 20 {
+		require.Equal(t, want, h.server.offers(identity{atespace: testAtespace, name: "a-1"}))
+	}
 	var got []string
 	for range 4 {
 		task, resp := h.nextTask("a-1", time.Second)
@@ -344,7 +347,7 @@ func TestHandOut(t *testing.T) {
 		require.Equal(t, http.StatusNoContent, resp.status, resp.body)
 		require.Eventually(t, func() bool { return completed(h.server.store.cachedResult(task.NodeID)) }, 5*time.Second, 10*time.Millisecond)
 	}
-	assert.ElementsMatch(t, []string{"wf-10", "wf-2", "wf-7", "wf-1"}, got, "not b-1's task")
+	assert.Equal(t, want, got, "in node ID order, and not b-1's task")
 
 	task, resp := h.nextTask("a-1", 100*time.Millisecond)
 	assert.Nil(t, task)
@@ -389,9 +392,6 @@ func TestLongPollWaitsForDispatch(t *testing.T) {
 }
 
 func TestTaskDeadlines(t *testing.T) {
-	// The results were created long ago, by an earlier argo-agent: the
-	// deadline does not count from them.
-	createdAt := time.Now().Add(-3 * time.Hour)
 	later := metav1.NewTime(time.Now().Add(time.Hour).Truncate(time.Second))
 	ts := taskSet(map[string]string{"none": "a-1", "deadline": "a-2"})
 	ts.Spec.ActorDispatch["deadline"] = wfv1.ActorTask{
@@ -404,7 +404,7 @@ func TestTaskDeadlines(t *testing.T) {
 		ProgressPatchTickDuration: &metav1.Duration{Duration: time.Second},
 		ProgressFileTickDuration:  &metav1.Duration{Duration: 2 * time.Second},
 	}
-	h := newHarness(t, ts, existingResult("none", createdAt, false), existingResult("deadline", createdAt, false))
+	h := newHarness(t, ts, existingResult("none", false), existingResult("deadline", false))
 
 	task, _ := h.nextTask("a-1", time.Second)
 	require.NotNil(t, task)
@@ -425,11 +425,10 @@ func TestTaskDeadlines(t *testing.T) {
 // earlier argo-agent left: an unfinished task is offered again, with its
 // existing result, and a finished one isn't.
 func TestRestartRebuildsOffer(t *testing.T) {
-	createdAt := time.Now().Add(-time.Minute)
 	h := newHarness(t,
 		taskSet(map[string]string{"done": "a-1", "running": "a-1"}),
-		existingResult("done", createdAt, true),
-		existingResult("running", createdAt, false),
+		existingResult("done", true),
+		existingResult("running", false),
 	)
 	task, resp := h.nextTask("a-1", time.Second)
 	require.NotNil(t, task, resp.body)
