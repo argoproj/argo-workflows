@@ -8,135 +8,16 @@ import (
 	"github.com/stretchr/testify/require"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 func TestExecuteWfLifeCycleHook(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: lifecycle-hook-bgsf6
-  namespace: argo
-  resourceVersion: "33638"
-spec:
-  entrypoint: main
-  hooks:
-    exit:
-      template: http
-    error:
-      expression: workflow.status == "Error"
-      template: http
-    running:
-      expression: workflow.status == "Running"
-      template: http
-  templates:
-  - name: main
-    steps:
-    - - name: step1
-        template: heads
-  - container:
-      args:
-      - echo "it was heads"
-      command:
-      - sh
-      - -c
-      image: alpine:3.23
-      name: ""
-    name: heads
-  - http:
-      url: https://raw.githubusercontent.com/argoproj/argo-workflows/4e450e250168e6b4d51a126b784e90b11a0162bc/pkg/apis/workflow/v1alpha1/generated.swagger.json
-    name: http
-status:
-  artifactRepositoryRef:
-    artifactRepository:
-      archiveLogs: true
-      s3:
-        accessKeySecret:
-          key: accesskey
-          name: my-minio-cred
-        bucket: my-bucket
-        endpoint: minio:9000
-        insecure: true
-        secretKeySecret:
-          key: secretkey
-          name: my-minio-cred
-    configMap: artifact-repositories
-    key: default-v1
-    namespace: argo
-  conditions:
-  - status: "False"
-    type: PodRunning
-  - status: "True"
-    type: Completed
-  finishedAt: "2022-01-26T19:25:42Z"
-  nodes:
-    lifecycle-hook-bgsf6:
-      children:
-      - lifecycle-hook-bgsf6-2367710970
-      displayName: lifecycle-hook-bgsf6
-      finishedAt: "2022-01-26T19:25:42Z"
-      id: lifecycle-hook-bgsf6
-      name: lifecycle-hook-bgsf6
-      outboundNodes:
-      - lifecycle-hook-bgsf6-3057272397
-      phase: Error
-      progress: 1/1
-      resourcesDuration:
-        cpu: 4
-        memory: 2
-      startedAt: "2022-01-26T19:23:48Z"
-      templateName: main
-      templateScope: local/lifecycle-hook-bgsf6
-      type: Steps
-    lifecycle-hook-bgsf6-2367710970:
-      boundaryID: lifecycle-hook-bgsf6
-      children:
-      - lifecycle-hook-bgsf6-3057272397
-      displayName: '[0]'
-      finishedAt: "2022-01-26T19:25:42Z"
-      id: lifecycle-hook-bgsf6-2367710970
-      name: lifecycle-hook-bgsf6[0]
-      phase: Error
-      progress: 1/1
-      resourcesDuration:
-        cpu: 4
-        memory: 2
-      startedAt: "2022-01-26T19:23:48Z"
-      templateScope: local/lifecycle-hook-bgsf6
-      type: StepGroup
-    lifecycle-hook-bgsf6-3057272397:
-      boundaryID: lifecycle-hook-bgsf6
-      displayName: step1
-      finishedAt: "2022-01-26T19:25:41Z"
-      hostNodeName: k3d-k3s-default-server-0
-      id: lifecycle-hook-bgsf6-3057272397
-      name: lifecycle-hook-bgsf6[0].step1
-      outputs:
-        artifacts:
-        - name: main-logs
-          s3:
-            key: lifecycle-hook-bgsf6/lifecycle-hook-bgsf6-3057272397/main.log
-        exitCode: "0"
-      phase: Error
-      progress: 1/1
-      resourcesDuration:
-        cpu: 4
-        memory: 2
-      startedAt: "2022-01-26T19:23:48Z"
-      templateName: heads
-      templateScope: local/lifecycle-hook-bgsf6
-      type: Pod
-  phase: Error
-  progress: 1/1
-  resourcesDuration:
-    cpu: 4
-    memory: 2
-  startedAt: "2022-01-26T19:23:48Z"
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/execute-wf-life-cycle-hook.yaml")
 
 	ctx := logging.TestContext(t.Context())
 	cancel, controller := newController(ctx, wf)
@@ -153,110 +34,7 @@ status:
 }
 
 func TestExecuteTmplLifeCycleHook(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: lifecycle-hook-tmpl-levelg8mqq
-  namespace: argo
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - hooks:
-          running:
-            expression: steps.step1.status == "Running"
-            template: http
-          error:
-            expression: steps.step1.status == "Error"
-            template: http
-        name: step1
-        template: echo
-  - container:
-      args:
-      - echo "it was heads"
-      command:
-      - sh
-      - -c
-      image: alpine:3.23
-    name: echo
-  - http:
-      url: https://raw.githubusercontent.com/argoproj/argo-workflows/4e450e250168e6b4d51a126b784e90b11a0162bc/pkg/apis/workflow/v1alpha1/generated.swagger.json
-    name: http
-status:
-  conditions:
-  - status: "False"
-    type: PodRunning
-  - status: "True"
-    type: Completed
-  finishedAt: "2022-01-26T21:28:37Z"
-  nodes:
-    lifecycle-hook-tmpl-levelg8mqq:
-      children:
-      - lifecycle-hook-tmpl-levelg8mqq-2902815070
-      displayName: lifecycle-hook-tmpl-levelg8mqq
-      finishedAt: "2022-01-26T21:28:37Z"
-      id: lifecycle-hook-tmpl-levelg8mqq
-      name: lifecycle-hook-tmpl-levelg8mqq
-      outboundNodes:
-      - lifecycle-hook-tmpl-levelg8mqq-3824639481
-      phase: Running
-      progress: 1/1
-      resourcesDuration:
-        cpu: 1
-        memory: 0
-      startedAt: "2022-01-26T21:28:33Z"
-      templateName: main
-      templateScope: local/lifecycle-hook-tmpl-levelg8mqq
-      type: Steps
-    lifecycle-hook-tmpl-levelg8mqq-2902815070:
-      boundaryID: lifecycle-hook-tmpl-levelg8mqq
-      children:
-      - lifecycle-hook-tmpl-levelg8mqq-3824639481
-      displayName: '[0]'
-      finishedAt: "2022-01-26T21:28:37Z"
-      id: lifecycle-hook-tmpl-levelg8mqq-2902815070
-      name: lifecycle-hook-tmpl-levelg8mqq[0]
-      phase: Running
-      progress: 1/1
-      resourcesDuration:
-        cpu: 1
-        memory: 0
-      startedAt: "2022-01-26T21:28:33Z"
-      templateScope: local/lifecycle-hook-tmpl-levelg8mqq
-      type: StepGroup
-    lifecycle-hook-tmpl-levelg8mqq-3824639481:
-      boundaryID: lifecycle-hook-tmpl-levelg8mqq
-      children:
-      - lifecycle-hook-tmpl-levelg8mqq-4216202210
-      displayName: step1
-      finishedAt: "2022-01-26T21:28:36Z"
-      hostNodeName: k3d-k3s-default-server-0
-      id: lifecycle-hook-tmpl-levelg8mqq-3824639481
-      name: lifecycle-hook-tmpl-levelg8mqq[0].step1
-      outputs:
-        artifacts:
-        - name: main-logs
-          s3:
-            key: lifecycle-hook-tmpl-levelg8mqq/lifecycle-hook-tmpl-levelg8mqq-3824639481/main.log
-        exitCode: "0"
-      phase: Running
-      progress: 1/1
-      resourcesDuration:
-        cpu: 1
-        memory: 0
-      startedAt: "2022-01-26T21:28:33Z"
-      templateName: echo
-      templateScope: local/lifecycle-hook-tmpl-levelg8mqq
-      type: Pod
-  phase: Running
-  progress: 1/1
-  resourcesDuration:
-    cpu: 1
-    memory: 0
-  startedAt: "2022-01-26T21:28:33Z"
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/execute-tmpl-life-cycle-hook.yaml")
 
 	ctx := logging.TestContext(t.Context())
 	cancel, controller := newController(ctx, wf)
@@ -271,282 +49,10 @@ status:
 	assert.Nil(t, node)
 }
 
-const wftWithHook = `
-apiVersion: argoproj.io/v1alpha1
-kind: WorkflowTemplate
-metadata:
-  name: workflow-template-whalesay-template
-  namespace: default
-spec:
-  hooks:
-    exit:
-      template: http
-    running:
-      expression: workflow.status == "Running"
-      template: http
-  templates:
-    - name: main
-      steps:
-        - - name: step-1
-            hooks:
-              exit:
-                expression: steps["step-1"].status == "Running"
-                template: http
-              error:
-                expression: steps["step-1"].status == "Error"
-                template: http
-            template: echo
-        - - name: step2
-            hooks:
-              exit:
-                expression: steps.step2.status == "Running"
-                template: http
-              error:
-                expression: steps.step2.status == "Error"
-                template: http
-            template: echo
-
-    - name: echo
-      container:
-        image: alpine:3.23
-        command: [sh, -c]
-        args: ["echo \"it was heads\""]
-
-    - name: http
-      http:
-        # url: http://dummy.restapiexample.com/api/v1/employees
-        url: "https://raw.githubusercontent.com/argoproj/argo-workflows/4e450e250168e6b4d51a126b784e90b11a0162bc/pkg/apis/workflow/v1alpha1/generated.swagger.json"
-  volumes:
-    - name: data
-      emptyDir: {}
-`
-
 func TestWorkflowTemplateRefWithHook(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: workflow-template-whalesay-template-hjgcg
-spec:
-  arguments:
-    parameters:
-    - name: message
-      value: test
-  entrypoint: main
-  workflowTemplateRef:
-    name: workflow-template-whalesay-template
-status:
-  conditions:
-  - status: "False"
-    type: PodRunning
-  - status: "True"
-    type: Completed
-  estimatedDuration: 6
-  finishedAt: "2022-01-28T00:09:11Z"
-  nodes:
-    workflow-template-whalesay-template-hjgcg:
-      children:
-      - workflow-template-whalesay-template-hjgcg-2088741593
-      displayName: workflow-template-whalesay-template-hjgcg
-      estimatedDuration: 4
-      finishedAt: "2022-01-28T00:09:11Z"
-      id: workflow-template-whalesay-template-hjgcg
-      name: workflow-template-whalesay-template-hjgcg
-      outboundNodes:
-      - workflow-template-whalesay-template-hjgcg-2492429498
-      phase: Running
-      progress: 2/2
-      resourcesDuration:
-        cpu: 2
-        memory: 0
-      startedAt: "2022-01-28T00:09:02Z"
-      templateName: main
-      templateScope: local/
-      type: Steps
-    workflow-template-whalesay-template-hjgcg-1408741:
-      boundaryID: workflow-template-whalesay-template-hjgcg
-      children:
-      - workflow-template-whalesay-template-hjgcg-1411106350
-      - workflow-template-whalesay-template-hjgcg-412929452
-      - workflow-template-whalesay-template-hjgcg-948010596
-      displayName: step-1
-      finishedAt: "2022-01-28T00:09:05Z"
-      hostNodeName: k3d-k3s-default-server-0
-      id: workflow-template-whalesay-template-hjgcg-1408741
-      name: workflow-template-whalesay-template-hjgcg[0].step-1
-      outputs:
-        artifacts:
-        - name: main-logs
-          s3:
-            key: workflow-template-whalesay-template-hjgcg/workflow-template-whalesay-template-hjgcg-1408741/main.log
-        exitCode: "0"
-      phase: Running
-      progress: 1/1
-      resourcesDuration:
-        cpu: 1
-        memory: 0
-      startedAt: "2022-01-28T00:09:02Z"
-      templateName: echo
-      templateScope: local/
-      type: Pod
-    workflow-template-whalesay-template-hjgcg-948010596:
-      boundaryID: workflow-template-whalesay-template-hjgcg
-      children:
-      - workflow-template-whalesay-template-hjgcg-2492429498
-      displayName: '[1]'
-      finishedAt: "2022-01-28T00:09:11Z"
-      id: workflow-template-whalesay-template-hjgcg-948010596
-      name: workflow-template-whalesay-template-hjgcg[1]
-      phase: Running
-      progress: 1/1
-      resourcesDuration:
-        cpu: 1
-        memory: 0
-      startedAt: "2022-01-28T00:09:07Z"
-      templateScope: local/
-      type: StepGroup
-    workflow-template-whalesay-template-hjgcg-2088741593:
-      boundaryID: workflow-template-whalesay-template-hjgcg
-      children:
-      - workflow-template-whalesay-template-hjgcg-1408741
-      displayName: '[0]'
-      finishedAt: "2022-01-28T00:09:07Z"
-      id: workflow-template-whalesay-template-hjgcg-2088741593
-      name: workflow-template-whalesay-template-hjgcg[0]
-      phase: Running
-      progress: 2/2
-      resourcesDuration:
-        cpu: 2
-        memory: 0
-      startedAt: "2022-01-28T00:09:02Z"
-      templateScope: local/
-      type: StepGroup
-    workflow-template-whalesay-template-hjgcg-2492429498:
-      boundaryID: workflow-template-whalesay-template-hjgcg
-      children:
-      - workflow-template-whalesay-template-hjgcg-369778373
-      - workflow-template-whalesay-template-hjgcg-2107567333
-      displayName: step2
-      finishedAt: "2022-01-28T00:09:10Z"
-      hostNodeName: k3d-k3s-default-server-0
-      id: workflow-template-whalesay-template-hjgcg-2492429498
-      name: workflow-template-whalesay-template-hjgcg[1].step2
-      outputs:
-        artifacts:
-        - name: main-logs
-          s3:
-            key: workflow-template-whalesay-template-hjgcg/workflow-template-whalesay-template-hjgcg-2492429498/main.log
-        exitCode: "0"
-      phase: Running
-      progress: 1/1
-      resourcesDuration:
-        cpu: 1
-        memory: 0
-      startedAt: "2022-01-28T00:09:07Z"
-      templateName: echo
-      templateScope: local/
-      type: Pod
-  phase: Running
-  progress: 2/2
-  resourcesDuration:
-    cpu: 2
-    memory: 0
-  startedAt: "2022-01-28T00:09:02Z"
-  storedTemplates:
-    namespaced/workflow-template-whalesay-template/echo:
-      container:
-        args:
-        - echo "it was heads"
-        command:
-        - sh
-        - -c
-        image: alpine:3.23
-        name: ""
-        resources: {}
-      inputs: {}
-      metadata: {}
-      name: echo
-      outputs: {}
-    namespaced/workflow-template-whalesay-template/main:
-      inputs: {}
-      metadata: {}
-      name: main
-      outputs: {}
-      steps:
-      - - hooks:
-            exit:
-              expression: steps["step-1"].status == "Running"
-              template: http
-            success:
-              expression: steps["step-1"].status == "Succeeded"
-              template: http
-          name: step-1
-          template: echo
-      - - hooks:
-            exit:
-              expression: steps.step2.status == "Running"
-              template: http
-            success:
-              expression: steps.step2.status == "Succeeded"
-              template: http
-          name: step2
-          template: echo
-  storedWorkflowTemplateSpec:
-    activeDeadlineSeconds: 300
-    arguments:
-      parameters:
-      - name: message
-        value: test
-    entrypoint: main
-    hooks:
-      exit:
-        template: http
-      running:
-        expression: workflow.status == "Running"
-        template: http
-    podSpecPatch: |
-      terminationGracePeriodSeconds: 3
-    templates:
-    - name: main
-      steps:
-      - - hooks:
-            exit:
-              template: http
-            error:
-              expression: steps["step-1"].status == "Error"
-              template: http
-          name: step-1
-          template: echo
-      - - hooks:
-            exit:
-              expression: steps.step2.status == "Running"
-              template: http
-            error:
-              expression: steps.step2.status == "Error"
-              template: http
-          name: step2
-          template: echo
-    - container:
-        args:
-        - echo "it was heads"
-        command:
-        - sh
-        - -c
-        image: alpine:3.23
-        name: ""
-      name: echo
-    - http:
-        url: https://raw.githubusercontent.com/argoproj/argo-workflows/4e450e250168e6b4d51a126b784e90b11a0162bc/pkg/apis/workflow/v1alpha1/generated.swagger.json
-      name: http
-    ttlStrategy:
-      secondsAfterCompletion: 600
-    volumes:
-    - emptyDir: {}
-      name: data
-    workflowTemplateRef:
-      name: workflow-template-whalesay-template
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/workflow-template-ref-with-hook.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf, wfv1.MustUnmarshalWorkflowTemplate(wftWithHook))
+	cancel, controller := newController(ctx, wf, wfv1.MustUnmarshalWorkflowTemplate("@testdata/hooks/wft-with-hook.yaml"))
 	defer cancel()
 
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
@@ -557,221 +63,9 @@ status:
 }
 
 func TestTemplateRefWithHook(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: workflow-template-whalesay-template-1
-  namespace: default
-spec:
-
-  entrypoint: main
-
-  templates:
-  - name: main
-    steps:
-    - - hooks:
-          exit:
-            expression: steps["step-1"].status == "Running"
-            templateRef:
-              name: workflow-template-whalesay-template
-              template: http
-          error:
-            expression: steps["step-1"].status == "Error"
-            template: ""
-            templateRef:
-              name: workflow-template-whalesay-template
-              template: http
-        name: step-1
-        templateRef:
-          name: workflow-template-whalesay-template
-          template: main
-  ttlStrategy:
-    secondsAfterCompletion: 600
-status:
-  conditions:
-  - status: "False"
-    type: PodRunning
-  - status: "True"
-    type: Completed
-  finishedAt: "2022-01-28T07:01:04Z"
-  nodes:
-    workflow-template-whalesay-template-1:
-      children:
-      - workflow-template-whalesay-template-1-1761665519
-      displayName: workflow-template-whalesay-template-1
-      finishedAt: "2022-01-28T07:01:04Z"
-      id: workflow-template-whalesay-template-1
-      name: workflow-template-whalesay-template-1
-      outboundNodes:
-      - workflow-template-whalesay-template-1-79192944
-      phase: Running
-      progress: 2/2
-      resourcesDuration:
-        cpu: 3
-        memory: 0
-      startedAt: "2022-01-28T07:00:55Z"
-      templateName: main
-      templateScope: local/workflow-template-whalesay-template-1
-      type: Steps
-    workflow-template-whalesay-template-1-1236010667:
-      boundaryID: workflow-template-whalesay-template-1-1438125631
-      children:
-      - workflow-template-whalesay-template-1-2715724931
-      displayName: '[0]'
-      finishedAt: "2022-01-28T07:01:00Z"
-      id: workflow-template-whalesay-template-1-1236010667
-      name: workflow-template-whalesay-template-1[0].step-1[0]
-      phase: Running
-      progress: 2/2
-      resourcesDuration:
-        cpu: 3
-        memory: 0
-      startedAt: "2022-01-28T07:00:55Z"
-      templateScope: namespaced/workflow-template-whalesay-template
-      type: StepGroup
-    workflow-template-whalesay-template-1-1438125631:
-      boundaryID: workflow-template-whalesay-template-1
-      children:
-      - workflow-template-whalesay-template-1-1236010667
-      - workflow-template-whalesay-template-1-986640140
-      - workflow-template-whalesay-template-1-1359034694
-      displayName: step-1
-      finishedAt: "2022-01-28T07:01:04Z"
-      id: workflow-template-whalesay-template-1-1438125631
-      name: workflow-template-whalesay-template-1[0].step-1
-      outboundNodes:
-      - workflow-template-whalesay-template-1-79192944
-      phase: Running
-      progress: 2/2
-      resourcesDuration:
-        cpu: 3
-        memory: 0
-      startedAt: "2022-01-28T07:00:55Z"
-      templateRef:
-        name: workflow-template-whalesay-template
-        template: main
-      templateScope: local/workflow-template-whalesay-template-1
-      type: Steps
-    workflow-template-whalesay-template-1-1761665519:
-      boundaryID: workflow-template-whalesay-template-1
-      children:
-      - workflow-template-whalesay-template-1-1438125631
-      displayName: '[0]'
-      finishedAt: "2022-01-28T07:01:04Z"
-      id: workflow-template-whalesay-template-1-1761665519
-      name: workflow-template-whalesay-template-1[0]
-      phase: Running
-      progress: 2/2
-      resourcesDuration:
-        cpu: 3
-        memory: 0
-      startedAt: "2022-01-28T07:00:55Z"
-      templateScope: local/workflow-template-whalesay-template-1
-      type: StepGroup
-    workflow-template-whalesay-template-1-2377035854:
-      boundaryID: workflow-template-whalesay-template-1-1438125631
-      children:
-      - workflow-template-whalesay-template-1-79192944
-      displayName: '[1]'
-      finishedAt: "2022-01-28T07:01:04Z"
-      id: workflow-template-whalesay-template-1-2377035854
-      name: workflow-template-whalesay-template-1[0].step-1[1]
-      phase: Running
-      progress: 1/1
-      resourcesDuration:
-        cpu: 2
-        memory: 0
-      startedAt: "2022-01-28T07:01:00Z"
-      templateScope: namespaced/workflow-template-whalesay-template
-      type: StepGroup
-    workflow-template-whalesay-template-1-2715724931:
-      boundaryID: workflow-template-whalesay-template-1-1438125631
-      children:
-      - workflow-template-whalesay-template-1-3456567280
-      - workflow-template-whalesay-template-1-1403479850
-      - workflow-template-whalesay-template-1-2377035854
-      displayName: step-1
-      finishedAt: "2022-01-28T07:00:58Z"
-      hostNodeName: k3d-k3s-default-server-0
-      id: workflow-template-whalesay-template-1-2715724931
-      name: workflow-template-whalesay-template-1[0].step-1[0].step-1
-      outputs:
-        artifacts:
-        - name: main-logs
-          s3:
-            key: workflow-template-whalesay-template-1/workflow-template-whalesay-template-1-2715724931/main.log
-        exitCode: "0"
-      phase: Running
-      progress: 1/1
-      resourcesDuration:
-        cpu: 1
-        memory: 0
-      startedAt: "2022-01-28T07:00:55Z"
-      templateName: echo
-      templateScope: namespaced/workflow-template-whalesay-template
-      type: Pod
-  phase: Running
-  progress: 2/2
-  resourcesDuration:
-    cpu: 3
-    memory: 0
-  startedAt: "2022-01-28T07:00:55Z"
-  storedTemplates:
-    namespaced/workflow-template-whalesay-template/echo:
-      container:
-        args:
-        - echo "it was heads"
-        command:
-        - sh
-        - -c
-        image: alpine:3.23
-        name: ""
-        resources: {}
-      inputs: {}
-      metadata: {}
-      name: echo
-      outputs: {}
-    namespaced/workflow-template-whalesay-template/http:
-      http:
-        url: https://raw.githubusercontent.com/argoproj/argo-workflows/4e450e250168e6b4d51a126b784e90b11a0162bc/pkg/apis/workflow/v1alpha1/generated.swagger.json
-      inputs: {}
-      metadata: {}
-      name: http
-      outputs: {}
-    namespaced/workflow-template-whalesay-template/main:
-      inputs: {}
-      metadata: {}
-      name: main
-      outputs: {}
-      steps:
-      - - arguments: {}
-          hooks:
-            exit:
-              arguments: {}
-              expression: steps["step-1"].status == "Running"
-              template: http
-            error:
-              arguments: {}
-              expression: steps["step-1"].status == "Error"
-              template: http
-          name: step-1
-          template: echo
-      - - arguments: {}
-          hooks:
-            exit:
-              arguments: {}
-              expression: steps.step2.status == "Running"
-              template: http
-            error:
-              arguments: {}
-              expression: steps.step2.status == "Error"
-              template: http
-          name: step2
-          template: echo
-
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/template-ref-with-hook.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf, wfv1.MustUnmarshalWorkflowTemplate(wftWithHook))
+	cancel, controller := newController(ctx, wf, wfv1.MustUnmarshalWorkflowTemplate("@testdata/hooks/wft-with-hook.yaml"))
 	defer cancel()
 
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
@@ -785,156 +79,9 @@ status:
 }
 
 func TestWfTemplateRefWithHook(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: lifecycle-hook-fh7t4
-  namespace: argo
-spec:
-  workflowTemplateRef:
-    name: lifecycle-hook
-status:
-  conditions:
-  - status: "False"
-    type: PodRunning
-  - status: "True"
-    type: Completed
-  estimatedDuration: 7
-  nodes:
-    lifecycle-hook-fh7t4:
-      children:
-      - lifecycle-hook-fh7t4-2818004451
-      - lifecycle-hook-fh7t4-4144954648
-      displayName: lifecycle-hook-fh7t4
-      estimatedDuration: 5
-      finishedAt: "2022-03-25T05:45:49Z"
-      id: lifecycle-hook-fh7t4
-      name: lifecycle-hook-fh7t4
-      outboundNodes:
-      - lifecycle-hook-fh7t4-3883827164
-      phase: Running
-      progress: 2/2
-      resourcesDuration:
-        cpu: 2
-        memory: 0
-      startedAt: "2022-03-25T05:45:45Z"
-      templateName: main
-      templateScope: local/
-      type: Steps
-    lifecycle-hook-fh7t4-2818004451:
-      boundaryID: lifecycle-hook-fh7t4
-      children:
-      - lifecycle-hook-fh7t4-3883827164
-      displayName: '[0]'
-      estimatedDuration: 5
-      finishedAt: "2022-03-25T05:45:49Z"
-      id: lifecycle-hook-fh7t4-2818004451
-      name: lifecycle-hook-fh7t4[0]
-      phase: Running
-      progress: 1/1
-      resourcesDuration:
-        cpu: 2
-        memory: 0
-      startedAt: "2022-03-25T05:45:45Z"
-      templateScope: local/
-      type: StepGroup
-    lifecycle-hook-fh7t4-3883827164:
-      boundaryID: lifecycle-hook-fh7t4
-      displayName: step1
-      estimatedDuration: 4
-      finishedAt: "2022-03-25T05:45:47Z"
-      hostNodeName: k3d-k3s-default-server-0
-      id: lifecycle-hook-fh7t4-3883827164
-      name: lifecycle-hook-fh7t4[0].step1
-      outputs:
-        artifacts:
-        - name: main-logs
-          s3:
-            key: lifecycle-hook-fh7t4/lifecycle-hook-fh7t4-3883827164/main.log
-        exitCode: "0"
-      phase: Running
-      progress: 1/1
-      resourcesDuration:
-        cpu: 2
-        memory: 0
-      startedAt: "2022-03-25T05:45:45Z"
-      templateName: heads
-      templateScope: local/
-      type: Pod
-  phase: Running
-  storedTemplates:
-    namespaced/lifecycle-hook/heads:
-      container:
-        args:
-        - echo "it was heads"
-        command:
-        - sh
-        - -c
-        image: alpine:3.23
-        name: ""
-        resources: {}
-      inputs: {}
-      metadata: {}
-      name: heads
-      outputs: {}
-    namespaced/lifecycle-hook/main:
-      inputs: {}
-      metadata: {}
-      name: main
-      outputs: {}
-      steps:
-      - - arguments: {}
-          name: step1
-          template: heads
-  storedWorkflowTemplateSpec:
-    activeDeadlineSeconds: 300
-    arguments: {}
-    entrypoint: main
-    hooks:
-      exit:
-        arguments: {}
-        template: http
-      Failed:
-        arguments: {}
-        expression: workflow.status == "Failed"
-        template: http
-    podSpecPatch: |
-      terminationGracePeriodSeconds: 3
-    templates:
-    - inputs: {}
-      metadata: {}
-      name: main
-      outputs: {}
-      steps:
-      - - arguments: {}
-          name: step1
-          template: heads
-    - container:
-        args:
-        - echo "it was heads"
-        command:
-        - sh
-        - -c
-        image: alpine:3.23
-        name: ""
-        resources: {}
-      inputs: {}
-      metadata: {}
-      name: heads
-      outputs: {}
-    - http:
-        url: http://dummy.restapiexample.com/api/v1/employees
-      inputs: {}
-      metadata: {}
-      name: http
-      outputs: {}
-    ttlStrategy:
-      secondsAfterCompletion: 600
-    workflowTemplateRef:
-      name: lifecycle-hook
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/wf-template-ref-with-hook.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf, wfv1.MustUnmarshalWorkflowTemplate(wftWithHook))
+	cancel, controller := newController(ctx, wf, wfv1.MustUnmarshalWorkflowTemplate("@testdata/hooks/wft-with-hook.yaml"))
 	defer cancel()
 
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
@@ -945,39 +92,7 @@ status:
 }
 
 func TestWfHookHasFailures(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: hook-failures
-  namespace: argo
-spec:
-  entrypoint: intentional-fail
-  hooks:
-    failure:
-      expression: workflow.status == "Failed"
-      template: message
-      arguments:
-        parameters:
-          - name: message
-            value: |
-              Workflow {{ workflow.name }} {{ workflow.status }} {{ workflow.failures }}
-  templates:
-    - name: intentional-fail
-      container:
-        image: alpine:3.23
-        command: [sh, -c]
-        args: ["echo intentional failure; exit 1"]
-    - name: message
-      inputs:
-        parameters:
-          - name: message
-      script:
-        image: alpine:3.23
-        command: [sh]
-        source: |
-          echo {{ inputs.parameters.message }}
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/wf-hook-has-failures.yaml")
 
 	ctx := logging.TestContext(t.Context())
 	cancel, controller := newController(ctx, wf)
@@ -993,7 +108,7 @@ spec:
 	assert.NotNil(t, node)
 	assert.Contains(t,
 		woc.globalParams()[varkeys.WorkflowFailures.Template()],
-		`[{\"displayName\":\"hook-failures\",\"message\":\"Pod failed\",\"templateName\":\"intentional-fail\",\"phase\":\"Failed\",\"podName\":\"hook-failures\"`,
+		`[{\"displayName\":\"hook-failures\",\"message\":\"Pod failed\",\"templateName\":\"intentional-fail\",\"phase\":\"Failed\",\"podName\":\"hook-failures\",\"taskName\":\"hook-failures\"`,
 	)
 	assert.Equal(t, wfv1.NodePending, node.Phase)
 	makePodsPhase(ctx, woc, apiv1.PodFailed)
@@ -1007,25 +122,7 @@ spec:
 }
 
 func TestWfHookNoExpression(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: hook-failures
-  namespace: argo
-spec:
-  entrypoint: message
-  hooks:
-    failure:
-      template: message
-  templates:
-    - name: message
-      script:
-        image: alpine:3.23
-        command: [sh]
-        source: |
-          echo Hi
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/wf-hook-no-expression.yaml")
 
 	ctx := logging.TestContext(t.Context())
 	cancel, controller := newController(ctx, wf)
@@ -1042,29 +139,7 @@ spec:
 }
 
 func TestStepHookNoExpression(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: hook-failures
-  namespace: argo
-spec:
-  entrypoint: main
-  templates:
-    - name: main
-      steps:
-        - - name: step-1
-            template: message
-            hooks:
-              foo:
-                template: message
-    - name: message
-      script:
-        image: alpine:3.23
-        command: [sh]
-        source: |
-          echo Hi
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/step-hook-no-expression.yaml")
 
 	ctx := logging.TestContext(t.Context())
 	cancel, controller := newController(ctx, wf)
@@ -1081,36 +156,7 @@ spec:
 }
 
 func TestWfHookWfWaitForTriggeredHook(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: hook-running
-  namespace: argo
-spec:
-  entrypoint: main
-  hooks:
-    running:
-      expression: workflow.status == "Running"
-      template: sleep
-    # This hook never triggered by following test.
-    # To guarantee workflow does not wait forever for untriggered hooks.
-    failure:
-      expression: workflow.status == "Failed"
-      template: sleep
-  templates:
-    - name: main
-      container:
-        image: alpine:3.23
-        command: [sh, -c]
-        args: ["echo", "This template finish fastest"]
-    - name: sleep
-      script:
-        image: alpine:3.23
-        command: [sh]
-        source: |
-          sleep 10
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/wf-hook-wf-wait-for-triggered-hook.yaml")
 
 	// Setup
 	ctx := logging.TestContext(t.Context())
@@ -1169,38 +215,7 @@ spec:
 }
 
 func TestWfTemplHookWfWaitForTriggeredHook(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: hook-running
-spec:
-  entrypoint: main
-  templates:
-    - name: main
-      steps:
-        - - name: job
-            template: exit0
-            hooks:
-              running:
-                expression: steps['job'].status == "Running"
-                template: hook
-              failed:
-                expression: steps['job'].status == "Failed"
-                template: hook
-    - name: hook
-      script:
-        image: alpine:3.23
-        command: [/bin/sh]
-        source: |
-          sleep 5
-    - name: exit0
-      script:
-        image: alpine:3.23
-        command: [/bin/sh]
-        source: |
-          exit 0
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/wf-templ-hook-wf-wait-for-triggered-hook.yaml")
 
 	// Setup
 	ctx := logging.TestContext(t.Context())
@@ -1259,62 +274,13 @@ spec:
 	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
 }
 
-var stepsSkippedRefExitHook = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: steps-skipped-ref-exit-hook
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: producer
-        template: produce
-        when: "false"
-    - - name: work
-        template: simple
-        hooks:
-          exit:
-            template: consume
-            arguments:
-              parameters:
-              - name: in
-                value: "{{steps.producer.outputs.parameters.msg}}"
-              - name: in2
-                value: "{{= steps.producer.outputs.parameters.msg ?? 'hook-fallback'}}"
-  - name: produce
-    outputs:
-      parameters:
-      - name: msg
-        valueFrom:
-          path: /tmp/out.txt
-    container:
-      image: alpine:3.23
-      command: [sh, -c]
-      args: ["echo hello > /tmp/out.txt"]
-  - name: simple
-    container:
-      image: alpine:3.23
-      command: [echo, "hello"]
-  - name: consume
-    inputs:
-      parameters:
-      - name: in
-        default: "FALLBACK"
-      - name: in2
-    container:
-      image: alpine:3.23
-      command: [echo, "{{inputs.parameters.in}} {{inputs.parameters.in2}}"]
-`
-
 // TestExitHookSkippedOutputAbsenceSemantics verifies that hook/exit-handler arguments mirror the
 // task/step absence semantics for a skipped node's defaultless output: a pure reference is dropped
 // so the hook template's own input default applies, and an inline `??` expression sees the absent
 // (nil) optional and falls back, instead of both being clobbered with "".
 func TestExitHookSkippedOutputAbsenceSemantics(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	wf := wfv1.MustUnmarshalWorkflow(stepsSkippedRefExitHook)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/steps-skipped-ref-exit-hook.yaml")
 	cancel, controller := newController(ctx, wf)
 	defer cancel()
 
@@ -1342,4 +308,308 @@ func TestExitHookSkippedOutputAbsenceSemantics(t *testing.T) {
 	require.NotNil(t, in2)
 	require.NotNil(t, in2.Value)
 	assert.Equal(t, "hook-fallback", in2.Value.String(), "?? must fire on the absent optional in hook arguments")
+}
+
+// A retried hook must not be counted as an attempt of the node it hooks.
+func TestRetriedHookIsNotCountedAsAttempt(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		workflow  string
+		retryNode string
+		hookNode  string
+		// hookRetried: the hook has a retryStrategy, so its pod is "<hookNode>(0)".
+		hookRetried bool
+	}{
+		{
+			// Issue #15163's example. The hook has no retryStrategy, so this guards #16290 (no re-run while the hook runs).
+			name:      "workflow level hook, template retryStrategy",
+			workflow:  "@testdata/hooks/wf-hook-retry-running-hook.yaml",
+			retryNode: "wf-hook-retry-running-hook",
+			hookNode:  "wf-hook-retry-running-hook.hooks.running",
+		},
+		{
+			name:        "workflow level hook, spec retryStrategy",
+			workflow:    "@testdata/hooks/wf-hook-spec-retry-running-hook.yaml",
+			retryNode:   "wf-hook-spec-retry-running-hook",
+			hookNode:    "wf-hook-spec-retry-running-hook.hooks.running",
+			hookRetried: true,
+		},
+		{
+			name:        "step level hook",
+			workflow:    "@testdata/hooks/step-hook-retry-running-hook.yaml",
+			retryNode:   "step-hook-retry-running-hook(0)[0].step",
+			hookNode:    "step-hook-retry-running-hook(0)[0].step.hooks.running",
+			hookRetried: true,
+		},
+		{
+			// Memoization creates the hook node before handleRetries does.
+			name:        "step level memoized hook",
+			workflow:    "@testdata/hooks/step-hook-retry-memoized-running-hook.yaml",
+			retryNode:   "step-hook-retry-memoized-running-hook(0)[0].step",
+			hookNode:    "step-hook-retry-memoized-running-hook(0)[0].step.hooks.running",
+			hookRetried: true,
+		},
+		{
+			name:        "dag task hook",
+			workflow:    "@testdata/hooks/dag-hook-retry-running-hook.yaml",
+			retryNode:   "dag-hook-retry-running-hook(0).task",
+			hookNode:    "dag-hook-retry-running-hook(0).task.hooks.running",
+			hookRetried: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			wf := wfv1.MustUnmarshalWorkflow(tt.workflow)
+			ctx := logging.TestContext(t.Context())
+			cancel, controller := newController(ctx, wf)
+			defer cancel()
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+			woc.operate(ctx)
+
+			hookPod := tt.hookNode
+			if tt.hookRetried {
+				hookPod += "(0)"
+			}
+
+			// The first attempt succeeds while the hook keeps running.
+			setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+				if node.Name == tt.retryNode+"(0)" {
+					return apiv1.PodSucceeded
+				}
+				return apiv1.PodRunning
+			})
+			// Reconcile 0 completes the retry node; reconcile 1 must leave it alone.
+			for i := range 2 {
+				woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+				woc.operate(ctx)
+
+				retryNode := woc.wf.Status.Nodes.FindByName(tt.retryNode)
+				require.NotNil(t, retryNode, "reconcile %d", i)
+				assert.Equal(t, wfv1.NodeSucceeded, retryNode.Phase, "reconcile %d", i)
+				assert.Len(t, getChildNodeIdsRetried(retryNode, woc.wf.Status.Nodes), 1, "reconcile %d: the retry node must have a single attempt", i)
+				hookNode := woc.wf.Status.Nodes.FindByName(tt.hookNode)
+				require.NotNil(t, hookNode, "reconcile %d", i)
+				assert.False(t, hookNode.Fulfilled(), "reconcile %d: the hook must still be running", i)
+				assert.Equal(t, &wfv1.NodeFlag{Hooked: true}, hookNode.NodeFlag, "reconcile %d: the hook must not be flagged as an attempt", i)
+				if tt.hookRetried {
+					hookAttempt := woc.wf.Status.Nodes.FindByName(hookPod)
+					require.NotNil(t, hookAttempt, "reconcile %d", i)
+					assert.Equal(t, &wfv1.NodeFlag{Hooked: true, Retried: true}, hookAttempt.NodeFlag, "reconcile %d", i)
+				}
+				assert.ElementsMatch(t, []string{tt.retryNode + "(0)", hookPod}, r4PodNodeNames(ctx, t, woc), "reconcile %d: only the attempt and the hook must have run", i)
+				assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, "reconcile %d", i)
+			}
+
+			makePodsPhase(ctx, woc, apiv1.PodSucceeded)
+			woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+			woc.operate(ctx)
+			assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
+		})
+	}
+}
+
+// A retried exit hook must not be flagged Retried. The workflow succeeds either
+// way, so only the flags and attempt count catch it.
+func TestRetriedExitHookIsNotCountedAsAttempt(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		workflow  string
+		retryNode string
+		hookNode  string
+	}{
+		{
+			name:      "step exit hook",
+			workflow:  "@testdata/hooks/step-exit-hook-retry.yaml",
+			retryNode: "step-exit-hook-retry(0)[0].step",
+			hookNode:  "step-exit-hook-retry(0)[0].step.onExit",
+		},
+		{
+			name:      "workflow onExit",
+			workflow:  "@testdata/hooks/wf-on-exit-retry.yaml",
+			retryNode: "wf-on-exit-retry",
+			hookNode:  "wf-on-exit-retry.onExit",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			wf := wfv1.MustUnmarshalWorkflow(tt.workflow)
+			ctx := logging.TestContext(t.Context())
+			cancel, controller := newController(ctx, wf)
+			defer cancel()
+			woc := operateUntilFulfilled(t, newWorkflowOperationCtx(ctx, wf, controller), apiv1.PodSucceeded, 4)
+			assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
+
+			retryNode := woc.wf.Status.Nodes.FindByName(tt.retryNode)
+			require.NotNil(t, retryNode)
+			assert.Len(t, getChildNodeIdsRetried(retryNode, woc.wf.Status.Nodes), 1, "the retry node must have a single attempt")
+			hookNode := woc.wf.Status.Nodes.FindByName(tt.hookNode)
+			require.NotNil(t, hookNode)
+			assert.Equal(t, &wfv1.NodeFlag{Hooked: true}, hookNode.NodeFlag, "the hook must not be flagged as an attempt")
+			hookAttempt := woc.wf.Status.Nodes.FindByName(tt.hookNode + "(0)")
+			require.NotNil(t, hookAttempt)
+			assert.Equal(t, &wfv1.NodeFlag{Hooked: true, Retried: true}, hookAttempt.NodeFlag)
+			assert.ElementsMatch(t, []string{tt.retryNode + "(0)", tt.hookNode + "(0)"}, r4PodNodeNames(ctx, t, woc))
+		})
+	}
+}
+
+// A hook saved as {Hooked, Retried} by an older controller must not be counted
+// as an attempt.
+func TestLegacyRetriedHookFlagIsNotCountedAsAttempt(t *testing.T) {
+	const (
+		retryNode = "step-hook-retry-running-hook(0)[0].step"
+		hookNode  = retryNode + ".hooks.running"
+	)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/step-hook-retry-running-hook.yaml")
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	makePodsPhase(ctx, woc, apiv1.PodRunning)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+
+	// Simulate a hook saved by an older controller.
+	hook := woc.wf.Status.Nodes.FindByName(hookNode)
+	require.NotNil(t, hook)
+	hook.NodeFlag = &wfv1.NodeFlag{Hooked: true, Retried: true}
+	woc.wf.Status.Nodes.Set(ctx, hook.ID, *hook)
+
+	setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if node.Name == retryNode+"(0)" {
+			return apiv1.PodSucceeded
+		}
+		return apiv1.PodRunning
+	})
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+
+	step := woc.wf.Status.Nodes.FindByName(retryNode)
+	require.NotNil(t, step)
+	assert.Equal(t, wfv1.NodeSucceeded, step.Phase)
+	assert.Len(t, getChildNodeIdsRetried(step, woc.wf.Status.Nodes), 1, "the saved hook must not count as an attempt")
+	assert.ElementsMatch(t, []string{retryNode + "(0)", hookNode + "(0)"}, r4PodNodeNames(ctx, t, woc))
+
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
+}
+
+// An older controller counted a retried hook as an attempt, so it numbered the
+// attempt after (0) as (2). With the hook no longer counted, the next attempt
+// must not be numbered (2) again.
+func TestLegacyGapInRetryAttemptsIsNotReused(t *testing.T) {
+	const (
+		retryNode = "step-hook-retry-running-hook(0)[0].step"
+		hookNode  = retryNode + ".hooks.running"
+	)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/step-hook-retry-running-hook.yaml")
+	limit := intstr.FromInt32(5)
+	wf.Spec.RetryStrategy.Limit = &limit
+	run := wf.GetTemplateByName("run")
+	require.NotNil(t, run)
+	run.Container.Args = []string{"retries={{retries}}"}
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	makePodsPhase(ctx, woc, apiv1.PodRunning)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+
+	// Simulate what an older controller saved: the hook flagged as an attempt,
+	// and a failed attempt numbered (2), after (0) and the hook.
+	hook := woc.wf.Status.Nodes.FindByName(hookNode)
+	require.NotNil(t, hook)
+	hook.NodeFlag = &wfv1.NodeFlag{Hooked: true, Retried: true}
+	woc.wf.Status.Nodes.Set(ctx, hook.ID, *hook)
+	first := woc.wf.Status.Nodes.FindByName(retryNode + "(0)")
+	require.NotNil(t, first)
+	gapped := first.DeepCopy()
+	gapped.Name = retryNode + "(2)"
+	gapped.DisplayName = "step(2)"
+	gapped.ID = woc.wf.NodeID(gapped.Name)
+	gapped.Phase = wfv1.NodeFailed
+	gapped.FinishedAt = metav1.Now()
+	woc.wf.Status.Nodes.Set(ctx, gapped.ID, *gapped)
+	step := woc.wf.Status.Nodes.FindByName(retryNode)
+	require.NotNil(t, step)
+	require.Equal(t, []string{first.ID, hook.ID}, step.Children)
+	step.Children = append(step.Children, gapped.ID)
+	woc.wf.Status.Nodes.Set(ctx, step.ID, *step)
+
+	// (0) fails too, with retries left.
+	setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if node.Name == retryNode+"(0)" {
+			return apiv1.PodFailed
+		}
+		return apiv1.PodRunning
+	})
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+
+	step = woc.wf.Status.Nodes.FindByName(retryNode)
+	require.NotNil(t, step)
+	assert.Equal(t, wfv1.NodeRunning, step.Phase, step.Message)
+	assert.NotNil(t, woc.wf.Status.Nodes.FindByName(retryNode+"(3)"), "the next attempt must be (3)")
+	pods, err := listPods(ctx, woc)
+	require.NoError(t, err)
+	var args []string
+	for _, pod := range pods.Items {
+		if pod.Annotations[common.AnnotationKeyNodeName] == retryNode+"(3)" {
+			for _, c := range pod.Spec.Containers {
+				if c.Name == common.MainContainerName {
+					args = c.Args
+				}
+			}
+		}
+	}
+	assert.Contains(t, args, "retries=3", "{{retries}} must match the attempt's number")
+}
+
+// Issue #13233: with templateDefaults.retryStrategy, the workflow-level hook
+// is retried too. It must not use up the entrypoint's only retry.
+func TestTemplateDefaultsRetryWithWorkflowHook(t *testing.T) {
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/wf-hook-template-defaults-retry.yaml")
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	// The entrypoint keeps failing while the hook runs.
+	for i := range 3 {
+		setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+			if node.TemplateName == "main" {
+				return apiv1.PodFailed
+			}
+			return apiv1.PodRunning
+		})
+		woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+		woc.operate(ctx)
+		require.NotEqual(t, wfv1.WorkflowError, woc.wf.Status.Phase, "reconcile %d", i)
+	}
+
+	root := woc.wf.Status.Nodes.FindByName(wf.Name)
+	require.NotNil(t, root)
+	assert.Equal(t, wfv1.NodeFailed, root.Phase)
+	assert.Len(t, getChildNodeIdsRetried(root, woc.wf.Status.Nodes), 2, "the entrypoint must be retried once")
+	assert.ElementsMatch(t, []string{wf.Name + "(0)", wf.Name + "(1)", wf.Name + ".hooks.running(0)"}, r4PodNodeNames(ctx, t, woc))
+}
+
+// Issue #14058: with spec.retryStrategy and a DAG entrypoint, the workflow-level
+// hook must not start a second run of the DAG.
+func TestSpecRetryDAGWithWorkflowHook(t *testing.T) {
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/wf-hook-spec-retry-dag.yaml")
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	woc := operateUntilFulfilled(t, newWorkflowOperationCtx(ctx, wf, controller), apiv1.PodSucceeded, 8)
+
+	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
+	root := woc.wf.Status.Nodes.FindByName(wf.Name)
+	require.NotNil(t, root)
+	assert.Len(t, getChildNodeIdsRetried(root, woc.wf.Status.Nodes), 1, "the DAG must run once")
+	assert.ElementsMatch(t, []string{wf.Name + "(0).a(0)", wf.Name + "(0).b(0)", wf.Name + ".hooks.running(0)"}, r4PodNodeNames(ctx, t, woc))
+	assert.Empty(t, r4UnfulfilledTyped(woc.wf), "every node must finish")
 }

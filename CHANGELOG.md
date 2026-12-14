@@ -1,5 +1,223 @@
 # Changelog
 
+## v4.1.7 (2026-11-25)
+
+Full Changelog: [v4.1.6...v4.1.7](https://github.com/argoproj/argo-workflows/compare/v4.1.6...v4.1.7)
+
+### Selected Changes
+
+* [21748f1a8](https://github.com/argoproj/argo-workflows/commit/21748f1a8b8df09c8f8b1d8d3c8d701d93991f29) fix: added base href for artifact upload (cherry-pick #17111 for 4.1) (#17592)
+* [057af0633](https://github.com/argoproj/argo-workflows/commit/057af06333810bcf2e3bebf543f5631b0b08d8ee) fix(build): detect lint build tags on macOS (cherry-pick #17296 for 4.1) (#17587)
+* [9746374d4](https://github.com/argoproj/argo-workflows/commit/9746374d43fca144639885bbd931a3bf96376ac1) fix: don't requeue forever on {{tasks.name}} or {{steps.name}} in arguments. (cherry-pick #17416 for 4.1) (#17565)
+* [41ad1178f](https://github.com/argoproj/argo-workflows/commit/41ad1178f641b1acd49ff9d624619c7f00407932) fix(artifacts): clear error for malformed SSH git repo URLs (#12152) (cherry-pick #17488 for 4.1) (#17567)
+* [b6989849b](https://github.com/argoproj/argo-workflows/commit/b6989849b40ec307c88405adf4edcae65feef542) fix(controller): find a pod's retry node by name, not by scanning every node (cherry-pick #17447 for 4.1) (#17553)
+* [a2a1be980](https://github.com/argoproj/argo-workflows/commit/a2a1be9802a165f4fb7c380a8c90cfcdd20201db) fix(resource): ignore unspecified container timestamps (cherry-pick #17523 for 4.1) (#17549)
+* [a800c4c78](https://github.com/argoproj/argo-workflows/commit/a800c4c78cff45e7482aef74dcecaf0aa38f7f96) fix(controller): do not change the workflow defaults in MergeTo. Fixes #17384 (cherry-pick #17396 for 4.1) (#17544)
+* [b3afb4307](https://github.com/argoproj/argo-workflows/commit/b3afb430749d4dbe331ff802dc630ce09a66759e) chore(deps): update module golang.org/x/crypto to v0.59.0 [security] (release-4.1) (#17519)
+* [2fa95f7fd](https://github.com/argoproj/argo-workflows/commit/2fa95f7fde05ca735c943509a8c7b1d212637487) chore(deps): update module go.opentelemetry.io/otel/sdk to v1.47.0 [security] (release-4.1) (#17517)
+* [37db6e2ae](https://github.com/argoproj/argo-workflows/commit/37db6e2aeccde73ac296306a49a9b8a2fea90f2f) fix(controller): fail containerSet nodes of a pod rejected by kubelet (cherry-pick #17475 for 4.1) (#17498)
+* [141756da0](https://github.com/argoproj/argo-workflows/commit/141756da0336f89e8c123263c84b6782f51ae10b) fix(examples): make the ci WorkflowTemplate example work (cherry-pick #17437 for 4.1) (#17484)
+* [891679469](https://github.com/argoproj/argo-workflows/commit/891679469f15dc2f69c3d9f3f8a80e840d6e390b) fix(controller): read the deletion timestamp directly in podOrphaned (cherry-pick #17448 for 4.1) (#17467)
+* [45123e658](https://github.com/argoproj/argo-workflows/commit/45123e658344efd7ead10e99d7ec7dbcf297349b) fix: skip the LogChanges diff unless the patch is logged at debug (cherry-pick #17449 for 4.1) (#17459)
+* [86a35a7d6](https://github.com/argoproj/argo-workflows/commit/86a35a7d65c82ee7f2f7aa35e2a694ddef586b79) chore(deps): update module github.com/klauspost/compress to v1.20.2 [security] (release-4.1) (#17457)
+* [98185bfe3](https://github.com/argoproj/argo-workflows/commit/98185bfe35a26d2f1aaaf941e296742844085d68) chore(deps): update module github.com/andybalholm/brotli to v1.2.7 [security] (release-4.1) (#17456)
+* [f3cbb37a8](https://github.com/argoproj/argo-workflows/commit/f3cbb37a8274d3293607fa007d11447993ad8850) fix: add ssh.bitbucket.org to executor SSH known hosts (cherry-pick #17440 for 4.1) (#17444)
+* [68e87dffa](https://github.com/argoproj/argo-workflows/commit/68e87dffa1e1047305143d3f7cd4d6fb0af932d0) fix(artifacts): reject S3 caSecret without a valid PEM certificate (cherry-pick #17373 for 4.1) (#17411)
+* [c5e3ef073](https://github.com/argoproj/argo-workflows/commit/c5e3ef0737e29a163598dc0e77761488e176b936) fix(executor): allow archive root dir entry in untar path-traversal check (cherry-pick #17064 for 4.1) (#17363)
+* [02ab41cb0](https://github.com/argoproj/argo-workflows/commit/02ab41cb097bb6a0d049087bcb80b4c050a91cd4) chore(deps): update module golang.org/x/net to v0.62.0 [security] (release-4.1) (#17328)
+* [e8d62df83](https://github.com/argoproj/argo-workflows/commit/e8d62df83eea69f98a5493480c8a1da33bb9a6c0) chore(deps): update module github.com/go-jose/go-jose/v4 to v4.1.6 [security] (release-4.1) (#17327)
+* [160ea4af0](https://github.com/argoproj/argo-workflows/commit/160ea4af01c653f81c33b5ed0c0b86fcdb783c54) fix(nix): bump nixpkgs so the dev flake provides Go 1.26.10 (release-4.1) (#17339)
+* [b951ab412](https://github.com/argoproj/argo-workflows/commit/b951ab41297e86fe3618a7b42d9454ce531cf280) chore(deps): update dependency qs to v6.16.1 [security] (release-4.1) (#17326)
+* [010c3ada5](https://github.com/argoproj/argo-workflows/commit/010c3ada5991310e3c6afdf1acbe9686882a5606) fix(sync): release every semaphore holder in ReleaseAll (cherry-pick #17302 for 4.1) (#17303)
+* [1c226772e](https://github.com/argoproj/argo-workflows/commit/1c226772eede9f0b364a22f742442840b08a4930) chore(deps): update module golang.org/x/net to v0.60.0 [security] (release-4.1) (#17181)
+* [1c50ec48b](https://github.com/argoproj/argo-workflows/commit/1c50ec48b7cf1cf6cec599cd9f5244f1c1d7460d) fix(build): install Go 1.26 in the Windows builder, not an exact patch (release-4.1) (#17273)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Bhavishya Jain
+* Claude Opus 5.5
+* Claude Opus 5.5 (1M context)
+* Claude Sonnet 5
+* gaurang_mishra
+* Gaurang Mishra
+* Girish Mallya
+* Girish P Mallya
+* IanW
+* Luca Marsella
+* Manjog Singh
+* Nagy Vilmos
+* Riccardo Capraro
+* sarankumar
+* Shubham Singh
+* Srinivas Chippagiri
+* Tianchu Zhao
+* Tim Collins
+* usimd
+* Yohan Senadheera
+* Youngju KIM
+
+</details>
+
+## v4.1.6 (2026-10-22)
+
+Full Changelog: [v4.1.5...v4.1.6](https://github.com/argoproj/argo-workflows/compare/v4.1.5...v4.1.6)
+
+### Selected Changes
+
+* [43021573c](https://github.com/argoproj/argo-workflows/commit/43021573c5a35cbafae009043c132dfcef43a112) chore(deps): update go to 1.26.10 (release-4.1) (#17261)
+* [8ae732d30](https://github.com/argoproj/argo-workflows/commit/8ae732d301662376780808b829fbc460ec4af4e1) fix(executor): inject TRACEPARENT into the child env, not argoexec's own (cherry-pick #17016 for 4.1) (#17207)
+* [c4d6a0eed](https://github.com/argoproj/argo-workflows/commit/c4d6a0eed872ddab08ea45d0237b0b6d4130d482) fix: use correct container name for archived logs (cherry-pick #16869 for 4.1) (#17205)
+* [ccffad633](https://github.com/argoproj/argo-workflows/commit/ccffad633006c2b1db33edf617ced6ff9cd05bdc) fix(ui): limit workflows listed on the event flow page (cherry-pick #17109 for 4.1) (#17194)
+* [822217c2d](https://github.com/argoproj/argo-workflows/commit/822217c2d8e3036580f80095d7e1028c9da2c2f4) fix(validate): skip validation of templateRef with a dynamic name. Fixes #16008 (cherry-pick #17063 for 4.1) (#17187)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Claude Opus 5
+* Claude Opus 5.5 (1M context)
+* gaurang_mishra
+* Gaurang Mishra
+* Jade
+
+</details>
+
+## v4.1.5 (2026-10-09)
+
+Full Changelog: [v4.1.4...v4.1.5](https://github.com/argoproj/argo-workflows/compare/v4.1.4...v4.1.5)
+
+### Selected Changes
+
+* [aa30942bd](https://github.com/argoproj/argo-workflows/commit/aa30942bdb308d2538bdcf9c65fce7f8b31161f5) fix(build): drop deprecated http2.Transport (cherry-pick #17182 for 4.1) (#17185)
+* [9f0d0e163](https://github.com/argoproj/argo-workflows/commit/9f0d0e1637a0a2913d6802fb59e8695c2fd06787) chore(deps): update module golang.org/x/net to v0.60.0 [security] (release-4.1) (#17179)
+* [0bdaeeeb9](https://github.com/argoproj/argo-workflows/commit/0bdaeeeb92cb3722b9ad8ffe82ec22107101e66c) fix: postrgesql use sslmode when configured (cherry-pick #17113 for 4.1) (#17143)
+* [e7fb498e1](https://github.com/argoproj/argo-workflows/commit/e7fb498e1551da6ab6b4fc183aa0d2030c0c0623) chore(deps): update dependency moment to v2.31.0 [security] (release-4.1) (#17121)
+* [d264a204e](https://github.com/argoproj/argo-workflows/commit/d264a204ebfd42c33cb5a5d9b82844ba714df279) fix: tie database queries to the caller's context (cherry-pick #17076 for 4.1) (#17102)
+* [4748d152e](https://github.com/argoproj/argo-workflows/commit/4748d152e5eba916b0f6f6e0aec2f1dce4e21a6a) fix: termination of suspended workflow (cherry-pick #17052 for 4.1) (#17100)
+* [7af1e72d6](https://github.com/argoproj/argo-workflows/commit/7af1e72d6be393ec98a156c353ce3523c12623f7) fix(controller): scope sync queue GC deletes to the owning controller. Fixes #16737 (cherry-pick #16768 for 4.1) (#17079)
+* [02bd780f7](https://github.com/argoproj/argo-workflows/commit/02bd780f7dfe7b8c4db7df703ad1d0b28d7f441d) fix: resolve node ID collisions made by a memoized resubmit (cherry-pick #17028 for 4.1) (#17072)
+* [08877fa03](https://github.com/argoproj/argo-workflows/commit/08877fa03da844924bc89ad5e8a9e0a23f871dca) fix: run the quick-start artifact repository on pgsty/silo. Fixes #17030 (cherry-pick #17073 for 4.1) (#17075)
+* [bf69815ba](https://github.com/argoproj/argo-workflows/commit/bf69815ba0e62adc453218e8ad9be5b239137fb4) fix: correctly parse custom headers containing colon (cherry-pick #17054 for 4.1) (#17055)
+* [a42c94938](https://github.com/argoproj/argo-workflows/commit/a42c9493850847accc6f3b462619876bddec5d19) fix(controller): remove and downgrade noisy log lines (cherry-pick #16955 for 4.1) (#17048)
+* [d17b13004](https://github.com/argoproj/argo-workflows/commit/d17b13004a2194841d98478d772c06fc3bb47ddc) fix(controller): retry failed artifact GC attempts. Fixes #16894 (cherry-pick #16897 for 4.1) (#17035)
+* [d7e6d61d2](https://github.com/argoproj/argo-workflows/commit/d7e6d61d261fe5c8324abe8dae0b12b820ea68e1) fix: deterministic span and trace ids (cherry-pick #15584 for 4.1) (#17037)
+* [ad183514a](https://github.com/argoproj/argo-workflows/commit/ad183514a159bf8a1314fce01f710b70e58de7e9) fix: make memoized resubmit reuse the retry reset logic (cherry-pick #16938 for 4.1) (#17033)
+* [40e2bb1f0](https://github.com/argoproj/argo-workflows/commit/40e2bb1f037891d4bc6c0aab03513b74d478dbd5) fix(controller): set ARGO_WORKFLOW_NAME once per container (cherry-pick #16946 for 4.1) (#17023)
+* [b5949dc23](https://github.com/argoproj/argo-workflows/commit/b5949dc23292d03694840c6ea9cec5014425ea51) fix(controller): don't end the node tracing span twice (cherry-pick #16945 for 4.1) (#17022)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Aleksa Majkić
+* Aswin Kumar
+* Claude Fable 5.1
+* Claude Opus 5
+* Claude Opus 5.5
+* Claude Opus 5.5 (1M context)
+* Claude Sonnet 5
+* gaurang_mishra
+* Gaurang Mishra
+* Martijn Remmen
+* Zain Qureshi
+
+</details>
+
+## v4.1.4 (2026-09-18)
+
+Full Changelog: [v4.1.3...v4.1.4](https://github.com/argoproj/argo-workflows/compare/v4.1.3...v4.1.4)
+
+### Selected Changes
+
+* [b5b4d665e](https://github.com/argoproj/argo-workflows/commit/b5b4d665e9be9b87c115f943584c3e0ae96fe073) Merge commit from fork
+* [17bd099b5](https://github.com/argoproj/argo-workflows/commit/17bd099b5ac4e63df8142f74aea6049842cbd81e) Merge commit from fork
+* [a40972386](https://github.com/argoproj/argo-workflows/commit/a40972386c097ddf816d2e60e13f058bedca53d9) Merge commit from fork
+* [3f2825c1b](https://github.com/argoproj/argo-workflows/commit/3f2825c1b9bc250a9c60d73973832b4865c4fdeb) Merge commit from fork
+* [a9740dd9e](https://github.com/argoproj/argo-workflows/commit/a9740dd9e8e1302f0f217b959df84d99fecd9a7d) chore(deps): update module go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc to v1.45.0 [security] (release-4.1) (#16996)
+* [aae1375c0](https://github.com/argoproj/argo-workflows/commit/aae1375c0ccce5fe9a550b8507df0b5d10da0f20) chore(deps): update module go.opentelemetry.io/otel/exporters/otlp/otlptrace to v1.45.0 [security] (release-4.1) (#17002)
+* [9db4dfb53](https://github.com/argoproj/argo-workflows/commit/9db4dfb53070ba3bd8e001d45b6cbf25cf0b4d91) chore(deps): update module go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp to v1.45.0 [security] (release-4.1) (#16997)
+* [83bc3de75](https://github.com/argoproj/argo-workflows/commit/83bc3de75d8aa8db7127185d00f4397b0c8c9f21) chore(deps): update module go.opentelemetry.io/otel/sdk to v1.45.0 [security] (release-4.1) (#16998)
+* [49e529123](https://github.com/argoproj/argo-workflows/commit/49e529123bca4bc6b424ac8ea4673492fd96b148) fix(controller): resolve node ID hash collisions instead of corrupting the graph (cherry-pick #16883 for 4.1) (#16986)
+* [f0342ba21](https://github.com/argoproj/argo-workflows/commit/f0342ba215ba60230baee7358c8c00f053fe3de9) fix(sync): break lock queue ties identically in memory and in the database (cherry-pick #16880 for 4.1) (#16951)
+* [6f62eaf01](https://github.com/argoproj/argo-workflows/commit/6f62eaf01005936b851b3ed0028ccf11a9bf229f) fix(controller): skip empty optional step artifacts (cherry-pick #16839 for 4.1) (#16944)
+* [e69872804](https://github.com/argoproj/argo-workflows/commit/e6987280415d9eeaa45b6aed85320e3e77d1f037) fix: guard nil pointer deref in FormulateRetryWorkflow when retry parent node is missing (cherry-pick #16926 for 4.1) (#16947)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Claude Fable 5
+* Claude Fable 5.1
+* Claude Opus 5 (1M context)
+* Nepoxx
+* Raymond Wong
+
+</details>
+
+## v4.1.3 (2026-09-11)
+
+Full Changelog: [v4.1.2...v4.1.3](https://github.com/argoproj/argo-workflows/compare/v4.1.2...v4.1.3)
+
+### Selected Changes
+
+* [5fdad0fe6](https://github.com/argoproj/argo-workflows/commit/5fdad0fe6f6d740c55d8289f26c912ab711ca407) fix(telemetry): disable OTLP exporters for empty endpoints (cherry-pick #16898 for 4.1) (#16930)
+* [d2cbf6b1e](https://github.com/argoproj/argo-workflows/commit/d2cbf6b1e2ddf79b4deef74070888d5d5418708f) fix: Respect OTEL_SERVICE_NAME if set (cherry-pick #16928 for 4.1) (#16933)
+* [06fa4f20b](https://github.com/argoproj/argo-workflows/commit/06fa4f20b7f35a4a93dbbbb096b3bafc4cebc118) chore(deps): update module golang.org/x/crypto to v0.56.0 [security] (release-4.1) (#16917)
+* [f414b4cbb](https://github.com/argoproj/argo-workflows/commit/f414b4cbb667496158703fefcbb2ed144625da02) fix(sync): report available slots in the database lock waiting message (cherry-pick #16881 for 4.1) (#16910)
+* [e463f4baa](https://github.com/argoproj/argo-workflows/commit/e463f4baa9a4f0af2134ea7e9e6a520a31f48909) fix(controller): preserve NodeSucceeded on daemon pod PodFailed/PodSucceeded events after teardown. Fixes #16397 (cherry-pick #16396 for 4.1) (#16908)
+* [0f7953870](https://github.com/argoproj/argo-workflows/commit/0f795387032e5b361f6816ae5bf7ca3600d0768b) chore(deps): update module google.golang.org/grpc to v1.83.2 [security] (release-4.1) (#16877)
+* [31fddce46](https://github.com/argoproj/argo-workflows/commit/31fddce463507070b912c26874556dc321bd9303) fix: don't fail nodes on artifact plugin sidecar exit codes (cherry-pick #16807 for 4.1) (#16870)
+* [3305f7420](https://github.com/argoproj/argo-workflows/commit/3305f742087dde4ee06be11584a222a818c0cc2e) chore(deps): update module google.golang.org/grpc to v1.83.1 [security] (release-4.1) (#16854)
+* [7a443d43e](https://github.com/argoproj/argo-workflows/commit/7a443d43ea50fced5b4a53ce5d66846c6d315016) chore(deps): update dependency qs to v6.16.0 [security] (release-4.1) (#16861)
+* [9e977c545](https://github.com/argoproj/argo-workflows/commit/9e977c545a65a45e42ef6b323e01d3073f318195) chore(deps): update module golang.org/x/crypto to v0.55.0 [security] (release-4.1) (#16838)
+* [e4cae671d](https://github.com/argoproj/argo-workflows/commit/e4cae671de1c95ea95e0e8f91e9441dc4bdbf4ae) fix: build the PostgreSQL token-auth DSN for lib/pq (cherry-pick #16829 for 4.1) (#16835)
+* [2224112be](https://github.com/argoproj/argo-workflows/commit/2224112bed9dbb4d71ef79b777f9803899d002f4) fix(sync): return a nil interface from SynchronizationStatus.GetStatus for unset locks (cherry-pick #16831 for 4.1) (#16833)
+* [e05961840](https://github.com/argoproj/argo-workflows/commit/e059618402a341ce02871b68b936d62b58bd70b7) fix: prevent panic in ParseProgress on input without a slash (cherry-pick #16537 for 4.1) (#16814)
+* [40a32a3a5](https://github.com/argoproj/argo-workflows/commit/40a32a3a59548e9bcbfc7acd99643b1e2cec36e2) fix: GetNodeTemplate checks storedTemplates before live CWT informer (cherry-pick #15659 for 4.1) (#16812)
+* [75726d0f2](https://github.com/argoproj/argo-workflows/commit/75726d0f274030ba9a582e17a6c44cffbde0f70c) fix: allow semaphore initialization with a resolved limit of 0 (cherry-pick #16805 for 4.1) (#16809)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Chikara Takahashi
+* Claude Fable 5
+* Claude Fable 5.1
+* Claude Opus 5 (1M context)
+* Claude Sonnet 4.6
+* Eric Wyles
+* Mike Bryant
+* Ryan Currah
+* semx
+* Sergey Sannikov
+* Sooraj KS
+* Tianchu Zhao
+
+</details>
+
+## v4.1.2 (2026-08-21)
+
+Full Changelog: [v4.1.1...v4.1.2](https://github.com/argoproj/argo-workflows/compare/v4.1.1...v4.1.2)
+
+### Selected Changes
+
+* [16a52d67d](https://github.com/argoproj/argo-workflows/commit/16a52d67daf2f4a8a76fa8bec02a76a46aa46257) fix: fail nodes waiting for a sync lock on workflow shutdown (cherry-pick #16777 for 4.1) (#16787)
+* [3f106f1ac](https://github.com/argoproj/argo-workflows/commit/3f106f1acc4bcc085083f37a62b7f0be651b2892) fix: requeue workflow on transient sync lock errors instead of failing (cherry-pick #16745 for 4.1) (#16789)
+* [8736391d3](https://github.com/argoproj/argo-workflows/commit/8736391d3aaf36b9dde8aebee89f0cb491ef1721) fix(server): use symmetric encryption for SSO session tokens. Fixes #16744 (cherry-pick #16748 for 4.1) (#16788)
+* [eb4b3b4aa](https://github.com/argoproj/argo-workflows/commit/eb4b3b4aaac9bee15eafd0fde4e055a86d6245c4) fix: fail, not succeed, workflows terminated while pending on a sync lock (cherry-pick #16776 for 4.1) (#16786)
+* [f888616fe](https://github.com/argoproj/argo-workflows/commit/f888616fe4a3c0d5855adce9cb257c3bef7001f5) fix(controller): refuse reapplyUpdate when workflow UID has changed (cherry-pick #16775 for 4.1) (#16778)
+* [b632a7371](https://github.com/argoproj/argo-workflows/commit/b632a7371058acc4406ba997f4c8537f554d6799) fix: omit OpenTelemetry process owner detection (cherry-pick #16736 for 4.1) (#16765)
+* [b4b29c77f](https://github.com/argoproj/argo-workflows/commit/b4b29c77fed063252a93cafe26b94677d682bf0a) fix: re-enter workingDir after init-less input artifact staging. Fixes #16728 (cherry-pick #16738 for 4.1) (#16760)
+* [6e59f8782](https://github.com/argoproj/argo-workflows/commit/6e59f8782f2e2dc14e66d092da45cd729e1ab998) chore(deps): update module github.com/moby/go-archive to v0.3.0 [security] (release-4.1) (#16757)
+* [f97bd2db0](https://github.com/argoproj/argo-workflows/commit/f97bd2db07f61b9e72b933982586d87c4248f02d) chore(deps): update module github.com/google/cel-go to v0.30.0 [security] (release-4.1) (#16756)
+* [a60772796](https://github.com/argoproj/argo-workflows/commit/a607727961c94415c61b1b3608b3c5bb1f9b5931) chore(deps): update module github.com/valyala/fasthttp to v1.70.0 [security] (release-4.1) (#16758)
+* [9902c65c7](https://github.com/argoproj/argo-workflows/commit/9902c65c736be2968781cf88ebd277b5f06d60af) fix: apply MySQL driver-level options from persistence config. Fixes #16707 (cherry-pick #16725 for 4.1) (#16734)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Claude Fable 5
+* Nitin Moningi
+
+</details>
+
 ## v4.1.1 (2026-08-14)
 
 Full Changelog: [v4.1.0...v4.1.1](https://github.com/argoproj/argo-workflows/compare/v4.1.0...v4.1.1)
@@ -81,7 +299,7 @@ Full Changelog: [v4.1.0-rc1...v4.1.0-rc2](https://github.com/argoproj/argo-workf
 
 ## v4.1.0-rc1 (2026-07-23)
 
-Full Changelog: [v4.0.9...v4.1.0-rc1](https://github.com/argoproj/argo-workflows/compare/v4.0.9...v4.1.0-rc1)
+Full Changelog: [v4.0.16...v4.1.0-rc1](https://github.com/argoproj/argo-workflows/compare/v4.0.16...v4.1.0-rc1)
 
 ### Selected Changes
 
@@ -704,6 +922,205 @@ Full Changelog: [v4.0.9...v4.1.0-rc1](https://github.com/argoproj/argo-workflows
 
 </details>
 
+## v4.0.16 (2026-11-25)
+
+Full Changelog: [v4.0.15...v4.0.16](https://github.com/argoproj/argo-workflows/compare/v4.0.15...v4.0.16)
+
+### Selected Changes
+
+* [c70610714](https://github.com/argoproj/argo-workflows/commit/c706107148b90e8dc35a76e30f0e1179df7c4583) fix(controller): fail containerSet nodes of a pod rejected by kubelet (cherry-pick #17475 for 4.0) (#17591)
+* [2ab62fad3](https://github.com/argoproj/argo-workflows/commit/2ab62fad3b275965cf8576f726321e8a788279ad) fix(artifacts): reject S3 caSecret without a valid PEM certificate (cherry-pick #17373 for 4.0) (#17593)
+* [6ab90f699](https://github.com/argoproj/argo-workflows/commit/6ab90f699334ba03fd9435d9171017e7274cb2ef) fix: don't requeue forever on {{tasks.name}} or {{steps.name}} in arguments. (cherry-pick #17416 for 4.0) (#17563)
+* [d1e5942e9](https://github.com/argoproj/argo-workflows/commit/d1e5942e91a5280499fcde8afe4ccf97858752a4) fix(controller): find a pod's retry node by name, not by scanning every node (cherry-pick #17447 for 4.0) (#17564)
+* [1878806a7](https://github.com/argoproj/argo-workflows/commit/1878806a7bb846a68290181fbcc715ce1ec72266) fix(resource): ignore unspecified container timestamps (cherry-pick #17523 for 4.0) (#17570)
+* [dc5e9d0d2](https://github.com/argoproj/argo-workflows/commit/dc5e9d0d25ebae5d6783501e23824579f98a92c1) fix(controller): do not change the workflow defaults in MergeTo. Fixes #17384 (cherry-pick #17396 for 4.0) (#17545)
+* [bb703019e](https://github.com/argoproj/argo-workflows/commit/bb703019e00a6444c292d6169d178c66f6979414) fix(examples): make the ci WorkflowTemplate example work (cherry-pick #17437 for 4.0) (#17485)
+* [69e6c6d14](https://github.com/argoproj/argo-workflows/commit/69e6c6d1465fcfee1c7c1dfab08b9f9b1dcccd87) chore(deps): update module golang.org/x/crypto to v0.59.0 [security] (release-4.0) (#17516)
+* [f8f54d02d](https://github.com/argoproj/argo-workflows/commit/f8f54d02d7b45a816658ba91993292aad20f4646) chore(deps): update module go.opentelemetry.io/otel/sdk to v1.47.0 [security] (release-4.0) (#17514)
+* [9bd781882](https://github.com/argoproj/argo-workflows/commit/9bd7818826deda94b4140ba889837f36e6c6638a) fix(executor): allow archive root dir entry in untar path-traversal check (cherry-pick #17064 for 4.0) (#17365)
+* [788136784](https://github.com/argoproj/argo-workflows/commit/78813678430686606584bd1e611a0d3b1be49340) fix(controller): read the deletion timestamp directly in podOrphaned (cherry-pick #17448 for 4.0) (#17468)
+* [93df0eff0](https://github.com/argoproj/argo-workflows/commit/93df0eff0ae6142a3d313f497164b80bf0692e9b) fix: skip the LogChanges diff unless the patch is logged at debug (cherry-pick #17449 for 4.0) (#17458)
+* [911a00b28](https://github.com/argoproj/argo-workflows/commit/911a00b28e6ae873bfbb254df4f2501e67c107c6) chore(deps): update module github.com/klauspost/compress to v1.20.2 [security] (release-4.0) (#17455)
+* [8cfb6779f](https://github.com/argoproj/argo-workflows/commit/8cfb6779fd9e631c9f4df99a9737ec1f6207f53b) chore(deps): update module github.com/andybalholm/brotli to v1.2.7 [security] (release-4.0) (#17454)
+* [822579c3d](https://github.com/argoproj/argo-workflows/commit/822579c3d6640abe4618702e469f37c742b9438f) fix: add ssh.bitbucket.org to executor SSH known hosts (cherry-pick #17440 for 4.0) (#17443)
+* [1124384a9](https://github.com/argoproj/argo-workflows/commit/1124384a964ac3be1cf28e4e92d28c385586ebd0) chore(deps): update module github.com/go-jose/go-jose/v3 to v4 [security] (release-4.0) (#17325)
+* [fac5aa69b](https://github.com/argoproj/argo-workflows/commit/fac5aa69bb5656cb99c32c24754e8d65a1d6a8ba) chore(deps): update module golang.org/x/net to v0.62.0 [security] (release-4.0) (#17324)
+* [4d74ac25e](https://github.com/argoproj/argo-workflows/commit/4d74ac25e7d41b98fdf6190178dd3762c5dc8269) chore(deps): update module github.com/go-jose/go-jose/v4 to v4.1.6 [security] (release-4.0) (#17323)
+* [b221b2838](https://github.com/argoproj/argo-workflows/commit/b221b283867c630f435380cc8d0f09e2a5b13a3f) chore(deps): update dependency qs to v6.16.1 [security] (release-4.0) (#17322)
+* [07f43957a](https://github.com/argoproj/argo-workflows/commit/07f43957a184e2421433f5fbdc991874515a2d4e) fix(sync): release every semaphore holder in ReleaseAll (cherry-pick #17302 for 4.0) (#17304)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Bhavishya Jain
+* Claude Fable 5.2
+* Claude Opus 5.5
+* Claude Opus 5.5 (1M context)
+* Girish Mallya
+* Girish P Mallya
+* IanW
+* Manjog Singh
+* Nagy Vilmos
+* sarankumar
+* Shubham Singh
+* Srinivas Chippagiri
+* Tianchu Zhao
+* usimd
+* Yohan Senadheera
+* Youngju KIM
+
+</details>
+
+## v4.0.15 (2026-10-22)
+
+Full Changelog: [v4.0.14...v4.0.15](https://github.com/argoproj/argo-workflows/compare/v4.0.14...v4.0.15)
+
+### Selected Changes
+
+* [ed8eaf403](https://github.com/argoproj/argo-workflows/commit/ed8eaf4033e81773165e37a68a076c1fc203c102) fix(build): install Go 1.26 in the Windows builder, not an exact patch (release-4.0) (#17271)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Claude Opus 5.5 (1M context)
+
+</details>
+
+## v4.0.14 (2026-10-22)
+
+Full Changelog: [v4.0.13...v4.0.14](https://github.com/argoproj/argo-workflows/compare/v4.0.13...v4.0.14)
+
+### Selected Changes
+
+* [48750c9e1](https://github.com/argoproj/argo-workflows/commit/48750c9e126858c2fad090e63fb0b5edfaa37525) chore(deps): update go to 1.26.10 and x/net to v0.60.0 (release-4.0) (#17262)
+* [f0b3a567d](https://github.com/argoproj/argo-workflows/commit/f0b3a567dceb15cab78875868278eea335735c50) fix: use correct container name for archived logs (cherry-pick #16869 for 4.0) (#17206)
+* [f7d7ff55f](https://github.com/argoproj/argo-workflows/commit/f7d7ff55fbe0db74b3059d727eb71f1b0ac2831b) fix(ui): limit workflows listed on the event flow page (cherry-pick #17109 for 4.0) (#17195)
+* [678df90c2](https://github.com/argoproj/argo-workflows/commit/678df90c2f78b404c16feca6083b84e9fdefdd2f) fix(validate): skip validation of templateRef with a dynamic name. Fixes #16008 (cherry-pick #17063 for 4.0) (#17188)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Claude Opus 5.5 (1M context)
+* gaurang_mishra
+* Gaurang Mishra
+* Jade
+
+</details>
+
+## v4.0.13 (2026-10-09)
+
+Full Changelog: [v4.0.12...v4.0.13](https://github.com/argoproj/argo-workflows/compare/v4.0.12...v4.0.13)
+
+### Selected Changes
+
+* [c6f31c89b](https://github.com/argoproj/argo-workflows/commit/c6f31c89be880a1d7426d9235e686b9541fa833c) chore(deps): update gcr.io/distroless/static-debian13:latest docker digest to 5813399 (release-4.0) (#17168)
+* [5d3923b3e](https://github.com/argoproj/argo-workflows/commit/5d3923b3e085763579caa92ad0cf739d45895947) chore(deps): update dependency moment to v2.31.0 [security] (release-4.0) (#17120)
+* [7f47b61bf](https://github.com/argoproj/argo-workflows/commit/7f47b61bf45e8fe5752e5f898cc58ab729255aa3) fix: termination of suspended workflow (cherry-pick #17052 for 4.0) (#17099)
+* [0b465e709](https://github.com/argoproj/argo-workflows/commit/0b465e7094c840c4a5fa345c3b8f4a6072a0a68b) fix(controller): scope sync queue GC deletes to the owning controller. Fixes #16737 (cherry-pick #16768 for 4.0) (#17080)
+* [423b9e37b](https://github.com/argoproj/argo-workflows/commit/423b9e37bcad08c356f3ab407b2bfb1c12636331) fix: resolve node ID collisions made by a memoized resubmit (cherry-pick #17028 for 4.0) (#17071)
+* [0274611ea](https://github.com/argoproj/argo-workflows/commit/0274611ead099811bab15031ae290453bd5c24e1) fix: run the quick-start artifact repository on pgsty/silo. Fixes #17030 (cherry-pick #17073 for 4.0) (#17078)
+* [05ca13e3b](https://github.com/argoproj/argo-workflows/commit/05ca13e3bad578d61e8354db1e6f0011585f2bc5) fix: correctly parse custom headers containing colon (cherry-pick #17054 for 4.0) (#17056)
+* [2ba05a1e5](https://github.com/argoproj/argo-workflows/commit/2ba05a1e5572455c17f530e4808f371589b9a4a6) fix: make memoized resubmit reuse the retry reset logic (cherry-pick #16938 for 4.0) (#17050)
+* [5a3c6e645](https://github.com/argoproj/argo-workflows/commit/5a3c6e64519a63d94fd9006ec12d664d5c335b1e) fix(controller): retry failed artifact GC attempts. Fixes #16894 (cherry-pick #16897 for 4.0) (#17036)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Aleksa Majkić
+* Aswin Kumar
+* Claude Fable 5.1
+* Claude Opus 5
+* Claude Opus 5.5
+* Claude Sonnet 5
+* gaurang_mishra
+* Gaurang Mishra
+* Zain Qureshi
+
+</details>
+
+## v4.0.12 (2026-09-18)
+
+Full Changelog: [v4.0.11...v4.0.12](https://github.com/argoproj/argo-workflows/compare/v4.0.11...v4.0.12)
+
+### Selected Changes
+
+* [d087979df](https://github.com/argoproj/argo-workflows/commit/d087979dfac1f6b1f8a57b44c2ccd6bd55f1d696) Merge commit from fork
+* [510a9f8e4](https://github.com/argoproj/argo-workflows/commit/510a9f8e44bad39128e308d6fb2f3ac74c9940d1) Merge commit from fork
+* [aa939696a](https://github.com/argoproj/argo-workflows/commit/aa939696a966457d53483ac6be93c51e5ad8daa8) Merge commit from fork
+* [4a0d30a2e](https://github.com/argoproj/argo-workflows/commit/4a0d30a2e68fe974c10b16c83f1957e43eb49ee5) chore(deps): update module go.opentelemetry.io/otel/sdk to v1.45.0 [security] (release-4.0) (#17001)
+* [86ef3c9a2](https://github.com/argoproj/argo-workflows/commit/86ef3c9a2e4dad9effd404668f37935bfcd175c5) fix(controller): resolve node ID hash collisions instead of corrupting the graph (cherry-pick #16883 for 4.0) (#16988)
+* [423e591b5](https://github.com/argoproj/argo-workflows/commit/423e591b50e3421c1b382cb86b1b11b3f818b528) chore(deps): update module go.opentelemetry.io/otel/sdk to v1.45.0 [security] (release-4.0) (#16995)
+* [56f5427fb](https://github.com/argoproj/argo-workflows/commit/56f5427fbe8f5983f111806248efbdf175d5b20f) fix(sync): break lock queue ties identically in memory and in the database (cherry-pick #16880 for 4.0) (#16954)
+* [4f1cfae03](https://github.com/argoproj/argo-workflows/commit/4f1cfae03002e2e22d0be8c80fa4e1499c021fa9) fix(controller): skip empty optional step artifacts (cherry-pick #16839 for 4.0) (#16950)
+* [157bf0e48](https://github.com/argoproj/argo-workflows/commit/157bf0e482df9d860ccb03dc32592619e855d533) fix: guard nil pointer deref in FormulateRetryWorkflow when retry parent node is missing (cherry-pick #16926 for 4.0) (#16948)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Claude Fable 5.1
+* Nepoxx
+* Raymond Wong
+
+</details>
+
+## v4.0.11 (2026-09-11)
+
+Full Changelog: [v4.0.10...v4.0.11](https://github.com/argoproj/argo-workflows/compare/v4.0.10...v4.0.11)
+
+### Selected Changes
+
+* [dc33efd84](https://github.com/argoproj/argo-workflows/commit/dc33efd84469d9cb5511e83152ef23f33fa4e9f3) fix(telemetry): disable OTLP exporters for empty endpoints (cherry-pick #16898 for 4.0) (#16937)
+* [e943741ab](https://github.com/argoproj/argo-workflows/commit/e943741ab5241ace263cb3a71a80abaa8e68a237) fix: Respect OTEL_SERVICE_NAME if set (cherry-pick #16928 for 4.0) (#16934)
+* [ba4ab7ede](https://github.com/argoproj/argo-workflows/commit/ba4ab7edefbb375358ab2f93cd662b570bb73e76) fix(controller): preserve NodeSucceeded on daemon pod PodFailed/PodSucceeded events after teardown. Fixes #16397 (cherry-pick #16396 for 4.0) (#16913)
+* [44233ee5e](https://github.com/argoproj/argo-workflows/commit/44233ee5e772d02477c0e07ceab78f9497fda74b) fix(sync): report available slots in the database lock waiting message (cherry-pick #16881 for 4.0) (#16911)
+* [6926264ad](https://github.com/argoproj/argo-workflows/commit/6926264ad27d809901c225506710b5205acc9e65) fix: don't fail nodes on artifact plugin sidecar exit codes (cherry-pick #16807 for 4.0) (#16873)
+* [6b6b15fe9](https://github.com/argoproj/argo-workflows/commit/6b6b15fe950855bc8b91489285fec7fe6fbc216d) chore(deps): update module google.golang.org/grpc to v1.83.2 [security] (release-4.0) (#16906)
+* [44a6e82c4](https://github.com/argoproj/argo-workflows/commit/44a6e82c4969fe5750e91ec5844cfd8251b539c2) chore(deps): update module google.golang.org/grpc to v1.83.2 [security] (release-4.0) (#16904)
+* [80ff82791](https://github.com/argoproj/argo-workflows/commit/80ff8279143de3b5cfeb514e3bc32118a9a15966) chore(deps): update module google.golang.org/grpc to v1.83.1 [security] (release-4.0) (#16853)
+* [cd8225fe9](https://github.com/argoproj/argo-workflows/commit/cd8225fe95fdabf05f0643d59a46d66d21e19bd9) chore(deps): update dependency qs to v6.16.0 [security] (release-4.0) (#16860)
+* [68314fd95](https://github.com/argoproj/argo-workflows/commit/68314fd954a4cee386d04cd2c7c67eab28aa5d6b) fix(sync): return a nil interface from SynchronizationStatus.GetStatus for unset locks (cherry-pick #16831 for 4.0) (#16834)
+* [edc89f0ea](https://github.com/argoproj/argo-workflows/commit/edc89f0ead59d599cfd92ab46c103eed784999b3) fix: prevent panic in ParseProgress on input without a slash (cherry-pick #16537 for 4.0) (#16813)
+* [cb5cb0efe](https://github.com/argoproj/argo-workflows/commit/cb5cb0efe92d923f86474735f2cbbbdf389d1f14) fix: GetNodeTemplate checks storedTemplates before live CWT informer (cherry-pick #15659 for 4.0) (#16811)
+* [d5ddca7a5](https://github.com/argoproj/argo-workflows/commit/d5ddca7a5d1c45135f1d8e10bc10486b92ca6734) fix: allow semaphore initialization with a resolved limit of 0 (cherry-pick #16805 for 4.0) (#16808)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Claude Fable 5
+* Claude Fable 5.1
+* Claude Opus 5 (1M context)
+* Claude Sonnet 4.6
+* Eric Wyles
+* Ryan Currah
+* semx
+* Sergey Sannikov
+* Sooraj Macbook
+* Tianchu Zhao
+
+</details>
+
+## v4.0.10 (2026-08-21)
+
+Full Changelog: [v4.0.9...v4.0.10](https://github.com/argoproj/argo-workflows/compare/v4.0.9...v4.0.10)
+
+### Selected Changes
+
+* [2334ea9dd](https://github.com/argoproj/argo-workflows/commit/2334ea9dd8ccb0e5a6bfd1399fb84a114279e7d6) fix: fail, not succeed, workflows terminated while pending on a sync lock (cherry-pick #16776 for 4.0) (#16791)
+* [cbf8cfa47](https://github.com/argoproj/argo-workflows/commit/cbf8cfa4736ba2bf6407bc51b29777aad3a847f5) fix: requeue workflow on transient sync lock errors instead of failing (cherry-pick #16745 for 4.0) (#16792)
+* [1b1e5d958](https://github.com/argoproj/argo-workflows/commit/1b1e5d95841d6885f276cd69a36dcc5cd93b9817) fix: fail nodes waiting for a sync lock on workflow shutdown (cherry-pick #16777 for 4.0) (#16790)
+* [f2ab4b919](https://github.com/argoproj/argo-workflows/commit/f2ab4b9199d251a31e39324ff81d389f9c5a3b6f) fix(controller): refuse reapplyUpdate when workflow UID has changed (cherry-pick #16775 for 4.0) (#16779)
+* [c69e5a3bc](https://github.com/argoproj/argo-workflows/commit/c69e5a3bca66edc0052188f6d3fb375065aae123) chore(deps): update module github.com/moby/go-archive to v0.3.0 [security] (release-4.0) (#16754)
+* [ec0adcc47](https://github.com/argoproj/argo-workflows/commit/ec0adcc47e5bc8b3ea700d2256e7938b754ce3b9) chore(deps): update module github.com/google/cel-go to v0.30.0 [security] (release-4.0) (#16753)
+* [2faeff4a6](https://github.com/argoproj/argo-workflows/commit/2faeff4a605f35218a78ab42d664aa3dacdff440) chore(deps): update module github.com/valyala/fasthttp to v1.70.0 [security] (release-4.0) (#16755)
+
+<details><summary><h3>Contributors</h3></summary>
+
+* Alan Clucas
+* Claude Fable 5
+* Nitin Moningi
+
+</details>
+
 ## v4.0.9 (2026-08-14)
 
 Full Changelog: [v4.0.8...v4.0.9](https://github.com/argoproj/argo-workflows/compare/v4.0.8...v4.0.9)
@@ -1316,7 +1733,6 @@ Full Changelog: [v3.7.18...v4.0.0-rc1](https://github.com/argoproj/argo-workflow
 * Matt McLane
 * Milas Bowman
 * Miltiadis Alexis
-* 민선 (minnie)
 * Nitin Bhojwani
 * okzw999
 * oninowang
@@ -1331,6 +1747,7 @@ Full Changelog: [v3.7.18...v4.0.0-rc1](https://github.com/argoproj/argo-workflow
 * William Van Hevelingen
 * Xavier Hardy
 * Yuan Tang
+* 민선 (minnie)
 
 </details>
 

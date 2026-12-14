@@ -65,6 +65,7 @@ func NewRootCommand() *cobra.Command {
 		podCleanupWorkers            int    // --pod-cleanup-workers
 		cronWorkflowWorkers          int    // --cron-workflow-workers
 		workflowArchiveWorkers       int    // --workflow-archive-workers
+		poolWorkers                  int    // --pool-workers
 		burst                        int
 		qps                          float32
 		namespaced                   bool   // --namespaced
@@ -80,7 +81,7 @@ func NewRootCommand() *cobra.Command {
 			defer runtimeutil.HandleCrashWithContext(c.Context(), runtimeutil.PanicHandlers...)
 			ctx, log, err := cmdutil.ContextWithLogger(c, logLevel, logFormat)
 			if err != nil {
-				logging.InitLogger().WithError(err).WithFatal().Error(c.Context(), "Failed to create workflow-controller cmd logger")
+				cmdutil.FatalBootstrap(logFormat, err, "Failed to create workflow-controller cmd logger")
 				return err
 			}
 
@@ -140,12 +141,13 @@ func NewRootCommand() *cobra.Command {
 				log.Info(ctx, "Leader election is turned off. Running in single-instance mode")
 				log.WithField("id", "single-instance").Info(ctx, "starting leading")
 
-				go wfController.Run(ctx, workflowWorkers, workflowTTLWorkers, podCleanupWorkers, cronWorkflowWorkers, workflowArchiveWorkers)
+				go wfController.Run(ctx, workflowWorkers, workflowTTLWorkers, podCleanupWorkers, cronWorkflowWorkers, workflowArchiveWorkers, poolWorkers)
 				go wfController.RunPrometheusServer(ctx, false)
 			} else {
 				nodeID, ok := os.LookupEnv("LEADER_ELECTION_IDENTITY")
 				if !ok {
-					log.WithFatal().Error(ctx, "LEADER_ELECTION_IDENTITY must be set so that the workflow controllers can elect a leader")
+					log.Error(ctx, "LEADER_ELECTION_IDENTITY must be set so that the workflow controllers can elect a leader")
+					os.Exit(1)
 				}
 
 				leaderName := "workflow-controller"
@@ -175,7 +177,7 @@ func NewRootCommand() *cobra.Command {
 						OnStartedLeading: func(ctx context.Context) {
 							dummyCancel()
 							wg.Wait()
-							go wfController.Run(ctx, workflowWorkers, workflowTTLWorkers, podCleanupWorkers, cronWorkflowWorkers, workflowArchiveWorkers)
+							go wfController.Run(ctx, workflowWorkers, workflowTTLWorkers, podCleanupWorkers, cronWorkflowWorkers, workflowArchiveWorkers, poolWorkers)
 							wg.Go(func() {
 								wfController.RunPrometheusServer(ctx, false)
 							})
@@ -216,6 +218,7 @@ func NewRootCommand() *cobra.Command {
 	command.Flags().IntVar(&podCleanupWorkers, "pod-cleanup-workers", 4, "Number of pod cleanup workers")
 	command.Flags().IntVar(&cronWorkflowWorkers, "cron-workflow-workers", 8, "Number of cron workflow workers")
 	command.Flags().IntVar(&workflowArchiveWorkers, "workflow-archive-workers", 8, "Number of workflow archive workers")
+	command.Flags().IntVar(&poolWorkers, "pool-workers", 2, "Number of pool controller workers, each reconciling one hot worker pool's Deployment at a time; only used with hotWorkers.enabled")
 	command.Flags().IntVar(&burst, "burst", 30, "Maximum burst for throttle.")
 	command.Flags().Float32Var(&qps, "qps", 20.0, "Queries per second")
 	command.Flags().BoolVar(&namespaced, "namespaced", false, "run workflow-controller as namespaced mode")
@@ -224,8 +227,7 @@ func NewRootCommand() *cobra.Command {
 	command.Flags().BoolVar(&workflowLevelExecutorPlugins, "workflow-level-executor-plugins", false, "enable workflow-level executor plugins")
 	ctx, log, err := cmdutil.ContextWithLogger(&command, logLevel, logFormat)
 	if err != nil {
-		logging.InitLogger().WithError(err).WithFatal().Error(command.Context(), "Failed to create workflow-controller logger")
-		os.Exit(1)
+		cmdutil.FatalBootstrap(logFormat, err, "Failed to create workflow-controller logger")
 	}
 
 	// set-up env vars for the CLI such that ARGO_* env vars can be used instead of flags
@@ -234,14 +236,16 @@ func NewRootCommand() *cobra.Command {
 	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_", ".", "_"))
 	// bind flags to env vars (https://github.com/spf13/viper/tree/v1.17.0#working-with-flags)
 	if err := viper.BindPFlags(command.Flags()); err != nil {
-		log.WithFatal().WithError(err).Error(ctx, "failed to bind flags to env vars")
+		log.WithError(err).Error(ctx, "failed to bind flags to env vars")
+		os.Exit(1)
 	}
 	// workaround for handling required flags (https://github.com/spf13/viper/issues/397#issuecomment-544272457)
 	command.Flags().VisitAll(func(f *pflag.Flag) {
 		if !f.Changed && viper.IsSet(f.Name) {
 			val := viper.Get(f.Name)
 			if err := command.Flags().Set(f.Name, fmt.Sprintf("%v", val)); err != nil {
-				log.WithFatal().WithError(err).WithFields(logging.Fields{"flag": f.Name, "value": val}).Error(ctx, "failed to set flag")
+				log.WithError(err).WithFields(logging.Fields{"flag": f.Name, "value": val}).Error(ctx, "failed to set flag")
+				os.Exit(1)
 			}
 		}
 	})

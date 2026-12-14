@@ -1,4 +1,4 @@
-import {EMPTY, from, Observable, of} from 'rxjs';
+import {EMPTY, from, Observable, of, throwError} from 'rxjs';
 import {catchError, filter, map, mergeMap, switchMap} from 'rxjs/operators';
 
 import {NameFilterKeys} from '../../workflows/components/workflow-filters/workflow-filters';
@@ -20,9 +20,27 @@ function isNodePendingOrRunning(node: NodeStatus) {
     return node.phase === models.NODE_PHASE.PENDING || node.phase === models.NODE_PHASE.RUNNING;
 }
 
-function hasArtifactLogs(workflow: Workflow, nodeId: string, container: string) {
+export function hasArtifactLogs(workflow: Workflow, nodeId: string, container: string) {
     const node = workflow.status.nodes[nodeId];
     return node?.outputs?.artifacts?.some(a => a.name === `${container}-logs`);
+}
+
+// nodeHasLogs is whether a pod node has logs to show: a pooled node runs on a worker pod shared with other tasks,
+// so it has only the archived logs of its only container, main
+export function nodeHasLogs(workflow: Workflow, node: NodeStatus) {
+    return !node.pooledTask || !!hasArtifactLogs(workflow, node.id, 'main');
+}
+
+// pooledNoLogsMessage says why a pooled node has no logs to show yet, or none for container: only main's logs are
+// archived, once the task finishes
+function pooledNoLogsMessage(container: string, isPendingOrRunning: boolean) {
+    if (container !== 'main') {
+        return `A pooled task has only main's archived logs, not ${container}'s`;
+    }
+    if (isPendingOrRunning) {
+        return 'A pooled task has no live logs; its logs are archived when it finishes, if log archiving is enabled';
+    }
+    return 'This pooled task has no archived logs';
 }
 
 export const WorkflowsService = {
@@ -85,10 +103,10 @@ export const WorkflowsService = {
         return requests.loadEventSource(url).pipe(map(data => data && (JSON.parse(data).result as models.kubernetes.WatchEvent<Workflow>)));
     },
 
-    watchEvents(namespace: string, fieldSelector: string): Observable<Event> {
+    watchEvents(namespace: string, fieldSelector: string): Observable<models.kubernetes.WatchEvent<Event>> {
         return requests
             .loadEventSource(`api/v1/stream/events/${namespace}?listOptions.fieldSelector=${fieldSelector}`)
-            .pipe(map(data => data && (JSON.parse(data).result as Event)));
+            .pipe(map(data => data && (JSON.parse(data).result as models.kubernetes.WatchEvent<Event>)));
     },
 
     watchFields(query: {
@@ -210,8 +228,8 @@ export const WorkflowsService = {
                 // that the connection to the server was interrupted while the node is still pending or running, this is not
                 // correct since we actually want the EventSource to re-connect and continue streaming logs.  In the event
                 // that the pod has completed, then we want to allow the unsubscribe to happen since no additional logs exist.
-                return from(this.isWorkflowNodePendingOrRunning(workflow, podName)).pipe(
-                    switchMap(isPendingOrRunning => {
+                return from(this.getWorkflowNodePendingOrRunning(workflow, podName)).pipe(
+                    switchMap(({isPendingOrRunning}) => {
                         if (isPendingOrRunning) {
                             return this.getContainerLogsFromCluster(workflow, podName, container, grep);
                         }
@@ -225,15 +243,15 @@ export const WorkflowsService = {
         );
     },
 
-    async isWorkflowNodePendingOrRunning(workflow: Workflow, nodeId?: string) {
+    async getWorkflowNodePendingOrRunning(workflow: Workflow, nodeId?: string) {
         // We always refresh the workflow rather than inspecting the state locally since it doubles
         // as a check to determine whether or not the API is currently reachable
         const updatedWorkflow = await this.get(workflow.metadata.namespace, workflow.metadata.name);
         const node = updatedWorkflow.status.nodes[nodeId];
         if (!node) {
-            return !updatedWorkflow.status || ['Pending', 'Running'].includes(updatedWorkflow.status.phase);
+            return {workflow: updatedWorkflow, isPendingOrRunning: !updatedWorkflow.status || ['Pending', 'Running'].includes(updatedWorkflow.status.phase)};
         }
-        return isNodePendingOrRunning(node);
+        return {workflow: updatedWorkflow, isPendingOrRunning: isNodePendingOrRunning(node)};
     },
 
     getContainerLogsFromArtifact(workflow: Workflow, nodeId: string, container: string, grep: string, archived: boolean): Observable<LogEntry> {
@@ -255,7 +273,7 @@ export const WorkflowsService = {
     },
 
     getContainerLogs(workflow: Workflow, podName: string, nodeId: string, container: string, grep: string, archived: boolean): Observable<LogEntry> {
-        const getLogsFromArtifact = () => this.getContainerLogsFromArtifact(workflow, nodeId, container, grep, archived);
+        const getLogsFromArtifact = (targetWorkflow = workflow) => this.getContainerLogsFromArtifact(targetWorkflow, nodeId, container, grep, archived);
         const getLogsFromCluster = () => this.getContainerLogsFromCluster(workflow, podName, container, grep);
 
         // If our workflow was deleted, try to get logs from artifacts.
@@ -263,13 +281,21 @@ export const WorkflowsService = {
             return getLogsFromArtifact();
         }
 
-        // return archived log if main container is finished and has artifact
-        return from(this.isWorkflowNodePendingOrRunning(workflow, nodeId)).pipe(
-            switchMap(isPendingOrRunning => {
-                if (!isPendingOrRunning && hasArtifactLogs(workflow, nodeId, container) && container === 'main') {
-                    return getLogsFromArtifact().pipe(catchError(getLogsFromCluster));
+        // Return archived logs when the node has finished and has a <container>-logs artifact for one of its main containers.
+        return from(this.getWorkflowNodePendingOrRunning(workflow, nodeId)).pipe(
+            switchMap(({workflow: updatedWorkflow, isPendingOrRunning}) => {
+                // A pooled node runs on a worker pod shared with other tasks, so it has only archived logs.
+                // With no pod picked, the logs are the whole workflow's, whichever node the viewer opened on.
+                if (podName && updatedWorkflow.status.nodes[nodeId]?.pooledTask) {
+                    if (!hasArtifactLogs(updatedWorkflow, nodeId, container)) {
+                        return throwError(() => new Error(pooledNoLogsMessage(container, isPendingOrRunning)));
+                    }
+                    return getLogsFromArtifact(updatedWorkflow);
                 }
-                return getLogsFromCluster().pipe(catchError(getLogsFromArtifact));
+                if (!isPendingOrRunning && hasArtifactLogs(updatedWorkflow, nodeId, container)) {
+                    return getLogsFromArtifact(updatedWorkflow).pipe(catchError(getLogsFromCluster));
+                }
+                return getLogsFromCluster().pipe(catchError(() => getLogsFromArtifact(updatedWorkflow)));
             })
         );
     },

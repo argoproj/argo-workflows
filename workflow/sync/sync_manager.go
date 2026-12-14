@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -46,7 +47,8 @@ func (sm *Manager) WithMetrics(ctx context.Context, m *wfmetrics.Metrics) *Manag
 	sm.metrics = m
 	if m != nil {
 		if err := m.RegisterLockGauges(sm.LockMetrics); err != nil {
-			sm.log.WithError(err).WithFatal().Error(ctx, "failed to register lock gauge callbacks")
+			sm.log.WithError(err).Error(ctx, "failed to register lock gauge callbacks")
+			os.Exit(1)
 		}
 	}
 	return sm
@@ -123,17 +125,17 @@ func (sm *Manager) CheckWorkflowExistence(ctx context.Context) {
 	defer sm.lock.Unlock()
 
 	sm.log.Debug(ctx, "Check the workflow existence")
-	for _, lock := range sm.syncLockMap {
-		holders, err := lock.getCurrentHolders(ctx)
-		if err != nil {
-			sm.log.WithError(err).Error(ctx, "failed to get current lock holders")
+	for lockName, lock := range sm.syncLockMap {
+		// Poisoned locks are kept until restart.
+		if _, poisoned := lock.(*poisonedLock); poisoned {
 			continue
 		}
-		pending, err := lock.getCurrentPending(ctx)
+		holders, pending, err := lockState(ctx, lock)
 		if err != nil {
-			sm.log.WithError(err).Error(ctx, "failed to get current lock pending")
+			sm.log.WithField("lockName", lockName).WithError(err).Error(ctx, "failed to read lock state")
 			continue
 		}
+		changed := false
 		keys := slices.Concat(holders, pending)
 		for _, holderKeys := range keys {
 			wfKey, err := sm.getWorkflowKey(holderKeys)
@@ -145,9 +147,34 @@ func (sm *Manager) CheckWorkflowExistence(ctx context.Context) {
 				if err := lock.removeFromQueue(ctx, holderKeys); err != nil {
 					sm.log.WithField("holderKeys", holderKeys).WithError(err).Warn(ctx, "failed to remove from queue")
 				}
+				changed = true
 			}
 		}
+		if changed {
+			var readErr error
+			if holders, pending, readErr = lockState(ctx, lock); readErr != nil {
+				sm.log.WithField("lockName", lockName).WithError(readErr).Error(ctx, "failed to read lock state")
+				continue
+			}
+		}
+		// Drop a lock that nothing holds or waits for, so the map does not keep
+		// an entry for every lock name ever used. The next TryAcquire for the
+		// name builds the lock again.
+		if len(holders) == 0 && len(pending) == 0 {
+			delete(sm.syncLockMap, lockName)
+		}
 	}
+}
+
+// lockState reads the keys holding lock and the keys waiting for it.
+func lockState(ctx context.Context, lock semaphore) (holders, pending []string, err error) {
+	if holders, err = lock.getCurrentHolders(ctx); err != nil {
+		return nil, nil, fmt.Errorf("failed to get current lock holders: %w", err)
+	}
+	if pending, err = lock.getCurrentPending(ctx); err != nil {
+		return nil, nil, fmt.Errorf("failed to get current lock pending: %w", err)
+	}
+	return holders, pending, nil
 }
 
 func getUpgradedKey(wf *wfv1.Workflow, key string, level LevelType) string {
@@ -488,18 +515,16 @@ func (sm *Manager) TryAcquire(ctx context.Context, wf *wfv1.Workflow, nodeName s
 		var already bool
 		var msg string
 		var newly []*acquiredLock
-		// Backoff bounds: sm.lock is held for the whole loop, so cap each sleep
-		// modestly. Jitter prevents a fleet of replicas from retrying in lockstep
-		// after a shared conflict burst.
-		backoff := wait.Backoff{
-			Steps:    5,
-			Duration: 10 * time.Millisecond,
-			Factor:   2.0,
-			Jitter:   0.5,
-			Cap:      600 * time.Millisecond,
-		}
+		backoff := dbRetryBackoff
+		// tryAcquireImpl mutates wf.Status.Synchronization in memory before the
+		// transaction commits. Snapshot it and roll each failed attempt back, so
+		// that attempts are independent and an error return leaves the caller's
+		// status exactly as it was - otherwise an abort leaves a Holding entry
+		// for a row the database rolled back, which would be persisted and then
+		// failed as a stale hold on the next controller restart.
+		syncStatus := wf.Status.Synchronization.DeepCopy()
 		attempt := 0
-		err = retry.OnError(backoff, isRetryableSyncError, func() error {
+		err = retry.OnError(backoff, IsRetryableSyncError, func() error {
 			attempt++
 			sm.log.WithFields(logging.Fields{
 				"holderKey": holderKey,
@@ -511,11 +536,12 @@ func (sm *Manager) TryAcquire(ctx context.Context, wf *wfv1.Workflow, nodeName s
 				return implErr
 			}, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: false})
 			if txErr != nil {
+				wf.Status.Synchronization = syncStatus.DeepCopy()
 				sm.log.WithFields(logging.Fields{
 					"holderKey": holderKey,
 					"attempt":   attempt,
 					"error":     txErr,
-					"retryable": isRetryableSyncError(txErr),
+					"retryable": IsRetryableSyncError(txErr),
 				}).Info(ctx, "TryAcquire - transaction failed")
 			}
 			return txErr
@@ -533,13 +559,31 @@ func (sm *Manager) TryAcquire(ctx context.Context, wf *wfv1.Workflow, nodeName s
 	return already, updated, msg, failedLockName, err
 }
 
-// isRetryableSyncError reports whether a TryAcquire transaction failure should
-// be retried. Matches PostgreSQL SERIALIZABLE conflict (40001), deadlock
-// (40P01), and explicit rollback messages by substring against the driver's
-// text.
-func isRetryableSyncError(err error) bool {
+// dbRetryBackoff bounds the in-place retries of the TryAcquire transaction.
+// sm.lock is held for the whole loop, so each sleep is capped modestly. Jitter
+// prevents a fleet of replicas from retrying in lockstep after a shared
+// conflict burst. An error that survives these retries is surfaced to the
+// caller, which classifies it (sqldb.IsSerializationConflict, IsTransientErr)
+// and requeues the workflow rather than failing it.
+var dbRetryBackoff = wait.Backoff{
+	Steps:    5,
+	Duration: 10 * time.Millisecond,
+	Factor:   2.0,
+	Jitter:   0.5,
+	Cap:      600 * time.Millisecond,
+}
+
+// IsRetryableSyncError reports whether a TryAcquire transaction failure should
+// be retried. A conflict reported by the database driver itself is always
+// retryable; the substring match against the driver's text (serialization
+// conflicts, deadlocks, explicit rollbacks) remains as a fallback for errors
+// that arrive with the driver type stringified away by an intermediate layer.
+func IsRetryableSyncError(err error) bool {
 	if err == nil {
 		return false
+	}
+	if sqldb.IsSerializationConflict(err) {
+		return true
 	}
 	s := strings.ToLower(err.Error())
 	return strings.Contains(s, "serialization") ||
@@ -699,17 +743,20 @@ func (sm *Manager) Release(ctx context.Context, wf *wfv1.Workflow, nodeName stri
 		if err != nil {
 			return
 		}
-		if syncLockHolder, ok := sm.syncLockMap[lockName.String(ctx)]; ok {
+		key := lockName.String(ctx)
+		if syncLockHolder, ok := sm.syncLockMap[key]; ok {
 			syncLockHolder.release(ctx, holderKey)
 			if err := syncLockHolder.removeFromQueue(ctx, holderKey); err != nil {
 				sm.log.WithField("holderKey", holderKey).WithError(err).Warn(ctx, "Error removing from queue")
 			}
-			lockKey := lockName
-			if wf.Status.Synchronization != nil {
-				s := wf.Status.Synchronization.GetStatus(syncItem.getType())
-				if s != nil {
-					s.LockReleased(holderKey, lockKey.String(ctx))
-				}
+		}
+		// Clear the status even when the lock is not in the map: the sweep in
+		// CheckWorkflowExistence drops idle locks, and a retried Release can come
+		// from a stale copy of the workflow that still lists the hold.
+		if wf.Status.Synchronization != nil {
+			s := wf.Status.Synchronization.GetStatus(syncItem.getType())
+			if s != nil {
+				s.LockReleased(holderKey, key)
 			}
 		}
 	}
@@ -730,7 +777,14 @@ func (sm *Manager) ReleaseAll(ctx context.Context, wf *wfv1.Workflow) bool {
 				continue
 			}
 
-			for _, holderKey := range holding.Holders {
+			// LockReleased rewrites holding.Holders in place (slices.DeleteFunc
+			// compacts the shared backing array), so iterate over a copy:
+			// ranging over the live slice skips holders as it shrinks, leaking
+			// their semaphore slots. The mutex branch below copies for the
+			// same reason.
+			holders := make([]string, len(holding.Holders))
+			copy(holders, holding.Holders)
+			for _, holderKey := range holders {
 				syncLockHolder.release(ctx, holderKey)
 				wf.Status.Synchronization.Semaphore.LockReleased(holderKey, holding.Semaphore)
 				sm.log.WithFields(logging.Fields{"holderKey": holderKey, "semaphore": holding.Semaphore}).Info(ctx, "Lock released")

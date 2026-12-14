@@ -134,7 +134,7 @@ To test SSO integration, use `PROFILE=sso`:
 make start PROFILE=sso
 ```
 
-Other profiles include `plugins` (executor plugins) and `telemetry` (OpenTelemetry tracing to an in-cluster collector).
+Other profiles include `plugins` (executor plugins), `hotworkers` (hot worker pools, the stack `make test-hotworkers` needs) and `telemetry` (OpenTelemetry tracing to an in-cluster collector).
 
 Other `make start` options, passed through to the in-cluster manifests: `API=false` (skip the Argo Server),
 `SECURE=true` (serve the API over TLS) and `POD_STATUS_CAPTURE_FINALIZER=false` (disable the pod status capture
@@ -213,6 +213,14 @@ Then run the tests in another terminal:
 yarn --cwd ui install
 yarn --cwd ui playwright install --with-deps chromium   # first run only
 make test-ui-e2e                            # or: yarn --cwd ui e2e
+```
+
+Run them under a sub-path when the `E2E UI (base-href)` check fails, or when you change anything that builds URLs (links, routing, API paths or cookies).
+To do that, start the stack with `BASE_HREF=/argo/` (argo-server and the webpack dev server both pick it up) and point the suite at it:
+
+```bash
+make start AUTH_MODE=client BASE_HREF=/argo/
+ARGO_UI_BASE_URL=http://localhost:8080/argo/ make test-ui-e2e
 ```
 
 Useful extras:
