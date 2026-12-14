@@ -42,21 +42,17 @@ func DurationForPod(pod *corev1.Pod) wfv1.ResourcesDuration {
 }
 
 // DurationForActor returns the resources duration of an actor step: the
-// actor's CPU and memory times the time from startedAt to finishedAt.
-// Requests win over limits, as for a container. resources must already carry
-// the defaults the actor was created with. Time the actor spends suspended
-// between steps is not counted, since only the step's own run is passed in.
+// actor's size, its CPU and memory as recorded when it was created, times
+// the time from startedAt to finishedAt. Other resources in size are not
+// counted. Time the actor spends suspended between steps is not counted,
+// since only the step's own run is passed in.
 // Beta. See
 // https://github.com/argoproj/argo-workflows/issues/17931
-func DurationForActor(resources corev1.ResourceRequirements, startedAt, finishedAt time.Time) wfv1.ResourcesDuration {
-	size := corev1.ResourceList{}
-	for _, list := range []corev1.ResourceList{resources.Limits, resources.Requests} {
-		for _, n := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
-			if q, ok := list[n]; ok {
-				size[n] = q
-			}
-		}
-	}
+func DurationForActor(size corev1.ResourceList, startedAt, finishedAt time.Time) wfv1.ResourcesDuration {
+	size = maps.Clone(size)
+	maps.DeleteFunc(size, func(n corev1.ResourceName, _ resource.Quantity) bool {
+		return n != corev1.ResourceCPU && n != corev1.ResourceMemory
+	})
 	return Summaries{"actor": Summary{
 		ResourceList: size,
 		ContainerState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{

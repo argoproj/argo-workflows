@@ -746,33 +746,33 @@ func TestActorResourcesDuration(t *testing.T) {
       resources:
         requests:
           cpu: 500m
-`))
-	defaultMemory := apiresource.MustParse("2Gi")
-	h.controller.Config.Actors = &config.ActorsConfig{Limits: config.ActorLimits{Default: config.ActorSize{Memory: &defaultMemory}}}
+`), func(c *WorkflowController) {
+		defaultMemory := apiresource.MustParse("2Gi")
+		c.Config.Actors = &config.ActorsConfig{Limits: config.ActorLimits{Default: config.ActorSize{Memory: &defaultMemory}}}
+	})
+	// The size is recorded when the actor is: a key's actor keeps it, and a
+	// fork takes its source's. A one-off actor's record is dropped once its
+	// step ends, so each is read while its step runs.
+	recorded := map[string][2]string{}
 	for _, name := range []string{"create", "join", "explore", "own"} {
-		node := h.runStep(name)
+		node := h.dispatch(name)
+		require.NotNil(t, node.ActorTask, "%s: %s", name, node.Message)
+		r := h.actor(node.ActorTask.ActorName).Resources
+		require.NotNil(t, r, name)
+		recorded[name] = [2]string{r.CPU.String(), r.Memory.String()}
+		h.handOut(node.ID)
+		h.complete(node.ID, wfv1.NodeSucceeded, "")
+		h.reconcile()
+		node = h.node(name)
 		require.Equal(t, wfv1.NodeSucceeded, node.Phase, "%s: %s", name, node.Message)
 		assert.Contains(t, node.ResourcesDuration, apiv1.ResourceCPU, "%s: an actor step has its own resources duration", name)
 	}
-
-	// The size is recorded when the actor is: a key's actor keeps it, and a
-	// fork takes its source's.
-	size := func(name string) (string, string) {
-		r := h.woc.newActorResources(h.woc.wf.GetTemplateByName(name).Actor)
-		if name == "join" {
-			r = h.actor(h.node("create").ActorTask.ActorName).Resources
-		}
-		return r.CPU.String(), r.Memory.String()
-	}
-	for name, want := range map[string][2]string{
+	assert.Equal(t, map[string][2]string{
 		"create":  {"2", "4Gi"},
 		"join":    {"2", "4Gi"},    // the size of the step that created the key's actor
 		"explore": {"2", "4Gi"},    // a fork is the size of its source
 		"own":     {"500m", "2Gi"}, // the namespace's default size for what is not set
-	} {
-		cpu, memory := size(name)
-		assert.Equal(t, want, [2]string{cpu, memory}, name)
-	}
+	}, recorded)
 
 	// The duration is the size times the time from hand-out to the step's end.
 	create := h.node("create")

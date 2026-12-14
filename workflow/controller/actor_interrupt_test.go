@@ -217,6 +217,44 @@ func TestActorStopLetsExitHandlerRun(t *testing.T) {
 	assert.False(t, h.offered(exit.ID))
 }
 
+// After stop, a later step on the key, here the exit handler, neither takes
+// the actor over nor is offered while the stopped step's task may still
+// run: it waits for the task to stop, or for the grace period to pass.
+func TestActorStopExitHandlerWaitsForInterruptedTask(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+  - name: exit
+    actor:
+      key: s
+      command: [true]
+`+actorTemplates), func(*fake.Runtime, *ActorSettings) {})
+	h.updateStored(func(wf *wfv1.Workflow) { wf.Spec.OnExit = "exit" })
+	create := h.dispatch("create")
+	require.NotNil(t, create.ActorTask, create.Message)
+	h.handOut(create.ID)
+	h.reconcile()
+	h.shutdown(wfv1.ShutdownStrategyStop)
+	for range 3 {
+		h.reconcile()
+	}
+	assert.Equal(t, wfv1.NodeFailed, h.node("create").Phase)
+	exit := h.node("actors.onExit")
+	assert.Equal(t, wfv1.NodePending, exit.Phase)
+	assert.Equal(t, `waiting for the interrupted task of step "create" to stop`, exit.Message)
+	assert.Nil(t, exit.ActorTask, "not offered while the stopped task may still run")
+	assert.Equal(t, create.ID, h.actor(create.ActorTask.ActorName).LastNodeID, "the stopped step keeps the actor")
+
+	// The executor reports that the task stopped: the exit handler runs in
+	// the actor.
+	h.complete(create.ID, wfv1.NodeFailed, "interrupted")
+	exit = h.dispatch("actors.onExit")
+	require.NotNil(t, exit.ActorTask, exit.Message)
+	assert.Equal(t, create.ActorTask.ActorName, exit.ActorTask.ActorName)
+}
+
 func TestActorWorkflowDeadlineFails(t *testing.T) {
 	h := newActorHarness(t, keyedSteps)
 	create := h.dispatch("create")

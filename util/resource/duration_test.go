@@ -203,44 +203,38 @@ func TestDurationForActor(t *testing.T) {
 	minuteAgo := now.Add(-time.Minute)
 	tests := []struct {
 		name      string
-		resources corev1.ResourceRequirements
+		size      corev1.ResourceList
 		startedAt time.Time
 		want      wfv1.ResourcesDuration
 	}{
-		{"Empty", corev1.ResourceRequirements{}, minuteAgo, wfv1.ResourcesDuration{}},
-		{"Requests", corev1.ResourceRequirements{Requests: corev1.ResourceList{
+		{"Empty", corev1.ResourceList{}, minuteAgo, wfv1.ResourcesDuration{}},
+		{"CPUAndMemory", corev1.ResourceList{
 			corev1.ResourceCPU:    resource.MustParse("2"),
 			corev1.ResourceMemory: resource.MustParse("200Mi"),
-		}}, minuteAgo, wfv1.ResourcesDuration{
+		}, minuteAgo, wfv1.ResourcesDuration{
 			corev1.ResourceCPU:    wfv1.NewResourceDuration(2 * time.Minute),
 			corev1.ResourceMemory: wfv1.NewResourceDuration(2 * time.Minute),
 		}},
-		{"LimitsWhenNoRequests", corev1.ResourceRequirements{Limits: corev1.ResourceList{
+		{"CPUOnly", corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse("500m"),
-		}}, minuteAgo, wfv1.ResourcesDuration{
+		}, minuteAgo, wfv1.ResourcesDuration{
 			corev1.ResourceCPU: wfv1.NewResourceDuration(30 * time.Second),
 		}},
-		{"RequestsWinOverLimits", corev1.ResourceRequirements{
-			Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4")},
-			Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
+		{"OtherResourcesIgnored", corev1.ResourceList{
+			corev1.ResourceCPU:              resource.MustParse("1"),
+			corev1.ResourceEphemeralStorage: resource.MustParse("10Gi"),
 		}, minuteAgo, wfv1.ResourcesDuration{
 			corev1.ResourceCPU: wfv1.NewResourceDuration(time.Minute),
 		}},
-		{"OtherResourcesIgnored", corev1.ResourceRequirements{Requests: corev1.ResourceList{
-			corev1.ResourceCPU:              resource.MustParse("1"),
-			corev1.ResourceEphemeralStorage: resource.MustParse("10Gi"),
-		}}, minuteAgo, wfv1.ResourcesDuration{
-			corev1.ResourceCPU: wfv1.NewResourceDuration(time.Minute),
-		}},
-		{"NotStarted", corev1.ResourceRequirements{Requests: corev1.ResourceList{
+		{"NotStarted", corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse("1"),
-		}}, time.Time{}, wfv1.ResourcesDuration{
+		}, time.Time{}, wfv1.ResourcesDuration{
 			corev1.ResourceCPU: wfv1.NewResourceDuration(0),
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, DurationForActor(tt.resources, tt.startedAt, now))
+			assert.Equal(t, tt.want, DurationForActor(tt.size, tt.startedAt, now))
 		})
 	}
 }

@@ -558,12 +558,20 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 		return woc.errorActorNode(ctx, node, message), nil
 	}
 
-	// A failed attempt's actor is restored before the next attempt uses it,
-	// even when both happen in this operation.
 	if rec.LastNodeID != node.ID && actorInUse(rec) {
-		if last, getErr := woc.wf.Status.Nodes.Get(rec.LastNodeID); getErr == nil && last.Fulfilled() && woc.actorRestorable(rec, last) {
-			woc.restoreActor(ctx, rec, last)
-			return woc.waitActorNode(ctx, node, "restoring the actor before the retry", 0), nil
+		if last, getErr := woc.wf.Status.Nodes.Get(rec.LastNodeID); getErr == nil && last.Fulfilled() {
+			// The actor of a step whose task was interrupted stays busy
+			// until the task stops, or its grace period and backstop pass:
+			// no later step restores it or takes it over before then.
+			if wait := woc.actorGraceLeft(last); wait > 0 && !woc.actorSettling(rec, last) {
+				return woc.waitActorNode(ctx, node, fmt.Sprintf("waiting for the interrupted task of step %q to stop", wfutil.ActorStepName(woc.wf.Status.Nodes, last)), wait), nil
+			}
+			// A failed attempt's actor is restored before the next attempt
+			// uses it, even when both happen in this operation.
+			if woc.actorRestorable(rec, last) {
+				woc.restoreActor(ctx, rec, last)
+				return woc.waitActorNode(ctx, node, "restoring the actor before the retry", 0), nil
+			}
 		}
 	}
 
@@ -1049,7 +1057,7 @@ func (woc *wfOperationCtx) setActorResourcesDuration(ctx context.Context, nodeID
 		finishedAt = time.Now()
 	}
 	updated := node.DeepCopy()
-	updated.ResourcesDuration = resource.DurationForActor(apiv1.ResourceRequirements{Limits: apiv1.ResourceList{apiv1.ResourceCPU: size.CPU, apiv1.ResourceMemory: size.Memory}}, node.ActorTask.DispatchedAt.Time, finishedAt)
+	updated.ResourcesDuration = resource.DurationForActor(apiv1.ResourceList{apiv1.ResourceCPU: size.CPU, apiv1.ResourceMemory: size.Memory}, node.ActorTask.DispatchedAt.Time, finishedAt)
 	woc.wf.Status.Nodes.Set(ctx, node.ID, *updated)
 	woc.updated = true
 }
