@@ -742,6 +742,12 @@ spec:
   entrypoint: main
   templates:
   - name: main
+    # A step's result is captured only if something reads it.
+    outputs:
+      parameters:
+      - name: read
+        valueFrom:
+          parameter: "{{steps.read.outputs.result}}"
     steps:
     - - name: read
         template: read
@@ -761,7 +767,8 @@ spec:
           data: terse
     actor:
       image: `+actorImage+`
-      command: [sh, -c, 'echo "$(cat /tmp/prompt.txt), $(cat /tmp/style.txt)"']
+      command: [sh]
+      source: echo "$(cat /tmp/prompt.txt), $(cat /tmp/style.txt)"
 `).
 		When().
 		SubmitWorkflow().
@@ -964,6 +971,15 @@ spec:
   entrypoint: main
   templates:
   - name: main
+    # A step's result is captured only if something reads it.
+    outputs:
+      parameters:
+      - name: default
+        valueFrom:
+          parameter: "{{steps.default.outputs.result}}"
+      - name: large
+        valueFrom:
+          parameter: "{{steps.large.outputs.result}}"
     steps:
     - - name: default
         template: default
@@ -972,13 +988,15 @@ spec:
   - name: default
     actor:
       image: `+actorImage+`
-      command: [cat, /argo-actor/info/worker-selector]
+      command: [sh]
+      source: cat /argo-actor/info/worker-selector
   - name: large
     annotations:
       workflows.argoproj.io/actor-pool: large
     actor:
       image: `+actorImage+`
-      command: [cat, /argo-actor/info/worker-selector]
+      command: [sh]
+      source: cat /argo-actor/info/worker-selector
 `).
 		When().
 		SubmitWorkflow().
