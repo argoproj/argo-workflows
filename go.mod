@@ -15,7 +15,7 @@ require (
 	github.com/aliyun/aliyun-oss-go-sdk v3.0.2+incompatible
 	github.com/aliyun/credentials-go v1.4.14
 	github.com/andybalholm/brotli v1.3.0
-	github.com/argoproj/argo-events v1.9.13
+	github.com/argoproj/argo-events v1.9.14
 	github.com/argoproj/pkg v0.13.7-0.20250123033407-65f2d4777bfd
 	github.com/aws/aws-sdk-go-v2/config v1.33.30
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
@@ -69,7 +69,7 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/mysql v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 	github.com/tidwall/gjson v1.21.3
-	github.com/upper/db/v4 v4.19.5
+	github.com/upper/db/v4 v4.19.8
 	github.com/valyala/fasttemplate v1.2.2
 	go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws v0.73.0
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.73.0
