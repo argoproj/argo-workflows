@@ -137,6 +137,7 @@ func PrintWorkflowHelper(wf *wfv1.Workflow, getArgs GetFlags) string {
 			}
 		}
 	}
+	out += printActors(wf)
 	printTree := true
 	if wf.Status.Nodes == nil {
 		printTree = false
@@ -587,4 +588,34 @@ func getArtifactsString(node wfv1.NodeStatus) string {
 		artNames = append(artNames, art.Name)
 	}
 	return strings.Join(artNames, ",")
+}
+
+// printActors lists the workflow's actors (status.actors): name, key,
+// state, scope, how many steps ran in it and the node that last used it.
+// A keyed actor stays listed, Deleted, once the workflow completes; an
+// actor without a key is dropped when its step ends, and its name stays on
+// the step's node only. Beta.
+func printActors(wf *wfv1.Workflow) string {
+	if len(wf.Status.Actors) == 0 {
+		return ""
+	}
+	buf := new(bytes.Buffer)
+	w := tabwriter.NewWriter(buf, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintf(w, "  NAME\tKEY\tSTATE\tSCOPE\tSTEPS\tLAST NODE\n")
+	for _, a := range wf.Status.Actors {
+		lastNode := a.LastNodeID
+		if node, ok := wf.Status.Nodes[a.LastNodeID]; ok && node.DisplayName != "" {
+			lastNode = node.DisplayName
+		}
+		_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%d\t%s\n", a.Name, dash(a.Key), a.State, a.Scope, a.StepCount, dash(lastNode))
+	}
+	_ = w.Flush()
+	return "\nActors:\n" + buf.String()
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }

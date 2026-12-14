@@ -534,3 +534,32 @@ func TestConvertToRenderTrees_ActorNode(t *testing.T) {
 	require.True(t, ok, "the actor step is an execution node")
 	assert.Equal(t, "build", build.getID())
 }
+
+// TestPrintWorkflowHelper_Actors checks that `argo get` lists the
+// workflow's actors, naming the node that last used each by its display
+// name, and prints no section for a workflow without actors.
+func TestPrintWorkflowHelper_Actors(t *testing.T) {
+	wf := &wfv1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "wf", Namespace: "argo"},
+		Status: wfv1.WorkflowStatus{
+			Phase: wfv1.WorkflowSucceeded,
+			Nodes: wfv1.Nodes{"wf-1": {ID: "wf-1", Name: "wf[1].join", DisplayName: "join", Type: wfv1.NodeTypeActor}},
+			Actors: []wfv1.ActorStatus{
+				{Name: "abc123-repo", Key: "repo", Scope: "argo-default", State: wfv1.ActorDeleted, StepCount: 2, LastNodeID: "wf-1"},
+				{Name: "abc123-own-wf-2", Scope: "argo-default", State: wfv1.ActorRunning, StepCount: 1, LastNodeID: "wf-2"},
+				{Name: "abc123-new", Key: "new", Scope: "argo-default", State: wfv1.ActorCreating},
+			},
+		},
+	}
+	out := PrintWorkflowHelper(wf, GetFlags{})
+	assert.Contains(t, out, `
+Actors:
+  NAME             KEY   STATE     SCOPE         STEPS  LAST NODE
+  abc123-repo      repo  Deleted   argo-default  2      join
+  abc123-own-wf-2  -     Running   argo-default  1      wf-2
+  abc123-new       new   Creating  argo-default  0      -
+`)
+
+	wf.Status.Actors = nil
+	assert.NotContains(t, PrintWorkflowHelper(wf, GetFlags{}), "Actors:")
+}

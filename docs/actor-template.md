@@ -117,6 +117,9 @@ spec:
 
 A keyed actor's record stays after the actor is deleted, with state `Deleted`, so a later step with the same key knows what came before. A one-off actor's record (a step with neither `key` nor `forkFrom`, or a `forkFrom` without `key`) is dropped once the actor is deleted; its name stays on the step's node, in `actorTask.actorName`.
 
+`argo get` prints the actors in an `Actors:` section, with each one's name, key, state, scope, step count and last node, and the UI shows them in the workflow summary.
+The UI's node panel of an actor step shows its actor's name, and its key when the actor has one, and says that the step has no live logs, pointing to its archived logs when it has them.
+
 ## Examples
 
 Plan, approve and implement in one actor ([`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)):

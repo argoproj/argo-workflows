@@ -17,7 +17,7 @@ import {Artifact, NodeStatus, Workflow} from '../../../shared/models';
 import {getPodName, getPooledTaskPodName} from '../../../shared/pod-name';
 import {ResourcesDuration} from '../../../shared/resources-duration';
 import {services} from '../../../shared/services';
-import {hasOnlyArchivedLogs, nodeHasLogs} from '../../../shared/services/workflows-service';
+import {hasArtifactLogs, hasOnlyArchivedLogs, nodeHasLogs} from '../../../shared/services/workflows-service';
 import {getMainContainerNames, getResolvedTemplates} from '../../../shared/template-resolution';
 import useTimestamp, {TIMESTAMP_KEYS} from '../../../shared/use-timestamp';
 
@@ -96,6 +96,19 @@ function DisplayWorkflowTime(props: {date: Date | string | number; timestampKey:
             </span>
         </div>
     );
+}
+
+// actorLogsNotice says that an actor step has no live logs, and whether its archived logs can be shown, as the log API
+// says for it
+export function actorLogsNotice(workflow: Workflow, node: NodeStatus) {
+    const prefix = 'No live logs: actor steps run in no pod';
+    if (hasArtifactLogs(workflow, node.id, 'main')) {
+        return `${prefix}. Its archived logs are under ARCHIVED LOGS.`;
+    }
+    if (!models.isEndedPhase(node.phase)) {
+        return `${prefix}. Its logs are archived when it finishes, if log archiving is enabled.`;
+    }
+    return `${prefix}, and this one has no archived logs.`;
 }
 
 function WorkflowNodeSummary(props: Props) {
@@ -177,6 +190,18 @@ function WorkflowNodeSummary(props: Props) {
                 value: <ClipboardText text={props.node.hostNodeName} />
             },
             ...(pooled ? [{title: 'POOL', value: <ClipboardText text={node.pooledTask.poolName} />}] : [])
+        );
+    }
+    if (props.node.type === 'Actor') {
+        // a one-off actor's record leaves status.actors when its step ends, so the node's own record names the actor
+        const actorName = node.actorTask?.actorName;
+        const actor = actorName && workflow.status.actors?.find(a => a.name === actorName);
+        attributes.splice(
+            2,
+            0,
+            {title: 'ACTOR NAME', value: actorName ? <ClipboardText text={actorName} /> : <span>none yet</span>},
+            ...(actor?.key ? [{title: 'ACTOR KEY', value: <ClipboardText text={actor.key} />}] : []),
+            {title: 'LOGS', value: <span className='workflow-node-info__multi-line'>{actorLogsNotice(workflow, node)}</span>}
         );
     }
     if (props.node.type === 'Retry') {

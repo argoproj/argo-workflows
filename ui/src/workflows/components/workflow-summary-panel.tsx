@@ -11,6 +11,7 @@ import {wfDuration} from '../../shared/duration';
 import {labels, NODE_PHASE, Workflow} from '../../shared/models';
 import {ResourcesDuration} from '../../shared/resources-duration';
 import {TIMESTAMP_KEYS} from '../../shared/use-timestamp';
+import {WorkflowActorsPanel} from './workflow-actors-panel';
 import {WorkflowCreatorInfo} from './workflow-creator-info/workflow-creator-info';
 import {WorkflowFrom} from './workflow-from';
 import {WorkflowLabels} from './workflow-labels/workflow-labels';
@@ -72,6 +73,9 @@ export const WorkflowSummaryPanel = (props: {workflow: Workflow}) => (
                     title: 'Resources Duration',
                     value: <ResourcesDuration resourcesDuration={props.workflow.status.resourcesDuration} />
                 });
+            }
+            if (props.workflow.status.actors?.length) {
+                attributes.push({title: 'Actors', value: <WorkflowActorsPanel workflow={props.workflow} />});
             }
             if (props.workflow.status.conditions) {
                 attributes.push({

@@ -725,6 +725,11 @@ export interface NodeStatus {
      * PooledTask records the task of a node whose template has a pool, which runs on a pool's worker pod instead of its own pod.
      */
     pooledTask?: PooledTaskStatus;
+
+    /**
+     * ActorTask records the task of an actor step: the actor it was handed to. Beta.
+     */
+    actorTask?: ActorTaskStatus;
 }
 
 export interface TemplateRef {
@@ -802,6 +807,55 @@ export interface WorkflowStatus {
     storedWorkflowTemplateSpec?: WorkflowSpec;
 
     artifactRepositoryRef?: ArtifactRepositoryRefStatus;
+
+    /**
+     * Actors records the actors the workflow is responsible for. An actor with a key stays listed, Deleted, once the
+     * workflow completes; an actor without a key is dropped when its step ends. Beta.
+     */
+    actors?: ActorStatus[];
+}
+
+export type ActorState = 'Creating' | 'Running' | 'Suspended' | 'Crashed' | 'Deleted' | 'Released';
+
+/**
+ * ActorStatus records an actor the workflow is responsible for. Beta.
+ */
+export interface ActorStatus {
+    /**
+     * Name is the actor's runtime name. Each re-creation gets a new name.
+     */
+    name: string;
+    /**
+     * Key is the actor's key, empty for an actor without a key.
+     */
+    key?: string;
+    /**
+     * Scope is the runtime's isolation scope the actor runs in: an atespace on Agent Substrate.
+     */
+    scope: string;
+    state: ActorState;
+    /**
+     * StepCount is how many steps have run in the actor so far.
+     */
+    stepCount?: number;
+    /**
+     * LastNodeID is the ID of the node that last used the actor.
+     */
+    lastNodeID?: string;
+    image?: string;
+}
+
+/**
+ * ActorTaskStatus records the task of an actor step. Beta.
+ */
+export interface ActorTaskStatus {
+    /**
+     * ActorName is the runtime name of the actor the task was handed to.
+     */
+    actorName: string;
+    taskResultUID?: string;
+    dispatchedAt: kubernetes.Time;
+    deadline?: kubernetes.Time;
 }
 
 export interface Condition {
