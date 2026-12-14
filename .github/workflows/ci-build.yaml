@@ -417,9 +417,9 @@ jobs:
       - name: Build images and start Argo in-cluster
         # tilt builds the production images, deploys them, and then keeps
         # running through the test steps so its port-forwards (argo-server,
-        # minio, databases) keep serving the tests over localhost. `tilt wait`
-        # gates on every resource (image builds, deploys, readiness probes)
-        # becoming Ready; the step timeout bounds the wait.
+        # minio, databases) keep serving the tests over localhost.
+        # hack/tilt/wait-ready.sh gates on every resource (image builds, deploys,
+        # readiness probes) becoming Ready.
         run: |
           tilt up --stream -- --mode=ci --profile=${{matrix.profile}} \
             --api=${{matrix.use-api}} \
@@ -427,18 +427,8 @@ jobs:
             --auth-mode=${{matrix.auth-mode || 'client'}} \
             --initless=${{matrix.initless || 'false'}} \
             --pod-status-capture-finalizer=true > /tmp/tilt.log 2>&1 &
-          # resources only register once the Tiltfile finishes evaluating; wait
-          # for one we know is always defined before trusting `--all`, which
-          # would otherwise pass on the (Tiltfile) resource alone
-          until tilt get uiresource workflow-controller >/dev/null 2>&1; do
-            echo "waiting for Tilt to load..."
-            sleep 2
-          done
-          until tilt wait --for=condition=Ready uiresource --all --timeout=15s 2>/dev/null; do
-            echo "waiting for Tilt resources to become ready..."
-            tilt get uiresources 2>/dev/null || true
-            sleep 5
-          done
+          # fails at once on a build error; gives up before the step timeout
+          hack/tilt/wait-ready.sh 840
         timeout-minutes: 15
       - name: Validate release manifests
         run: make manifests-validate
@@ -689,17 +679,8 @@ jobs:
             --auth-mode=client \
             --base-href=${{ matrix.base-href }} \
             --pod-status-capture-finalizer=true > /tmp/tilt.log 2>&1 &
-          # resources only register once the Tiltfile finishes evaluating; wait
-          # for one we know is always defined before trusting `--all`
-          until tilt get uiresource workflow-controller >/dev/null 2>&1; do
-            echo "waiting for Tilt to load..."
-            sleep 2
-          done
-          until tilt wait --for=condition=Ready uiresource --all --timeout=15s 2>/dev/null; do
-            echo "waiting for Tilt resources to become ready..."
-            tilt get uiresources 2>/dev/null || true
-            sleep 5
-          done
+          # fails at once on a build error; gives up before the step timeout
+          hack/tilt/wait-ready.sh 840
         timeout-minutes: 15
       - name: Wait for argo-server
         # Tilt (--mode=ci) keeps its argo-server port-forward on :2746 serving
