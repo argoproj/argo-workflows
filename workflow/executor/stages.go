@@ -44,16 +44,14 @@ var (
 	createPoolTask = Stage{Name: "create-pool-task", Run: func(_ context.Context, we *WorkflowExecutor) error {
 		return we.createPoolTask()
 	}}
-	// checkOutputPaths refuses an actor's task if one of its declared
-	// output paths already exists, naming it: an earlier step in the
-	// actor left it, and the task would report that step's output as its
-	// own if it didn't write the path itself.
-	checkOutputPaths = Stage{Name: "check-output-paths", Run: func(_ context.Context, we *WorkflowExecutor) error {
-		return we.checkOutputPaths()
+	// clearOutputPaths removes what an earlier step in the actor left at
+	// the task's declared output paths, so the task never reports that
+	// step's output as its own.
+	clearOutputPaths = Stage{Name: "clear-output-paths", Run: func(_ context.Context, we *WorkflowExecutor) error {
+		return we.clearOutputPaths()
 	}}
 	// checkActorArtifacts refuses an actor's task with an artifact that has
-	// no pre-signed URL from argo-agent, or an input artifact whose path an
-	// earlier step in the actor left.
+	// no pre-signed URL from argo-agent, other than a raw input.
 	checkActorArtifacts = Stage{Name: "check-actor-artifacts", Run: func(_ context.Context, we *WorkflowExecutor) error {
 		return we.checkActorArtifacts()
 	}}

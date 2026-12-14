@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -181,18 +181,24 @@ func (we *WorkflowExecutor) runActorTask(ctx, bgCtx context.Context) error {
 	return we.HasError()
 }
 
-// checkOutputPaths fails if any output path the template declares already
-// exists. Steps in one actor share its filesystem, so the path is what an
-// earlier step left, and collecting it would report that step's output as
-// this one's.
-func (we *WorkflowExecutor) checkOutputPaths() error {
+// clearOutputPaths removes what is at each output path the template
+// declares, before the command runs. Steps in one actor share its
+// filesystem, so the path may hold what an earlier step left, and
+// collecting it would report that step's output as this one's. A symbolic
+// link is removed, not what it points to. It refuses a path that is not
+// absolute, or that holds the actor's task directories.
+func (we *WorkflowExecutor) clearOutputPaths() error {
+	tasks := filepath.Dir(we.paths.actorTaskRoot())
 	for _, out := range maindriver.DeclaredOutputs(&we.Template) {
-		_, err := os.Lstat(out.Path)
-		switch {
-		case err == nil:
-			return fmt.Errorf("output %s %q: path %s already exists in the actor: an earlier step left it, and each step in an actor needs output paths of its own", out.Kind, out.Name, out.Path)
-		case !errors.Is(err, fs.ErrNotExist):
-			return fmt.Errorf("output %s %q: %w", out.Kind, out.Name, err)
+		p := filepath.Clean(out.Path)
+		if !filepath.IsAbs(p) {
+			return fmt.Errorf("output %s %q: path %s must be absolute in an actor", out.Kind, out.Name, out.Path)
+		}
+		if rel, err := filepath.Rel(p, tasks); err == nil && filepath.IsLocal(rel) {
+			return fmt.Errorf("output %s %q: path %s holds the actor's task directories, %s, and is cleared before each step", out.Kind, out.Name, out.Path, tasks)
+		}
+		if err := os.RemoveAll(p); err != nil {
+			return fmt.Errorf("output %s %q: failed to clear what an earlier step left at %s: %w", out.Kind, out.Name, out.Path, err)
 		}
 	}
 	return nil

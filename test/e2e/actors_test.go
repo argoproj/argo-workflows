@@ -320,6 +320,65 @@ spec:
 `
 }
 
+// TestKeyedActorReusesOutputPath checks that two steps on one key may
+// declare the same output path: each reports what it wrote, and the
+// second's path is cleared of the first's file before it runs.
+func (s *ActorsSuite) TestKeyedActorReusesOutputPath() {
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-output-path-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: first
+        template: write
+        arguments:
+          parameters:
+          - name: value
+            value: one
+    - - name: second
+        template: write
+        arguments:
+          parameters:
+          - name: value
+            value: two
+  - name: write
+    inputs:
+      parameters:
+      - name: value
+    actor:
+      key: session
+      image: `+actorImage+`
+      command: [sh, -c]
+      args:
+      - |
+        mkdir -p /work
+        if [ -e /work/result.json ]; then echo "stale: $(cat /work/result.json)"; exit 1; fi
+        echo '{"value": "{{inputs.parameters.value}}"}' > /work/result.json
+    outputs:
+      parameters:
+      - name: result
+        valueFrom:
+          path: /work/result.json
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			for name, want := range map[string]string{"first": `{"value": "one"}`, "second": `{"value": "two"}`} {
+				n := nodeByName(status, name)
+				require.NotNil(t, n, name)
+				require.NotNil(t, n.Outputs, name)
+				require.Len(t, n.Outputs.Parameters, 1, name)
+				assert.Equal(t, want, n.Outputs.Parameters[0].Value.String(), name)
+			}
+		})
+}
+
 func (s *ActorsSuite) TestPodAndActorSteps() {
 	s.Given().
 		Workflow(mixedWorkflow("2m")).

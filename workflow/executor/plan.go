@@ -63,8 +63,9 @@ func (l Layout) String() string {
 // for main's container. A pool pod's worker prepares like the
 // init-less supervisor, but into the task's own directories after clearing
 // what other tasks left, then hands the task to main and waits for it. An
-// actor's executor refuses a task whose output or input artifact paths an
-// earlier step left, prepares it in its own directories, loads its
+// actor's executor clears the task's output paths of what an earlier step
+// left, refuses a task with an artifact it cannot load or save, prepares
+// it in its own directories, loads its
 // artifacts through the pre-signed URLs argo-agent gave it, runs its command
 // itself, and saves its output artifacts and its archived log through
 // their URLs. The template decides how outputs are collected.
@@ -85,7 +86,7 @@ func planFor(tmpl *wfv1.Template, layout Layout, inputPlugins []wfv1.ArtifactPlu
 		plan.Prepare = []Stage{clearPool, createPoolTask, stageFiles, Parallel(load...), writePoolTask}
 		plan.Run = []Stage{initializeOutput, runInPool}
 	case LayoutActor:
-		plan.Prepare = []Stage{checkOutputPaths, checkActorArtifacts, createActorTask, stageFiles, loadArtifacts}
+		plan.Prepare = []Stage{clearOutputPaths, checkActorArtifacts, createActorTask, stageFiles, loadArtifacts}
 		plan.Run = []Stage{runInActor}
 	}
 	if tmpl.Resource != nil {

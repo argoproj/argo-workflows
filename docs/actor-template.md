@@ -84,7 +84,9 @@ Steps in one actor run one at a time, so the DAG or steps must order each step t
 
 Otherwise the node fails with a message that names the earlier step, and is not retried.
 For this reason a loop (`withItems`, `withParam`, `withSequence`) over steps that reuse one key fails: give each item its own key, fork from the key, or loop inside one step.
-Each step in an actor must also write its output files to paths no earlier step in that actor wrote, or the node fails.
+Before a step runs, its actor's executor removes whatever an earlier step in the actor left at the step's declared output paths, `outputs.parameters[].valueFrom.path` and `outputs.artifacts[].path`, so a step never reports an earlier step's output as its own.
+Steps on one key may therefore write their outputs to the same path, but a step must not declare as an output a file or directory it needs to read: read it from another path, or pass it as an input.
+A declared output path must be absolute, and must not hold the actor's task directories.
 
 ### Actor lifetime
 
@@ -414,7 +416,8 @@ Egress and security:
 
 Ordering, retries and forks:
 
-* Steps in one actor run one at a time, must be ordered, and must write their outputs to paths no earlier step in the actor wrote.
+* Steps in one actor run one at a time, and must be ordered.
+* A step's declared output paths are cleared before it runs, including a file from the image and a directory with everything an earlier step put in it.
 * A step that reuses a key, unordered with an earlier fork of that key, is not refused: what the fork copied depends on timing.
   A retried fork copies its source as it is when the retry starts.
 * A retry always restarts from the checkpoint.

@@ -349,22 +349,69 @@ func TestRun_RetriesResultWrite(t *testing.T) {
 	assert.Equal(t, int32(3), agent.resultAttempts.Load())
 }
 
-func TestRun_RefusesExistingOutputPath(t *testing.T) {
+// TestRun_ClearsOutputPathsBeforeRunning checks that a step's declared
+// output paths are cleared of what an earlier step in the actor left before
+// its command runs, so a step that writes nothing there reports nothing of
+// the earlier step's, and one that writes there reports its own.
+func TestRun_ClearsOutputPathsBeforeRunning(t *testing.T) {
 	agent := newFakeAgent(t)
 	startActor(t, agent, time.Second)
 	dir := t.TempDir()
-	out, marker := filepath.Join(dir, "out"), filepath.Join(dir, "ran")
+	out, outDir, kept := filepath.Join(dir, "out"), filepath.Join(dir, "out-dir"), filepath.Join(dir, "kept")
 	// What an earlier step in the actor left.
 	require.NoError(t, os.WriteFile(out, []byte("earlier"), 0o600))
-	task := shellTask("wf-1", `touch "$MARKER"`, apiv1.EnvVar{Name: "MARKER", Value: marker})
-	task.Template.Outputs.Parameters = []wfv1.Parameter{{Name: "msg", ValueFrom: &wfv1.ValueFrom{Path: out}}}
+	require.NoError(t, os.MkdirAll(filepath.Join(outDir, "sub"), 0o755))
+	require.NoError(t, os.WriteFile(kept, []byte("earlier"), 0o600))
+	// A symbolic link is removed, not what it points to.
+	link := filepath.Join(dir, "link")
+	require.NoError(t, os.Symlink(kept, link))
+
+	cleared := filepath.Join(t.TempDir(), "cleared")
+	task := shellTask("wf-1", `test ! -e "$OUT" && test ! -e "$DIR" && test ! -L "$LINK" && grep -qx earlier "$KEPT" && touch "$CLEARED"`,
+		apiv1.EnvVar{Name: "OUT", Value: out}, apiv1.EnvVar{Name: "DIR", Value: outDir},
+		apiv1.EnvVar{Name: "LINK", Value: link}, apiv1.EnvVar{Name: "KEPT", Value: kept},
+		apiv1.EnvVar{Name: "CLEARED", Value: cleared})
+	task.Template.Outputs.Parameters = []wfv1.Parameter{
+		{Name: "msg", ValueFrom: &wfv1.ValueFrom{Path: out}},
+		{Name: "link", ValueFrom: &wfv1.ValueFrom{Path: link}},
+	}
+	task.Template.Outputs.Artifacts = []wfv1.Artifact{{Name: "dir", Path: outDir, Optional: true, ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: "http://127.0.0.1:1/unused"}}}}
 	agent.offers <- task
 
 	got := agent.nextResult(t)
-	assert.Equal(t, wfv1.NodeError, got.result.Phase)
-	assert.Contains(t, got.result.Message, "check-output-paths")
-	assert.Contains(t, got.result.Message, out)
-	assert.NoFileExists(t, marker)
+	assert.FileExists(t, cleared, "the command did not find the paths cleared: %s", got.result.Message)
+	assert.NoFileExists(t, out)
+	assert.NoDirExists(t, outDir)
+	assert.FileExists(t, kept)
+
+	// A step that writes the path reports its own value.
+	task = shellTask("wf-2", `printf mine > "$OUT"`, apiv1.EnvVar{Name: "OUT", Value: out})
+	task.Template.Outputs.Parameters = []wfv1.Parameter{{Name: "msg", ValueFrom: &wfv1.ValueFrom{Path: out}}}
+	require.NoError(t, os.WriteFile(out, []byte("earlier"), 0o600))
+	agent.offers <- task
+	got = agent.nextResult(t)
+	require.Equal(t, wfv1.NodeSucceeded, got.result.Phase, got.result.Message)
+	require.NotNil(t, got.result.Outputs)
+	assert.Equal(t, "mine", got.result.Outputs.Parameters[0].Value.String())
+}
+
+// TestRun_RefusesOutputPathHoldingTasks checks that an output path that
+// would clear the actor's task directories, or is relative, is refused
+// before the command runs.
+func TestRun_RefusesOutputPathHoldingTasks(t *testing.T) {
+	agent := newFakeAgent(t)
+	startActor(t, agent, time.Second)
+	marker := filepath.Join(t.TempDir(), "ran")
+	for i, path := range []string{"/", "relative/out"} {
+		task := shellTask(fmt.Sprintf("wf-%d", i), `touch "$MARKER"`, apiv1.EnvVar{Name: "MARKER", Value: marker})
+		task.Template.Outputs.Parameters = []wfv1.Parameter{{Name: "msg", ValueFrom: &wfv1.ValueFrom{Path: path}}}
+		agent.offers <- task
+
+		got := agent.nextResult(t)
+		assert.Equal(t, wfv1.NodeError, got.result.Phase, path)
+		assert.Contains(t, got.result.Message, "clear-output-paths", path)
+		assert.NoFileExists(t, marker, path)
+	}
 }
 
 // fakeStore is an object store reached by pre-signed URL, as S3 is: GET
