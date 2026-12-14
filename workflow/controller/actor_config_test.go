@@ -168,7 +168,7 @@ func operateStored(t *testing.T, controller *WorkflowController, wf *wfv1.Workfl
 }
 
 // TestActorsConfigAbsent checks that without `actors` there is no actor
-// runtime, so validation refuses actor templates (E1).
+// runtime, so validation refuses actor templates.
 func TestActorsConfigAbsent(t *testing.T) {
 	built := stubActorRuntime(t, func(*config.ActorsConfig) (actors.Runtime, error) { return fake.New(), nil })
 	wf := wfv1.MustUnmarshalWorkflow(actorStepWorkflow)

@@ -13,22 +13,25 @@ import (
 )
 
 // A keyed actor step with a retryStrategy restarts every failed attempt from
-// the actor as it was before attempt 1 (design.md sections 3.4 and 7.5):
+// the actor as it was before attempt 1:
 //
 //   - An actor that existed before attempt 1 is checkpointed then: a
 //     synchronous suspend, made by the actor pool, asked again on later
-//     operations only if the snapshot is not stored yet. The checkpoint's generation is recorded on its record, and the
-//     task is offered only once that record is persisted. After each failed
-//     attempt, the final one included, the actor is reverted to that
-//     checkpoint, after checking it is still the actor's durable snapshot; if
-//     it isn't, the step fails without further attempts (RM2), and the actor
-//     is left as the failure left it.
+//     operations only if the snapshot is not stored yet. The checkpoint's
+//     generation is recorded on its record, and the task is offered only
+//     once that record is persisted. After each failed attempt, the final
+//     one included, the actor is reverted to that checkpoint, after checking
+//     it is still the actor's durable snapshot; if it isn't, something else
+//     snapshotted the actor since, and the step fails without further
+//     attempts, leaving the actor as the failure left it.
 //   - An actor created by attempt 1, from its image or by forking, has no
 //     checkpoint (an empty ID): after a failed attempt it is deleted, and, if
 //     the step is retried, created again under a new name. A fork is
-//     created again from its source, which the ordering rule keeps unchanged
-//     until the step ends. After the final attempt the key is reset, so a
-//     later step creates it afresh.
+//     created again from its source as the source is then, which may not be
+//     what attempt 1 forked: the ordering rule (actor_order.go) does not
+//     track readers, so a step that writes the source is not refused for
+//     running beside the fork, and may change the source in between. After
+//     the final attempt the key is reset, so a later step creates it afresh.
 //
 // A step's own actor, and a one-off fork, are new for every attempt, so need
 // neither. retryStrategy {limit: 0} is a retryStrategy like any other.
@@ -164,8 +167,9 @@ func (woc *wfOperationCtx) restoreActor(ctx context.Context, rec *wfv1.ActorStat
 		woc.updated = true
 		log.WithField("generation", gen).Info(ctx, "Reverted the actor to its checkpoint")
 	case errors.As(err, &mismatch):
-		// RM2: the step fails without further attempts, and the actor is
-		// left as the failure left it.
+		// Something else snapshotted the actor since the checkpoint: the
+		// step fails without further attempts, and the actor is left as the
+		// failure left it.
 		message := fmt.Sprintf("cannot revert actor for key %q: its snapshot moved past the checkpoint taken before this step (expected generation %s, found %d)", rec.Key, rec.Checkpoint.ID, mismatch.Found)
 		log.Warn(ctx, message)
 		if parent != nil && !parent.Fulfilled() {
@@ -192,8 +196,8 @@ func (woc *wfOperationCtx) resetActorKey(key string) {
 	}
 }
 
-// actorRetryNotice is RM3 for node, an attempt after the first that runs in
-// rec, restored to its checkpoint, or "".
+// actorRetryNotice is the message of node, an attempt after the first that
+// runs in rec, restored to its checkpoint, saying so, or "".
 func (woc *wfOperationCtx) actorRetryNotice(ctx context.Context, rec *wfv1.ActorStatus, node *wfv1.NodeStatus) string {
 	parent := woc.actorRetryParent(ctx, node)
 	if rec.Key == "" || !actorCheckpointFor(rec, parent) || len(parent.Children) < 2 {

@@ -4167,7 +4167,7 @@ func TestUnsuppliedArgValueWithConfiguredValidateOpts(t *testing.T) {
 }
 
 // TestActorWorkflowWithoutActorRuntime checks that the controller fails a
-// workflow with an actor step while it has no actor runtime configured (E1).
+// workflow with an actor step while it has no actor runtime configured.
 func TestActorWorkflowWithoutActorRuntime(t *testing.T) {
 	wf := wfv1.MustUnmarshalWorkflow(`
 metadata:

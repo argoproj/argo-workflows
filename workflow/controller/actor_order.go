@@ -9,13 +9,12 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
-// Steps that share an actor run one after another, never side by side
-// (design.md section 3.3):
+// Steps that share an actor run one after another, never side by side:
 //
 //   - A writer of key k is a step that reuses or creates k. A reader forks
 //     from k. Every user of k, writer or reader, must happen after the last
 //     writer of k, the node its actor last ran; readers are not tracked. A
-//     node that breaks this fails (X3), and is not retried.
+//     node that breaks this fails, and is not retried.
 //   - "Happens before": the earlier node has ended, and it is an ancestor of
 //     the later one in the node graph, or an earlier attempt of the same
 //     Retry node, or the later one runs in the workflow's onExit handler and
@@ -52,8 +51,8 @@ func (woc *wfOperationCtx) lastActorWriter(key string) *wfv1.NodeStatus {
 	return nil
 }
 
-// checkActorOrder returns X3's message when the last writer of key does not
-// happen before node, which is about to use key.
+// checkActorOrder returns why node, which is about to use key, is refused
+// when the last writer of key does not happen before it.
 func (woc *wfOperationCtx) checkActorOrder(node *wfv1.NodeStatus, key string) string {
 	u := woc.lastActorWriter(key)
 	if u == nil || u.ID == node.ID || woc.actorNodeHappensBefore(u, node) {
@@ -138,7 +137,7 @@ func (woc *wfOperationCtx) inWorkflowOnExit(node *wfv1.NodeStatus) bool {
 
 // checkActorUse returns why node, about to use the actor of its template a,
 // is refused: it is not ordered after the last writer of a key it writes or
-// forks (X3), or the actor it forks crashed.
+// forks, or the actor it forks crashed.
 func (woc *wfOperationCtx) checkActorUse(node *wfv1.NodeStatus, a *wfv1.ActorTemplate) string {
 	reading := a.ForkFrom != ""
 	if a.Key != "" {

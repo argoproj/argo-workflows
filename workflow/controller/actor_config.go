@@ -50,7 +50,7 @@ type actorsConfigState struct {
 //
 // A configuration that cannot be used never stops the controller. At
 // start-up it leaves actor templates unavailable, and validation gives the
-// reason (E1). On a reload it keeps the last good runtime, so running actor
+// reason. On a reload it keeps the last good runtime, so running actor
 // steps continue; each such reload logs an Error and records a Warning
 // event on the controller's ConfigMap.
 func (wfc *WorkflowController) configureActors(ctx context.Context) *validate.ActorRuntimeInfo {

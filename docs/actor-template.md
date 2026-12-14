@@ -225,6 +225,7 @@ That output is not redacted, so don't print secrets in actor steps.
 ## How actor steps run
 
 Each workflow with actor steps gets an argo-agent pod, as for HTTP templates, which also serves the workflow's actors.
+With `disableAgentPodCreation` set in the workflow controller's ConfigMap, the controller creates no argo-agent pod, so actor steps fail at once and say so.
 `argoexec`, from `actors.substrate.executorImage` or else the workflow controller's executor image, runs in every actor and pulls the actor's steps from argo-agent through Agent Substrate's egress gateway, which attaches a signed actor identity to each request.
 argo-agent hands a step only to the actor it was meant for, in the atespace recorded for it, and keeps only the outputs the template declares.
 Actors reach argo-agent through the namespace's headless Service `argo-agents`, which the workflow controller creates the first time an actor step runs in the namespace, and never changes or deletes.

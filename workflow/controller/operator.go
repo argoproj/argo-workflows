@@ -283,11 +283,16 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 
 	woc.log.WithFields(logging.Fields{"phase": woc.wf.Status.Phase, "resourceVersion": woc.wf.ObjectMeta.ResourceVersion}).Info(ctx, "Processing workflow")
 
+	// The abandon annotation releases a finished workflow's actors without
+	// its execution spec, so it works even when that cannot be resolved.
+	woc.abandonFinishedWorkflowActors(ctx)
+
 	// Set the Execute workflow spec for execution
 	// ExecWF is a runtime execution spec which merged from Wf, WFT and Wfdefault
 	ctx, err := woc.setExecWorkflow(ctx)
 	if err != nil {
 		woc.log.WithError(err).Error(ctx, "Unable to set ExecWorkflow")
+		woc.finishWorkflowActorsWithoutSpec(ctx, err)
 		return
 	}
 	// For new workflows, create the workflow span first to ensure reconcileWorkflow
@@ -298,6 +303,13 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	ctx = woc.controller.tracing.RecoverWorkflowContext(ctx, woc.wf.Namespace+"/"+woc.wf.Name)
 	reconcileCtx, span := woc.controller.tracing.StartReconcileWorkflow(ctx)
 	defer span.End()
+
+	// A finished or deleted workflow's actors are deleted, and its actors
+	// finalizer removed, before anything below that can return early: they
+	// need the execution spec, for actorGC, and nothing else.
+	if woc.wf.Status.Fulfilled() || woc.wf.DeletionTimestamp != nil {
+		woc.finishWorkflowActors(reconcileCtx)
+	}
 
 	firstResolve := woc.wf.Status.ArtifactRepositoryRef == nil
 	if firstResolve {
@@ -317,7 +329,8 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	}
 	woc.artifactRepository = repo
 	if firstResolve {
-		// E15b, once, at the workflow's first reconcile.
+		// Once, at the workflow's first reconcile: actor steps need an S3
+		// artifact repository.
 		if checkErr := woc.checkActorArtifactRepository(); checkErr != nil {
 			woc.markWorkflowError(ctx, checkErr)
 			return
@@ -345,12 +358,6 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		}
 	} else {
 		woc.log.Debug(reconcileCtx, "Skipping artifact GC")
-	}
-
-	// A finished or deleted workflow's actors are deleted, and its actors
-	// finalizer removed, before the early return below.
-	if woc.wf.Status.Fulfilled() || woc.wf.DeletionTimestamp != nil {
-		woc.finishWorkflowActors(reconcileCtx)
 	}
 
 	if woc.wf.Labels[common.LabelKeyCompleted] == "true" { // abort now, we do not want to perform any more processing on a complete workflow because we could corrupt it
@@ -1290,7 +1297,8 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 
 	if woc.actorRestorePending(lastChildNode) {
 		// The next attempt waits for the actor pool to restore the failed
-		// attempt's actor, which can end the retries (RM2).
+		// attempt's actor, which can end the retries when the actor's
+		// snapshot has moved past the checkpoint.
 		return node, false, nil
 	}
 
@@ -2043,13 +2051,8 @@ func getLatestFinishedAt(pod *apiv1.Pod) metav1.Time {
 }
 
 func getPendingReason(pod *apiv1.Pod) string {
-	for _, ctrStatus := range pod.Status.ContainerStatuses {
-		if ctrStatus.State.Waiting != nil {
-			if ctrStatus.State.Waiting.Message != "" {
-				return fmt.Sprintf("%s: %s", ctrStatus.State.Waiting.Reason, ctrStatus.State.Waiting.Message)
-			}
-			return ctrStatus.State.Waiting.Reason
-		}
+	if reason, waiting := containerWaitingReason(pod.Status.ContainerStatuses); waiting {
+		return reason
 	}
 	// Example:
 	// - lastProbeTime: null
@@ -2067,6 +2070,20 @@ func getPendingReason(pod *apiv1.Pod) string {
 		}
 	}
 	return ""
+}
+
+// containerWaitingReason returns why the first waiting container of statuses
+// waits, with its message, and whether one waits.
+func containerWaitingReason(statuses []apiv1.ContainerStatus) (string, bool) {
+	for _, ctrStatus := range statuses {
+		if w := ctrStatus.State.Waiting; w != nil {
+			if w.Message != "" {
+				return fmt.Sprintf("%s: %s", w.Reason, w.Message), true
+			}
+			return w.Reason, true
+		}
+	}
+	return "", false
 }
 
 // inferFailedReason returns metadata about a Failed pod to be used in its NodeStatus

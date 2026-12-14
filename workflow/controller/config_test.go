@@ -69,7 +69,7 @@ func TestUpdateConfig(t *testing.T) {
 	assert.NotNil(t, c.wfArchive)
 	assert.NotNil(t, c.offloadNodeStatusRepo)
 	assert.False(t, memoBackend(t, c).IsEnabled())
-	// Without actors, validation must know there is no actor runtime (E1).
+	// Without actors, validation must know there is no actor runtime.
 	assert.Equal(t, &validate.ActorRuntimeInfo{}, c.validateOpts.ActorRuntime)
 }
 

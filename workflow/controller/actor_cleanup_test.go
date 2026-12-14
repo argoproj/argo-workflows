@@ -1,15 +1,22 @@
 package controller
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	apiv1 "k8s.io/api/core/v1"
+	apierr "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors/fake"
+	armocks "github.com/argoproj/argo-workflows/v4/workflow/artifactrepositories/mocks"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
@@ -150,4 +157,143 @@ func TestActorGCRetainSuspendRetried(t *testing.T) {
 	h.reconcile()
 	assert.NotContains(t, h.stored().Finalizers, common.FinalizerActors)
 	assert.Equal(t, wfv1.ActorReleased, h.actor(create.ActorTask.ActorName).State)
+}
+
+// A completed workflow's actors are deleted though its artifact repository
+// can no longer be read, which ends the operation early.
+func TestActorCleanupWithoutArtifactRepository(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	h.runStep("create")
+	h.runStep("join")
+	require.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
+	require.Len(t, h.rt.Actors("default"), 1)
+	repos := &armocks.Interface{}
+	repos.On("Get", mock.Anything, mock.Anything).Return(nil, apierr.NewNotFound(apiv1.Resource("configmaps"), "artifact-repositories"))
+	h.controller.artifactRepositories = repos
+	h.reconcile()
+	h.reconcile()
+	assert.NotContains(t, h.stored().Finalizers, common.FinalizerActors)
+	assert.Empty(t, h.rt.Actors("default"))
+}
+
+// A completed workflow's actors are deleted though its artifact GC fails,
+// which ends the operation early.
+func TestActorCleanupWhenArtifactGCFails(t *testing.T) {
+	h := newActorHarness(t, strings.Replace(actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+    - - name: join
+        template: join
+  - name: create
+    actor:
+      key: s
+      image: `+actorImage+`
+      command: [true]
+  - name: join
+    actor:
+      key: s
+      command: [true]
+    outputs:
+      artifacts:
+      - name: out
+        path: /tmp/out
+`), "spec:\n  entrypoint: main\n", "spec:\n  entrypoint: main\n  artifactGC:\n    strategy: OnWorkflowCompletion\n", 1))
+	h.runStep("create")
+	node := h.dispatch("join")
+	require.NotNil(t, node.ActorTask, node.Message)
+	h.handOut(node.ID)
+	h.writeResult(node.ID, true, wfv1.NodeResult{Phase: wfv1.NodeSucceeded, Outputs: &wfv1.Outputs{
+		ExitCode:  new("0"),
+		Artifacts: wfv1.Artifacts{{Name: "out", Path: "/tmp/out", ArtifactLocation: wfv1.ArtifactLocation{S3: &wfv1.S3Artifact{Key: "out.tgz"}}}},
+	}})
+	// The GC is retried, failing every operation, for an hour.
+	h.controller.artifactGCRetryWindow = time.Hour
+	failPodCreates(h.controller, func(string) bool { return true })
+	for range 3 {
+		h.reconcile()
+	}
+	wf := h.stored()
+	require.Equal(t, wfv1.WorkflowSucceeded, wf.Status.Phase)
+	require.NotNil(t, artGCErrorConditionOf(wf), "the artifact GC failed")
+	assert.NotContains(t, wf.Finalizers, common.FinalizerActors)
+	assert.Empty(t, h.rt.Actors("default"))
+}
+
+// artGCErrorConditionOf is the workflow's artifact GC error condition, or
+// nil.
+func artGCErrorConditionOf(wf *wfv1.Workflow) *wfv1.Condition {
+	for i, c := range wf.Status.Conditions {
+		if c.Type == wfv1.ConditionTypeArtifactGCError {
+			return &wf.Status.Conditions[i]
+		}
+	}
+	return nil
+}
+
+// A workflow deleted while its actor step runs has its actor deleted, and
+// its actors finalizer removed.
+func TestActorCleanupOfDeletedWorkflow(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	create := h.dispatch("create")
+	require.NotNil(t, create.ActorTask, create.Message)
+	h.handOut(create.ID)
+	h.reconcile()
+	require.Len(t, h.rt.Actors("default"), 1)
+	h.updateStored(func(wf *wfv1.Workflow) {
+		now := metav1.Now()
+		wf.DeletionTimestamp = &now
+	})
+	h.reconcile()
+	h.reconcile()
+	assert.NotContains(t, h.stored().Finalizers, common.FinalizerActors)
+	assert.Empty(t, h.rt.Actors("default"))
+}
+
+// A delete the runtime refuses, not for a transient reason, keeps the
+// finalizer and names the actor in an ActorCleanupBlocked event; the
+// delete is tried again.
+func TestActorCleanupBlockedByDeleteError(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	create := h.runStep("create")
+	h.runStep("join")
+	require.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
+	name := create.ActorTask.ActorName
+	h.events()
+	h.rt.FailNext(fake.OpDelete, errors.New("permission denied"))
+	h.reconcile()
+	assert.Contains(t, h.stored().Finalizers, common.FinalizerActors)
+	assert.Equal(t, []string{name}, h.rt.Actors("default"))
+	blocked := eventWithReason(h.events(), "ActorCleanupBlocked")
+	assert.Contains(t, blocked, "cannot delete the workflow's actors: actor "+name+": permission denied;")
+
+	h.reconcile()
+	assert.NotContains(t, h.stored().Finalizers, common.FinalizerActors)
+	assert.Empty(t, h.rt.Actors("default"))
+}
+
+// A workflow whose execution spec cannot be resolved, which fails it, keeps
+// its actors, as their actorGC strategy is unknown, until the abandon
+// annotation releases them.
+func TestActorCleanupWithoutExecSpec(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	create := h.dispatch("create")
+	require.NotNil(t, create.ActorTask, create.Message)
+	h.handOut(create.ID)
+	h.reconcile()
+	h.updateStored(func(wf *wfv1.Workflow) {
+		wf.Spec.Arguments.Parameters = []wfv1.Parameter{{Name: "unset"}}
+	})
+	h.events()
+	h.reconcile()
+	require.Equal(t, wfv1.WorkflowFailed, h.stored().Status.Phase)
+	assert.Contains(t, h.stored().Finalizers, common.FinalizerActors)
+	assert.Len(t, h.rt.Actors("default"), 1)
+	assert.Contains(t, eventWithReason(h.events(), "ActorCleanupBlocked"), "the workflow's spec cannot be resolved, so its actorGC strategy is unknown")
+
+	h.annotateAbandon("true")
+	h.reconcile()
+	assert.NotContains(t, h.stored().Finalizers, common.FinalizerActors)
+	assert.Len(t, h.rt.Actors("default"), 1, "left in the runtime")
 }

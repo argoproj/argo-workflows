@@ -5,10 +5,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
 	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	armocks "github.com/argoproj/argo-workflows/v4/workflow/artifactrepositories/mocks"
 )
@@ -138,4 +140,107 @@ func TestActorArchiveLogs(t *testing.T) {
 			assert.Equal(t, "actors/actors", task.ArchiveLocation.S3.Key, "the key as a pod's")
 		})
 	}
+}
+
+// An actor template reached through templateRef is not known at the first
+// reconcile, so its step checks the repository before it starts.
+func TestActorArtifactRepositoryNotS3ThroughTemplateRef(t *testing.T) {
+	shared := wfv1.MustUnmarshalWorkflowTemplate(`
+metadata:
+  name: shared-artifacts
+  namespace: default
+spec:
+  templates:
+  - name: main
+    actor:
+      image: ` + actorImage + `
+      command: [true]
+    outputs:
+      artifacts:
+      - name: out
+        path: /tmp/out
+`)
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: out
+        templateRef: {name: shared-artifacts, template: main}
+`), shared)
+	h.controller.artifactRepositories = armocks.DummyArtifactRepositories(&wfv1.ArtifactRepository{GCS: &wfv1.GCSArtifactRepository{GCSBucket: wfv1.GCSBucket{Bucket: "my-bucket"}}})
+	h.controller.Config.Actors = &config.ActorsConfig{Substrate: &config.SubstrateConfig{}}
+	h.reconcile()
+	node := h.node("out")
+	assert.Equal(t, wfv1.NodeError, node.Phase)
+	assert.Equal(t, `artifact repository "default" is gcs; artifacts and archived logs other than s3 are not implemented yet for actor templates`, node.Message)
+	assert.Empty(t, h.stored().Status.Actors, "no actor is created")
+}
+
+// actorGCWorkflow is a completed workflow whose actor step wrote an output
+// artifact that artifact GC collects when the workflow completes.
+const actorGCWorkflow = `
+metadata:
+  name: actor-gc
+  namespace: default
+  uid: actor-gc-uid
+  labels:
+    workflows.argoproj.io/completed: "true"
+spec:
+  entrypoint: main
+  artifactGC:
+    strategy: OnWorkflowCompletion
+  templates:
+  - name: main
+    actor:
+      image: ` + actorImage + `
+      command: [true]
+    outputs:
+      artifacts:
+      - name: out
+        path: /tmp/out
+status:
+  phase: Succeeded
+  startedAt: "2026-12-09T00:00:00Z"
+  finishedAt: "2026-12-09T00:01:00Z"
+  artifactRepositoryRef:
+    default: true
+  nodes:
+    actor-gc:
+      id: actor-gc
+      name: actor-gc
+      displayName: actor-gc
+      type: Actor
+      templateName: main
+      phase: Succeeded
+      outputs:
+        artifacts:
+        - name: out
+          path: /tmp/out
+          s3:
+            key: actor-gc/out.tgz
+`
+
+// An actor step's output artifacts are collected as a pod step's are.
+func TestArtifactGCCollectsActorOutputs(t *testing.T) {
+	wf := wfv1.MustUnmarshalWorkflow(actorGCWorkflow)
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.artifactRepository = testS3Repository
+	woc.wf.Status.ArtifactGCStatus = &wfv1.ArtGCStatus{}
+
+	assert.False(t, woc.allArtifactsDeleted(), "the actor's artifact is not deleted yet")
+	require.NoError(t, woc.garbageCollectArtifacts(ctx))
+	tasks, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowArtifactGCTasks(wf.Namespace).List(ctx, metav1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, tasks.Items, 1)
+	spec, ok := tasks.Items[0].Spec.ArtifactsByNode["actor-gc"]
+	require.True(t, ok, "the actor node's artifacts have a GC task")
+	assert.Equal(t, "actor-gc/out.tgz", spec.Artifacts["out"].S3.Key)
+	require.NotNil(t, spec.ArchiveLocation.S3, "the template's archive location, here the repository's")
+
+	node := woc.wf.Status.Nodes["actor-gc"]
+	node.Outputs.Artifacts[0].Deleted = true
+	woc.wf.Status.Nodes["actor-gc"] = node
+	assert.True(t, woc.allArtifactsDeleted())
 }

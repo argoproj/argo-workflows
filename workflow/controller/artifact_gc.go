@@ -696,9 +696,16 @@ func (woc *wfOperationCtx) artifactGCAwaitingDeletion() bool {
 	return len(woc.findArtifactsToGC(wfv1.ArtifactGCOnWorkflowDeletion)) > 0
 }
 
+// hasGCArtifacts reports whether the node's output artifacts are collected:
+// those of a pod node and of an actor node, whose executor writes them as a
+// pod's does.
+func hasGCArtifacts(n wfv1.NodeStatus) bool {
+	return n.Type == wfv1.NodeTypePod || n.Type == wfv1.NodeTypeActor
+}
+
 func (woc *wfOperationCtx) allArtifactsDeleted() bool {
 	for _, n := range woc.wf.Status.Nodes {
-		if n.Type != wfv1.NodeTypePod {
+		if !hasGCArtifacts(n) {
 			continue
 		}
 		for _, a := range n.GetOutputs().GetArtifacts() {
@@ -714,7 +721,7 @@ func (woc *wfOperationCtx) findArtifactsToGC(strategy wfv1.ArtifactGCStrategy) w
 	var results wfv1.ArtifactSearchResults
 
 	for _, n := range woc.wf.Status.Nodes {
-		if n.Type != wfv1.NodeTypePod {
+		if !hasGCArtifacts(n) {
 			continue
 		}
 		for _, a := range n.GetOutputs().GetArtifacts() {

@@ -521,24 +521,29 @@ func TestActorImageMismatch(t *testing.T) {
 }
 
 func TestActorImageWithoutDigest(t *testing.T) {
-	h := newActorHarness(t, actorWorkflow(`
+	for _, image := range []string{"alpine:3.24", "alpine:3.24@sha256:abc"} {
+		t.Run(image, func(t *testing.T) {
+			h := newActorHarness(t, actorWorkflow(`
   - name: main
     inputs:
       parameters:
       - name: image
-        value: alpine:3.24
+        value: "`+image+`"
     actor:
       image: "{{inputs.parameters.image}}"
       command: [true]
 `))
-	h.reconcile()
-	node := h.node("actors")
-	assert.Equal(t, wfv1.NodeError, node.Phase)
-	assert.Equal(t, `templates.main.actor.image "alpine:3.24" must be pinned by digest, for example alpine:3.24@sha256:<digest>`, node.Message)
+			h.reconcile()
+			node := h.node("actors")
+			assert.Equal(t, wfv1.NodeError, node.Phase)
+			assert.Equal(t, `templates.main.actor.image "`+image+`" must be pinned by digest, for example alpine:3.24@sha256:<digest>`, node.Message, "the example is the image cut at its digest")
+		})
+	}
 }
 
-// TestActorNamespaceNotMapped checks E2 at run time: the namespace map
-// changed since the workflow was submitted.
+// TestActorNamespaceNotMapped checks that a step fails when its namespace
+// is no longer mapped to an atespace: the namespace map changed since the
+// workflow was submitted.
 func TestActorNamespaceNotMapped(t *testing.T) {
 	h := newActorHarness(t, keyedSteps)
 	h.setRuntime(fake.New(), ActorSettings{})
@@ -548,7 +553,7 @@ func TestActorNamespaceNotMapped(t *testing.T) {
 	assert.Equal(t, `actor templates are not available in namespace "default": it is not mapped to an atespace in actors.substrate.atespaces`, node.Message)
 }
 
-// TestActorAtespaceMissing checks X2: the namespace is mapped to an
+// TestActorAtespaceMissing checks a step fails when the namespace is mapped to an
 // atespace that does not exist.
 func TestActorAtespaceMissing(t *testing.T) {
 	h := newActorHarness(t, keyedSteps)
@@ -769,7 +774,7 @@ func TestActorResourcesDuration(t *testing.T) {
 	assert.Equal(t, wfv1.NewResourceDuration(4096*time.Second), got.ResourcesDuration[apiv1.ResourceMemory], "4Gi for 100s, in units of 100Mi")
 }
 
-// X5 for a later joiner: an actor that ran a step and is gone is not
+// For a later joiner, an actor that ran a step and is gone is not
 // created again, though no step is running in it.
 func TestActorMissingForLaterJoiner(t *testing.T) {
 	h := newActorHarness(t, keyedSteps)
@@ -812,13 +817,14 @@ func TestActorUnreachableSubstrateAtScale(t *testing.T) {
 	}
 	h.rt.FailNext(fake.OpStart, unavailable...)
 	h.reconcile() // records the actors
-	for range 3 {
-		// As the kubelet would, once argo-agent's pod is created.
-		h.readyAgentIfCreated()
-		h.reconcile()
-	}
-	assert.Positive(t, countCalls(h.rt, fake.OpStart))
-	assert.LessOrEqual(t, countCalls(h.rt, fake.OpStart), actorPoolSize, "the calls out when the first failed, and none after")
+	h.reconcile() // creates argo-agent, which the steps wait for
+	h.readyAgent()
+	h.reconcile()
+	starts := countCalls(h.rt, fake.OpStart)
+	assert.Positive(t, starts, "the steps start their actors")
+	assert.LessOrEqual(t, starts, actorPoolSize, "the calls out when the first failed, and none after")
+	h.reconcile()
+	assert.Equal(t, starts, countCalls(h.rt, fake.OpStart), "no call while the runtime is unavailable")
 	for i := range steps {
 		assert.Equal(t, wfv1.NodePending, h.node(fmt.Sprintf("a%d", i)).Phase)
 	}
@@ -860,6 +866,19 @@ func TestActorManyStarts(t *testing.T) {
 	for i := range steps {
 		assert.NotNil(t, h.node(fmt.Sprintf("a%d", i)).ActorTask, "a%d is offered once its start has returned", i)
 	}
+}
+
+// With disableAgentPodCreation, no argo-agent pod is ever created, so an
+// actor step fails at once rather than wait for one.
+func TestActorAgentPodCreationDisabled(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	h.controller.Config.DisableAgentPodCreation = true
+	h.reconcile()
+	create := h.node("create")
+	assert.Equal(t, wfv1.NodeError, create.Phase)
+	assert.Equal(t, actorAgentDisabledMessage, create.Message)
+	assert.Empty(t, h.stored().Status.Actors, "no actor is recorded")
+	assert.Empty(t, h.rt.Calls())
 }
 
 // readyAgentIfCreated makes argo-agent ready if the last operation created

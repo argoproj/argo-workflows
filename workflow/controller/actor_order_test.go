@@ -35,14 +35,14 @@ var actorTemplates = `
       command: [true]
 `
 
-const x3Suffix = "already used this actor and is not an ancestor of this step. Steps that share an actor must be ordered by depends or by steps order; use forkFrom for a step that only reads the actor"
+const unorderedRefusalSuffix = "already used this actor and is not an ancestor of this step. Steps that share an actor must be ordered by depends or by steps order; use forkFrom for a step that only reads the actor"
 
-// assertX3 asserts the node was refused by the ordering check.
-func assertX3(t *testing.T, node *wfv1.NodeStatus) {
+// assertUnorderedRefusal asserts the node was refused by the ordering check.
+func assertUnorderedRefusal(t *testing.T, node *wfv1.NodeStatus) {
 	t.Helper()
 	assert.Equal(t, wfv1.NodeFailed, node.Phase)
 	assert.True(t, strings.HasPrefix(node.Message, `actor key "s": step "`), node.Message)
-	assert.True(t, strings.HasSuffix(node.Message, x3Suffix), node.Message)
+	assert.True(t, strings.HasSuffix(node.Message, unorderedRefusalSuffix), node.Message)
 }
 
 func TestActorOrderStepsInSequence(t *testing.T) {
@@ -67,8 +67,8 @@ func TestActorOrderParallelWriters(t *testing.T) {
 	join := h.dispatch("join")
 	require.NotNil(t, join.ActorTask, join.Message)
 	fix := h.node("fix")
-	assertX3(t, fix)
-	assert.Contains(t, fix.Message, `step "join"`, "X3 names the step by its display name")
+	assertUnorderedRefusal(t, fix)
+	assert.Contains(t, fix.Message, `step "join"`, "the refusal names the step by its display name")
 	assert.Nil(t, fix.ActorTask)
 	h.handOut(join.ID)
 	h.complete(join.ID, wfv1.NodeSucceeded, "")
@@ -116,7 +116,7 @@ func TestActorOrderDAG(t *testing.T) {
 		refused := 0
 		for _, n := range []*wfv1.NodeStatus{join, fix} {
 			if n.Phase == wfv1.NodeFailed {
-				assertX3(t, n)
+				assertUnorderedRefusal(t, n)
 				refused++
 			}
 		}
@@ -156,7 +156,7 @@ func TestActorOrderReaders(t *testing.T) {
 `+actorTemplates))
 		h.runStep("create")
 		h.dispatch("join")
-		assertX3(t, h.node("explore"))
+		assertUnorderedRefusal(t, h.node("explore"))
 	})
 	t.Run("WriterBesideReader", func(t *testing.T) {
 		// Readers are not tracked: a writer only has to come after the last
@@ -177,7 +177,7 @@ func TestActorOrderReaders(t *testing.T) {
 		join := h.dispatch("join")
 		require.NotNil(t, join.ActorTask, join.Message)
 		h.reconcile()
-		assertX3(t, h.node("explore"))
+		assertUnorderedRefusal(t, h.node("explore"))
 		assert.Contains(t, h.node("explore").Message, `step "join"`)
 	})
 }
@@ -209,9 +209,9 @@ func TestActorOrderRefusalNotRetried(t *testing.T) {
 	require.NotNil(t, retry)
 	assert.Equal(t, wfv1.NodeTypeRetry, retry.Type)
 	assert.Equal(t, wfv1.NodeFailed, retry.Phase)
-	assert.True(t, strings.HasSuffix(retry.Message, x3Suffix), retry.Message)
+	assert.True(t, strings.HasSuffix(retry.Message, unorderedRefusalSuffix), retry.Message)
 	assert.Len(t, retry.Children, 1, "a refusal is not retried")
-	assertX3(t, h.node("fix(0)"))
+	assertUnorderedRefusal(t, h.node("fix(0)"))
 }
 
 func TestActorOrderRetryAttempts(t *testing.T) {
@@ -461,7 +461,7 @@ func TestActorOrderLoopOverKey(t *testing.T) {
 `+actorTemplates))
 	h.runStep("create")
 	h.dispatch("join(0:a)")
-	assertX3(t, h.node("join(1:b)"))
+	assertUnorderedRefusal(t, h.node("join(1:b)"))
 	assert.NotNil(t, h.node("join(0:a)").ActorTask)
 }
 
@@ -482,7 +482,7 @@ func TestActorOrderRunningHook(t *testing.T) {
 	h.reconcile()
 	hook := h.stored().Status.Nodes.FindByDisplayName("build.hooks.running")
 	require.NotNil(t, hook)
-	assertX3(t, hook)
+	assertUnorderedRefusal(t, hook)
 	assert.Contains(t, hook.Message, `step "build"`)
 }
 
@@ -524,7 +524,7 @@ func TestActorOrderTemplateRef(t *testing.T) {
 		join := h.dispatch("join")
 		require.NotNil(t, join.ActorTask, join.Message)
 		fix := h.node("fix")
-		assertX3(t, fix)
+		assertUnorderedRefusal(t, fix)
 		assert.Contains(t, fix.Message, `step "join"`)
 	})
 }

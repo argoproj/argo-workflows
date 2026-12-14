@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"errors"
+	"fmt"
 	"strconv"
 	"testing"
 	"time"
@@ -368,4 +370,69 @@ func TestActorRetryFinalFailureOfCreatorResetsKey(t *testing.T) {
 	assert.Equal(t, wfv1.NodeSucceeded, again.Phase, again.Message)
 	_, found := h.rt.Read(h.ref(again.ActorTask.ActorName), "state")
 	assert.False(t, found, "created afresh from the image")
+}
+
+// A checkpoint the runtime refuses fails the attempt with the reason, and
+// records what it found of the actor.
+func TestActorRetryCheckpointErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		err     error
+		message string
+		state   wfv1.ActorState
+	}{
+		{"refused", errors.New("checkpoint refused"), "checkpoint refused", ""},
+		{"crashed", fmt.Errorf("OOMKilled: %w", actors.ErrCrashed), "actor crashed: OOMKilled: actor crashed", wfv1.ActorCrashed},
+		{"missing", actors.ErrNotFound, `actor key "s" has run and is now missing; it is not created again`, wfv1.ActorDeleted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newActorHarness(t, retriedJoin("      limit: 1"))
+			h.runStep("create")
+			h.rt.FailNext(fake.OpCheckpoint, tc.err)
+			fix := h.dispatch("fix(0)")
+			assert.Equal(t, wfv1.NodeError, fix.Phase)
+			assert.Equal(t, tc.message, fix.Message)
+			assert.Nil(t, fix.ActorTask, "not offered")
+			assert.Nil(t, h.sRecord().Checkpoint)
+			if tc.state != "" {
+				assert.Equal(t, tc.state, h.sRecord().State)
+			}
+		})
+	}
+}
+
+// A revert that fails for a transient reason is tried again, and the next
+// attempt waits for it.
+func TestActorRetryRevertRetried(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 1"))
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	name := create.ActorTask.ActorName
+	require.NoError(t, h.rt.Write(h.ref(name), "state", "base"))
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	h.rt.FailNext(fake.OpRevert, actors.Transient(errors.New("actor is suspending")))
+	h.failAttempt("fix(0)", "broken")
+	v, _ := h.rt.Read(h.ref(name), "state")
+	assert.Equal(t, "broken", v, "not reverted yet")
+	assert.Len(t, h.node("fix").Children, 1, "the next attempt waits for the revert")
+	h.reconcile()
+	v, _ = h.rt.Read(h.ref(name), "state")
+	assert.Equal(t, "base", v, "reverted at a later reconcile")
+	second := h.dispatch("fix(1)")
+	require.NotNil(t, second.ActorTask, second.Message)
+	assert.Equal(t, name, second.ActorTask.ActorName)
+}
+
+// A revert that finds the actor gone records it as deleted: the next
+// attempt fails, as an actor that ran is never created again.
+func TestActorRetryRevertFindsActorMissing(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 1"))
+	h.runStep("create")
+	h.rt.FailNext(fake.OpRevert, actors.ErrNotFound)
+	first := h.failAttempt("fix(0)", "broken")
+	assert.Equal(t, wfv1.ActorDeleted, h.actor(first.ActorTask.ActorName).State)
+	second := h.dispatch("fix(1)")
+	assert.Equal(t, wfv1.NodeError, second.Phase)
+	assert.Equal(t, `actor key "s" has run and is now missing; it is not created again`, second.Message)
 }

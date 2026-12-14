@@ -21,8 +21,11 @@ import (
 // Kubernetes object, so owner references cannot collect it. A completed
 // workflow is normally not reconciled again, so the workflow informer
 // treats one that still carries the finalizer as needing reconciliation
-// (controller.go), and operate deletes its actors before anything that can
-// return early.
+// (controller.go), and operate deletes its actors right after it resolves
+// the workflow's execution spec, before anything else that can return early.
+// If that spec cannot be resolved, the actors are not deleted, as their
+// actorGC strategy is unknown, but the abandon annotation, which needs no
+// spec, is honoured before the spec is resolved.
 //
 // An actor whose step was interrupted is deleted only once the step's grace
 // period is over, and argo-agent is kept until then, so the interrupt
@@ -44,11 +47,7 @@ import (
 // state Crashed. An actor without a key is always deleted. A workflow
 // annotated to abandon its actors has them left as they are instead.
 func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
-	if !slices.Contains(woc.wf.GetFinalizers(), common.FinalizerActors) {
-		return
-	}
-	if woc.wf.GetAnnotations()[common.AnnotationKeyActorsAbandon] == "true" {
-		woc.abandonWorkflowActors(ctx)
+	if !slices.Contains(woc.wf.GetFinalizers(), common.FinalizerActors) || woc.abandonFinishedWorkflowActors(ctx) {
 		return
 	}
 	calls := woc.actorCalls
@@ -115,7 +114,7 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 	}
 	woc.clearActorCheckpoints()
 	if len(blocked) > 0 {
-		woc.actorCleanupBlocked(ctx, errors.Join(toErrors(blocked)...).Error())
+		woc.actorCleanupBlocked(ctx, strings.Join(blocked, "\n"))
 	}
 	if !done {
 		woc.requeueAfter(actorStartPollInterval)
@@ -123,6 +122,30 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 	}
 	woc.log.Info(ctx, "Deleted or released the workflow's actors, removing the actors finalizer")
 	woc.removeActorsFinalizer(ctx)
+}
+
+// abandonFinishedWorkflowActors abandons the actors of the finished or
+// deleted workflow if it is annotated to, and reports whether it did. It
+// needs no execution spec, so operate calls it before resolving one.
+func (woc *wfOperationCtx) abandonFinishedWorkflowActors(ctx context.Context) bool {
+	if !slices.Contains(woc.wf.GetFinalizers(), common.FinalizerActors) ||
+		(!woc.wf.Status.Fulfilled() && woc.wf.DeletionTimestamp == nil) ||
+		woc.wf.GetAnnotations()[common.AnnotationKeyActorsAbandon] != "true" {
+		return false
+	}
+	woc.abandonWorkflowActors(ctx)
+	return true
+}
+
+// finishWorkflowActorsWithoutSpec reports that the actors of the finished or
+// deleted workflow are not deleted, as its execution spec, which holds their
+// actorGC strategy, cannot be resolved: err says why. The finalizer stays,
+// and the Warning event names the abandon annotation.
+func (woc *wfOperationCtx) finishWorkflowActorsWithoutSpec(ctx context.Context, err error) {
+	if !slices.Contains(woc.wf.GetFinalizers(), common.FinalizerActors) || (!woc.wf.Status.Fulfilled() && woc.wf.DeletionTimestamp == nil) {
+		return
+	}
+	woc.actorCleanupBlocked(ctx, fmt.Sprintf("the workflow's spec cannot be resolved, so its actorGC strategy is unknown: %v", err))
 }
 
 // removeActorsFinalizer removes the actors finalizer, and argo-agent, which
@@ -215,12 +238,4 @@ func (woc *wfOperationCtx) actorCleanupBlocked(ctx context.Context, reason strin
 	woc.log.Warn(ctx, message)
 	woc.eventRecorder.Event(woc.wf, apiv1.EventTypeWarning, "ActorCleanupBlocked", message)
 	woc.requeueAfter(time.Minute)
-}
-
-func toErrors(messages []string) []error {
-	errs := make([]error, len(messages))
-	for i, m := range messages {
-		errs[i] = errors.New(m)
-	}
-	return errs
 }
