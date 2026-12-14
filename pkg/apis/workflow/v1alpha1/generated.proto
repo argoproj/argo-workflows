@@ -1890,8 +1890,10 @@ message Sequence {
 }
 
 // StopAction parameterizes a Stop action
+// +kubebuilder:validation:XValidation:rule="!has(self.message) || (has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="message requires a nodeFieldSelector"
 message StopAction {
-  // Message set on stopped nodes
+  // Message set on the stopped suspended nodes selected by nodeFieldSelector. It has no effect
+  // when stopping the whole workflow, so it requires a nodeFieldSelector.
   optional string message = 1;
 
   // NodeFieldSelector selects suspended nodes to fail instead of stopping the whole workflow

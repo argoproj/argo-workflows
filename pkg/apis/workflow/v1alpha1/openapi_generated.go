@@ -6735,7 +6735,7 @@ func schema_pkg_apis_workflow_v1alpha1_StopAction(ref common.ReferenceCallback) 
 				Properties: map[string]spec.Schema{
 					"message": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Message set on stopped nodes",
+							Description: "Message set on the stopped suspended nodes selected by nodeFieldSelector. It has no effect when stopping the whole workflow, so it requires a nodeFieldSelector.",
 							Type:        []string{"string"},
 							Format:      "",
 						},

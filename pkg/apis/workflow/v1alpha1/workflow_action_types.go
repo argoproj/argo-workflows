@@ -83,8 +83,10 @@ type ResumeAction struct {
 }
 
 // StopAction parameterizes a Stop action
+// +kubebuilder:validation:XValidation:rule="!has(self.message) || (has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="message requires a nodeFieldSelector"
 type StopAction struct {
-	// Message set on stopped nodes
+	// Message set on the stopped suspended nodes selected by nodeFieldSelector. It has no effect
+	// when stopping the whole workflow, so it requires a nodeFieldSelector.
 	Message string `json:"message,omitempty" protobuf:"bytes,1,opt,name=message"`
 	// NodeFieldSelector selects suspended nodes to fail instead of stopping the whole workflow
 	NodeFieldSelector string `json:"nodeFieldSelector,omitempty" protobuf:"bytes,2,opt,name=nodeFieldSelector"`

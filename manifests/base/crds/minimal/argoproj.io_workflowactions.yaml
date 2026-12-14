@@ -85,13 +85,19 @@ spec:
                 description: 'Stop parameters, only for action: Stop'
                 properties:
                   message:
-                    description: Message set on stopped nodes
+                    description: |-
+                      Message set on the stopped suspended nodes selected by nodeFieldSelector. It has no effect
+                      when stopping the whole workflow, so it requires a nodeFieldSelector.
                     type: string
                   nodeFieldSelector:
                     description: NodeFieldSelector selects suspended nodes to fail
                       instead of stopping the whole workflow
                     type: string
                 type: object
+                x-kubernetes-validations:
+                - message: message requires a nodeFieldSelector
+                  rule: '!has(self.message) || (has(self.nodeFieldSelector) && size(self.nodeFieldSelector)
+                    > 0)'
               workflowRef:
                 description: WorkflowRef is the target Workflow
                 properties:
