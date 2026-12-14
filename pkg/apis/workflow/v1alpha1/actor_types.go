@@ -165,11 +165,12 @@ type ActorCheckpoint struct {
 	// NodeID is the ID of the node the checkpoint was taken for.
 	NodeID string `json:"nodeID" protobuf:"bytes,1,opt,name=nodeID"`
 
-	// ID is the runtime's generation of the actor snapshot that is the
-	// checkpoint, in decimal, which a failed attempt's actor is reverted to.
-	// It is empty when the actor had run no step before the first attempt:
+	// Generation is the runtime's generation of the actor snapshot that is
+	// the checkpoint, which a failed attempt's actor is reverted to.
+	// It is 0 when the actor had run no step before the first attempt:
 	// a failed attempt's actor is then deleted and created again.
-	ID string `json:"id" protobuf:"bytes,2,opt,name=id"`
+	// +optional
+	Generation int64 `json:"generation,omitempty" protobuf:"varint,2,opt,name=generation"`
 }
 
 // ActorTaskStatus records the task of a node whose template is an actor

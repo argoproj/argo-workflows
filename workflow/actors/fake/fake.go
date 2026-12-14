@@ -191,6 +191,18 @@ func (r *Runtime) Write(ref actors.ActorRef, key, value string) error {
 	return nil
 }
 
+// SnapshotGeneration returns the generation of the actor's durable
+// snapshot, 0 if it has none or does not exist.
+func (r *Runtime) SnapshotGeneration(ref actors.ActorRef) int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.actors[nameOf(ref)]
+	if !ok || a.snap == nil {
+		return 0
+	}
+	return a.snap.generation
+}
+
 // Read returns a value from an actor's live contents.
 func (r *Runtime) Read(ref actors.ActorRef, key string) (string, bool) {
 	r.mu.Lock()
@@ -516,11 +528,7 @@ func (r *Runtime) Status(_ context.Context, ref actors.ActorRef) (actors.Status,
 	if !ok {
 		return actors.Status{}, fmt.Errorf("%s: %w", ref, actors.ErrNotFound)
 	}
-	s := actors.Status{State: a.state, Reason: a.reason}
-	if a.snap != nil {
-		s.SnapshotGeneration = a.snap.generation
-	}
-	return s, nil
+	return actors.Status{State: a.state, Reason: a.reason}, nil
 }
 
 // Agent implements actors.Runtime.

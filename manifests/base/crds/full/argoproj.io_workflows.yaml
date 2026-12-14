@@ -44405,12 +44405,12 @@ spec:
                   properties:
                     checkpoint:
                       properties:
-                        id:
-                          type: string
+                        generation:
+                          format: int64
+                          type: integer
                         nodeID:
                           type: string
                       required:
-                      - id
                       - nodeID
                       type: object
                     image:

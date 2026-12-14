@@ -89,14 +89,14 @@ func TestActorObjectsRoundTrip(t *testing.T) {
 			State:      ActorSuspended,
 			StepCount:  3,
 			LastNodeID: "wf-1932881476",
-			Checkpoint: &ActorCheckpoint{NodeID: "wf-2083217736", ID: "7"},
+			Checkpoint: &ActorCheckpoint{NodeID: "wf-2083217736", Generation: 7},
 			Resources:  &ActorResources{CPU: resource.MustParse("2"), Memory: resource.MustParse("4Gi")},
 		}},
 	}
 	gotStatus, _ := jsonRoundTrip(t, status)
 	assert.Equal(t, status, gotStatus)
 	assert.Equal(t, status, protoRoundTrip(t, status))
-	assertDeepCopy(t, status, func(c *WorkflowStatus) { c.Actors[0].Checkpoint.ID = "8" })
+	assertDeepCopy(t, status, func(c *WorkflowStatus) { c.Actors[0].Checkpoint.Generation = 8 })
 	assertDeepCopy(t, status, func(c *WorkflowStatus) { c.Actors[0].Resources.CPU = resource.MustParse("3") })
 
 	node := &NodeStatus{

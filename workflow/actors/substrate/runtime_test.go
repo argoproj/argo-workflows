@@ -245,9 +245,7 @@ func TestStartWaitsForGoldenSnapshot(t *testing.T) {
 	start(t, r, actors.StartRequest{Actor: ref("abc-2"), Image: image})
 	assert.Equal(t, before, count(srv.Calls(), "GetActorTemplate"))
 	// An actor created from the golden snapshot starts at generation 1.
-	st, err := r.Status(t.Context(), ref("abc-2"))
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), st.SnapshotGeneration)
+	assert.Equal(t, int32(1), latestSnapshot(srv.Actor(atespace, "abc-2")).GetGeneration())
 }
 
 // TestStartRecreatesDeletedTemplate checks that an actor template deleted
@@ -573,7 +571,8 @@ func TestSuspendCheckpointRevert(t *testing.T) {
 	require.NoError(t, r.Suspend(ctx, a), "suspending a suspended actor does nothing")
 	st, err := r.Status(ctx, a)
 	require.NoError(t, err)
-	assert.Equal(t, actors.Status{State: actors.StateSuspended, SnapshotGeneration: 2}, st)
+	assert.Equal(t, actors.Status{State: actors.StateSuspended}, st)
+	assert.Equal(t, int32(2), latestSnapshot(srv.Actor(atespace, "abc-1")).GetGeneration())
 
 	// Suspend stored the snapshot: the checkpoint is free.
 	gen, stored, err := r.Checkpoint(ctx, a)
@@ -591,7 +590,7 @@ func TestSuspendCheckpointRevert(t *testing.T) {
 	st, err = r.Status(ctx, a)
 	require.NoError(t, err)
 	assert.Equal(t, actors.StateSuspended, st.State)
-	assert.Equal(t, int64(2), st.SnapshotGeneration)
+	assert.Equal(t, int32(2), latestSnapshot(srv.Actor(atespace, "abc-1")).GetGeneration())
 
 	// A later suspend moved the snapshot on: the checkpoint is gone.
 	start(t, r, actors.StartRequest{Actor: a})

@@ -21,11 +21,12 @@ message ActorCheckpoint {
   // NodeID is the ID of the node the checkpoint was taken for.
   optional string nodeID = 1;
 
-  // ID is the runtime's generation of the actor snapshot that is the
-  // checkpoint, in decimal, which a failed attempt's actor is reverted to.
-  // It is empty when the actor had run no step before the first attempt:
+  // Generation is the runtime's generation of the actor snapshot that is
+  // the checkpoint, which a failed attempt's actor is reverted to.
+  // It is 0 when the actor had run no step before the first attempt:
   // a failed attempt's actor is then deleted and created again.
-  optional string id = 2;
+  // +optional
+  optional int64 generation = 2;
 }
 
 // ActorGC says what happens to a workflow's keyed actors when it completes.

@@ -4199,7 +4199,7 @@ ActorCheckpoint records the checkpoint a retried step restarts from.
 ### Fields
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
-|`id`|`string`|ID is the runtime's generation of the actor snapshot that is the checkpoint, in decimal, which a failed attempt's actor is reverted to. It is empty when the actor had run no step before the first attempt: a failed attempt's actor is then deleted and created again.|
+|`generation`|`integer`|Generation is the runtime's generation of the actor snapshot that is the checkpoint, which a failed attempt's actor is reverted to. It is 0 when the actor had run no step before the first attempt: a failed attempt's actor is then deleted and created again.|
 |`nodeID`|`string`|NodeID is the ID of the node the checkpoint was taken for.|
 
 ## ActorResources

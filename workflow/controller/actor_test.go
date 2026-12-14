@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1063,9 +1062,7 @@ func TestActorBackToBackStepWithRetryStrategyCheckpoints(t *testing.T) {
 	assert.True(t, slices.ContainsFunc(calls, func(c fake.Call) bool { return c.Op == fake.OpCheckpoint && c.Actor.Name == name }))
 	rec := h.sRecord()
 	require.NotNil(t, rec.Checkpoint)
-	status, err := h.rt.Status(h.ctx(), h.ref(name))
-	require.NoError(t, err)
-	assert.Equal(t, strconv.FormatInt(status.SnapshotGeneration, 10), rec.Checkpoint.ID, "the checkpoint is the actor's last snapshot")
+	assert.Equal(t, h.rt.SnapshotGeneration(h.ref(name)), rec.Checkpoint.Generation, "the checkpoint is the actor's last snapshot")
 
 	h.failAttempt("fix(0)", "broken")
 	retry := h.dispatch("fix(1)")

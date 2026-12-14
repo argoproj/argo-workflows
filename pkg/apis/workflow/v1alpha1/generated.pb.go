@@ -384,11 +384,9 @@ func (m *ActorCheckpoint) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
-	i -= len(m.ID)
-	copy(dAtA[i:], m.ID)
-	i = encodeVarintGenerated(dAtA, i, uint64(len(m.ID)))
+	i = encodeVarintGenerated(dAtA, i, uint64(m.Generation))
 	i--
-	dAtA[i] = 0x12
+	dAtA[i] = 0x10
 	i -= len(m.NodeID)
 	copy(dAtA[i:], m.NodeID)
 	i = encodeVarintGenerated(dAtA, i, uint64(len(m.NodeID)))
@@ -10979,8 +10977,7 @@ func (m *ActorCheckpoint) Size() (n int) {
 	_ = l
 	l = len(m.NodeID)
 	n += 1 + l + sovGenerated(uint64(l))
-	l = len(m.ID)
-	n += 1 + l + sovGenerated(uint64(l))
+	n += 1 + sovGenerated(uint64(m.Generation))
 	return n
 }
 
@@ -14760,7 +14757,7 @@ func (this *ActorCheckpoint) String() string {
 	}
 	s := strings.Join([]string{`&ActorCheckpoint{`,
 		`NodeID:` + fmt.Sprintf("%v", this.NodeID) + `,`,
-		`ID:` + fmt.Sprintf("%v", this.ID) + `,`,
+		`Generation:` + fmt.Sprintf("%v", this.Generation) + `,`,
 		`}`,
 	}, "")
 	return s
@@ -17595,10 +17592,10 @@ func (m *ActorCheckpoint) Unmarshal(dAtA []byte) error {
 			m.NodeID = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		case 2:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field ID", wireType)
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Generation", wireType)
 			}
-			var stringLen uint64
+			m.Generation = 0
 			for shift := uint(0); ; shift += 7 {
 				if shift >= 64 {
 					return ErrIntOverflowGenerated
@@ -17608,24 +17605,11 @@ func (m *ActorCheckpoint) Unmarshal(dAtA []byte) error {
 				}
 				b := dAtA[iNdEx]
 				iNdEx++
-				stringLen |= uint64(b&0x7F) << shift
+				m.Generation |= int64(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
 			}
-			intStringLen := int(stringLen)
-			if intStringLen < 0 {
-				return ErrInvalidLengthGenerated
-			}
-			postIndex := iNdEx + intStringLen
-			if postIndex < 0 {
-				return ErrInvalidLengthGenerated
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.ID = string(dAtA[iNdEx:postIndex])
-			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := skipGenerated(dAtA[iNdEx:])

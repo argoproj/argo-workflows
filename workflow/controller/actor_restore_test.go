@@ -1,9 +1,9 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"testing"
 	"time"
 
@@ -95,9 +95,7 @@ func TestActorRetryRevertsToCheckpoint(t *testing.T) {
 	rec := h.sRecord()
 	require.NotNil(t, rec.Checkpoint, "a step with a retryStrategy checkpoints a reused actor before attempt 1")
 	assert.Equal(t, retry.ID, rec.Checkpoint.NodeID)
-	gen, err := strconv.ParseInt(rec.Checkpoint.ID, 10, 64)
-	require.NoError(t, err, "the driver's checkpoint ID is opaque; the fake's is its generation")
-	assert.Positive(t, gen)
+	assert.Positive(t, rec.Checkpoint.Generation)
 	status, err := h.rt.Status(h.ctx(), h.ref(name))
 	require.NoError(t, err)
 	assert.Equal(t, actors.StateSuspended, status.State, "reverted, and not yet resumed for the next attempt")
@@ -312,7 +310,7 @@ func TestActorRetryWaitsForCheckpoint(t *testing.T) {
 	fix = h.dispatch("fix(0)")
 	require.NotNil(t, fix.ActorTask, fix.Message)
 	require.NotNil(t, h.sRecord().Checkpoint)
-	assert.NotEmpty(t, h.sRecord().Checkpoint.ID)
+	assert.Positive(t, h.sRecord().Checkpoint.Generation)
 }
 
 // A reverted actor resumes only once the lost attempt's task has left the
@@ -422,6 +420,30 @@ func TestActorRetryCheckpointErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// zeroCheckpoints is a runtime whose checkpoints have generation 0, which a
+// record keeps for an actor the step created.
+type zeroCheckpoints struct{ *fake.Runtime }
+
+func (zeroCheckpoints) Checkpoint(context.Context, actors.ActorRef) (int64, bool, error) {
+	return 0, true, nil
+}
+
+// A checkpoint of generation 0 fails the attempt: it would read as an actor
+// the step created, which a failed attempt deletes.
+func TestActorRetryCheckpointGenerationZero(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 1"))
+	h.setRuntime(zeroCheckpoints{h.rt}, ActorSettings{crashPollInterval: time.Nanosecond})
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	fix := h.node("fix(0)")
+	assert.Equal(t, wfv1.NodeError, fix.Phase)
+	assert.Equal(t, `cannot checkpoint actor for key "s": the runtime returned snapshot generation 0`, fix.Message)
+	assert.Nil(t, fix.ActorTask, "not offered")
+	assert.Nil(t, h.sRecord().Checkpoint)
 }
 
 // A revert that fails for a transient reason is tried again, and the next

@@ -42,7 +42,7 @@ type Runtime interface {
 	// worker. Suspending a suspended actor does nothing.
 	Suspend(ctx context.Context, ref ActorRef) error
 	// Checkpoint suspends the actor, as Suspend does, and returns the
-	// generation of its snapshot and whether that snapshot is stored yet. An
+	// generation of its snapshot, which is at least 1, and whether that snapshot is stored yet. An
 	// actor suspended outside Argo may hold a snapshot that is still being
 	// uploaded: call it again until stored is true. Revert later restores
 	// that snapshot. Checkpointing an actor that is suspended and stored
@@ -57,7 +57,7 @@ type Runtime interface {
 	// Delete removes the actor and the fork tag it was created from, if any.
 	// Deleting a missing actor is not an error.
 	Delete(ctx context.Context, ref ActorRef) error
-	// Status reports the actor's state, for crash polling and the revert guard.
+	// Status reports the actor's state, for crash polling.
 	Status(ctx context.Context, ref ActorRef) (Status, error)
 	// Agent reports what argo-agent needs to serve the actors of a namespace,
 	// including the atespace the namespace is mapped to. It returns
@@ -177,9 +177,6 @@ type Status struct {
 	State State
 	// Reason says why the actor crashed.
 	Reason string
-	// SnapshotGeneration is the generation of the actor's durable snapshot,
-	// zero if it has none.
-	SnapshotGeneration int64
 }
 
 // AgentInfo is what argo-agent needs to serve a namespace's actors.

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
@@ -25,7 +24,7 @@ import (
 //     snapshotted the actor since, and the step fails without further
 //     attempts, leaving the actor as the failure left it.
 //   - An actor created by attempt 1, from its image or by forking, has no
-//     checkpoint (an empty ID): after a failed attempt it is deleted, and, if
+//     checkpoint (generation 0): after a failed attempt it is deleted, and, if
 //     the step is retried, created again under a new name. A fork is
 //     created again from its source as the source is then, which may not be
 //     what attempt 1 forked: the ordering rule (actor_order.go) does not
@@ -94,13 +93,17 @@ func (woc *wfOperationCtx) checkpointActor(ctx context.Context, rec *wfv1.ActorS
 	case err != nil:
 		//nolint:nilerr // the runtime's refusal fails the node, not the operation
 		return "", err.Error(), nil
+	case gen < 1:
+		// Generation 0 records that the step created the actor, which a
+		// failed attempt deletes.
+		return "", fmt.Sprintf("cannot checkpoint actor for key %q: the runtime returned snapshot generation %d", rec.Key, gen), nil
 	}
 	rec.State = wfv1.ActorSuspended
 	woc.updated = true
 	if !stored {
 		return actorCheckpointMessage, "", nil
 	}
-	rec.Checkpoint = &wfv1.ActorCheckpoint{NodeID: parent.ID, ID: strconv.FormatInt(gen, 10)}
+	rec.Checkpoint = &wfv1.ActorCheckpoint{NodeID: parent.ID, Generation: gen}
 	woc.log.WithFields(logging.Fields{"actor": rec.Name, "generation": gen, "retryNode": parent.ID}).Info(ctx, "Checkpointed actor before the step")
 	// The task is offered only once the checkpoint is persisted.
 	return actorCheckpointMessage, "", nil
@@ -135,7 +138,7 @@ func (woc *wfOperationCtx) restoreActor(ctx context.Context, rec *wfv1.ActorStat
 	ref := woc.actorRef(rec)
 	parent := woc.retryParent(node)
 	log := woc.log.WithFields(logging.Fields{"nodeID": node.ID, "actor": rec.Name, "key": rec.Key})
-	if rec.Checkpoint.ID == "" {
+	if rec.Checkpoint.Generation == 0 {
 		if err := calls.Delete(node.ID, ref); err != nil {
 			woc.actorCallFailed(ctx, log, err, "Failed to delete an actor to restore it; trying again later")
 			return
@@ -156,10 +159,8 @@ func (woc *wfOperationCtx) restoreActor(ctx context.Context, rec *wfv1.ActorStat
 		log.Info(ctx, "Deleted the actor the failed attempt created; the next attempt creates it again")
 		return
 	}
-	gen, err := strconv.ParseInt(rec.Checkpoint.ID, 10, 64)
-	if err == nil {
-		err = calls.Revert(node.ID, actors.RevertRequest{Actor: ref, Generation: gen})
-	}
+	gen := rec.Checkpoint.Generation
+	err := calls.Revert(node.ID, actors.RevertRequest{Actor: ref, Generation: gen})
 	var mismatch *actors.GenerationMismatchError
 	switch {
 	case err == nil:
@@ -170,7 +171,7 @@ func (woc *wfOperationCtx) restoreActor(ctx context.Context, rec *wfv1.ActorStat
 		// Something else snapshotted the actor since the checkpoint: the
 		// step fails without further attempts, and the actor is left as the
 		// failure left it.
-		message := fmt.Sprintf("cannot revert actor for key %q: its snapshot moved past the checkpoint taken before this step (expected generation %s, found %d)", rec.Key, rec.Checkpoint.ID, mismatch.Found)
+		message := fmt.Sprintf("cannot revert actor for key %q: its snapshot moved past the checkpoint taken before this step (expected generation %d, found %d)", rec.Key, gen, mismatch.Found)
 		log.Warn(ctx, message)
 		if parent != nil && !parent.Fulfilled() {
 			woc.markNodePhase(ctx, parent.Name, wfv1.NodeFailed, message)

@@ -562,9 +562,6 @@ func (r *Runtime) Status(ctx context.Context, actor actors.ActorRef) (actors.Sta
 	if s.State == "" {
 		return actors.Status{}, fmt.Errorf("actor %s is in unknown state %s", ref, a.GetStatus().GetState())
 	}
-	if snap := latestSnapshot(a); snap != nil {
-		s.SnapshotGeneration = int64(snap.GetGeneration())
-	}
 	return s, nil
 }
 

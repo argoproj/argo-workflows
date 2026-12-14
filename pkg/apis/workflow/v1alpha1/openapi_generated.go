@@ -200,16 +200,15 @@ func schema_pkg_apis_workflow_v1alpha1_ActorCheckpoint(ref common.ReferenceCallb
 							Format:      "",
 						},
 					},
-					"id": {
+					"generation": {
 						SchemaProps: spec.SchemaProps{
-							Description: "ID is the runtime's generation of the actor snapshot that is the checkpoint, in decimal, which a failed attempt's actor is reverted to. It is empty when the actor had run no step before the first attempt: a failed attempt's actor is then deleted and created again.",
-							Default:     "",
-							Type:        []string{"string"},
-							Format:      "",
+							Description: "Generation is the runtime's generation of the actor snapshot that is the checkpoint, which a failed attempt's actor is reverted to. It is 0 when the actor had run no step before the first attempt: a failed attempt's actor is then deleted and created again.",
+							Type:        []string{"integer"},
+							Format:      "int64",
 						},
 					},
 				},
-				Required: []string{"nodeID", "id"},
+				Required: []string{"nodeID"},
 			},
 		},
 	}
