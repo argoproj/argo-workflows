@@ -191,7 +191,13 @@ func processField(field *ast.Field, rows *[][]string, typesToRecurse *[]string) 
 		names = []string{exprString(field.Type)}
 	} else {
 		for _, n := range field.Names {
-			names = append(names, n.Name)
+			// Unexported fields cannot be set from the configuration.
+			if n.IsExported() {
+				names = append(names, n.Name)
+			}
+		}
+		if len(names) == 0 {
+			return
 		}
 	}
 

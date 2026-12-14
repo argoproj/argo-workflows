@@ -20,6 +20,7 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4"
 	argoexecex "github.com/argoproj/argo-workflows/v4/cmd/argoexec/executor"
+	"github.com/argoproj/argo-workflows/v4/config"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	executorplugins "github.com/argoproj/argo-workflows/v4/pkg/plugins/executor"
 	"github.com/argoproj/argo-workflows/v4/util/env"
@@ -110,26 +111,49 @@ func NewAgentMainCommand() *cobra.Command {
 					logging.RequireLoggerFromContext(ctx).WithError(err).Error(ctx, "Failed to shutdown tracing")
 				}
 			}()
-			// The actor listener stops once the agent does: when the
-			// workflow completes.
-			ctx, cancel := context.WithCancel(ctx)
-			defer cancel()
-			if actorOpts.port > 0 {
-				stop, err := serveActors(ctx, ae, process, actorOpts)
-				if err != nil {
-					return err
-				}
-				defer stop()
+			if actorOpts.port == 0 {
+				return ae.Agent(ctx)
 			}
-			return ae.Agent(ctx)
+			return runAgentServingActors(ctx, ae.Agent, func(ctx context.Context) (func(), error) {
+				return serveActors(ctx, ae, process, actorOpts)
+			})
 		},
 	}
 	command.Flags().IntVar(&actorOpts.port, "actor-port", 0, "port to serve the workflow's actors on; 0 serves none (beta)")
 	command.Flags().StringVar(&actorOpts.issuerURL, "actor-issuer-url", "", "URL of the issuer of actor tokens, whose keys are found through its OpenID discovery document")
 	command.Flags().StringVar(&actorOpts.trustBundle, "actor-trust-bundle", "", "PEM bundle that verifies the actor token issuer's TLS certificate; empty for the system's roots")
 	command.Flags().StringVar(&actorOpts.audience, "actor-audience", "", "audience every actor token must have; the controller sets it")
-	command.Flags().DurationVar(&actorOpts.urlLifetime, "actor-signed-url-lifetime", actoragent.DefaultSignedURLLifetime, "longest an actor step's artifact URL stays valid; a step's URLs expire at its deadline plus grace period if sooner")
+	command.Flags().DurationVar(&actorOpts.urlLifetime, "actor-signed-url-lifetime", config.DefaultActorsSignedURLLifetime, "longest an actor step's artifact URL stays valid; a step's URLs expire at its deadline plus grace period if sooner")
 	return command
+}
+
+// runAgentServingActors runs agent, the HTTP and plugin task agent, while
+// serve serves the workflow's actors.
+//
+// When agent fails, for example because its task set watch did, the
+// listener stops and the error is returned, so the container exits and is
+// restarted. When agent returns because the workflow completed, the
+// listener keeps serving until ctx ends, at SIGTERM: the workflow
+// controller deletes argo-agent only once it has removed the workflow's
+// actors finalizer, and until then the control long polls of the actor
+// steps still running must keep reaching argo-agent, which answers them
+// 410 Gone once their tasks leave the task set: that is their interrupt.
+func runAgentServingActors(ctx context.Context, agent func(context.Context) error, serve func(context.Context) (stop func(), err error)) error {
+	serveCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop, err := serve(serveCtx)
+	if err != nil {
+		return err
+	}
+	err = agent(ctx)
+	if err == nil {
+		logger := logging.RequireLoggerFromContext(ctx)
+		logger.Info(ctx, "Serving actors until argo-agent is deleted, once the workflow's actors finalizer is removed")
+		<-ctx.Done()
+	}
+	cancel()
+	stop()
+	return err
 }
 
 // serveActors starts serving the workflow's actors until ctx ends. stop

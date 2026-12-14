@@ -11,6 +11,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/config"
 	"github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 )
 
 // ActorRuntimeInfo is what validation needs to know about the workflow
@@ -220,24 +221,11 @@ func checkActorNotImplemented(tmpl *wfv1.Template) error {
 // An artifact without a location uses the artifact repository, which is
 // checked once resolved.
 func checkActorArtifactKind(path string, l *wfv1.ArtifactLocation) error {
-	kind := artifactLocationKind(l)
+	kind := l.Kind()
 	if kind == "" || kind == "s3" {
 		return nil
 	}
 	return errors.Errorf(errors.CodeBadRequest, "%s: %s artifacts are not implemented yet for actor templates; only s3 is supported", path, kind)
-}
-
-// artifactLocationKind is the JSON name of l's location, or "" if it has
-// none.
-func artifactLocationKind(l *wfv1.ArtifactLocation) string {
-	v := reflect.ValueOf(l).Elem()
-	for i := range v.NumField() {
-		f := v.Field(i)
-		if f.Kind() == reflect.Pointer && f.Type().Elem().Kind() == reflect.Struct && !f.IsNil() {
-			return jsonFieldName(v.Type().Field(i))
-		}
-	}
-	return ""
 }
 
 // checkActorRuntime runs the checks that depend on the controller's actor
@@ -272,13 +260,7 @@ func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error 
 		if c.max == nil {
 			continue
 		}
-		// The size is the limit, else the request.
-		field := "limits"
-		q, ok := tmpl.Actor.Resources.Limits[c.name]
-		if !ok {
-			field = "requests"
-			q, ok = tmpl.Actor.Resources.Requests[c.name]
-		}
+		q, field, ok := actors.SizeField(tmpl.Actor.Resources, c.name)
 		if ok && q.Cmp(*c.max) > 0 {
 			return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.resources.%s.%s %s exceeds the maximum actor size for namespace %q (%s: %s)", tmpl.Name, field, c.name, q.String(), namespace, c.key, c.max.String())
 		}

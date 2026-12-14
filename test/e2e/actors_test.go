@@ -106,23 +106,27 @@ func (s *ActorsSuite) waitForActors() {
 			}},
 		},
 	}
-	require.Eventually(t, func() bool {
+	// Each probe may take up to actorTimeout; a failed probe is not retried
+	// past it.
+	deadline := time.Now().Add(actorTimeout)
+	for {
 		wf, err := workflows.Create(ctx, probe, metav1.CreateOptions{})
 		require.NoError(t, err)
 		var done *wfv1.Workflow
-		require.Eventually(t, func() bool {
+		for done == nil || !done.Status.Phase.Completed() {
+			require.True(t, time.Now().Before(deadline), "the probe workflow %s did not complete", wf.Name)
+			time.Sleep(time.Second)
 			done, err = workflows.Get(ctx, wf.Name, metav1.GetOptions{})
 			require.NoError(t, err)
-			return done.Status.Phase.Completed()
-		}, actorTimeout, time.Second, "the probe workflow %s did not complete", wf.Name)
-		if done.Status.Phase == wfv1.WorkflowSucceeded {
-			return true
 		}
-		n := nodeByName(&done.Status, done.Name)
+		if done.Status.Phase == wfv1.WorkflowSucceeded {
+			return
+		}
+		n := done.Status.Nodes.FindByDisplayName(done.Name)
 		require.NotNil(t, n, "the probe workflow %s has no node: %s", done.Name, done.Status.Message)
 		require.Contains(t, n.Message, "actor templates are not available", "the probe workflow %s failed", done.Name)
-		return false
-	}, 2*time.Minute, time.Second, "the workflow controller did not apply the actors configuration")
+		require.True(t, time.Now().Before(deadline), "the workflow controller did not apply the actors configuration")
+	}
 }
 
 // requireFake skips a test that needs the fake Agent Substrate's controls.

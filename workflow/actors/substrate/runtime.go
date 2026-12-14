@@ -40,7 +40,9 @@ type Runtime struct {
 
 	mu sync.Mutex
 	// templates maps actor template references to what the driver knows of
-	// them; templates never change once created.
+	// them. A template never changes once created, but may be deleted
+	// outside Argo: an entry is dropped when Agent Substrate no longer finds
+	// its template.
 	templates map[objectRef]templateInfo
 }
 
@@ -208,12 +210,19 @@ func (r *Runtime) create(ctx context.Context, ref objectRef, req actors.StartReq
 		created, err = r.getActor(ctx, ref)
 		return created, actors.StartResult{}, err
 	}
-	if isCode(err, codes.NotFound) {
-		return nil, actors.StartResult{}, atespaceMissing(ref, err)
-	}
-	if isCode(err, codes.FailedPrecondition) && actor.SourceTag != nil {
-		// The tag is missing, being deleted or not from the template.
+	missing := isCode(err, codes.FailedPrecondition) || isCode(err, codes.NotFound)
+	if missing && actor.SourceTag != nil {
+		// The tag is missing, being deleted or not from the template, or
+		// the source's template is gone.
 		return nil, actors.StartResult{}, fmt.Errorf("create actor %s from tag %s: %w: %w", ref, actor.GetSourceTag().GetName(), actors.ErrSourceUnusable, err)
+	}
+	if missing {
+		// Agent Substrate answers FailedPrecondition "actor template not
+		// found" when the template was deleted since ensureTemplate saw it
+		// or cached it as ready. The next try looks the template up again,
+		// and creates it, or finds the atespace missing.
+		r.forget(objectRef{ref.atespace, actor.GetActorTemplate().GetName()})
+		return nil, actors.StartResult{}, actors.Transient(fmt.Errorf("create actor %s: %w; looking its actor template up again", ref, err))
 	}
 	if err != nil {
 		return nil, actors.StartResult{}, classify(fmt.Errorf("create actor %s: %w", ref, err))
@@ -260,15 +269,21 @@ func (r *Runtime) ensureTemplate(ctx context.Context, atespace string, req actor
 		if _, err := r.client.DeleteActorTemplate(ctx, &ateapi.DeleteActorTemplateRequest{ActorTemplate: ref.proto()}); err != nil && !isCode(err, codes.NotFound) {
 			return "", actors.StartResult{}, classify(fmt.Errorf("delete actor template %s, whose first snapshot failed: %w", ref, err))
 		}
-		r.mu.Lock()
-		delete(r.templates, ref)
-		r.mu.Unlock()
+		r.forget(ref)
 		return "", actors.StartResult{}, fmt.Errorf("actor template %s cannot be used: its first snapshot failed: %s; it is deleted, so a later step creates it again", ref, msg)
 	}
 	if golden.GetGoldenTag() == nil {
 		return "", actors.StartResult{Message: "waiting for the actor template's first snapshot"}, nil
 	}
 	return ref.name, actors.StartResult{}, nil
+}
+
+// forget drops what the driver knows of an actor template, so the next
+// actor created from it looks it up again.
+func (r *Runtime) forget(ref objectRef) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.templates, ref)
 }
 
 // remember caches what an actor template is.
@@ -405,7 +420,7 @@ func (r *Runtime) ensureEgressPolicy(ctx context.Context, namespace string, ref 
 	if !isCode(err, codes.NotFound) {
 		return classify(fmt.Errorf("get egress policy of actor %s: %w", ref, err))
 	}
-	rules, err := egressRules(egress, r.substrate.Egress, namespace)
+	rules, err := egressRules(egress, &r.substrate, namespace)
 	if err != nil {
 		return fmt.Errorf("egress policy of actor %s: %w", ref, err)
 	}

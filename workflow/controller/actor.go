@@ -793,29 +793,14 @@ func (woc *wfOperationCtx) newActorResources(a *wfv1.ActorTemplate) *wfv1.ActorR
 	if c := woc.controller.Config.Actors; c != nil {
 		limits = c.Limits
 	}
-	defaults := limits.For(woc.wf.Namespace)
-	if size.CPU.IsZero() {
-		size.CPU = *defaults.Default.CPU
-	}
-	if size.Memory.IsZero() {
-		size.Memory = *defaults.Default.Memory
-	}
+	size.CPU, size.Memory = limits.Size(woc.wf.Namespace, size.CPU, size.Memory)
 	return &wfv1.ActorResources{CPU: size.CPU, Memory: size.Memory}
 }
 
 // actorResources is the size of an actor created from the template's image:
 // its limits, else its requests. Zero values take the runtime's defaults.
 func actorResources(a *wfv1.ActorTemplate) actors.Resources {
-	var r actors.Resources
-	for _, list := range []apiv1.ResourceList{a.Resources.Requests, a.Resources.Limits} {
-		if q, ok := list[apiv1.ResourceCPU]; ok {
-			r.CPU = q
-		}
-		if q, ok := list[apiv1.ResourceMemory]; ok {
-			r.Memory = q
-		}
-	}
-	return r
+	return actors.ResourcesOf(a.Resources)
 }
 
 // actorEgress is the egress an actor of the workflow is created with: the

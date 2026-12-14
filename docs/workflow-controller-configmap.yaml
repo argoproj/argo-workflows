@@ -592,7 +592,8 @@ data:
       address: api.ate-system.svc:443
       caFile: /var/run/ate/trust-bundle.pem
       tokenFile: /var/run/secrets/ate/token
-      # How long to wait for Agent Substrate to answer a call before retrying with backoff.
+      # How long to wait for Agent Substrate to answer a call before retrying with backoff. A call that
+      # resumes an actor may take up to 40s, and one that waits for a snapshot to be stored up to 10m.
       callTimeout: 10s
       # The issuer of the actor tokens argo-agent verifies, and the ClusterTrustBundle signer of its CA.
       issuer:

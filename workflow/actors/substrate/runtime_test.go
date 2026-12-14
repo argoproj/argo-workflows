@@ -209,6 +209,48 @@ func TestStartWaitsForGoldenSnapshot(t *testing.T) {
 	assert.Equal(t, int64(1), st.SnapshotGeneration)
 }
 
+// TestStartRecreatesDeletedTemplate checks that an actor template deleted
+// outside Argo after the driver cached it as ready is looked up again, and
+// created again, instead of failing every later actor.
+func TestStartRecreatesDeletedTemplate(t *testing.T) {
+	r, srv := newTestRuntime(t, testConfig())
+	ctx := t.Context()
+	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image})
+	templates := srv.Templates(atespace)
+	require.Len(t, templates, 1)
+	_, err := srv.DeleteActorTemplate(ctx, &ateapi.DeleteActorTemplateRequest{ActorTemplate: &ateapi.ObjectRef{Atespace: atespace, Name: templates[0].GetMetadata().GetName()}})
+	require.NoError(t, err)
+
+	_, err = r.Start(ctx, actors.StartRequest{Actor: ref("abc-2"), Image: image})
+	require.ErrorContains(t, err, "actor template not found")
+	assert.True(t, actors.IsTransient(err), "the next try creates the template again")
+	require.NotErrorIs(t, err, actors.ErrAtespaceNotFound, "the atespace exists")
+
+	start(t, r, actors.StartRequest{Actor: ref("abc-2"), Image: image})
+	assert.Len(t, srv.Templates(atespace), 1, "created again")
+	assert.Contains(t, srv.Actors(atespace), "abc-2")
+}
+
+// TestStartReportsMissingAtespace checks that an atespace that does not
+// exist is reported as such, also when Agent Substrate refuses the actor
+// itself rather than its template.
+func TestStartReportsMissingAtespace(t *testing.T) {
+	r, srv := newTestRuntime(t, testConfig())
+	ctx := t.Context()
+	unknown := actors.ActorRef{Namespace: "unknown", Name: "abc-1"}
+	_, err := r.Start(ctx, actors.StartRequest{Actor: unknown, Image: image})
+	require.ErrorIs(t, err, actors.ErrAtespaceNotFound)
+	require.ErrorContains(t, err, `atespace "missing" does not exist`)
+
+	// A CreateActor refused NotFound is not taken for a missing atespace.
+	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image})
+	srv.FailNext("CreateActor", status.Error(codes.NotFound, "boom"))
+	_, err = r.Start(ctx, actors.StartRequest{Actor: ref("abc-2"), Image: image})
+	require.NotErrorIs(t, err, actors.ErrAtespaceNotFound)
+	assert.True(t, actors.IsTransient(err))
+	start(t, r, actors.StartRequest{Actor: ref("abc-2"), Image: image})
+}
+
 func TestStartFailsWhenGoldenSnapshotFails(t *testing.T) {
 	r, srv := newTestRuntime(t, testConfig())
 	srv.SetGoldenError("ProbeFailed: wake-up probe timed out")
@@ -636,7 +678,7 @@ func TestNew(t *testing.T) {
 	cfg = testConfig()
 	cfg.Substrate.CAFile = filepath.Join(t.TempDir(), "missing.pem")
 	_, err = New(cfg)
-	require.ErrorContains(t, err, "read actors.substrate.caFile")
+	require.ErrorContains(t, err, "read actors.substrate.caFile: failed to read certificate authority")
 
 	cfg.Substrate.CAFile = writeCA(t)
 	r, err := New(cfg)

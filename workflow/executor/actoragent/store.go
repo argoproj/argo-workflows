@@ -172,12 +172,6 @@ func completed(result *wfv1.WorkflowTaskResult) bool {
 	return result != nil && result.Labels[common.LabelKeyReportOutputsCompleted] == "true"
 }
 
-// interrupted reports whether the controller labelled a task result for
-// interrupt.
-func interrupted(result *wfv1.WorkflowTaskResult) bool {
-	return result != nil && result.Labels[common.LabelKeyInterrupt] == "true"
-}
-
 // createResult creates the node's task result, or returns the one that
 // already exists, as after argo-agent restarted.
 func (s *store) createResult(ctx context.Context, result *wfv1.WorkflowTaskResult) (*wfv1.WorkflowTaskResult, error) {

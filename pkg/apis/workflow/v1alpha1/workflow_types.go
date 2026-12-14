@@ -1480,6 +1480,37 @@ func (a *ArtifactLocation) Get() (ArtifactLocationType, error) {
 	}
 }
 
+// Kind returns the JSON name of the location's kind, as Get chooses it, for
+// example "s3", or "" if it has none.
+func (a *ArtifactLocation) Kind() string {
+	switch {
+	case a == nil:
+		return ""
+	case a.Artifactory != nil:
+		return "artifactory"
+	case a.Azure != nil:
+		return "azure"
+	case a.Git != nil:
+		return "git"
+	case a.GCS != nil:
+		return "gcs"
+	case a.HDFS != nil:
+		return "hdfs"
+	case a.HTTP != nil:
+		return "http"
+	case a.OSS != nil:
+		return "oss"
+	case a.Raw != nil:
+		return "raw"
+	case a.S3 != nil:
+		return "s3"
+	case a.Plugin != nil:
+		return "plugin"
+	default:
+		return ""
+	}
+}
+
 // SetType sets the type of the artifact to type the argument.
 // Any existing value is deleted.
 func (a *ArtifactLocation) SetType(x ArtifactLocationType) error {

@@ -45,10 +45,11 @@ const (
 	// offers a task again that the executor may already have run.
 	TaskPath = "/actor/v1/task"
 	// ControlPath is GET: whether the task was interrupted. A long poll:
-	// argo-agent answers 200 OK with a Control as soon as the task is
-	// interrupted, or once WaitParam has passed, with Interrupted false or
-	// 204 No Content. 404 Not Found or 410 Gone means the task is no
-	// longer the actor's, which the executor treats as interrupted.
+	// argo-agent answers 410 Gone as soon as the controller interrupts the
+	// task by taking it out of the task set, 404 Not Found if the task is
+	// not the actor's, and 200 OK with a Control once WaitParam has passed.
+	// The executor treats 404, 410 and a Control with Interrupted true as
+	// interrupted.
 	ControlPath = "/actor/v1/tasks/{nodeID}/control"
 	// ResultPath is PUT, with a ResultRequest: the task's final result,
 	// which completes it. 2xx means written. The executor retries 429 Too
@@ -104,8 +105,9 @@ type Task struct {
 
 // Control is argo-agent's answer to a long poll on ControlPath.
 type Control struct {
-	// Interrupted is true once the controller has interrupted the task:
-	// the executor stops it and writes its result.
+	// Interrupted, if true, tells the executor to stop the task and write
+	// its result. argo-agent interrupts with 410 Gone instead, and never
+	// sets it.
 	Interrupted bool `json:"interrupted,omitempty"`
 }
 

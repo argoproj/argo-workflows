@@ -106,7 +106,7 @@ spec:
 ### COMPLETED_REQUEUE_TIME_MS
 
 This opt-in prototype sets the minimum delay before reconciling a workflow after a node completes, and before retrying a reconcile skipped as outdated.
-The completion delay applies to pod nodes, and to HTTP and executor-plugin nodes whose results arrive through a [WorkflowTaskSet](http-template.md#argo-agent-rbac).
+The completion delay applies to pod nodes, to HTTP and executor-plugin nodes whose results arrive through a [WorkflowTaskSet](http-template.md#argo-agent-rbac), and to [Actor nodes](actor-template.md), which complete when argo-agent marks their WorkflowTaskResult complete.
 A pod node completes when its pod reaches `Failed`, or when its pod reaches `Succeeded` and its WorkflowTaskResult reports its outputs as complete.
 For a `Succeeded` pod these arrive as separate events, so usually only the second one uses the completion delay.
 The controller only uses the completion delay for a change it sees happen.

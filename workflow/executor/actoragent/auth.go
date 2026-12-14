@@ -2,12 +2,9 @@ package actoragent
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +12,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	tlsutil "github.com/argoproj/argo-workflows/v4/util/tls"
 )
 
 // subjectPrefix starts the subject of every actor token: the egress
@@ -87,15 +85,11 @@ func newJWTAuthenticator(issuerURL, trustBundle, audience string) (*jwtAuthentic
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if trustBundle != "" {
-		pem, err := os.ReadFile(trustBundle)
+		tlsConfig, err := tlsutil.GetClientTLSConfig("", "", trustBundle, false)
 		if err != nil {
-			return nil, fmt.Errorf("failed to read the actor token issuer's trust bundle: %w", err)
+			return nil, fmt.Errorf("the actor token issuer's trust bundle: %w", err)
 		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("the actor token issuer's trust bundle %s holds no PEM certificate", trustBundle)
-		}
-		transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		transport.TLSClientConfig = tlsConfig
 	}
 	return &jwtAuthenticator{
 		issuerURL: issuerURL,

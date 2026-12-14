@@ -165,8 +165,10 @@ type ActorCheckpoint struct {
 	// NodeID is the ID of the node the checkpoint was taken for.
 	NodeID string `json:"nodeID" protobuf:"bytes,1,opt,name=nodeID"`
 
-	// ID identifies the checkpoint's snapshot to the runtime. It is opaque,
-	// and only compared for equality.
+	// ID is the runtime's generation of the actor snapshot that is the
+	// checkpoint, in decimal, which a failed attempt's actor is reverted to.
+	// It is empty when the actor had run no step before the first attempt:
+	// a failed attempt's actor is then deleted and created again.
 	ID string `json:"id" protobuf:"bytes,2,opt,name=id"`
 }
 

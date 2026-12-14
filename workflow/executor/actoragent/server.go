@@ -37,6 +37,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	errorsutil "github.com/argoproj/argo-workflows/v4/util/errors"
@@ -83,7 +84,7 @@ type Config struct {
 	KubeClient kubernetes.Interface
 	// SignedURLLifetime is how long an artifact's signed URL stays valid at
 	// most; a task's URLs expire at its deadline plus its grace period if
-	// that is sooner. Zero means DefaultSignedURLLifetime.
+	// that is sooner. Zero means config.DefaultActorsSignedURLLifetime.
 	SignedURLLifetime time.Duration
 }
 
@@ -110,7 +111,7 @@ func New(cfg Config) (*Server, error) {
 
 func newServer(cfg Config, auth authenticator, onWatch func()) *Server {
 	if cfg.SignedURLLifetime <= 0 {
-		cfg.SignedURLLifetime = DefaultSignedURLLifetime
+		cfg.SignedURLLifetime = config.DefaultActorsSignedURLLifetime
 	}
 	s := &Server{
 		cfg:    cfg,
@@ -131,10 +132,8 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
-	go func() {
-		<-ctx.Done()
-		_ = server.Close()
-	}()
+	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
+	defer stop()
 	go func() {
 		if err := s.run(ctx); err != nil && ctx.Err() == nil {
 			logger.WithError(err).Error(ctx, "Failed to start serving actors")
@@ -327,9 +326,10 @@ func (s *Server) nextTask(ctx context.Context, caller identity) (*actor.Task, er
 }
 
 // handOut creates the task's result, unless an earlier hand-out did, and
-// returns the task, or nil if its result is already complete. The task's
-// activeDeadlineSeconds count from the result's creation, so a task offered
-// again after a restart keeps its deadline. Its S3 artifacts are given by
+// returns the task, or nil if its result is already complete. The task
+// carries the absolute deadline the controller set when it dispatched it, so
+// a task offered again after a restart keeps its deadline. Its S3 artifacts
+// are given by
 // URLs signed now; a task whose artifacts can't be is failed with why, and
 // never reaches its actor.
 func (s *Server) handOut(ctx context.Context, nodeID string, at wfv1.ActorTask, tmpl wfv1.Template) (*actor.Task, error) {
@@ -449,9 +449,9 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request, caller identit
 }
 
 // control answers the caller's long poll on whether its task was
-// interrupted: at once once the controller labels the task's result for
-// interrupt. A task no longer on offer is gone (410), and another actor's
-// is not found (404); the executor treats both as interrupted.
+// interrupted. The controller interrupts a task by taking it out of the
+// task set: it is then gone (410), at once. Another actor's task is not
+// found (404). The executor treats both as interrupted.
 func (s *Server) control(w http.ResponseWriter, r *http.Request, caller identity) error {
 	wait, err := s.waitParam(r)
 	if err != nil {
@@ -469,9 +469,6 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request, caller identity
 			return refuse(http.StatusGone, "task %s is no longer on offer", nodeID)
 		case !caller.owns(at):
 			return refuse(http.StatusNotFound, "task %s is not actor %s's", nodeID, caller.name)
-		case interrupted(s.store.cachedResult(nodeID)):
-			logging.RequireLoggerFromContext(ctx).Info(ctx, "Told the actor its task was interrupted")
-			return writeJSON(w, actor.Control{Interrupted: true})
 		}
 		select {
 		case <-changed:

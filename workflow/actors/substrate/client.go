@@ -2,8 +2,6 @@ package substrate
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"os"
 	"strings"
@@ -15,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/argoproj/argo-workflows/v4/config"
+	tlsutil "github.com/argoproj/argo-workflows/v4/util/tls"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/ateapi"
 )
 
@@ -34,17 +33,9 @@ const resumeCallTimeout = 40 * time.Second
 // certificate authorities, and the token file's token on every call. It does
 // not connect until the first call.
 func dial(cfg *config.SubstrateConfig) (*grpc.ClientConn, error) {
-	pem, err := os.ReadFile(cfg.CAFile)
+	tlsConfig, err := tlsutil.GetClientTLSConfig("", "", cfg.CAFile, false)
 	if err != nil {
 		return nil, fmt.Errorf("read actors.substrate.caFile: %w", err)
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("actors.substrate.caFile %s holds no PEM certificate", cfg.CAFile)
-	}
-	tlsConfig := &tls.Config{
-		RootCAs:    pool,
-		MinVersion: tls.VersionTLS12,
 	}
 	return grpc.NewClient(cfg.Address,
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)),

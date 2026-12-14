@@ -389,8 +389,10 @@ func TestLongPollWaitsForDispatch(t *testing.T) {
 }
 
 func TestTaskDeadlines(t *testing.T) {
-	createdAt := time.Now().Add(-time.Minute).Truncate(time.Second)
-	later := metav1.NewTime(createdAt.Add(time.Hour))
+	// The results were created long ago, by an earlier argo-agent: the
+	// deadline does not count from them.
+	createdAt := time.Now().Add(-3 * time.Hour)
+	later := metav1.NewTime(time.Now().Add(time.Hour).Truncate(time.Second))
 	ts := taskSet(map[string]string{"none": "a-1", "deadline": "a-2"})
 	ts.Spec.ActorDispatch["deadline"] = wfv1.ActorTask{
 		ActorName:                 "a-2",
@@ -522,8 +524,9 @@ func TestProgressRelayed(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, resp.status)
 }
 
-// TestInterruptRelayed checks that the control long poll answers at once
-// when the controller labels the task's result for interrupt.
+// TestInterruptRelayed checks that the control long poll answers 410 Gone
+// as soon as the controller interrupts the task by taking it out of the
+// task set.
 func TestInterruptRelayed(t *testing.T) {
 	h := newHarness(t, taskSet(map[string]string{"wf-1": "a-1"}))
 	_, _ = h.nextTask("a-1", time.Second)
@@ -538,24 +541,25 @@ func TestInterruptRelayed(t *testing.T) {
 	resp = control("b-1", 100*time.Millisecond)
 	assert.Equal(t, http.StatusNotFound, resp.status)
 
-	got := make(chan response, 1)
-	start := time.Now()
-	go func() { got <- control("a-1", 5*time.Second) }()
-	time.Sleep(100 * time.Millisecond)
+	// A label on the task's result is not an interrupt.
 	r := h.result("wf-1")
 	r.Labels[common.LabelKeyInterrupt] = "true"
 	_, err := h.client.ArgoprojV1alpha1().WorkflowTaskResults(testNamespace).Update(h.ctx, r, metav1.UpdateOptions{})
 	require.NoError(t, err)
+	resp = control("a-1", 200*time.Millisecond)
+	require.Equal(t, http.StatusOK, resp.status, resp.body)
+	assert.JSONEq(t, `{}`, resp.body)
+
+	got := make(chan response, 1)
+	start := time.Now()
+	go func() { got <- control("a-1", 5*time.Second) }()
+	time.Sleep(100 * time.Millisecond)
+	h.updateTaskSet(func(ts *wfv1.WorkflowTaskSet) { delete(ts.Spec.ActorDispatch, "wf-1") })
 	select {
 	case resp := <-got:
-		require.Equal(t, http.StatusOK, resp.status, resp.body)
-		assert.JSONEq(t, `{"interrupted":true}`, resp.body)
+		assert.Equal(t, http.StatusGone, resp.status, resp.body)
 		assert.Less(t, time.Since(start), 4*time.Second)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the interrupt was not relayed")
 	}
-
-	// A node retried or fulfilled since is gone.
-	h.updateTaskSet(func(ts *wfv1.WorkflowTaskSet) { delete(ts.Spec.ActorDispatch, "wf-1") })
-	require.Eventually(t, func() bool { return control("a-1", 0).status == http.StatusGone }, 5*time.Second, 10*time.Millisecond)
 }

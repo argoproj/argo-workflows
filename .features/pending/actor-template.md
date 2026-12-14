@@ -4,9 +4,10 @@ Component: General
 Issues: 00000
 
 An actor template runs a command or a script in an Agent Substrate actor instead of a pod: a long-lived sandbox that keeps its memory, processes and files from one step to the next.
-Steps that name the same `key` run in one actor, one after another, `forkFrom` gives a step its own copy of an actor, and an idle actor is suspended so it uses no compute, for example while a workflow waits for approval.
+Steps that name the same `key` run in one actor, one after another, `forkFrom` gives a step its own copy of an actor, and an idle actor is suspended so it uses no compute, for example while a workflow waits for approval, though the workflow's argo-agent pod keeps running.
 Actor templates are beta and off by default: an administrator enables them by setting `actors.substrate` in the `workflow-controller-configmap`, and without it the workflow controller fails every workflow with an actor template.
-An invalid `actors` setting leaves them unavailable and is named in the failure, a reload that cannot be used keeps the last good setting, and the workflow controller starts and runs pod steps even when Agent Substrate is unreachable.
+An `actors` setting that parses but cannot be used leaves them unavailable and is named in the failure, a reload with such a setting keeps the last good one, and the workflow controller starts and runs pod steps even when Agent Substrate is unreachable.
+As for any other key, an unknown key or a value of the wrong type under `actors` stops the workflow controller.
 Validation checks every template and workflow field against a policy, so a field an actor step cannot honour is refused rather than ignored.
 A retried actor step restarts from a checkpoint of its actor, every actor is deleted when its workflow completes unless `spec.actorGC.strategy: Retain` keeps its keyed actors suspended, and `argo retry` and `argo resubmit --memoized` refuse to run again an actor step they cannot restart.
 `argo stop`, `argo terminate`, deadlines, `parallelism`, `failFast` and `resourcesDuration` apply to actor steps, which appear in the workflow graph and in `argo get`.

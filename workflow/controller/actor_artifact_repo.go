@@ -2,7 +2,8 @@ package controller
 
 import (
 	"fmt"
-	"strings"
+	"net"
+	"strconv"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
@@ -47,19 +48,14 @@ func (woc *wfOperationCtx) actorArtifactRepositoryRefusal() error {
 	}
 	repo := woc.artifactRepository
 	if repo.S3 == nil {
-		kind := "not s3"
-		if loc := repo.ToArtifactLocation(); loc != nil {
-			if v, err := loc.Get(); err == nil {
-				kind = strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(fmt.Sprintf("%T", v), "*v1alpha1."), "Artifact"))
-			}
+		kind := repo.ToArtifactLocation().Kind()
+		if kind == "" {
+			kind = "not s3"
 		}
 		return fmt.Errorf("artifact repository %q is %s; artifacts and archived logs other than s3 are not implemented yet for actor templates", woc.artifactRepositoryName(), kind)
 	}
-	host := actors.S3EgressRule(repo.S3.S3Bucket).Host
-	for _, rule := range cfg.Substrate.Egress {
-		if rule.Host == host {
-			return fmt.Errorf("the artifact repository endpoint %s is also an admin egress host in actors.substrate.egress; Substrate allows one rule per host", host)
-		}
+	if rule := actors.S3EgressRule(repo.S3.S3Bucket); cfg.Substrate.HasEgressRule(rule.Host, rule.Port) {
+		return fmt.Errorf("the artifact repository endpoint %s is also an admin egress host in actors.substrate.egress; Substrate allows one rule per host", net.JoinHostPort(rule.Host, strconv.Itoa(int(rule.Port))))
 	}
 	return nil
 }

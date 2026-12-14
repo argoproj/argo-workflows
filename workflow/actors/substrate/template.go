@@ -50,7 +50,9 @@ const (
 
 	// agentKeyPlaceholder in argoexec actor's --agent-url is replaced by the
 	// agent key from the actor's name: actors are named
-	// `<agent key>-<suffix>`, and argo-agent's Service `<agent key>-agent`.
+	// `<agent key>-<suffix>`, and they reach argo-agent at
+	// `<agent key>.argo-agents.<namespace>.svc`, through the namespace's
+	// headless Service argo-agents (actors.AgentService).
 	agentKeyPlaceholder = "{agentKey}"
 
 	// templateKeyVersion changes when the actor template the driver builds
@@ -88,14 +90,7 @@ func (k templateKey) name() string {
 // in namespace, sized by res where it sets a size and by the namespace's
 // default size where it does not.
 func (r *Runtime) templateFor(namespace, image string, res actors.Resources) (*ateapi.ActorTemplate, error) {
-	limits := r.cfg.Limits.For(namespace)
-	cpu, memory := res.CPU, res.Memory
-	if cpu.IsZero() {
-		cpu = *limits.Default.CPU
-	}
-	if memory.IsZero() {
-		memory = *limits.Default.Memory
-	}
+	cpu, memory := r.cfg.Limits.Size(namespace, res.CPU, res.Memory)
 	if cpu.Sign() <= 0 || memory.Sign() <= 0 {
 		return nil, fmt.Errorf("actor size must be positive, got cpu %s and memory %s", cpu.String(), memory.String())
 	}

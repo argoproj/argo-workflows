@@ -55,13 +55,15 @@ func TestActorArtifactRepositoryNotS3(t *testing.T) {
 	assert.Empty(t, wf.Status.Actors, "no actor is created")
 }
 
+// TestActorArtifactRepositoryIsEgressHost checks that a repository on the
+// host and port of an admin egress rule, HTTPS on 443, is refused.
 func TestActorArtifactRepositoryIsEgressHost(t *testing.T) {
-	host := actors.S3EgressRule(testS3Repository.S3.S3Bucket).Host
-	h := newArtifactRepoHarness(t, artifactSteps, testS3Repository, host)
+	repo := &wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{S3Bucket: wfv1.S3Bucket{Bucket: "my-bucket", Endpoint: "S3.Example.com"}}}
+	h := newArtifactRepoHarness(t, artifactSteps, repo, "s3.example.com")
 	h.reconcile()
 	wf := h.stored()
 	assert.Equal(t, wfv1.WorkflowError, wf.Status.Phase)
-	assert.Equal(t, "the artifact repository endpoint "+host+" is also an admin egress host in actors.substrate.egress; Substrate allows one rule per host", wf.Status.Message)
+	assert.Equal(t, "the artifact repository endpoint S3.Example.com:443 is also an admin egress host in actors.substrate.egress; Substrate allows one rule per host", wf.Status.Message)
 }
 
 func TestActorArtifactRepositoryAccepted(t *testing.T) {
@@ -69,12 +71,15 @@ func TestActorArtifactRepositoryAccepted(t *testing.T) {
 		name     string
 		manifest string
 		repo     *wfv1.ArtifactRepository
+		egress   string
 	}{
-		{"S3, another egress host", artifactSteps, testS3Repository},
-		{"no actor artifacts", keyedSteps, &wfv1.ArtifactRepository{GCS: &wfv1.GCSArtifactRepository{GCSBucket: wfv1.GCSBucket{Bucket: "my-bucket"}}}},
+		{"S3, another egress host", artifactSteps, testS3Repository, "llm.example.com"},
+		// Admin egress rules are for port 443 only.
+		{"S3, an egress host on another port", artifactSteps, testS3Repository, actors.S3EgressRule(testS3Repository.S3.S3Bucket).Host},
+		{"no actor artifacts", keyedSteps, &wfv1.ArtifactRepository{GCS: &wfv1.GCSArtifactRepository{GCSBucket: wfv1.GCSBucket{Bucket: "my-bucket"}}}, "llm.example.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newArtifactRepoHarness(t, tc.manifest, tc.repo, "llm.example.com")
+			h := newArtifactRepoHarness(t, tc.manifest, tc.repo, tc.egress)
 			h.reconcile()
 			assert.Equal(t, wfv1.WorkflowRunning, h.stored().Status.Phase, h.stored().Status.Message)
 		})

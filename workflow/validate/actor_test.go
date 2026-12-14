@@ -427,8 +427,9 @@ func TestActorTemplateDefaults(t *testing.T) {
 		assert.NoError(t, validateActor(t, wf, nil, Opts{Lint: true}))
 	})
 	t.Run("workflowDefaults", func(t *testing.T) {
+		// On a workflow with an actor template, so the check runs.
 		wfDefaults := &wfv1.Workflow{Spec: wfv1.WorkflowSpec{TemplateDefaults: defaults}}
-		assert.NoError(t, validateActor(t, podWorkflow(), wfDefaults, Opts{Lint: true}))
+		assert.NoError(t, validateActor(t, actorWorkflow(), wfDefaults, Opts{Lint: true}))
 	})
 	t.Run("WorkflowTemplate", func(t *testing.T) {
 		wftmpl := &wfv1.WorkflowTemplate{ObjectMeta: metav1.ObjectMeta{Name: "actor-defaults"}, Spec: actorWorkflow().Spec}

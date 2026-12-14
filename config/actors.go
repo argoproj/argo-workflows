@@ -21,7 +21,9 @@ import (
 // between steps, instead of in pods.
 // Actor templates are available only while `actors.substrate` is set; without
 // it, the workflow controller refuses every workflow with an actor template.
-// An invalid setting also leaves actor templates unavailable: the workflow
+// The key is parsed strictly: an unknown key or a value of the wrong type
+// stops the workflow controller, as for any other key. A setting that parses
+// but cannot be used leaves actor templates unavailable: the workflow
 // controller logs the error and keeps running.
 // The workflow controller applies a changed `actors` key without a restart.
 // See [Actor Templates](https://argo-workflows.readthedocs.io/en/latest/actor-template/) for more details.
@@ -148,6 +150,20 @@ type SubstrateEgressCredential struct {
 	SecretKeyRef SubstrateSecretKeyRef `json:"secretKeyRef,omitzero"`
 }
 
+// AdminEgressPort is the port of every actors.substrate.egress rule.
+const AdminEgressPort = 443
+
+// HasEgressRule reports whether an actors.substrate.egress rule decides
+// host and port: its host, compared case-insensitively, on AdminEgressPort.
+// Agent Substrate lets only one rule decide a host and port, so no other
+// rule may be written for them.
+func (c *SubstrateConfig) HasEgressRule(host string, port int32) bool {
+	if c == nil || port != AdminEgressPort {
+		return false
+	}
+	return slices.ContainsFunc(c.Egress, func(r SubstrateEgressRule) bool { return strings.EqualFold(r.Host, host) })
+}
+
 // defaultEgressCredentialHeader is the header a credential goes in when its
 // rule names none.
 const defaultEgressCredentialHeader = "Authorization"
@@ -240,11 +256,12 @@ type ActorLimit struct {
 }
 
 const (
-	defaultActorsSignedURLLifetime = 6 * time.Hour
+	// DefaultActorsSignedURLLifetime is actors.signedURLLifetime's default.
+	DefaultActorsSignedURLLifetime = 6 * time.Hour
 	minActorsSignedURLLifetime     = time.Minute
-	// maxActorsSignedURLLifetime is the longest an S3 pre-signed URL
+	// MaxActorsSignedURLLifetime is the longest an S3 pre-signed URL
 	// (Signature Version 4) may last.
-	maxActorsSignedURLLifetime    = 7 * 24 * time.Hour
+	MaxActorsSignedURLLifetime    = 7 * 24 * time.Hour
 	defaultSubstrateCallTimeout   = 10 * time.Second
 	maxSubstrateCallTimeout       = time.Minute
 	defaultSubstrateClusterDomain = "cluster.local"
@@ -259,7 +276,7 @@ var (
 // default.
 func (c *ActorsConfig) GetSignedURLLifetime() time.Duration {
 	if c == nil || c.SignedURLLifetime == nil {
-		return defaultActorsSignedURLLifetime
+		return DefaultActorsSignedURLLifetime
 	}
 	return c.SignedURLLifetime.Duration
 }
@@ -292,6 +309,19 @@ func (l ActorLimits) For(namespace string) ActorLimit {
 	out.Default.CPU = firstQuantity(out.Default.CPU, &defaultActorCPU)
 	out.Default.Memory = firstQuantity(out.Default.Memory, &defaultActorMemory)
 	return out
+}
+
+// Size returns the size of an actor in namespace that asks for cpu and
+// memory: each one, or the namespace's default where it is zero.
+func (l ActorLimits) Size(namespace string, cpu, memory resource.Quantity) (resource.Quantity, resource.Quantity) {
+	defaults := l.For(namespace).Default
+	if cpu.IsZero() {
+		cpu = *defaults.CPU
+	}
+	if memory.IsZero() {
+		memory = *defaults.Memory
+	}
+	return cpu, memory
 }
 
 func firstQuantity(qs ...*resource.Quantity) *resource.Quantity {
@@ -333,8 +363,8 @@ func (c *ActorsConfig) Validate() error {
 	if err := c.Limits.validate(); err != nil {
 		return err
 	}
-	if l := c.SignedURLLifetime; l != nil && (l.Duration < minActorsSignedURLLifetime || l.Duration > maxActorsSignedURLLifetime) {
-		return fmt.Errorf("actors.signedURLLifetime must be between %s and %s, got %s", minActorsSignedURLLifetime, maxActorsSignedURLLifetime, l.Duration)
+	if l := c.SignedURLLifetime; l != nil && (l.Duration < minActorsSignedURLLifetime || l.Duration > MaxActorsSignedURLLifetime) {
+		return fmt.Errorf("actors.signedURLLifetime must be between %s and %s, got %s", minActorsSignedURLLifetime, MaxActorsSignedURLLifetime, l.Duration)
 	}
 	return nil
 }

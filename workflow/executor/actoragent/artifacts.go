@@ -16,6 +16,7 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
@@ -32,11 +33,6 @@ import (
 // its archive location.
 
 const (
-	// DefaultSignedURLLifetime is how long a signed URL stays valid at
-	// most (actors.signedURLLifetime).
-	DefaultSignedURLLifetime = 6 * time.Hour
-	// maxSignedURLLifetime is the longest S3 signs a URL for.
-	maxSignedURLLifetime = 7 * 24 * time.Hour
 	// minSignedURLLifetime is the shortest lifetime a URL is signed for,
 	// for a task already past its deadline, which its executor fails.
 	minSignedURLLifetime = time.Second
@@ -74,7 +70,7 @@ type artifactSigner struct {
 // period stay valid: the signer's lifetime, or until the task's deadline
 // plus its grace period, whichever is sooner.
 func (a *artifactSigner) urlLifetime(deadline time.Time, grace time.Duration) time.Duration {
-	lifetime := min(a.lifetime, maxSignedURLLifetime)
+	lifetime := min(a.lifetime, config.MaxActorsSignedURLLifetime)
 	if !deadline.IsZero() {
 		lifetime = min(lifetime, deadline.Add(grace).Sub(a.now()))
 	}
@@ -277,9 +273,9 @@ func (a *artifactSigner) sign(ctx context.Context, keys secretCache, name string
 // sign: in a bucket, reached with access keys from Secrets.
 func s3Location(loc *wfv1.ArtifactLocation) (*wfv1.S3Artifact, error) {
 	if loc.S3 == nil {
-		kind := "these"
-		if v, err := loc.Get(); err == nil {
-			kind = strings.TrimSuffix(strings.TrimPrefix(fmt.Sprintf("%T", v), "*v1alpha1."), "Artifact")
+		kind := loc.Kind()
+		if kind == "" {
+			kind = "these"
 		}
 		return nil, fmt.Errorf("actor steps load and save only S3 artifacts; %s artifacts are not implemented yet", kind)
 	}

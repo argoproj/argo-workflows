@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
@@ -66,7 +67,7 @@ func newSigner(objs ...*apiv1.Secret) *artifactSigner {
 		_ = client.Tracker().Add(s)
 	}
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
-	return &artifactSigner{kube: client, namespace: testNamespace, lifetime: DefaultSignedURLLifetime, now: func() time.Time { return now }}
+	return &artifactSigner{kube: client, namespace: testNamespace, lifetime: config.DefaultActorsSignedURLLifetime, now: func() time.Time { return now }}
 }
 
 func parseURL(t *testing.T, art wfv1.Artifact) *url.URL {
@@ -123,12 +124,12 @@ func TestPrepareSecureAndAWSDefaultEndpoint(t *testing.T) {
 func TestURLLifetime(t *testing.T) {
 	a := newSigner()
 	now := a.now()
-	assert.Equal(t, DefaultSignedURLLifetime, a.urlLifetime(time.Time{}, 30*time.Second), "no deadline")
-	assert.Equal(t, DefaultSignedURLLifetime, a.urlLifetime(now.Add(24*time.Hour), 30*time.Second), "a later deadline")
+	assert.Equal(t, config.DefaultActorsSignedURLLifetime, a.urlLifetime(time.Time{}, 30*time.Second), "no deadline")
+	assert.Equal(t, config.DefaultActorsSignedURLLifetime, a.urlLifetime(now.Add(24*time.Hour), 30*time.Second), "a later deadline")
 	assert.Equal(t, time.Hour+30*time.Second, a.urlLifetime(now.Add(time.Hour), 30*time.Second), "capped by the deadline plus grace")
 	assert.Equal(t, minSignedURLLifetime, a.urlLifetime(now.Add(-time.Hour), 30*time.Second), "already past its deadline")
 	a.lifetime = 30 * 24 * time.Hour
-	assert.Equal(t, maxSignedURLLifetime, a.urlLifetime(time.Time{}, 0), "S3's longest")
+	assert.Equal(t, config.MaxActorsSignedURLLifetime, a.urlLifetime(time.Time{}, 0), "S3's longest")
 }
 
 func TestPrepareRefuses(t *testing.T) {
@@ -140,10 +141,10 @@ func TestPrepareRefuses(t *testing.T) {
 	}{
 		{"GCS", func(t *wfv1.Template) {
 			t.Inputs.Artifacts[0].ArtifactLocation = wfv1.ArtifactLocation{GCS: &wfv1.GCSArtifact{GCSBucket: wfv1.GCSBucket{Bucket: "b"}, Key: "k"}}
-		}, `artifact "in": actor steps load and save only S3 artifacts; GCS artifacts are not implemented yet`},
+		}, `artifact "in": actor steps load and save only S3 artifacts; gcs artifacts are not implemented yet`},
 		{"Git", func(t *wfv1.Template) {
 			t.Inputs.Artifacts[0].ArtifactLocation = wfv1.ArtifactLocation{Git: &wfv1.GitArtifact{Repo: "https://example.com/r.git"}}
-		}, "Git artifacts are not implemented yet"},
+		}, "git artifacts are not implemented yet"},
 		{"useSDKCreds", func(t *wfv1.Template) { t.ArchiveLocation.S3.UseSDKCreds = true }, errNoSecretKeys},
 		{"IRSA role", func(t *wfv1.Template) { t.ArchiveLocation.S3.RoleARN = "arn:aws:iam::1:role/r" }, errNoSecretKeys},
 		{"no keys", func(t *wfv1.Template) {

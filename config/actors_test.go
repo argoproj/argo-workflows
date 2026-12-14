@@ -247,3 +247,23 @@ func TestCheckImageDigest(t *testing.T) {
 	require.Error(t, CheckImageDigest("python:3.13"))
 	require.Error(t, CheckImageDigest("python@sha256:abc"))
 }
+
+func TestSubstrateConfigHasEgressRule(t *testing.T) {
+	c := &SubstrateConfig{Egress: []SubstrateEgressRule{{Host: "minio.example.com"}}}
+	assert.True(t, c.HasEgressRule("minio.example.com", 443))
+	assert.True(t, c.HasEgressRule("MinIO.Example.com", 443), "hosts compare case-insensitively")
+	assert.False(t, c.HasEgressRule("minio.example.com", 9000), "admin rules are for port 443 only")
+	assert.False(t, c.HasEgressRule("other.example.com", 443))
+	var none *SubstrateConfig
+	assert.False(t, none.HasEgressRule("minio.example.com", 443))
+}
+
+func TestActorLimitsSize(t *testing.T) {
+	limits := ActorLimits{Default: ActorSize{Memory: new(resource.MustParse("2Gi"))}}
+	cpu, memory := limits.Size("argo", resource.Quantity{}, resource.Quantity{})
+	assert.Equal(t, "1", cpu.String(), "the built-in default")
+	assert.Equal(t, "2Gi", memory.String(), "the configured default")
+	cpu, memory = limits.Size("argo", resource.MustParse("500m"), resource.MustParse("4Gi"))
+	assert.Equal(t, "500m", cpu.String())
+	assert.Equal(t, "4Gi", memory.String())
+}

@@ -180,11 +180,15 @@ func (s *ActorsSuite) actorWorker(atespace, actor string) (string, string) {
 // the workflow completed.
 func (s *ActorsSuite) eventually(name, message string, done func(*wfv1.Workflow) bool) {
 	workflows := versioned.NewForConfigOrDie(s.RestConfig).ArgoprojV1alpha1().Workflows(fixtures.Namespace)
-	s.Require().Eventually(func() bool {
-		wf, err := workflows.Get(s.T().Context(), name, metav1.GetOptions{})
-		s.Require().NoError(err)
-		return done(wf)
+	// The condition runs on another goroutine, where a failed require
+	// would not end the test: it returns false instead.
+	var getErr error
+	ok := s.Eventually(func() bool {
+		var wf *wfv1.Workflow
+		wf, getErr = workflows.Get(s.T().Context(), name, metav1.GetOptions{})
+		return getErr == nil && done(wf)
 	}, actorTimeout, time.Second, message)
+	s.Require().True(ok, "last error getting the workflow: %v", getErr)
 }
 
 // actorState returns the actor's state as `kubectl ate get actors`

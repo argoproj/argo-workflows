@@ -1,11 +1,11 @@
 package validate
 
 import (
-	"bytes"
 	"encoding/json"
 
 	"github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	jsonutil "github.com/argoproj/argo-workflows/v4/util/json"
 )
 
 // StrictActorTemplates decodes each actor template of the workflow wf, as
@@ -45,7 +45,5 @@ func decodeStrict(v any, out any) error {
 	if err != nil {
 		return errors.InternalWrapError(err)
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	return dec.Decode(out)
+	return jsonutil.UnmarshalStrict(data, out)
 }

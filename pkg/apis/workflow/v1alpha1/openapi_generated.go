@@ -202,7 +202,7 @@ func schema_pkg_apis_workflow_v1alpha1_ActorCheckpoint(ref common.ReferenceCallb
 					},
 					"id": {
 						SchemaProps: spec.SchemaProps{
-							Description: "ID identifies the checkpoint's snapshot to the runtime. It is opaque, and only compared for equality.",
+							Description: "ID is the runtime's generation of the actor snapshot that is the checkpoint, in decimal, which a failed attempt's actor is reverted to. It is empty when the actor had run no step before the first attempt: a failed attempt's actor is then deleted and created again.",
 							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",

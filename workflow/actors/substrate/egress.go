@@ -24,10 +24,10 @@ const (
 // rules for the namespace, into Substrate egress rules, dropping exact
 // repeats. A requested rule for an admin rule's host and port is refused:
 // Substrate lets only one rule decide a host and port.
-func egressRules(rules []actors.EgressRule, admin []config.SubstrateEgressRule, namespace string) ([]*ateapi.EgressRule, error) {
+func egressRules(rules []actors.EgressRule, admin *config.SubstrateConfig, namespace string) ([]*ateapi.EgressRule, error) {
 	var out []*ateapi.EgressRule
 	for _, rule := range rules {
-		if rule.Port == adminEgressPort && slices.ContainsFunc(admin, func(a config.SubstrateEgressRule) bool { return strings.EqualFold(a.Host, rule.Host) }) {
+		if admin.HasEgressRule(rule.Host, rule.Port) {
 			return nil, fmt.Errorf("egress rule for %s:%d conflicts with actors.substrate.egress", rule.Host, rule.Port)
 		}
 		r, err := egressRule(rule)
@@ -38,20 +38,20 @@ func egressRules(rules []actors.EgressRule, admin []config.SubstrateEgressRule, 
 			out = append(out, r)
 		}
 	}
-	for _, rule := range admin {
+	if admin == nil {
+		return out, nil
+	}
+	for _, rule := range admin.Egress {
 		out = append(out, adminEgressRule(rule, namespace))
 	}
 	return out, nil
 }
 
-// adminEgressPort is the port of every admin egress rule.
-const adminEgressPort = 443
-
 // adminEgressRule is an https rule for an admin-configured host. A
 // credential comes from the Secret in the workflow's namespace: Substrate's
 // Kubernetes credential provider reads it, so it never enters the actor.
 func adminEgressRule(rule config.SubstrateEgressRule, namespace string) *ateapi.EgressRule {
-	r := &ateapi.HttpsRule{Hostnames: []string{rule.Host}, Ports: &ateapi.Ports{Numbers: []int32{adminEgressPort}}}
+	r := &ateapi.HttpsRule{Hostnames: []string{rule.Host}, Ports: &ateapi.Ports{Numbers: []int32{config.AdminEgressPort}}}
 	if c := rule.Credential; c != nil {
 		r.Effects = &ateapi.HttpRuleEffects{ReplaceHeaders: []*ateapi.CredentialHeader{{
 			Header:        c.GetHeader(),
