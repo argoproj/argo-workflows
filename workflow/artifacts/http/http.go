@@ -175,13 +175,28 @@ func (h *ArtifactDriver) Save(ctx context.Context, path string, outputArtifact *
 		defer func() {
 			_ = f.Close()
 		}()
+		info, err := f.Stat()
+		if err != nil {
+			return true, err
+		}
 		req, url, err := h.buildPutRequest(ctx, f, outputArtifact)
 		if err != nil {
 			return true, err
 		}
+		// http.NewRequest only infers the length of in-memory bodies, so without
+		// this the file is sent chunked, which some servers (e.g. S3 pre-signed
+		// URLs) reject with 411 Length Required. An empty file must use
+		// http.NoBody, since a zero ContentLength with a non-nil Body means unknown.
+		req.ContentLength = info.Size()
 		// we set the GetBody func of the request in order to enable following 307 POST/PUT redirects, needed e.g. for webHDFS
 		req.GetBody = func() (io.ReadCloser, error) {
 			return os.Open(cleanPath)
+		}
+		if req.ContentLength == 0 {
+			req.Body = http.NoBody
+			req.GetBody = func() (io.ReadCloser, error) {
+				return http.NoBody, nil
+			}
 		}
 		statusCode, err := h.doPutRequest(req, url, fmt.Sprintf("saving file %s", path))
 		return err == nil || !isTransientSaveErr(ctx, statusCode, err), err

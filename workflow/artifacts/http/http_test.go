@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -139,6 +140,66 @@ func TestSaveHTTPArtifactRedirect(t *testing.T) {
 		err := driver.Save(ctx, tempFile, &art)
 		require.NoError(t, err)
 	})
+}
+
+// TestSaveContentLength checks that Save sends the file's size as Content-Length
+// instead of a chunked body, including after a 307 redirect.
+func TestSaveContentLength(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+
+	tests := []struct {
+		name     string
+		content  string
+		location func(url string) wfv1.ArtifactLocation
+		redirect bool
+	}{
+		{name: "http", content: "hello", location: func(url string) wfv1.ArtifactLocation {
+			return wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: url}}
+		}},
+		{name: "artifactory", content: "hello", location: func(url string) wfv1.ArtifactLocation {
+			return wfv1.ArtifactLocation{Artifactory: &wfv1.ArtifactoryArtifact{URL: url}}
+		}},
+		{name: "empty file", content: "", location: func(url string) wfv1.ArtifactLocation {
+			return wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: url}}
+		}},
+		{name: "after a 307 redirect", content: "hello", redirect: true, location: func(url string) wfv1.ArtifactLocation {
+			return wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: url}}
+		}},
+		{name: "empty file after a 307 redirect", content: "", redirect: true, location: func(url string) wfv1.ArtifactLocation {
+			return wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: url}}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tempFile := filepath.Join(t.TempDir(), "artifact")
+			require.NoError(t, os.WriteFile(tempFile, []byte(tt.content), 0o600))
+
+			var requests atomic.Int32
+			svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, strconv.Itoa(len(tt.content)), r.Header.Get("Content-Length"))
+				assert.Empty(t, r.TransferEncoding)
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Equal(t, tt.content, string(body))
+				if requests.Add(1) == 1 && tt.redirect {
+					w.Header().Add("Location", r.RequestURI)
+					w.WriteHeader(http.StatusTemporaryRedirect)
+					return
+				}
+				w.WriteHeader(http.StatusCreated)
+			}))
+			defer svr.Close()
+
+			driver := &ArtifactDriver{Client: svr.Client()}
+			art := &wfv1.Artifact{ArtifactLocation: tt.location(svr.URL)}
+			require.NoError(t, driver.Save(ctx, tempFile, art))
+			wantRequests := int32(1)
+			if tt.redirect {
+				wantRequests = 2
+			}
+			assert.Equal(t, wantRequests, requests.Load())
+		})
+	}
 }
 
 func TestSaveStream(t *testing.T) {
