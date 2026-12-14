@@ -24,6 +24,12 @@ import (
 // answered.
 const snapshotCallTimeout = 10 * time.Minute
 
+// resumeCallTimeout bounds ResumeActor, which returns only once the actor
+// runs and its executor answers Agent Substrate's wake-up probe, which may
+// take up to 30s. The controller makes the call from its actor pool, so no
+// workflow worker waits for it.
+const resumeCallTimeout = 40 * time.Second
+
 // dial opens a connection to the control API: TLS against the configured
 // certificate authorities, and the token file's token on every call. It does
 // not connect until the first call.
@@ -88,8 +94,11 @@ func (c timeoutConn) Invoke(ctx context.Context, method string, args, reply any,
 	err := c.conn.Invoke(callCtx, method, args, reply, opts...)
 	if ours && status.Code(err) == codes.DeadlineExceeded {
 		// Our deadline, not the caller's, which the server may have enforced
-		// first: say which setting cut the call.
-		return fmt.Errorf("no answer from Agent Substrate within %s (actors.substrate.callTimeout): %w", timeout, err)
+		// first: say which setting cut the call, if one did.
+		if timeout == c.timeout {
+			return fmt.Errorf("no answer from Agent Substrate within %s (actors.substrate.callTimeout): %w", timeout, err)
+		}
+		return fmt.Errorf("no answer from Agent Substrate within %s: %w", timeout, err)
 	}
 	return err
 }
@@ -100,10 +109,13 @@ func (c timeoutConn) NewStream(ctx context.Context, desc *grpc.StreamDesc, metho
 }
 
 // timeoutFor returns the deadline of a call: snapshotCallTimeout for the
-// calls that wait for a snapshot to be stored, the configured timeout for
-// the rest.
+// calls that wait for a snapshot to be stored, resumeCallTimeout for a
+// resume, and the configured timeout for the rest, or the configured one if
+// it is longer.
 func (c timeoutConn) timeoutFor(method string, args any) time.Duration {
 	switch method {
+	case ateapi.Control_ResumeActor_FullMethodName:
+		return max(c.timeout, resumeCallTimeout)
 	case ateapi.Control_CreateTag_FullMethodName:
 		return max(c.timeout, snapshotCallTimeout)
 	case ateapi.Control_SuspendActor_FullMethodName:

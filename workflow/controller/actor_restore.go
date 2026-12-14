@@ -16,8 +16,8 @@ import (
 // the actor as it was before attempt 1 (design.md sections 3.4 and 7.5):
 //
 //   - An actor that existed before attempt 1 is checkpointed then: a
-//     synchronous suspend, polled on later operations only if the snapshot
-//     is not stored yet. The checkpoint's generation is recorded on its record, and the
+//     synchronous suspend, made by the actor pool, asked again on later
+//     operations only if the snapshot is not stored yet. The checkpoint's generation is recorded on its record, and the
 //     task is offered only once that record is persisted. After each failed
 //     attempt, the final one included, the actor is reverted to that
 //     checkpoint, after checking it is still the actor's durable snapshot; if
@@ -76,7 +76,7 @@ func (woc *wfOperationCtx) checkpointActor(ctx context.Context, rec *wfv1.ActorS
 		woc.updated = true
 		return "", "", nil
 	}
-	gen, stored, err := woc.actorRuntime.Checkpoint(ctx, woc.actorRef(rec))
+	gen, stored, err := woc.actorCalls.Checkpoint(node.ID, woc.actorRef(rec))
 	switch {
 	case actors.IsTransient(err):
 		return "", "", err
@@ -110,18 +110,31 @@ func (woc *wfOperationCtx) actorRestorable(rec *wfv1.ActorStatus, node *wfv1.Nod
 	return rec.Key != "" && node.FailedOrError() && actorCheckpointFor(rec, woc.retryParent(node))
 }
 
+// actorRestorePending reports whether the actor of the ended actor node is
+// still to be restored to its checkpoint.
+func (woc *wfOperationCtx) actorRestorePending(node *wfv1.NodeStatus) bool {
+	if node.Type != wfv1.NodeTypeActor {
+		return false
+	}
+	for i := range woc.wf.Status.Actors {
+		if rec := &woc.wf.Status.Actors[i]; rec.LastNodeID == node.ID && actorInUse(rec) && woc.actorRestorable(rec, node) {
+			return true
+		}
+	}
+	return false
+}
+
 // restoreActor restores rec, the actor of the failed attempt node, to the
 // base its Retry node restarts from. If the runtime fails to, rec stays in
 // use and is restored at a later reconcile.
 func (woc *wfOperationCtx) restoreActor(ctx context.Context, rec *wfv1.ActorStatus, node *wfv1.NodeStatus) {
-	rt := woc.actorRuntime
+	calls := woc.actorCalls
 	ref := woc.actorRef(rec)
 	parent := woc.retryParent(node)
 	log := woc.log.WithFields(logging.Fields{"nodeID": node.ID, "actor": rec.Name, "key": rec.Key})
 	if rec.Checkpoint.ID == "" {
-		if err := rt.Delete(ctx, ref); err != nil {
-			log.WithError(err).Warn(ctx, "Failed to delete an actor to restore it; trying again later")
-			woc.requeue()
+		if err := calls.Delete(node.ID, ref); err != nil {
+			woc.actorCallFailed(ctx, log, err, "Failed to delete an actor to restore it; trying again later")
 			return
 		}
 		woc.controller.actorRuntime.forget(ref)
@@ -142,7 +155,7 @@ func (woc *wfOperationCtx) restoreActor(ctx context.Context, rec *wfv1.ActorStat
 	}
 	gen, err := strconv.ParseInt(rec.Checkpoint.ID, 10, 64)
 	if err == nil {
-		err = rt.Revert(ctx, actors.RevertRequest{Actor: ref, Generation: gen})
+		err = calls.Revert(node.ID, actors.RevertRequest{Actor: ref, Generation: gen})
 	}
 	var mismatch *actors.GenerationMismatchError
 	switch {
@@ -164,8 +177,7 @@ func (woc *wfOperationCtx) restoreActor(ctx context.Context, rec *wfv1.ActorStat
 		rec.State = wfv1.ActorDeleted
 		woc.updated = true
 	default:
-		log.WithError(err).Warn(ctx, "Failed to revert an actor; trying again later")
-		woc.requeue()
+		woc.actorCallFailed(ctx, log, err, "Failed to revert an actor; trying again later")
 	}
 }
 
@@ -192,17 +204,21 @@ func (woc *wfOperationCtx) actorRetryNotice(ctx context.Context, rec *wfv1.Actor
 
 // clearActorCheckpoints drops the checkpoints of the Retry nodes that have
 // ended: no attempt restarts from them, and a Retry node that argo retry
-// runs again takes a new one.
+// runs again takes a new one. An actor still in use by one of the Retry
+// node's attempts keeps it until it is settled, as the final failed
+// attempt's actor is restored to it.
 func (woc *wfOperationCtx) clearActorCheckpoints() {
 	for i := range woc.wf.Status.Actors {
 		rec := &woc.wf.Status.Actors[i]
-		if rec.Checkpoint == nil || actorInUse(rec) && rec.LastNodeID != "" {
+		if rec.Checkpoint == nil {
 			continue
 		}
-		if parent, err := woc.wf.Status.Nodes.Get(rec.Checkpoint.NodeID); err != nil || parent.Fulfilled() {
-			rec.Checkpoint = nil
-			woc.updated = true
+		parent, err := woc.wf.Status.Nodes.Get(rec.Checkpoint.NodeID)
+		if err == nil && (!parent.Fulfilled() || actorInUse(rec) && slices.Contains(parent.Children, rec.LastNodeID)) {
+			continue
 		}
+		rec.Checkpoint = nil
+		woc.updated = true
 	}
 }
 

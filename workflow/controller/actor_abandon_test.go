@@ -61,7 +61,7 @@ func TestActorsAbandon(t *testing.T) {
 	name := h.stored().Status.Actors[0].Name
 	h.events()
 
-	h.controller.SetActorRuntime(nil, ActorSettings{})
+	h.setRuntime(nil, ActorSettings{})
 	h.reconcile()
 	assert.Contains(t, h.stored().Finalizers, common.FinalizerActors)
 	blocked := eventWithReason(h.events(), "ActorCleanupBlocked")
@@ -86,7 +86,7 @@ func TestActorsAbandon(t *testing.T) {
 func TestActorsAbandonMakesNoRuntimeCall(t *testing.T) {
 	h := newActorHarness(t, keyedSteps)
 	h.runStep("create")
-	h.runStep("join")
+	h.endLastStep("join")
 	require.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
 	h.annotateAbandon("true")
 	calls := len(h.rt.Calls())

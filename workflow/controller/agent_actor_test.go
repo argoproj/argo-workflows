@@ -104,7 +104,7 @@ func TestActorAgentPod(t *testing.T) {
 // gets no projected volume.
 func TestActorAgentPodWithoutTrustBundle(t *testing.T) {
 	h := newActorHarness(t, keyedSteps)
-	h.controller.SetActorRuntime(agentInfoRuntime{Runtime: h.rt, edit: func(info *actors.AgentInfo) {
+	h.setRuntime(agentInfoRuntime{Runtime: h.rt, edit: func(info *actors.AgentInfo) {
 		info.IssuerTrustBundleSignerName = ""
 	}}, ActorSettings{})
 	h.reconcile()
@@ -128,7 +128,7 @@ func TestAgentPodWithoutActorSteps(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	cancel, controller := newController(ctx, wf, defaultServiceAccount)
 	defer cancel()
-	controller.SetActorRuntime(fake.New(), ActorSettings{})
+	controller.SetActorRuntime(ctx, fake.New(), ActorSettings{})
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
 	woc.operate(ctx)
 

@@ -64,12 +64,13 @@ type SubstrateConfig struct {
 	TokenFile string `json:"tokenFile,omitempty"`
 
 	// CallTimeout is the longest the workflow controller waits for an answer
-	// to a call to the control API, so an Agent Substrate that cannot be
-	// reached, or does not answer, holds up a workflow only that long: the
-	// actor step then stays Pending and is retried with backoff. A call that
-	// waits for a snapshot to be stored, to fork or checkpoint an actor, may
-	// take up to 10m instead. It must be more than 0 and at most 1m. Default
-	// is 10s.
+	// to a call to the control API: a call that an Agent Substrate that
+	// cannot be reached, or does not answer, leaves unanswered then fails,
+	// and the actor step stays Pending and is retried with backoff. A call
+	// that resumes an actor may take up to 40s, or CallTimeout if longer, and
+	// one that waits for a snapshot to be stored, to fork or checkpoint an
+	// actor, up to 10m. It must be more than 0 and at most 1m. Default is
+	// 10s.
 	CallTimeout *metav1.Duration `json:"callTimeout,omitempty"`
 
 	// Issuer is the issuer of the JWTs that name actors, which argo-agent

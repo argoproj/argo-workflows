@@ -150,4 +150,7 @@ func TestCallTimeoutFor(t *testing.T) {
 	assert.Equal(t, 5*time.Second, c.timeoutFor(ateapi.Control_SuspendActor_FullMethodName, suspend(ateapi.DurabilityMode_DURABILITY_MODE_ASYNCHRONOUS)))
 	assert.Equal(t, snapshotCallTimeout, c.timeoutFor(ateapi.Control_SuspendActor_FullMethodName, suspend(ateapi.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS)), "a checkpoint waits for its snapshot")
 	assert.Equal(t, snapshotCallTimeout, c.timeoutFor(ateapi.Control_CreateTag_FullMethodName, &ateapi.CreateTagRequest{}), "a fork tag waits for its snapshot")
+	assert.Equal(t, resumeCallTimeout, c.timeoutFor(ateapi.Control_ResumeActor_FullMethodName, &ateapi.ResumeActorRequest{}), "a resume waits for the wake-up probe")
+	long := timeoutConn{timeout: time.Minute}
+	assert.Equal(t, time.Minute, long.timeoutFor(ateapi.Control_ResumeActor_FullMethodName, &ateapi.ResumeActorRequest{}), "a longer callTimeout applies")
 }

@@ -281,7 +281,7 @@ func TestActorsConfigDefaults(t *testing.T) {
 
 	cfg := testActorsConfig(t, "a:1")
 	cfg.Substrate.CallTimeout = &metav1.Duration{Duration: 3 * time.Second}
-	assert.Equal(t, 3*time.Second, actorSettingsFromConfig(cfg).callTimeout, "the budget and the breaker follow actors.substrate.callTimeout")
+	assert.Equal(t, 3*time.Second, actorSettingsFromConfig(cfg).callTimeout, "the breaker follows actors.substrate.callTimeout")
 }
 
 // TestActorsConfigInvalid checks that an actors configuration that cannot be
@@ -436,8 +436,8 @@ spec:
 // configured at an address that refuses connections, or one that drops
 // traffic, the controller starts, without calling Agent Substrate, and runs
 // pod steps as usual, while an actor step stays Pending, retried with
-// backoff, until its pendingTimeout fails it. A dropped call holds a
-// reconcile only for actors.substrate.callTimeout.
+// backoff, until its pendingTimeout fails it. No reconcile waits for a call:
+// the actor pool makes it, and the next reconcile reads its error.
 func TestActorsWithUnreachableSubstrate(t *testing.T) {
 	const callTimeout = 500 * time.Millisecond
 	for _, tc := range []struct {
@@ -453,6 +453,7 @@ func TestActorsWithUnreachableSubstrate(t *testing.T) {
 			ctx := logging.TestContext(t.Context())
 			cancel, controller := newController(ctx, wf, defaultServiceAccount)
 			defer cancel()
+			defer controller.actorRuntime.stopPool()
 			createAgentService(t, controller, wf.Namespace)
 			controller.Config.Actors = testActorsConfig(t, tc.address(t))
 			controller.Config.Actors.Substrate.CallTimeout = &metav1.Duration{Duration: callTimeout}
@@ -465,7 +466,7 @@ func TestActorsWithUnreachableSubstrate(t *testing.T) {
 				t.Helper()
 				began := time.Now()
 				woc := operateStored(t, controller, wf)
-				assert.Less(t, time.Since(began), 4*callTimeout+2*time.Second, "a reconcile is held only for the call timeout")
+				assert.Less(t, time.Since(began), callTimeout, "a reconcile does not wait for Agent Substrate")
 				return woc
 			}
 			woc := operate()
@@ -477,6 +478,10 @@ func TestActorsWithUnreachableSubstrate(t *testing.T) {
 			woc = operate()
 			actor := woc.wf.Status.Nodes.FindByDisplayName("actor")
 			require.NotNil(t, actor)
+			assert.Equal(t, "the actor is starting", actor.Message, "the actor pool makes the call")
+			waitActorPool(t, controller)
+			woc = operate()
+			actor = woc.wf.Status.Nodes.FindByDisplayName("actor")
 			assert.Equal(t, wfv1.NodePending, actor.Phase)
 			assert.Contains(t, actor.Message, tc.message, "a transient error")
 			assert.Positive(t, controller.wfQueue.NumRequeues("default/mixed"), "retried with backoff")

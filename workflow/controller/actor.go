@@ -36,9 +36,10 @@ import (
 //  2. The actor's record in status.actors is written, and persisted, before
 //     the actor is started, so no actor exists without a record. Every
 //     runtime call for the actor names the atespace recorded there.
-//  3. Once argo-agent is ready, Runtime.Start makes the actor exist and run:
-//     it creates, forks or resumes it. A transient runtime error leaves the
-//     node Pending with backoff.
+//  3. Once argo-agent is ready, and the record was persisted by an earlier
+//     operation, Runtime.Start makes the actor exist and run: it creates,
+//     forks or resumes it. The node stays Pending while the call is out, and
+//     a transient runtime error leaves it Pending with backoff.
 //  4. The task is offered: the template, as the executor runs it, in
 //     spec.tasks, and its hand-out settings in spec.actorDispatch, both keyed
 //     by node ID. NodeStatus.actorTask records it.
@@ -54,11 +55,11 @@ import (
 // When the workflow finishes, or is deleted, every actor it is responsible
 // for is deleted and its actors finalizer removed (actor_cleanup.go).
 //
-// Each operation makes at most actorCallBudget runtime calls, none after one
-// fails transiently, and none once its calls have taken callTimeout in all,
-// so an unreachable or slow runtime holds a worker for about one call
-// timeout. After a call finds the runtime unavailable, no operation calls it
-// for a while (actorBreaker).
+// An operation makes no runtime call itself: the controller's actor pool
+// makes it, and queues the workflow again once it returns (actor_pool.go),
+// so a slow or unreachable runtime never holds a workflow worker. After a
+// call finds the runtime unavailable, the pool makes no call for a while
+// (actorBreaker).
 //
 // Beta. Actor templates are available while `actors.substrate` is set in
 // workflow-controller-configmap (configureActors). See
@@ -71,8 +72,6 @@ const (
 	// actorStartPollInterval is how soon a node whose actor is coming up, or
 	// waits for argo-agent, is looked at again.
 	actorStartPollInterval = 2 * time.Second
-	// actorCallBudget is the most runtime calls one operation makes.
-	actorCallBudget = 30
 	// actorServiceCheckInterval is how long the namespace's argo-agents
 	// Service, once found, is not looked up again.
 	actorServiceCheckInterval = 5 * time.Minute
@@ -86,8 +85,7 @@ type ActorSettings struct {
 	SignedURLLifetime time.Duration
 
 	// callTimeout is actors.substrate.callTimeout: the longest one runtime
-	// call waits for an answer, and so the time one operation spends in
-	// runtime calls before it stops making them.
+	// call waits for an answer, which sets the breaker's window.
 	callTimeout time.Duration
 
 	// crashPollInterval is how often the actor of a step whose task is out
@@ -116,31 +114,81 @@ func (s ActorSettings) withDefaults() ActorSettings {
 }
 
 // actorRuntimeHolder is the controller's actor runtime, which configuration
-// reloads replace, with its breaker, the times each actor was last polled,
-// and when each namespace's argo-agents Service was last found.
+// reloads replace, with the pool that calls it and the pool's breaker, the
+// times each actor was last polled, and when each namespace's argo-agents
+// Service was last found.
 type actorRuntimeHolder struct {
 	mu       sync.RWMutex
 	runtime  actors.Runtime
 	settings ActorSettings
 	breaker  *actorBreaker
+	pool     *actorPool
 	polledAt map[string]time.Time
 	services map[string]time.Time
-	// now is the clock of the budget and the breaker; nil is time.Now.
-	// Tests set it.
+	// now is the breaker's clock; nil is time.Now. Tests set it.
 	now func() time.Time
+	// requeue queues a workflow, by key, at once.
+	requeue func(key string)
 }
 
 // SetActorRuntime makes the controller run actor steps with rt, or, with a
-// nil rt, refuse them (check E1). Each workflow operation uses the runtime
-// set when it started.
+// nil rt, refuse them (check E1). The calls to rt are made by a pool of
+// actorPoolSize goroutines, which replaces the previous runtime's: its calls
+// in flight are cancelled, and asked for again by the next operations. The
+// pool's calls carry ctx's values, but not its cancellation. With a nil rt
+// there is no pool. Each workflow operation uses the runtime set when it
+// started.
 // Beta.
-func (wfc *WorkflowController) SetActorRuntime(rt actors.Runtime, settings ActorSettings) {
+func (wfc *WorkflowController) SetActorRuntime(ctx context.Context, rt actors.Runtime, settings ActorSettings) {
 	h := &wfc.actorRuntime
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	old := h.pool
 	h.runtime = rt
 	h.settings = settings.withDefaults()
 	h.breaker = newActorBreaker(h.settings.callTimeout)
+	h.requeue = func(key string) { wfc.wfQueue.Add(key) }
+	h.pool = h.newPool(ctx)
+	h.mu.Unlock()
+	if old != nil {
+		old.stop()
+	}
+}
+
+// newPool returns a pool for the runtime, or nil without one. h.mu is held.
+func (h *actorRuntimeHolder) newPool(ctx context.Context) *actorPool {
+	if h.runtime == nil {
+		return nil
+	}
+	return newActorPool(ctx, h.runtime, h.breaker, h.clock, h.requeue)
+}
+
+func (h *actorRuntimeHolder) clock() time.Time {
+	h.mu.RLock()
+	now := h.now
+	h.mu.RUnlock()
+	if now == nil {
+		return time.Now()
+	}
+	return now()
+}
+
+// stopPool stops the pool, as the controller stops. An operation that runs
+// later, once the controller leads again, starts a new one.
+func (h *actorRuntimeHolder) stopPool() {
+	h.mu.Lock()
+	pool := h.pool
+	h.pool = nil
+	h.mu.Unlock()
+	if pool != nil {
+		pool.stop()
+	}
+}
+
+// currentPool is the pool, nil without a runtime.
+func (h *actorRuntimeHolder) currentPool() *actorPool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.pool
 }
 
 func (h *actorRuntimeHolder) get() (actors.Runtime, ActorSettings) {
@@ -149,21 +197,21 @@ func (h *actorRuntimeHolder) get() (actors.Runtime, ActorSettings) {
 	return h.runtime, h.settings.withDefaults()
 }
 
-// forOperation returns the runtime one workflow operation calls, within its
-// budget and through the runtime's breaker, or nil if none is configured,
-// and the settings.
-func (h *actorRuntimeHolder) forOperation() (actors.Runtime, ActorSettings) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+// forOperation returns the calls of the operation of the workflow wfKey,
+// made through the runtime's pool, or nil if no runtime is configured, and
+// the settings. A pool started here, after the controller stopped and leads
+// again, carries ctx's values but outlives the operation.
+func (h *actorRuntimeHolder) forOperation(ctx context.Context, wfKey string) (*actorCaller, ActorSettings) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	settings := h.settings.withDefaults()
 	if h.runtime == nil {
 		return nil, settings
 	}
-	now := h.now
-	if now == nil {
-		now = time.Now
+	if h.pool == nil {
+		h.pool = h.newPool(ctx)
 	}
-	return &budgetedRuntime{Runtime: h.runtime, left: actorCallBudget, timeLeft: settings.callTimeout, breaker: h.breaker, now: now}, settings
+	return &actorCaller{pool: h.pool, wfKey: wfKey}, settings
 }
 
 // pollDue reports whether the actor ref is due a poll, at most every
@@ -205,104 +253,6 @@ func (h *actorRuntimeHolder) setServiceFound(namespace string, now time.Time) {
 		h.services = map[string]time.Time{}
 	}
 	h.services[namespace] = now
-}
-
-// budgetedRuntime is the runtime one operation calls. Once it has made
-// actorCallBudget calls, or its calls have taken callTimeout in all, or one
-// failed transiently, or while the runtime's breaker is open, every further
-// call fails transiently without reaching the runtime, so the nodes wait
-// with backoff. Agent makes no call, so is not counted.
-//
-// The time budget is checked before each call and does not shorten the call
-// it lets through, so an operation holds its worker for about one
-// callTimeout, plus the call in flight when the budget ran out, bounded by
-// its own deadline. A call that waits for a snapshot to be stored (a
-// suspend, a checkpoint, or the fork tag a fork's start creates) keeps the
-// longer deadline the runtime gives it, as cutting it short would fail every
-// large snapshot, and counts in full: once it has taken callTimeout, the
-// operation makes no more calls.
-type budgetedRuntime struct {
-	actors.Runtime
-	left     int
-	timeLeft time.Duration
-	breaker  *actorBreaker
-	now      func() time.Time
-	stopped  error
-}
-
-// budgetedCall makes one runtime call, f, within b's budget and through its
-// breaker.
-func budgetedCall[T any](b *budgetedRuntime, f func() (T, error)) (T, error) {
-	var zero T
-	probe, err := b.take()
-	if err != nil {
-		return zero, err
-	}
-	start := b.now()
-	res, err := f()
-	end := b.now()
-	b.timeLeft -= end.Sub(start)
-	b.breaker.record(probe, err, end)
-	return res, b.note(err)
-}
-
-func (b *budgetedRuntime) take() (probe bool, err error) {
-	switch {
-	case b.stopped != nil:
-	case b.left <= 0:
-		b.stopped = actors.Transient(errors.New("this operation made its most actor runtime calls; the rest wait for the next one"))
-	case b.timeLeft <= 0:
-		b.stopped = actors.Transient(errors.New("this operation spent its time on actor runtime calls; the rest wait for the next one"))
-	default:
-		probe, b.stopped = b.breaker.allow(b.now())
-	}
-	if b.stopped != nil {
-		return false, b.stopped
-	}
-	b.left--
-	return probe, nil
-}
-
-func (b *budgetedRuntime) note(err error) error {
-	if b.stopped == nil && actors.IsTransient(err) {
-		b.stopped = actors.Transient(fmt.Errorf("an actor runtime call failed in this operation, so the rest wait for the next one: %w", err))
-	}
-	return err
-}
-
-func (b *budgetedRuntime) Start(ctx context.Context, req actors.StartRequest) (actors.StartResult, error) {
-	return budgetedCall(b, func() (actors.StartResult, error) { return b.Runtime.Start(ctx, req) })
-}
-
-func (b *budgetedRuntime) Suspend(ctx context.Context, ref actors.ActorRef) error {
-	_, err := budgetedCall(b, func() (struct{}, error) { return struct{}{}, b.Runtime.Suspend(ctx, ref) })
-	return err
-}
-
-func (b *budgetedRuntime) Checkpoint(ctx context.Context, ref actors.ActorRef) (int64, bool, error) {
-	type checkpoint struct {
-		gen    int64
-		stored bool
-	}
-	cp, err := budgetedCall(b, func() (checkpoint, error) {
-		gen, stored, err := b.Runtime.Checkpoint(ctx, ref)
-		return checkpoint{gen, stored}, err
-	})
-	return cp.gen, cp.stored, err
-}
-
-func (b *budgetedRuntime) Revert(ctx context.Context, req actors.RevertRequest) error {
-	_, err := budgetedCall(b, func() (struct{}, error) { return struct{}{}, b.Runtime.Revert(ctx, req) })
-	return err
-}
-
-func (b *budgetedRuntime) Delete(ctx context.Context, ref actors.ActorRef) error {
-	_, err := budgetedCall(b, func() (struct{}, error) { return struct{}{}, b.Runtime.Delete(ctx, ref) })
-	return err
-}
-
-func (b *budgetedRuntime) Status(ctx context.Context, ref actors.ActorRef) (actors.Status, error) {
-	return budgetedCall(b, func() (actors.Status, error) { return b.Runtime.Status(ctx, ref) })
 }
 
 // actorAgentKey names the workflow's argo-agent for its actors: every actor
@@ -381,6 +331,7 @@ func actorInUse(rec *wfv1.ActorStatus) bool {
 // the workflow, which holds it until every recorded actor is deleted.
 func (woc *wfOperationCtx) addActorRecord(rec wfv1.ActorStatus) int {
 	woc.wf.Status.Actors = append(woc.wf.Status.Actors, rec)
+	woc.newActorRecords = append(woc.newActorRecords, rec.Name)
 	if !slices.Contains(woc.wf.GetFinalizers(), common.FinalizerActors) {
 		woc.wf.SetFinalizers(append(woc.wf.GetFinalizers(), common.FinalizerActors))
 	}
@@ -493,10 +444,10 @@ func (woc *wfOperationCtx) waitActorNode(ctx context.Context, node *wfv1.NodeSta
 // startActorStep makes the actor of the Pending node exist and run, and once
 // it runs offers the node's task to argo-agent.
 func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeStatus, tmpl *wfv1.Template, opts *executeTemplateOpts) (*wfv1.NodeStatus, error) {
-	rt := woc.actorRuntime
+	calls := woc.actorCalls
 	a := tmpl.Actor
 	switch {
-	case rt == nil:
+	case calls == nil:
 		return woc.errorActorNode(ctx, node, actorRuntimeNotConfiguredMessage), nil
 	case woc.wf.DeletionTimestamp != nil:
 		return woc.errorActorNode(ctx, node, "the workflow is being deleted, so no actor is started"), nil
@@ -509,7 +460,7 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 		return woc.errorActorNode(ctx, node, fmt.Sprintf("templates.%s.actor.image %q must be pinned by digest, for example %s@sha256:<digest>", tmpl.Name, a.Image, a.Image)), nil
 	}
 
-	info, err := rt.Agent(ctx, woc.wf.Namespace)
+	info, err := calls.Agent(ctx, woc.wf.Namespace)
 	switch {
 	case actors.IsTransient(err):
 		return woc.requeueIfTransientErr(ctx, err, node.Name)
@@ -535,11 +486,12 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 	if refusal != "" {
 		return woc.errorActorNode(ctx, node, refusal), nil
 	}
-	if created {
-		// The record is persisted before the actor is started.
+	rec := &woc.wf.Status.Actors[idx]
+	if created || slices.Contains(woc.newActorRecords, rec.Name) {
+		// The record is persisted before the actor is started: only a later
+		// operation, which finds it in the workflow, starts the actor.
 		return woc.waitActorNode(ctx, node, "recording the actor before starting it", 0), nil
 	}
-	rec := &woc.wf.Status.Actors[idx]
 	if a.Image != "" && rec.Image != "" && a.Image != rec.Image {
 		return woc.errorActorNode(ctx, node, fmt.Sprintf("%s was created from image %s, not %s: an actor's image never changes", actorKeyDescription(rec.Key), rec.Image, a.Image)), nil
 	}
@@ -610,9 +562,10 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 		}
 		woc.updated = true
 	}
-	res, err := rt.Start(ctx, req)
+	res, err := calls.Start(node.ID, req)
 	switch {
 	case actors.IsTransient(err):
+		// Including while the call is out: the node says so.
 		return woc.requeueIfTransientErr(ctx, err, node.Name)
 	case errors.Is(err, actors.ErrAtespaceNotFound):
 		// X2
@@ -1009,19 +962,20 @@ func (woc *wfOperationCtx) reconcileActors(ctx context.Context) {
 }
 
 // pollActors polls, at most every crash poll interval, the actor of each
-// unended actor node whose task is out, as the runtime has no watch. A
-// crashed actor fails its node Error (X6), and an actor that has gone fails
-// it too (X5): it is never created again. Without a runtime, which was
+// unended actor node whose task is out, as the runtime has no watch: it
+// asks the pool for the actor's status, and reads it once the pool has it.
+// A crashed actor fails its node Error (X6), and an actor that has gone
+// fails it too (X5): it is never created again. Without a runtime, which was
 // removed while the workflow ran, the nodes fail with E1 rather than hang.
 func (woc *wfOperationCtx) pollActors(ctx context.Context) {
-	rt := woc.actorRuntime
+	calls := woc.actorCalls
 	now := time.Now()
 	interval := woc.actorSettings.crashPollInterval
 	for _, node := range woc.wf.Status.Nodes {
 		if node.Type != wfv1.NodeTypeActor || node.Fulfilled() || node.ActorTask == nil {
 			continue
 		}
-		if rt == nil {
+		if calls == nil {
 			woc.endActorNode(ctx, &node, wfv1.NodeError, actorRuntimeNotConfiguredMessage)
 			continue
 		}
@@ -1031,14 +985,18 @@ func (woc *wfOperationCtx) pollActors(ctx context.Context) {
 		}
 		rec := &woc.wf.Status.Actors[idx]
 		ref := woc.actorRef(rec)
-		due, wait := woc.controller.actorRuntime.pollDue(ref, interval, now)
-		if !due {
-			woc.requeueAfter(wait)
-			continue
+		if _, answered := calls.asked(ref, node.ID, actorOpStatus); !answered {
+			due, wait := woc.controller.actorRuntime.pollDue(ref, interval, now)
+			if !due {
+				woc.requeueAfter(wait)
+				continue
+			}
 		}
 		woc.requeueAfter(interval)
-		status, err := rt.Status(ctx, ref)
+		status, err := calls.Status(node.ID, ref)
 		switch {
+		case isActorCallPending(err):
+			// The pool queues the workflow once it has the answer.
 		case errors.Is(err, actors.ErrNotFound):
 			rec.State = wfv1.ActorDeleted
 			woc.updated = true
@@ -1097,7 +1055,7 @@ func (woc *wfOperationCtx) endActorNode(ctx context.Context, node *wfv1.NodeStat
 // the runtime fails to settle stays in use, and is settled at a later
 // reconcile.
 func (woc *wfOperationCtx) endActorSteps(ctx context.Context) {
-	if woc.actorRuntime == nil {
+	if woc.actorCalls == nil {
 		return
 	}
 	for _, name := range woc.actorNamesInUse() {
@@ -1134,21 +1092,20 @@ func (woc *wfOperationCtx) actorNamesInUse() []string {
 // was out, other than by its own result, had its task interrupted: its actor
 // is settled only after the grace period, so the task can stop.
 func (woc *wfOperationCtx) endActorStep(ctx context.Context, rec *wfv1.ActorStatus, node *wfv1.NodeStatus) {
-	if wait := woc.actorGraceLeft(node); wait > 0 && !slices.Contains(woc.actorsCrashed, rec.Name) {
+	calls := woc.actorCalls
+	ref := woc.actorRef(rec)
+	if wait := woc.actorGraceLeft(node); wait > 0 && !woc.actorSettling(rec, node) {
 		woc.requeueAfter(wait)
 		return
 	}
-	rt := woc.actorRuntime
-	ref := woc.actorRef(rec)
 	log := woc.log.WithFields(logging.Fields{"nodeID": node.ID, "actor": rec.Name, "key": rec.Key})
 	if woc.actorRestorable(rec, node) {
 		woc.restoreActor(ctx, rec, node)
 		return
 	}
 	if rec.Key == "" || rec.StepCount == 0 {
-		if err := rt.Delete(ctx, ref); err != nil {
-			log.WithError(err).Warn(ctx, "Failed to delete an actor; trying again later")
-			woc.requeue()
+		if err := calls.Delete(node.ID, ref); err != nil {
+			woc.actorCallFailed(ctx, log, err, "Failed to delete an actor; trying again later")
 			return
 		}
 		woc.controller.actorRuntime.forget(ref)
@@ -1160,7 +1117,7 @@ func (woc *wfOperationCtx) endActorStep(ctx context.Context, rec *wfv1.ActorStat
 		}
 		return
 	}
-	err := rt.Suspend(ctx, ref)
+	err := calls.Suspend(node.ID, ref)
 	switch {
 	case err == nil:
 		rec.State = wfv1.ActorSuspended
@@ -1169,12 +1126,35 @@ func (woc *wfOperationCtx) endActorStep(ctx context.Context, rec *wfv1.ActorStat
 	case errors.Is(err, actors.ErrNotFound):
 		rec.State = wfv1.ActorDeleted
 	default:
-		log.WithError(err).Warn(ctx, "Failed to suspend an actor; trying again later")
-		woc.requeue()
+		woc.actorCallFailed(ctx, log, err, "Failed to suspend an actor; trying again later")
 		return
 	}
 	woc.updated = true
 	log.WithField("state", rec.State).Info(ctx, "Settled the actor of an ended step")
+}
+
+// actorCallFailed handles a runtime call that settles an actor and did not
+// succeed: the actor stays in use and is settled at a later reconcile. A
+// call still out needs nothing, as the pool queues the workflow once it
+// returns; a failed one is logged with message, and the workflow requeued.
+func (woc *wfOperationCtx) actorCallFailed(ctx context.Context, log logging.Logger, err error, message string) {
+	if isActorCallPending(err) {
+		return
+	}
+	log.WithError(err).Warn(ctx, message)
+	woc.requeue()
+}
+
+// actorSettling reports whether the actor rec of the ended node is settled
+// without waiting for the node's grace period: it crashed, as this
+// operation found, or an earlier operation has asked the actor pool to
+// settle it.
+func (woc *wfOperationCtx) actorSettling(rec *wfv1.ActorStatus, node *wfv1.NodeStatus) bool {
+	if slices.Contains(woc.actorsCrashed, rec.Name) {
+		return true
+	}
+	asked, _ := woc.actorCalls.asked(woc.actorRef(rec), node.ID, actorSettleOps...)
+	return asked
 }
 
 // actorGraceLeft is how long the actor of the ended node stays busy, if its

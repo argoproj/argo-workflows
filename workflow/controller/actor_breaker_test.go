@@ -1,10 +1,10 @@
 package controller
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,17 +19,31 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
-// testClock is a clock that moves only when told to.
-type testClock struct{ t time.Time }
+// testClock is a clock that moves only when told to. The actor pool reads it
+// from its goroutines.
+type testClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
 
 func newTestClock() *testClock { return &testClock{t: time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)} }
 
-func (c *testClock) now() time.Time { return c.t }
+func (c *testClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
 
-func (c *testClock) advance(d time.Duration) { c.t = c.t.Add(d) }
+func (c *testClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
 
-// useClock makes the controller's actor budget and breaker use clock.
+// useClock makes the controller's actor breaker use clock.
 func (h *actorHarness) useClock(clock *testClock) {
+	h.controller.actorRuntime.mu.Lock()
+	defer h.controller.actorRuntime.mu.Unlock()
 	h.controller.actorRuntime.now = clock.now
 }
 
@@ -53,18 +67,6 @@ func runtimeCalls(rt *fake.Runtime) int {
 		}
 	}
 	return n
-}
-
-// slowStarts is a runtime whose Start takes cost on clock.
-type slowStarts struct {
-	actors.Runtime
-	clock *testClock
-	cost  time.Duration
-}
-
-func (r slowStarts) Start(ctx context.Context, req actors.StartRequest) (actors.StartResult, error) {
-	r.clock.advance(r.cost)
-	return r.Runtime.Start(ctx, req)
 }
 
 // ownSteps is a workflow of n parallel steps, a0 to a<n-1>, each in its own
@@ -121,35 +123,9 @@ func (h *actorHarness) pendingWith(n int, text string) []string {
 	return names
 }
 
-// Once an operation's calls have taken callTimeout, it makes no more, and
-// the steps it did not start wait, with the workflow requeued, for the next
-// operation.
-func TestActorCallTimeBudget(t *testing.T) {
-	const steps = 5
-	h := newActorHarness(t, ownSteps(steps), pollHourly)
-	clock := newTestClock()
-	h.useClock(clock)
-	// Each start takes 4s of the default 10s callTimeout: the starts at 0s,
-	// 4s and 8s are made, and none after 12s.
-	h.controller.SetActorRuntime(slowStarts{Runtime: h.rt, clock: clock, cost: 4 * time.Second}, ActorSettings{crashPollInterval: time.Hour})
-	h.readyForStarts()
-	before := countCalls(h.rt, fake.OpStart)
-	requeues := h.controller.wfQueue.NumRequeues("default/actors")
-	h.reconcile()
-	assert.Equal(t, 3, countCalls(h.rt, fake.OpStart)-before)
-	assert.Len(t, h.pendingWith(steps, "this operation spent its time on actor runtime calls"), steps-3)
-	assert.Greater(t, h.controller.wfQueue.NumRequeues("default/actors"), requeues, "requeued with backoff")
-
-	h.reconcile()
-	for i := range steps {
-		assert.NotNil(t, h.node(fmt.Sprintf("a%d", i)).ActorTask, "a%d is offered in the next operation", i)
-	}
-}
-
-// A timeout opens the breaker: until its window ends no operation calls the
-// runtime, the actor steps stay Pending saying why, and pod steps run as
-// usual. Then one call goes through as a probe, and its answer closes the
-// breaker.
+// A timeout opens the breaker: until its window ends the actor pool makes no
+// call, the actor steps stay Pending saying why, and pod steps run as usual.
+// Then one call goes through as a probe, and its answer closes the breaker.
 func TestActorBreaker(t *testing.T) {
 	const steps = 5
 	h := newActorHarness(t, ownSteps(steps), pollHourly)
@@ -157,10 +133,15 @@ func TestActorBreaker(t *testing.T) {
 	h.useClock(clock)
 	h.readyForStarts()
 
-	h.rt.FailNext(fake.OpStart, unavailableErr())
+	unavailable := make([]error, steps)
+	for i := range unavailable {
+		unavailable[i] = unavailableErr()
+	}
+	h.rt.FailNext(fake.OpStart, unavailable...)
 	before := runtimeCalls(h.rt)
 	h.reconcile()
-	assert.Equal(t, 1, runtimeCalls(h.rt)-before, "the timeout stops the operation's calls")
+	assert.Equal(t, steps, runtimeCalls(h.rt)-before, "the starts were out together when the first timed out")
+	assert.Len(t, h.pendingWith(steps, "rpc error: code = DeadlineExceeded"), steps)
 
 	clock.advance(29 * time.Second)
 	before = runtimeCalls(h.rt)
@@ -179,6 +160,10 @@ func TestActorBreaker(t *testing.T) {
 	assert.Equal(t, wfv1.NodeSucceeded, h.node("pod").Phase, "the pod step runs as usual")
 
 	clock.advance(2 * time.Second)
+	before = runtimeCalls(h.rt)
+	h.reconcile()
+	assert.Equal(t, 1, runtimeCalls(h.rt)-before, "one probe")
+	assert.Len(t, h.pendingWith(steps, "the actor is starting"), steps-1, "the rest, held back while the probe was out, are asked for once it closes the breaker")
 	h.reconcile()
 	for i := range steps {
 		assert.NotNil(t, h.node(fmt.Sprintf("a%d", i)).ActorTask, "a%d: the probe closes the breaker, and the rest follow", i)
@@ -239,7 +224,7 @@ func TestActorBreakerDefersCleanup(t *testing.T) {
 	clock := newTestClock()
 	h.useClock(clock)
 	h.runStep("create")
-	h.runStep("join")
+	h.endLastStep("join")
 	require.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
 
 	h.openBreaker(clock.now())

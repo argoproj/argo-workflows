@@ -151,10 +151,14 @@ type wfOperationCtx struct {
 	// deferredActorSteps are the new actor nodes that start using their
 	// actors once this operation has linked them into the node graph.
 	deferredActorSteps []deferredActorStep
-	// actorRuntime and actorSettings are the controller's actor runtime as
-	// this operation started; actorRuntime is nil when none is configured.
-	actorRuntime  actors.Runtime
+	// actorCalls makes this operation's calls to the controller's actor
+	// runtime as the operation started, through its pool, and is nil when
+	// none is configured; actorSettings are the runtime's settings.
+	actorCalls    *actorCaller
 	actorSettings ActorSettings
+	// newActorRecords are the names of the actors this operation recorded:
+	// none is started before a later operation finds its record persisted.
+	newActorRecords []string
 	// mergedTaskSetNodes holds the HTTP and plugin nodes mergeTaskSetResults
 	// completed in this operation, with the template each was dispatched
 	// with, for finishMergedTaskSetNodes.
@@ -232,7 +236,8 @@ func newWorkflowOperationCtx(ctx context.Context, wf *wfv1.Workflow, wfc *Workfl
 	}
 	if wfc != nil {
 		woc.eventRecorder = wfc.eventRecorderManager.Get(ctx, wf.Namespace)
-		woc.actorRuntime, woc.actorSettings = wfc.actorRuntime.forOperation()
+		key, _ := cache.MetaNamespaceKeyFunc(wf)
+		woc.actorCalls, woc.actorSettings = wfc.actorRuntime.forOperation(ctx, key)
 	}
 
 	if woc.wf.Status.Nodes == nil {
@@ -1281,6 +1286,12 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 		opts.executionDeadline = maxDurationDeadline
 
 		node = woc.markNodePhase(ctx, node.Name, node.Phase, "")
+	}
+
+	if woc.actorRestorePending(lastChildNode) {
+		// The next attempt waits for the actor pool to restore the failed
+		// attempt's actor, which can end the retries (RM2).
+		return node, false, nil
 	}
 
 	retryOnFailed, retryOnError, err := retryPolicyAllows(ctx, lastChildNode, retryStrategy)

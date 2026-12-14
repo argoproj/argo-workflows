@@ -78,7 +78,9 @@ func TestActorRetryRevertsToCheckpoint(t *testing.T) {
 	gen, err := strconv.ParseInt(rec.Checkpoint.ID, 10, 64)
 	require.NoError(t, err, "the driver's checkpoint ID is opaque; the fake's is its generation")
 	assert.Positive(t, gen)
-	assert.Equal(t, wfv1.ActorSuspended, rec.State)
+	status, err := h.rt.Status(h.ctx(), h.ref(name))
+	require.NoError(t, err)
+	assert.Equal(t, actors.StateSuspended, status.State, "reverted, and not yet resumed for the next attempt")
 	v, _ := h.rt.Read(h.ref(name), "state")
 	assert.Equal(t, "base", v, "the failed attempt's changes are reverted at once")
 	assert.Equal(t, name, first.ActorTask.ActorName)
@@ -232,6 +234,8 @@ func TestActorRetryAfterCrash(t *testing.T) {
 	require.NoError(t, h.rt.Crash(h.ref(first.ActorTask.ActorName), "OOMKilled"))
 	h.reconcile()
 	assert.Equal(t, wfv1.NodeError, h.node("fix(0)").Phase)
+	assert.Len(t, h.node("fix").Children, 1, "the next attempt waits for the revert")
+	h.runCalls()
 	status, err := h.rt.Status(h.ctx(), h.ref(first.ActorTask.ActorName))
 	require.NoError(t, err)
 	assert.Equal(t, actors.StateSuspended, status.State, "a crashed actor is reverted to its checkpoint")
@@ -296,7 +300,13 @@ func TestActorRetryWaitsForCheckpoint(t *testing.T) {
 func TestActorRetryWaitsForLostTask(t *testing.T) {
 	h := newActorHarness(t, retriedJoin("      limit: 1"))
 	h.runStep("create")
-	first := h.failAttempt("fix(0)", "broken")
+	first := h.dispatch("fix(0)")
+	require.NotNil(t, first.ActorTask, first.Message)
+	h.handOut(first.ID)
+	h.complete(first.ID, wfv1.NodeFailed, "main: Error (exit code 1)")
+	// One operation, which asks for the revert: the next one applies it,
+	// and would start the next attempt.
+	h.reconcileOnce()
 
 	// The task set still offers the lost attempt's task, as a lagging
 	// task set would.

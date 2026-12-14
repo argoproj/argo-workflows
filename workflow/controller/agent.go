@@ -551,10 +551,10 @@ func (woc *wfOperationCtx) actorTaskOffered() bool {
 
 // lookUpActorAgent sets woc.actorAgent from the actor runtime.
 func (woc *wfOperationCtx) lookUpActorAgent(ctx context.Context) error {
-	if woc.actorRuntime == nil {
+	if woc.actorCalls == nil {
 		return errors.New(actorRuntimeNotConfiguredMessage)
 	}
-	info, err := woc.actorRuntime.Agent(ctx, woc.wf.Namespace)
+	info, err := woc.actorCalls.Agent(ctx, woc.wf.Namespace)
 	if err != nil {
 		return err
 	}

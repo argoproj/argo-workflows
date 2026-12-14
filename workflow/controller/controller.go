@@ -473,6 +473,9 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 
 	defer wfc.cacheFactory.SetQueries(ctx, nil)
 	defer wfc.wfQueue.ShutDown()
+	// Its calls in flight are cancelled, and asked for again by whichever
+	// controller leads next.
+	defer wfc.actorRuntime.stopPool()
 	// The archive workers block in Get() until the queue shuts down, so
 	// cancelling their context alone does not release them.
 	defer wfc.wfArchiveQueue.ShutDown()

@@ -75,8 +75,10 @@ type actorHarness struct {
 	t          *testing.T
 	controller *WorkflowController
 	rt         *fake.Runtime
-	wf         *wfv1.Workflow
-	woc        *wfOperationCtx
+	// gate holds the actor pool's calls until reconcile makes them.
+	gate *gatedRuntime
+	wf   *wfv1.Workflow
+	woc  *wfOperationCtx
 }
 
 // newActorHarness starts a controller with the fake runtime, which maps the
@@ -104,9 +106,23 @@ func newActorHarness(t *testing.T, manifest string, options ...any) *actorHarnes
 	for _, c := range configure {
 		c(rt, &settings)
 	}
-	controller.SetActorRuntime(rt, settings)
+	h := &actorHarness{t: t, controller: controller, rt: rt, wf: wf}
+	h.setRuntime(rt, settings)
+	t.Cleanup(controller.actorRuntime.stopPool)
 	createAgentService(t, controller, wf.Namespace)
-	return &actorHarness{t: t, controller: controller, rt: rt, wf: wf}
+	return h
+}
+
+// setRuntime makes the controller call rt, through the harness's gate, or
+// have no runtime if rt is nil.
+func (h *actorHarness) setRuntime(rt actors.Runtime, settings ActorSettings) {
+	if rt == nil {
+		h.gate = nil
+		h.controller.SetActorRuntime(h.ctx(), nil, settings)
+		return
+	}
+	h.gate = newGatedRuntime(rt)
+	h.controller.SetActorRuntime(h.ctx(), h.gate, settings)
 }
 
 // createAgentService creates the namespace's headless Service that makes
@@ -121,8 +137,51 @@ func (h *actorHarness) ctx() context.Context {
 	return logging.TestContext(h.t.Context())
 }
 
-// reconcile runs one operation on the workflow as stored.
+// reconcile is what one operation did when it called the actor runtime
+// itself: the calls the actor pool holds are made, an operation runs, and
+// if it asked the pool for calls, they are made and another operation
+// applies them, as the pool queueing the workflow would. The calls that
+// operation asks for are held for the next reconcile.
 func (h *actorHarness) reconcile() {
+	h.t.Helper()
+	h.runCalls()
+	before := actorPoolSubmitted(h.controller)
+	h.reconcileOnce()
+	if actorPoolSubmitted(h.controller) != before {
+		h.runCalls()
+		h.reconcileOnce()
+	}
+}
+
+// runCalls makes the calls the actor pool holds, and waits for them to
+// return.
+func (h *actorHarness) runCalls() {
+	h.t.Helper()
+	if h.gate == nil {
+		return
+	}
+	// Every goroutine that can take a call has, so the calls are made
+	// together, as they would be with the runtime already answering.
+	if pool := h.controller.actorRuntime.currentPool(); pool != nil {
+		require.Eventually(h.t, func() bool {
+			pool.mu.Lock()
+			out := 0
+			for _, c := range pool.calls {
+				if !c.done {
+					out++
+				}
+			}
+			pool.mu.Unlock()
+			return int(h.gate.atGate.Load()) == min(out, actorPoolSize)
+		}, 10*time.Second, time.Millisecond)
+	}
+	h.gate.setOpen(true)
+	defer h.gate.setOpen(false)
+	waitActorPool(h.t, h.controller)
+}
+
+// reconcileOnce runs one operation on the workflow as stored.
+func (h *actorHarness) reconcileOnce() {
 	h.t.Helper()
 	stored, err := h.controller.wfclientset.ArgoprojV1alpha1().Workflows(h.wf.Namespace).Get(h.ctx(), h.wf.Name, metav1.GetOptions{})
 	require.NoError(h.t, err)
@@ -250,6 +309,21 @@ func (h *actorHarness) runStep(name string) *wfv1.NodeStatus {
 	return h.node(name)
 }
 
+// endLastStep runs the workflow's last step, name, to its end in one
+// operation, which completes the workflow, and makes the call that settles
+// its actor, so that the next operation is the first to see the workflow
+// completed.
+func (h *actorHarness) endLastStep(name string) {
+	h.t.Helper()
+	node := h.dispatch(name)
+	require.NotNil(h.t, node.ActorTask, "node %s: %s", name, node.Message)
+	h.handOut(node.ID)
+	h.complete(node.ID, wfv1.NodeSucceeded, "")
+	h.runCalls()
+	h.reconcileOnce()
+	h.runCalls()
+}
+
 // taskSet is the workflow's WorkflowTaskSet as stored.
 func (h *actorHarness) taskSet() *wfv1.WorkflowTaskSet {
 	h.t.Helper()
@@ -273,7 +347,7 @@ func (h *actorHarness) ref(name string) actors.ActorRef {
 
 func TestActorRuntimeNotConfigured(t *testing.T) {
 	h := newActorHarness(t, keyedSteps)
-	h.controller.SetActorRuntime(nil, ActorSettings{})
+	h.setRuntime(nil, ActorSettings{})
 	h.reconcile()
 	node := h.node("create")
 	assert.Equal(t, wfv1.NodeError, node.Phase)
@@ -335,12 +409,15 @@ func TestActorKeyedLifecycle(t *testing.T) {
 
 	h.complete(create.ID, wfv1.NodeSucceeded, "")
 	h.reconcile()
+	// The actor pool makes one call for the actor at a time: create's end
+	// suspends it, and join's start resumes it once that has returned.
+	h.reconcile()
 	create = h.node("create")
 	assert.Equal(t, wfv1.NodeSucceeded, create.Phase)
 	assert.Equal(t, "0", *create.Outputs.ExitCode)
 	status, err := h.rt.Status(h.ctx(), h.ref(rec.Name))
 	require.NoError(t, err)
-	assert.Equal(t, actors.StateRunning, status.State, "the next step's join resumes the actor in the same operation")
+	assert.Equal(t, actors.StateRunning, status.State, "the next step's join resumes the actor")
 	ts = h.taskSet()
 	assert.NotContains(t, ts.Spec.Tasks, create.ID, "a finished task leaves the task set")
 	assert.NotContains(t, ts.Spec.ActorDispatch, create.ID)
@@ -464,7 +541,7 @@ func TestActorImageWithoutDigest(t *testing.T) {
 // changed since the workflow was submitted.
 func TestActorNamespaceNotMapped(t *testing.T) {
 	h := newActorHarness(t, keyedSteps)
-	h.controller.SetActorRuntime(fake.New(), ActorSettings{})
+	h.setRuntime(fake.New(), ActorSettings{})
 	h.reconcile()
 	node := h.node("create")
 	assert.Equal(t, wfv1.NodeError, node.Phase)
@@ -523,6 +600,11 @@ func TestActorCrash(t *testing.T) {
 	create = h.node("create")
 	assert.Equal(t, wfv1.NodeError, create.Phase)
 	assert.Equal(t, "actor crashed: OOMKilled", create.Message)
+	// The suspend that settles the ended step's actor finds it crashed. The
+	// workflow has completed, so the operation that reads it then asks for
+	// the actor's deletion.
+	h.runCalls()
+	h.reconcileOnce()
 	assert.Equal(t, wfv1.ActorCrashed, h.actor(create.ActorTask.ActorName).State)
 }
 
@@ -589,7 +671,7 @@ func TestActorFinalizerWithoutRuntime(t *testing.T) {
 	h.runStep("create")
 	h.runStep("join")
 	require.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
-	h.controller.SetActorRuntime(nil, ActorSettings{})
+	h.setRuntime(nil, ActorSettings{})
 	h.reconcile()
 	assert.Contains(t, h.stored().Finalizers, common.FinalizerActors, "the finalizer stays while the actors can't be deleted")
 	assert.Len(t, h.rt.Actors("default"), 1)
@@ -700,9 +782,10 @@ func TestActorMissingForLaterJoiner(t *testing.T) {
 	assert.Empty(t, h.rt.Actors("default"), "not created again")
 }
 
-// While Agent Substrate is unreachable, an operation stops calling it after
-// the first transient error, so a workflow with many actor steps holds a
-// worker for one call timeout at most, and its pod steps run as usual.
+// While Agent Substrate is unreachable, the actor pool stops calling it
+// after the calls out when the first finds it unavailable, which are at most
+// its size, so a workflow with many actor steps makes no more calls, and its
+// pod steps run as usual.
 func TestActorUnreachableSubstrateAtScale(t *testing.T) {
 	const steps = 25
 	var tasks strings.Builder
@@ -732,10 +815,10 @@ func TestActorUnreachableSubstrateAtScale(t *testing.T) {
 	for range 3 {
 		// As the kubelet would, once argo-agent's pod is created.
 		h.readyAgentIfCreated()
-		before := countCalls(h.rt, fake.OpStart)
 		h.reconcile()
-		assert.LessOrEqual(t, countCalls(h.rt, fake.OpStart)-before, 1, "one failed call stops the operation's calls")
 	}
+	assert.Positive(t, countCalls(h.rt, fake.OpStart))
+	assert.LessOrEqual(t, countCalls(h.rt, fake.OpStart), actorPoolSize, "the calls out when the first failed, and none after")
 	for i := range steps {
 		assert.Equal(t, wfv1.NodePending, h.node(fmt.Sprintf("a%d", i)).Phase)
 	}
@@ -745,10 +828,11 @@ func TestActorUnreachableSubstrateAtScale(t *testing.T) {
 	assert.Equal(t, wfv1.WorkflowRunning, h.stored().Status.Phase)
 }
 
-// A workflow with more actor steps ready than the per-operation budget
-// starts them over several operations.
-func TestActorCallBudget(t *testing.T) {
-	const steps = actorCallBudget + 5
+// A workflow with more actor steps ready than the actor pool has goroutines
+// asks the pool to start them all in one operation, which waits for none of
+// the calls, and offers every task once the calls have returned.
+func TestActorManyStarts(t *testing.T) {
+	const steps = actorPoolSize*3 + 5
 	var tasks strings.Builder
 	for i := range steps {
 		fmt.Fprintf(&tasks, "      - {name: a%d, template: own}\n", i)
@@ -762,24 +846,19 @@ func TestActorCallBudget(t *testing.T) {
     actor:
       image: `+actorImage+`
       command: [true]
-`), func(_ *fake.Runtime, s *ActorSettings) {
-		// Polled every operation, the running actors' crash polls would
-		// spend the budget the waiting starts need.
-		s.crashPollInterval = time.Hour
-	})
-	h.reconcile()
-	h.readyAgentIfCreated()
-	before := len(h.rt.Calls())
-	h.reconcile()
-	assert.LessOrEqual(t, len(h.rt.Calls())-before, actorCallBudget+steps, "Agent calls aside, at most the budget")
-	assert.LessOrEqual(t, countCalls(h.rt, fake.OpStart), actorCallBudget)
-	for range 4 {
-		// As the kubelet would, once argo-agent's pod is created.
-		h.readyAgentIfCreated()
-		h.reconcile()
-	}
+`), pollHourly)
+	h.readyForStarts()
+	h.reconcileOnce()
 	for i := range steps {
-		assert.NotNil(t, h.node(fmt.Sprintf("a%d", i)).ActorTask, "a%d is offered in a later operation", i)
+		node := h.node(fmt.Sprintf("a%d", i))
+		assert.Equal(t, wfv1.NodePending, node.Phase)
+		assert.Equal(t, "the actor is starting", node.Message, "a%d waits for its call", i)
+	}
+	h.runCalls()
+	assert.Equal(t, steps, countCalls(h.rt, fake.OpStart), "one start for each actor")
+	h.reconcileOnce()
+	for i := range steps {
+		assert.NotNil(t, h.node(fmt.Sprintf("a%d", i)).ActorTask, "a%d is offered once its start has returned", i)
 	}
 }
 

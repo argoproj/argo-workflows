@@ -51,12 +51,12 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 		woc.abandonWorkflowActors(ctx)
 		return
 	}
-	rt := woc.actorRuntime
-	if rt == nil {
+	calls := woc.actorCalls
+	if calls == nil {
 		woc.actorCleanupBlocked(ctx, "the workflow controller has no actor runtime configured")
 		return
 	}
-	info, err := rt.Agent(ctx, woc.wf.Namespace)
+	info, err := calls.Agent(ctx, woc.wf.Namespace)
 	if err != nil {
 		woc.actorCleanupBlocked(ctx, err.Error())
 		return
@@ -71,10 +71,22 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 			continue
 		}
 		if node, err := woc.wf.Status.Nodes.Get(rec.LastNodeID); err == nil && actorInUse(rec) {
-			if wait := woc.actorGraceLeft(node); wait > 0 {
+			if wait := woc.actorGraceLeft(node); wait > 0 && !woc.actorSettling(rec, node) {
 				woc.requeueAfter(wait)
 				done = false
 				continue
+			}
+			if _, answered := calls.asked(woc.actorRef(rec), node.ID, actorSettleOps...); answered && node.Fulfilled() {
+				// The call settling the ended step's actor has returned:
+				// the record takes what it found first.
+				woc.endActorStep(ctx, rec, node)
+				idx := woc.actorRecordIndex(name)
+				if idx < 0 {
+					continue
+				}
+				if rec = &woc.wf.Status.Actors[idx]; rec.State == wfv1.ActorDeleted || rec.State == wfv1.ActorReleased {
+					continue
+				}
 			}
 		}
 		ref := woc.actorRef(rec)
@@ -84,8 +96,10 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 			}
 			continue
 		}
-		if err := rt.Delete(ctx, ref); err != nil {
-			woc.log.WithField("actor", rec.Name).WithError(err).Warn(ctx, "Failed to delete an actor of a finished workflow")
+		if err := calls.Delete(actorCleanupCaller, ref); err != nil {
+			if !isActorCallPending(err) {
+				woc.log.WithField("actor", rec.Name).WithError(err).Warn(ctx, "Failed to delete an actor of a finished workflow")
+			}
 			if !actors.IsTransient(err) {
 				blocked = append(blocked, fmt.Sprintf("actor %s: %v", rec.Name, err))
 			}
@@ -99,6 +113,7 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 			woc.dropActorRecord(rec.Name)
 		}
 	}
+	woc.clearActorCheckpoints()
 	if len(blocked) > 0 {
 		woc.actorCleanupBlocked(ctx, errors.Join(toErrors(blocked)...).Error())
 	}
@@ -156,7 +171,7 @@ func (woc *wfOperationCtx) abandonWorkflowActors(ctx context.Context) {
 // transient is added to blocked.
 func (woc *wfOperationCtx) releaseActor(ctx context.Context, rec *wfv1.ActorStatus, ref actors.ActorRef, blocked *[]string) bool {
 	log := woc.log.WithField("actor", rec.Name)
-	err := woc.actorRuntime.Suspend(ctx, ref)
+	err := woc.actorCalls.Suspend(actorCleanupCaller, ref)
 	switch {
 	case err == nil:
 		rec.State = wfv1.ActorReleased
@@ -164,6 +179,8 @@ func (woc *wfOperationCtx) releaseActor(ctx context.Context, rec *wfv1.ActorStat
 		rec.State = wfv1.ActorCrashed
 	case errors.Is(err, actors.ErrNotFound):
 		rec.State = wfv1.ActorDeleted
+	case isActorCallPending(err):
+		return false
 	default:
 		log.WithError(err).Warn(ctx, "Failed to suspend an actor of a finished workflow to release it")
 		if !actors.IsTransient(err) {

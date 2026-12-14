@@ -11,18 +11,18 @@ import (
 // actorBreaker stops every workflow's calls to an actor runtime for a while
 // after one finds the runtime unavailable (actors.ErrUnavailable: it could
 // not be reached, or did not answer in time), so that while Agent Substrate
-// is down no workflow worker waits on it. Each workflow operation keeps its
-// own budget (budgetedRuntime); the breaker is shared by all of them, and
-// replaced with the runtime.
+// is down the actor pool does not wait on it. The pool calls through it, and
+// it is replaced with the runtime.
 //
 // Closed, every call goes through. The first unavailable answer opens it for
-// actorBreakerWindows times callTimeout; calls made while it is open fail at
-// once with a transient error, so actor steps stay Pending and cleanup is
-// tried again later. When the window ends, one call goes through as a probe:
-// any answer that is not unavailable closes the breaker, and an unavailable
-// one opens it again for twice as long, up to actorBreakerMaxWindows times
-// the first window. A probe that never reports back is given up after one
-// window, and another call becomes the probe.
+// actorBreakerWindows times callTimeout; while it is open no call is queued
+// and a queued call is not made: either fails at once with a transient
+// error, so actor steps stay Pending and cleanup is tried again later. When
+// the window ends, one call goes through as a probe: any answer that is not
+// unavailable closes the breaker, and an unavailable one opens it again for
+// twice as long, up to actorBreakerMaxWindows times the first window. A
+// probe that never reports back is given up after one window, and another
+// call becomes the probe.
 //
 // Only runtime calls are stopped: pod steps, and everything else a
 // workflow operation does, are not affected.
@@ -70,14 +70,32 @@ func (b *actorBreaker) currentWindow(n int) time.Duration {
 func (b *actorBreaker) allow(now time.Time) (probe bool, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	switch {
-	case b.opened == 0:
+	if err := b.refusalLocked(now); err != nil {
+		return false, err
+	}
+	if b.opened == 0 {
 		return false, nil
-	case now.Before(b.until), !b.probeAt.IsZero() && now.Before(b.probeAt.Add(b.currentWindow(b.opened))):
-		return false, actors.Transient(fmt.Errorf("not calling the actor runtime for now: a recent call found it unavailable (%s); calls resume once it answers again", b.cause.Error()))
 	}
 	b.probeAt = now
 	return true, nil
+}
+
+// refusal returns the error allow would return at now, without letting a
+// call through.
+func (b *actorBreaker) refusal(now time.Time) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.refusalLocked(now)
+}
+
+func (b *actorBreaker) refusalLocked(now time.Time) error {
+	if b.opened == 0 {
+		return nil
+	}
+	if now.Before(b.until) || !b.probeAt.IsZero() && now.Before(b.probeAt.Add(b.currentWindow(b.opened))) {
+		return actors.Transient(fmt.Errorf("not calling the actor runtime for now: a recent call found it unavailable (%s); calls resume once it answers again", b.cause.Error()))
+	}
+	return nil
 }
 
 // record notes the outcome, at now, of a call allow let through.

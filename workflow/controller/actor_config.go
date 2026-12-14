@@ -84,7 +84,7 @@ func (wfc *WorkflowController) configureActors(ctx context.Context) *validate.Ac
 		return state.info
 	}
 	old, _ := wfc.actorRuntime.get()
-	wfc.SetActorRuntime(rt, actorSettingsFromConfig(cfg))
+	wfc.SetActorRuntime(ctx, rt, actorSettingsFromConfig(cfg))
 	closeActorRuntimeLater(ctx, old)
 	state.applied, state.info = string(serialized), info
 
