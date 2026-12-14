@@ -10,6 +10,9 @@ const KINDS = [
 
 const UPLOADED_KEY = new RegExp(`uploads/${NAMESPACE}/[0-9a-f-]{36}/input\\.txt`);
 
+// Differs from NAMESPACE even when ARGO_NAMESPACE is `other`.
+const OTHER_NAMESPACE = NAMESPACE === 'other' ? 'other-2' : 'other';
+
 for (const {kind, clusterScoped} of KINDS) {
     test.describe(kind, () => {
         test.use({clusterScopedTemplates: clusterScoped});
@@ -49,12 +52,12 @@ test.describe('cluster workflow template namespace', () => {
         await expect(panel.getByText(new RegExp(`Uploaded: ${UPLOADED_KEY.source}`))).toBeVisible();
         await expect(panel.getByText('Namespace changed. Upload the input artifacts again.')).toHaveCount(0);
 
-        await workflowTemplatePage.namespaceInput.fill('other');
+        await workflowTemplatePage.namespaceInput.fill(OTHER_NAMESPACE);
         await expect(panel.getByText(/Uploaded: uploads\//)).toHaveCount(0);
         await expect(panel.getByText(/uploaded successfully/i)).toHaveCount(0);
         await expect(panel.getByText('Namespace changed. Upload the input artifacts again.')).toBeVisible();
 
-        // Stub the submit call: the point is what the UI sends, and `other` is not a namespace to create workflows in.
+        // Stub the submit call: the point is what the UI sends, and OTHER_NAMESPACE is not a namespace to create workflows in.
         let submitted: {namespace: string; resourceKind: string; submitOptions: {artifacts?: string[]}} | undefined;
         await page.route(/\/api\/v1\/workflows\/[^/]+\/submit$/, async route => {
             submitted = route.request().postDataJSON();
@@ -62,7 +65,7 @@ test.describe('cluster workflow template namespace', () => {
         });
         await panel.getByRole('button', {name: 'Submit'}).click();
         await expect.poll(() => submitted, {timeout: 15_000 * ENV_FACTOR}).toBeDefined();
-        expect(submitted!.namespace).toBe('other');
+        expect(submitted!.namespace).toBe(OTHER_NAMESPACE);
         expect(submitted!.resourceKind).toBe('ClusterWorkflowTemplate');
         expect(submitted!.submitOptions.artifacts).toBeUndefined();
     });
@@ -76,7 +79,7 @@ test.describe('cluster workflow template namespace', () => {
                 namespace: NAMESPACE,
                 resourceKind: 'ClusterWorkflowTemplate',
                 resourceName: template,
-                submitOptions: {artifacts: ['input-artifact=uploads/other/00000000-0000-4000-8000-000000000000/input.txt']}
+                submitOptions: {artifacts: [`input-artifact=uploads/${OTHER_NAMESPACE}/00000000-0000-4000-8000-000000000000/input.txt`]}
             }
         });
 
@@ -87,15 +90,24 @@ test.describe('cluster workflow template namespace', () => {
     test('does not offer the upload before the namespace is known', async ({api, page, workflowTemplatePage}) => {
         const template = await api.createWorkflowTemplate(artifactWorkflowTemplate(true), true);
         // Hold the server info back, as a slow workflow list would, so the details page does not know its namespace yet.
+        // A timer would start at the request, not when the panel is ready, so the test releases it itself.
+        let releaseInfo!: () => void;
+        const infoHeld = new Promise<void>(resolve => {
+            releaseInfo = resolve;
+        });
         await page.route('**/api/v1/info', async route => {
-            await new Promise(resolve => setTimeout(resolve, 5_000));
+            await infoHeld;
             await route.continue();
         });
 
-        await page.goto(`cluster-workflow-templates/${template}?sidePanel=true`);
-        await expect(workflowTemplatePage.panel.getByRole('heading', {name: 'Submit Workflow'})).toBeVisible();
-        await expect(workflowTemplatePage.namespaceInput).toHaveValue('');
-        await expect(workflowTemplatePage.panel.locator('input[type="file"]')).toHaveCount(0);
+        try {
+            await page.goto(`cluster-workflow-templates/${template}?sidePanel=true`);
+            await expect(workflowTemplatePage.panel.getByRole('heading', {name: 'Submit Workflow'})).toBeVisible();
+            await expect(workflowTemplatePage.namespaceInput).toHaveValue('');
+            await expect(workflowTemplatePage.panel.locator('input[type="file"]')).toHaveCount(0);
+        } finally {
+            releaseInfo();
+        }
 
         await expect(workflowTemplatePage.namespaceInput).not.toHaveValue('', {timeout: 15_000 * ENV_FACTOR});
         await expect(workflowTemplatePage.panel.locator('input[type="file"]')).toHaveCount(1);
