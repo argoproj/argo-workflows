@@ -219,8 +219,8 @@ func TestActorsConfigPresent(t *testing.T) {
 	assert.True(t, info.Configured)
 	assert.Empty(t, info.Reason)
 	require.Contains(t, info.Namespaces, "default")
-	assert.Equal(t, "2", info.Namespaces["default"].MaxCPU.String())
-	assert.Equal(t, "4Gi", info.Namespaces["default"].MaxMemory.String())
+	assert.Equal(t, "2", info.Namespaces["default"].Max.CPU.String())
+	assert.Equal(t, "4Gi", info.Namespaces["default"].Max.Memory.String())
 
 	// Validation accepts the actor workflow, which goes on to start its step.
 	woc := operateStored(t, controller, wf)

@@ -18,7 +18,7 @@ import (
 func refuseActorRerun(wf *wfv1.Workflow, plan resetPlan) error {
 	for _, node := range actorNodesToRerun(wf, plan) {
 		if usesSharedActor(wf, node) {
-			return errors.Errorf(errors.CodeBadRequest, "re-running actor step %q with actor.key or actor.forkFrom is not implemented yet. Use argo resubmit to run the workflow again", actorStepName(wf, node))
+			return errors.Errorf(errors.CodeBadRequest, "re-running actor step %q with actor.key or actor.forkFrom is not implemented yet. Use argo resubmit to run the workflow again", ActorStepName(wf.Status.Nodes, &node))
 		}
 	}
 	return nil
@@ -37,11 +37,12 @@ func actorNodesToRerun(wf *wfv1.Workflow, plan resetPlan) []wfv1.NodeStatus {
 	return nodes
 }
 
-// actorStepName returns the name the user gave the step: the display name of
-// its Retry node for an attempt, otherwise the node's own.
-func actorStepName(wf *wfv1.Workflow, node wfv1.NodeStatus) string {
-	if retry := wf.Status.Nodes.FindRetryNodeByChild(node.ID); retry != nil {
-		node = *retry
+// ActorStepName returns the name the user gave the step of node, an actor
+// node in nodes: the display name of its Retry node for an attempt,
+// otherwise the node's own.
+func ActorStepName(nodes wfv1.Nodes, node *wfv1.NodeStatus) string {
+	if retry := nodes.FindRetryNodeByChild(node.ID); retry != nil {
+		node = retry
 	}
 	if node.DisplayName != "" {
 		return node.DisplayName

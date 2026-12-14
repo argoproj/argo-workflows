@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
+	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -442,11 +444,11 @@ func (c *SubstrateConfig) GetClusterDomain() string {
 func (l ActorLimits) For(namespace string) ActorLimit {
 	out := ActorLimit{Default: l.Default, Max: l.Max}
 	if ns, ok := l.Namespaces[namespace]; ok {
-		out.Max.CPU = firstQuantity(ns.Max.CPU, out.Max.CPU)
-		out.Max.Memory = firstQuantity(ns.Max.Memory, out.Max.Memory)
+		out.Max.CPU = cmp.Or(ns.Max.CPU, out.Max.CPU)
+		out.Max.Memory = cmp.Or(ns.Max.Memory, out.Max.Memory)
 	}
-	out.Default.CPU = firstQuantity(out.Default.CPU, &defaultActorCPU)
-	out.Default.Memory = firstQuantity(out.Default.Memory, &defaultActorMemory)
+	out.Default.CPU = cmp.Or(out.Default.CPU, &defaultActorCPU)
+	out.Default.Memory = cmp.Or(out.Default.Memory, &defaultActorMemory)
 	return out
 }
 
@@ -461,15 +463,6 @@ func (l ActorLimits) Size(namespace string, cpu, memory resource.Quantity) (reso
 		memory = *defaults.Memory
 	}
 	return cpu, memory
-}
-
-func firstQuantity(qs ...*resource.Quantity) *resource.Quantity {
-	for _, q := range qs {
-		if q != nil {
-			return q
-		}
-	}
-	return nil
 }
 
 // WithExecutorImage returns a copy of c whose actors.substrate.executorImage
@@ -669,6 +662,24 @@ func (l ActorLimits) validate() error {
 	for _, ns := range slices.Sorted(maps.Keys(l.Namespaces)) {
 		path := "actors.limits.namespaces." + ns
 		if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
+// Get returns the size's resource name, cpu or memory, or nil if it sets none.
+func (s ActorSize) Get(name apiv1.ResourceName) *resource.Quantity {
+	switch name {
+	case apiv1.ResourceCPU:
+		return s.CPU
+	case apiv1.ResourceMemory:
+		return s.Memory
+	}
+	return nil
+}
+
+// Exceeds reports whether q, an amount of resource name, cpu or memory, is larger than the max, and returns the max.
+// A max that is unset is no limit.
+func (l ActorLimit) Exceeds(name apiv1.ResourceName, q resource.Quantity) (*resource.Quantity, bool) {
+	limit := l.Max.Get(name)
+	return limit, limit != nil && q.Cmp(*limit) > 0
+}
+
 			return fmt.Errorf("actors.limits.namespaces: %q is not a namespace name: %s", ns, strings.Join(errs, "; "))
 		}
 		if err := l.Namespaces[ns].Max.validate(path + ".max"); err != nil {
@@ -693,11 +704,11 @@ func (s ActorSize) validate(path string) error {
 
 // validate checks that the default size is within the max.
 func (l ActorLimit) validate(path string) error {
-	if l.Max.CPU != nil && l.Default.CPU.Cmp(*l.Max.CPU) > 0 {
-		return fmt.Errorf("%s: the default cpu (%s) must not exceed the max cpu (%s)", path, l.Default.CPU, l.Max.CPU)
-	}
-	if l.Max.Memory != nil && l.Default.Memory.Cmp(*l.Max.Memory) > 0 {
-		return fmt.Errorf("%s: the default memory (%s) must not exceed the max memory (%s)", path, l.Default.Memory, l.Max.Memory)
+	for _, name := range []apiv1.ResourceName{apiv1.ResourceCPU, apiv1.ResourceMemory} {
+		q := l.Default.Get(name)
+		if limit, over := l.Exceeds(name, *q); over {
+			return fmt.Errorf("%s: the default %s (%s) must not exceed the max %s (%s)", path, name, q, name, limit)
+		}
 	}
 	return nil
 }

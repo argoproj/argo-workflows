@@ -7,6 +7,7 @@ import (
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	wfutil "github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
 // Steps that share an actor run one after another, never side by side:
@@ -58,19 +59,7 @@ func (woc *wfOperationCtx) checkActorOrder(node *wfv1.NodeStatus, key string) st
 	if u == nil || u.ID == node.ID || woc.actorNodeHappensBefore(u, node) {
 		return ""
 	}
-	return fmt.Sprintf("actor key %q: step %q already used this actor and is not an ancestor of this step. Steps that share an actor must be ordered by depends or by steps order; use forkFrom for a step that only reads the actor", key, woc.actorStepName(u))
-}
-
-// actorStepName is the name the user gave the node's step: the display name
-// of its Retry node for an attempt, otherwise its own.
-func (woc *wfOperationCtx) actorStepName(node *wfv1.NodeStatus) string {
-	if parent := woc.retryParent(node); parent != nil {
-		node = parent
-	}
-	if node.DisplayName != "" {
-		return node.DisplayName
-	}
-	return node.Name
+	return fmt.Sprintf("actor key %q: step %q already used this actor and is not an ancestor of this step. Steps that share an actor must be ordered by depends or by steps order; use forkFrom for a step that only reads the actor", key, wfutil.ActorStepName(woc.wf.Status.Nodes, u))
 }
 
 // actorNodeHappensBefore reports whether u, a node that used an actor, ended

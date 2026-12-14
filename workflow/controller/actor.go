@@ -26,6 +26,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	wfutil "github.com/argoproj/argo-workflows/v4/workflow/util"
+	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
 
 // An actor node runs its template's command in an actor (workflow/actors)
@@ -74,7 +75,7 @@ const (
 	// controller has no actor runtime. Validation refuses actor templates
 	// then too; each actor node checks again in case the runtime was removed
 	// while the workflow ran.
-	actorRuntimeNotConfiguredMessage = "actor templates are not available: the workflow controller has no actor runtime configured (actors.substrate in workflow-controller-configmap)"
+	actorRuntimeNotConfiguredMessage = validate.ActorRuntimeNotConfiguredMessage
 	// actorStartPollInterval is how soon a node whose actor is coming up, or
 	// waits for argo-agent, is looked at again.
 	actorStartPollInterval = 2 * time.Second
@@ -403,20 +404,6 @@ func actorNotCreatedMessage(key string) string {
 	return fmt.Sprintf("%s does not exist: no step has created it", actorKeyDescription(key))
 }
 
-// actorImageNotPinnedMessage fails a step of the template whose actor image,
-// once its parameters are resolved, is not pinned by digest. Its example is
-// the image cut at its "@", as validation's is.
-func actorImageNotPinnedMessage(template, image string) string {
-	name, _, _ := strings.Cut(image, "@")
-	return fmt.Sprintf("templates.%s.actor.image %q must be pinned by digest, for example %s@sha256:<digest>", template, image, name)
-}
-
-// actorNamespaceNotMappedMessage fails an actor step in a namespace the
-// runtime does not map to an atespace.
-func actorNamespaceNotMappedMessage(namespace string) string {
-	return fmt.Sprintf("actor templates are not available in namespace %q: it is not mapped to an atespace in actors.substrate.atespaces", namespace)
-}
-
 // actorAgentDisabledMessage fails an actor step when the controller creates
 // no argo-agent pods: an actor step is handed out by the workflow's
 // argo-agent, so it would wait for one forever.
@@ -522,7 +509,7 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 	case a.Image != "" && config.CheckImageDigest(a.Image) != nil:
 		// A parameterised image is checked once resolved.
 		//nolint:nilerr // the image fails the node, not the operation
-		return woc.errorActorNode(ctx, node, actorImageNotPinnedMessage(tmpl.Name, a.Image)), nil
+		return woc.errorActorNode(ctx, node, validate.ActorImageNotPinnedMessage(tmpl.Name, a.Image)), nil
 	}
 	if err := woc.checkActorTemplateRepository(tmpl); err != nil {
 		// A template reached through a reference is known only now.
@@ -536,7 +523,7 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 	case errors.Is(err, actors.ErrAtespaceNotFound):
 		// Validation checks this at submit; the namespace map may have
 		// changed since.
-		return woc.errorActorNode(ctx, node, actorNamespaceNotMappedMessage(woc.wf.Namespace)), nil
+		return woc.errorActorNode(ctx, node, validate.ActorNamespaceNotMappedMessage(woc.wf.Namespace)), nil
 	case err != nil:
 		return woc.errorActorNode(ctx, node, err.Error()), nil
 	}

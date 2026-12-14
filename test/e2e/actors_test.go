@@ -167,15 +167,6 @@ func actorNodes(status *wfv1.WorkflowStatus) map[string]wfv1.NodeStatus {
 	return nodes
 }
 
-func nodeByName(status *wfv1.WorkflowStatus, displayName string) *wfv1.NodeStatus {
-	for _, n := range status.Nodes {
-		if n.DisplayName == displayName {
-			return &n
-		}
-	}
-	return nil
-}
-
 func (s *ActorsSuite) TestActorStepWithOutputs() {
 	s.Given().
 		Workflow(`
@@ -370,7 +361,7 @@ spec:
 		Then().
 		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
 			for name, want := range map[string]string{"first": `{"value": "one"}`, "second": `{"value": "two"}`} {
-				n := nodeByName(status, name)
+				n := status.Nodes.FindByDisplayName(name)
 				require.NotNil(t, n, name)
 				require.NotNil(t, n.Outputs, name)
 				require.Len(t, n.Outputs.Parameters, 1, name)
@@ -387,11 +378,11 @@ func (s *ActorsSuite) TestPodAndActorSteps() {
 		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
 		Then().
 		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
-			pod := nodeByName(status, "pod")
+			pod := status.Nodes.FindByDisplayName("pod")
 			require.NotNil(t, pod)
 			assert.Equal(t, wfv1.NodeTypePod, pod.Type)
 			assert.Equal(t, wfv1.NodeSucceeded, pod.Phase)
-			actor := nodeByName(status, "actor")
+			actor := status.Nodes.FindByDisplayName("actor")
 			require.NotNil(t, actor)
 			assert.Equal(t, wfv1.NodeTypeActor, actor.Type)
 			assert.Equal(t, wfv1.NodeSucceeded, actor.Phase)
@@ -413,18 +404,18 @@ func (s *ActorsSuite) TestSubstrateUnavailable() {
 		When().
 		SubmitWorkflow().
 		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
-			pod := nodeByName(&wf.Status, "pod")
-			actor := nodeByName(&wf.Status, "actor")
+			pod := wf.Status.Nodes.FindByDisplayName("pod")
+			actor := wf.Status.Nodes.FindByDisplayName("actor")
 			return pod != nil && pod.Phase == wfv1.NodeSucceeded && actor != nil && actor.Phase == wfv1.NodePending,
 				"the pod step to succeed while the actor step is Pending"
 		}), actorTimeout).
 		WaitForWorkflow(fixtures.ToBeFailed, actorTimeout).
 		Then().
 		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
-			pod := nodeByName(status, "pod")
+			pod := status.Nodes.FindByDisplayName("pod")
 			require.NotNil(t, pod)
 			assert.Equal(t, wfv1.NodeSucceeded, pod.Phase)
-			actor := nodeByName(status, "actor")
+			actor := status.Nodes.FindByDisplayName("actor")
 			require.NotNil(t, actor)
 			assert.Equal(t, wfv1.NodeFailed, actor.Phase)
 			assert.Equal(t, "timeout", actor.Message)
@@ -453,7 +444,7 @@ spec:
 		When().
 		SubmitWorkflow().
 		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
-			n := nodeByName(&wf.Status, wf.Name)
+			n := wf.Status.Nodes.FindByDisplayName(wf.Name)
 			ok := n != nil && n.Phase == wfv1.NodeRunning && n.ActorTask != nil && len(wf.Status.Actors) == 1
 			if ok {
 				atespace, name = wf.Status.Actors[0].Scope, wf.Status.Actors[0].Name
@@ -467,7 +458,7 @@ spec:
 		Then().
 		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
 			assert.NotEqual(t, wfv1.WorkflowSucceeded, status.Phase)
-			n := nodeByName(status, metadata.Name)
+			n := status.Nodes.FindByDisplayName(metadata.Name)
 			require.NotNil(t, n)
 			assert.Equal(t, wfv1.NodeError, n.Phase)
 			assert.True(t, strings.HasSuffix(n.Message, "has run and is now missing; it is not created again"), n.Message)
@@ -517,7 +508,7 @@ spec:
 		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
 		Then().
 		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
-			implement := nodeByName(status, "implement")
+			implement := status.Nodes.FindByDisplayName("implement")
 			require.NotNil(t, implement)
 			require.NotNil(t, implement.Outputs)
 			require.NotNil(t, implement.Outputs.Result)
@@ -603,7 +594,7 @@ spec:
 				}
 			}
 			assert.Equal(t, 2, forks)
-			check := nodeByName(status, "check")
+			check := status.Nodes.FindByDisplayName("check")
 			require.NotNil(t, check)
 			require.NotNil(t, check.Outputs)
 			require.NotNil(t, check.Outputs.Result)
@@ -722,7 +713,7 @@ spec:
 		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
 		Then().
 		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
-			consume := nodeByName(status, "consume")
+			consume := status.Nodes.FindByDisplayName("consume")
 			require.NotNil(t, consume)
 			require.NotNil(t, consume.Outputs)
 			require.NotNil(t, consume.Outputs.Result)
@@ -775,7 +766,7 @@ spec:
 		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
 		Then().
 		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
-			read := nodeByName(status, "read")
+			read := status.Nodes.FindByDisplayName("read")
 			require.NotNil(t, read)
 			require.NotNil(t, read.Outputs)
 			require.NotNil(t, read.Outputs.Result)
@@ -806,7 +797,7 @@ spec:
 		WaitForWorkflow(fixtures.ToBeFailed, actorTimeout).
 		Then().
 		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
-			n := nodeByName(status, metadata.Name)
+			n := status.Nodes.FindByDisplayName(metadata.Name)
 			require.NotNil(t, n)
 			assert.Equal(t, wfv1.NodeFailed, n.Phase)
 			assert.Equal(t, "main: Error (exit code 1)", n.Message)
@@ -844,7 +835,7 @@ spec:
 		WaitForWorkflow(fixtures.ToBeFailed, actorTimeout).
 		Then().
 		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
-			n := nodeByName(status, metadata.Name)
+			n := status.Nodes.FindByDisplayName(metadata.Name)
 			require.NotNil(t, n)
 			assert.Equal(t, wfv1.NodeFailed, n.Phase)
 			assert.NotEmpty(t, n.Message)
@@ -891,7 +882,7 @@ spec:
 		When().
 		SubmitWorkflow().
 		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
-			n := nodeByName(&wf.Status, wf.Name)
+			n := wf.Status.Nodes.FindByDisplayName(wf.Name)
 			return n != nil && n.Phase == wfv1.NodeRunning && n.ActorTask != nil, "the actor step to run"
 		}), actorTimeout).
 		Wait(5*time.Second).
@@ -899,13 +890,13 @@ spec:
 		WaitForWorkflow(fixtures.ToBeFailed, actorTimeout).
 		Then().
 		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
-			main := nodeByName(status, metadata.Name)
+			main := status.Nodes.FindByDisplayName(metadata.Name)
 			require.NotNil(t, main)
 			assert.Equal(t, wfv1.NodeFailed, main.Phase)
-			exit := nodeByName(status, metadata.Name+".onExit")
+			exit := status.Nodes.FindByDisplayName(metadata.Name+".onExit")
 			require.NotNil(t, exit)
 			assert.Equal(t, wfv1.NodeSucceeded, exit.Phase)
-			read := nodeByName(status, "read")
+			read := status.Nodes.FindByDisplayName("read")
 			require.NotNil(t, read)
 			require.NotNil(t, read.Outputs)
 			require.NotNil(t, read.Outputs.Result)
@@ -934,7 +925,7 @@ spec:
 		When().
 		SubmitWorkflow().
 		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
-			n := nodeByName(&wf.Status, wf.Name)
+			n := wf.Status.Nodes.FindByDisplayName(wf.Name)
 			ok := n != nil && n.Phase == wfv1.NodeRunning && n.ActorTask != nil && len(wf.Status.Actors) == 1
 			if ok {
 				atespace, name = wf.Status.Actors[0].Scope, wf.Status.Actors[0].Name
@@ -947,7 +938,7 @@ spec:
 		WaitForWorkflow(fixtures.ToBeErrored, actorTimeout).
 		Then().
 		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
-			n := nodeByName(status, metadata.Name)
+			n := status.Nodes.FindByDisplayName(metadata.Name)
 			require.NotNil(t, n)
 			assert.Equal(t, wfv1.NodeError, n.Phase)
 			assert.Equal(t, "actor crashed: out of memory", n.Message)
@@ -1004,7 +995,7 @@ spec:
 		Then().
 		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
 			for name, want := range map[string]string{"default": "workload=argo-e2e", "large": "size=large,workload=argo-e2e"} {
-				n := nodeByName(status, name)
+				n := status.Nodes.FindByDisplayName(name)
 				require.NotNil(t, n, name)
 				require.NotNil(t, n.Outputs, name)
 				require.NotNil(t, n.Outputs.Result, name)

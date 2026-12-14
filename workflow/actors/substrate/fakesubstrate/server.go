@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"net"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -315,17 +314,6 @@ func checkRef(field string, r *ateapi.ObjectRef) error {
 	return checkName(field+".name", r.GetName())
 }
 
-func (s *Server) GetAtespace(_ context.Context, req *ateapi.GetAtespaceRequest) (*ateapi.Atespace, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a, ok := s.atespaces[req.GetAtespace().GetName()]
-	if !ok {
-		// controlapi/atespace.go
-		return nil, notFound("Atespace %s not found", req.GetAtespace().GetName())
-	}
-	return proto.CloneOf(a), nil
-}
-
 func (s *Server) CreateActorTemplate(_ context.Context, req *ateapi.CreateActorTemplateRequest) (*ateapi.ActorTemplate, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -503,43 +491,6 @@ func (s *Server) GetActorTemplate(_ context.Context, req *ateapi.GetActorTemplat
 	return proto.CloneOf(s.templates[k]), nil
 }
 
-func (s *Server) ListActorTemplates(_ context.Context, req *ateapi.ListActorTemplatesRequest) (*ateapi.ListActorTemplatesResponse, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	page, next, err := paginate(names(s.templates, req.GetAtespace()), req.GetOptions())
-	if err != nil {
-		return nil, err
-	}
-	resp := &ateapi.ListActorTemplatesResponse{NextPageToken: next}
-	for _, n := range page {
-		resp.ActorTemplates = append(resp.ActorTemplates, proto.CloneOf(s.templates[key{req.GetAtespace(), n}]))
-	}
-	return resp, nil
-}
-
-// paginate returns one page of sorted names, and the token of the next page.
-// The fake lists one atespace only; Substrate also lists across atespaces.
-func paginate(all []string, opts *ateapi.ListOptions) ([]string, string, error) {
-	start := 0
-	if tok := opts.GetPageToken(); tok != "" {
-		n, err := strconv.Atoi(tok)
-		if err != nil || n < 0 || n > len(all) {
-			return nil, "", invalid("options.page_token: invalid")
-		}
-		start = n
-	}
-	size := int(opts.GetPageSize())
-	if size <= 0 {
-		size = 2 // small, so callers' paging is exercised
-	}
-	end := min(start+size, len(all))
-	next := ""
-	if end < len(all) {
-		next = strconv.Itoa(end)
-	}
-	return all[start:end], next, nil
-}
-
 func (s *Server) CreateActor(_ context.Context, req *ateapi.CreateActorRequest) (*ateapi.Actor, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -622,20 +573,6 @@ func (s *Server) GetActor(_ context.Context, req *ateapi.GetActorRequest) (*atea
 		return nil, err
 	}
 	return proto.CloneOf(a), nil
-}
-
-func (s *Server) ListActors(_ context.Context, req *ateapi.ListActorsRequest) (*ateapi.ListActorsResponse, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	page, next, err := paginate(names(s.actors, req.GetAtespace()), req.GetOptions())
-	if err != nil {
-		return nil, err
-	}
-	resp := &ateapi.ListActorsResponse{NextPageToken: next}
-	for _, n := range page {
-		resp.Actors = append(resp.Actors, proto.CloneOf(s.actors[key{req.GetAtespace(), n}]))
-	}
-	return resp, nil
 }
 
 func (s *Server) ResumeActor(_ context.Context, req *ateapi.ResumeActorRequest) (*ateapi.ResumeActorResponse, error) {

@@ -54,10 +54,10 @@ func TestActorRuntimeFromConfig(t *testing.T) {
 		info := ActorRuntimeFromConfig(cfg)
 		assert.True(t, info.Configured)
 		require.Len(t, info.Namespaces, 2)
-		assert.Equal(t, "4", info.Namespaces["team-a"].MaxCPU.String())
-		assert.Nil(t, info.Namespaces["team-a"].MaxMemory)
-		assert.Equal(t, "4", info.Namespaces["team-b"].MaxCPU.String())
-		assert.Equal(t, "2Gi", info.Namespaces["team-b"].MaxMemory.String())
+		assert.Equal(t, "4", info.Namespaces["team-a"].Max.CPU.String())
+		assert.Nil(t, info.Namespaces["team-a"].Max.Memory)
+		assert.Equal(t, "4", info.Namespaces["team-b"].Max.CPU.String())
+		assert.Equal(t, "2Gi", info.Namespaces["team-b"].Max.Memory.String())
 	})
 }
 

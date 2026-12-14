@@ -264,7 +264,7 @@ spec:
 		When().
 		SubmitWorkflow().
 		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
-			approve := nodeByName(&wf.Status, "approve")
+			approve := wf.Status.Nodes.FindByDisplayName("approve")
 			ok := approve != nil && approve.Phase == wfv1.NodeRunning && len(wf.Status.Actors) == 1 && wf.Status.Actors[0].State == wfv1.ActorSuspended
 			if ok {
 				name, atespace, actor = wf.Name, wf.Status.Actors[0].Scope, wf.Status.Actors[0].Name
@@ -285,8 +285,8 @@ spec:
 		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
 			assert.NotContains(t, metadata.Finalizers, common.FinalizerActors, "a released actor does not hold the workflow")
 			var investigate, fix agentMemory
-			lastJSON(t, nodeByName(status, "investigate"), &investigate)
-			lastJSON(t, nodeByName(status, "fix"), &fix)
+			lastJSON(t, status.Nodes.FindByDisplayName("investigate"), &investigate)
+			lastJSON(t, status.Nodes.FindByDisplayName("fix"), &fix)
 			assert.Equal(t, []string{"bug: add() subtracts b from a"}, investigate.Told)
 			assert.Equal(t, investigate.PID, fix.PID, "the same agent process answers after the approval")
 			assert.Equal(t, []string{"bug: add() subtracts b from a", "approved: give the fix"}, fix.Told, "the agent remembers the investigation")
@@ -359,7 +359,7 @@ spec:
 		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
 			const original = "def parse_duration(text): return int(text[:-1])"
 			var setup agentMemory
-			lastJSON(t, nodeByName(status, "setup"), &setup)
+			lastJSON(t, status.Nodes.FindByDisplayName("setup"), &setup)
 			studied := []string{"studied duration.py: it fails on 1h30m"}
 			assert.Equal(t, studied, setup.Told)
 			approaches := map[string]bool{}
@@ -386,7 +386,7 @@ spec:
 				File   string      `json:"file"`
 				Files  []string    `json:"files"`
 			}
-			lastJSON(t, nodeByName(status, "review"), &review)
+			lastJSON(t, status.Nodes.FindByDisplayName("review"), &review)
 			assert.Equal(t, setup.PID, review.Memory.PID)
 			assert.Equal(t, studied, review.Memory.Told, "no fork changed the original's memory")
 			assert.Equal(t, original, review.File, "no fork changed the original's files")
@@ -447,7 +447,7 @@ spec:
 		When().
 		SubmitWorkflow().
 		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
-			n := nodeByName(&wf.Status, "migrate(0)")
+			n := wf.Status.Nodes.FindByDisplayName("migrate(0)")
 			ok := n != nil && n.Phase == wfv1.NodeRunning && n.ActorTask != nil && len(wf.Status.Actors) == 1
 			if ok {
 				name, atespace, actor = wf.Name, wf.Status.Actors[0].Scope, wf.Status.Actors[0].Name
@@ -458,7 +458,7 @@ spec:
 			// Give the attempt time to tell the agent and leave its marker
 			// file: it then sleeps.
 			s.eventually(name, "the first attempt of migrate to run for 15s", func(wf *wfv1.Workflow) bool {
-				n := nodeByName(&wf.Status, "migrate(0)")
+				n := wf.Status.Nodes.FindByDisplayName("migrate(0)")
 				return n != nil && n.Phase == wfv1.NodeRunning && time.Since(n.StartedAt.Time) > 15*time.Second
 			})
 			t := s.T()
@@ -472,8 +472,8 @@ spec:
 		Then().
 		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
 			var investigate agentMemory
-			lastJSON(t, nodeByName(status, "investigate"), &investigate)
-			first := nodeByName(status, "migrate(0)")
+			lastJSON(t, status.Nodes.FindByDisplayName("investigate"), &investigate)
+			first := status.Nodes.FindByDisplayName("migrate(0)")
 			require.NotNil(t, first)
 			assert.Equal(t, wfv1.NodeError, first.Phase, "the attempt whose worker died")
 			assert.Contains(t, first.Message, "actor crashed")
@@ -482,7 +482,7 @@ spec:
 				Before  agentMemory `json:"before"`
 				Disk    []string    `json:"disk"`
 			}
-			lastJSON(t, nodeByName(status, "migrate(1)"), &retry)
+			lastJSON(t, status.Nodes.FindByDisplayName("migrate(1)"), &retry)
 			assert.Equal(t, 1, retry.Attempt)
 			assert.Equal(t, investigate.PID, retry.Before.PID, "the retry talks to the agent process as checkpointed")
 			assert.Equal(t, investigate.Told, retry.Before.Told, "the agent remembers the investigation, and nothing of the attempt that died")
@@ -556,7 +556,7 @@ spec:
 		WaitForWorkflow(fixtures.ToBeCompleted, actorTimeout).
 		Then().
 		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
-			n := nodeByName(status, "call")
+			n := status.Nodes.FindByDisplayName("call")
 			require.NotNil(t, n)
 			require.Equal(t, wfv1.NodeSucceeded, n.Phase, "the actor could not reach %s: %s", host, n.Message)
 			var got struct {

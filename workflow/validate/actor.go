@@ -1,12 +1,12 @@
 package validate
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 
 	apiv1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/argoproj/argo-workflows/v4/config"
 	"github.com/argoproj/argo-workflows/v4/errors"
@@ -46,11 +46,10 @@ func (i *ActorRuntimeInfo) namespace(namespace string) (ActorNamespaceLimits, bo
 	return ActorNamespaceLimits{}, false
 }
 
-// ActorNamespaceLimits are the largest actor a namespace's steps may ask
-// for, nil for no cap, and the worker pools they may pick.
+// ActorNamespaceLimits are the sizes of a namespace's actors, and the worker
+// pools its steps may pick.
 type ActorNamespaceLimits struct {
-	MaxCPU    *resource.Quantity
-	MaxMemory *resource.Quantity
+	config.ActorLimit
 	// WorkerPools are the names in actors.substrate.workerPools the
 	// namespace's workflows may pick with the actor-pool annotation.
 	WorkerPools []string
@@ -69,8 +68,7 @@ func ActorRuntimeFromConfig(cfg *config.ActorsConfig) *ActorRuntimeInfo {
 	}
 	info := &ActorRuntimeInfo{Configured: true, Namespaces: map[string]ActorNamespaceLimits{}}
 	limitsOf := func(namespace string) ActorNamespaceLimits {
-		limits := cfg.Limits.For(namespace)
-		return ActorNamespaceLimits{MaxCPU: limits.Max.CPU, MaxMemory: limits.Max.Memory, WorkerPools: cfg.Substrate.WorkerPoolsFor(namespace)}
+		return ActorNamespaceLimits{ActorLimit: cfg.Limits.For(namespace), WorkerPools: cfg.Substrate.WorkerPoolsFor(namespace)}
 	}
 	if cfg.Substrate.MapsAnyNamespace() {
 		info.AnyNamespace = limitsOf
@@ -82,10 +80,28 @@ func ActorRuntimeFromConfig(cfg *config.ActorsConfig) *ActorRuntimeInfo {
 	return info
 }
 
-// actorRuntimeNotConfigured is check E1's message, with the reason the
-// runtime is missing if one is known.
+// ActorRuntimeNotConfiguredMessage refuses an actor template when the
+// workflow controller has no actor runtime.
+const ActorRuntimeNotConfiguredMessage = "actor templates are not available: the workflow controller has no actor runtime configured (actors.substrate in workflow-controller-configmap)"
+
+// ActorImageNotPinnedMessage refuses the actor image of template, which is
+// not pinned by digest.
+// Its example is the image cut at its "@".
+func ActorImageNotPinnedMessage(template, image string) string {
+	name, _, _ := strings.Cut(image, "@")
+	return fmt.Sprintf("templates.%s.actor.image %q must be pinned by digest, for example %s@sha256:<digest>", template, image, name)
+}
+
+// ActorNamespaceNotMappedMessage refuses actor templates in a namespace
+// that the actor runtime does not map to an atespace.
+func ActorNamespaceNotMappedMessage(namespace string) string {
+	return fmt.Sprintf("actor templates are not available in namespace %q: it is not mapped to an atespace in actors.substrate.atespaces", namespace)
+}
+
+// actorRuntimeNotConfigured is ActorRuntimeNotConfiguredMessage, with the
+// reason the runtime is missing if one is known.
 func actorRuntimeNotConfigured(reason string) error {
-	msg := "actor templates are not available: the workflow controller has no actor runtime configured (actors.substrate in workflow-controller-configmap)"
+	msg := ActorRuntimeNotConfiguredMessage
 	if reason != "" {
 		msg += ": " + reason
 	}
@@ -165,8 +181,7 @@ func checkActorImage(tmpl *wfv1.Template) error {
 	if image == "" || isTemplated(image) || config.CheckImageDigest(image) == nil {
 		return nil
 	}
-	name, _, _ := strings.Cut(image, "@")
-	return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.image %q must be pinned by digest, for example %s@sha256:<digest>", tmpl.Name, image, name)
+	return errors.New(errors.CodeBadRequest, ActorImageNotPinnedMessage(tmpl.Name, image))
 }
 
 // checkActorEnv refuses env values from a source (E9).
@@ -279,22 +294,15 @@ func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error 
 	namespace := tctx.wf.Namespace
 	limits, ok := rt.namespace(namespace)
 	if !ok {
-		return errors.Errorf(errors.CodeBadRequest, "actor templates are not available in namespace %q: it is not mapped to an atespace in actors.substrate.atespaces", namespace)
+		return errors.New(errors.CodeBadRequest, ActorNamespaceNotMappedMessage(namespace))
 	}
-	for _, c := range []struct {
-		name apiv1.ResourceName
-		max  *resource.Quantity
-		key  string
-	}{
-		{apiv1.ResourceCPU, limits.MaxCPU, "max cpu"},
-		{apiv1.ResourceMemory, limits.MaxMemory, "max memory"},
-	} {
-		if c.max == nil {
+	for _, name := range []apiv1.ResourceName{apiv1.ResourceCPU, apiv1.ResourceMemory} {
+		q, field, ok := actors.SizeField(tmpl.Actor.Resources, name)
+		if !ok {
 			continue
 		}
-		q, field, ok := actors.SizeField(tmpl.Actor.Resources, c.name)
-		if ok && q.Cmp(*c.max) > 0 {
-			return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.resources.%s.%s %s exceeds the maximum actor size for namespace %q (%s: %s)", tmpl.Name, field, c.name, q.String(), namespace, c.key, c.max.String())
+		if limit, over := limits.Exceeds(name, q); over {
+			return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.resources.%s.%s %s exceeds the maximum actor size for namespace %q (max %s: %s)", tmpl.Name, field, name, q.String(), namespace, name, limit.String())
 		}
 	}
 	return tctx.checkActorPool(tmpl, namespace, limits.WorkerPools)
