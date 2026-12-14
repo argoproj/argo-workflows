@@ -181,7 +181,7 @@ func TestTryAcquireSurfacesSerializationConflict(t *testing.T) {
 				assert.NotContains(t, mem.lockHolder, holderKey, "a failed transaction must not keep the in-memory lock")
 				pending, err := mem.getCurrentPending(ctx)
 				require.NoError(t, err)
-				assert.Contains(t, pending, holderKey, "the holder must wait in the queue again")
+				assert.NotContains(t, pending, holderKey, "a failed acquire must not leave an unrecorded queue entry")
 			})
 		})
 	}

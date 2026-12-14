@@ -41,6 +41,7 @@ func TestInitManagersStaleHoldParallelism(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cancel, controller := newController(ctx, func(c *WorkflowController) {
 				c.Config.Parallelism = 1
+				c.namespace = "default"
 			})
 			defer cancel()
 
