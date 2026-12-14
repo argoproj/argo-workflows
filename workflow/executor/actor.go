@@ -199,15 +199,15 @@ func (we *WorkflowExecutor) checkOutputPaths() error {
 }
 
 // checkActorArtifacts fails for an artifact argo-agent didn't give a
-// pre-signed URL: an actor holds no credentials, so it can load and save
-// nothing else. An input artifact replaces what is at its path, as in a
-// pod.
+// pre-signed URL, other than a raw input, whose data is in the template:
+// an actor holds no credentials, so it can load and save nothing else. An
+// input artifact replaces what is at its path, as in a pod.
 func (we *WorkflowExecutor) checkActorArtifacts() error {
 	for _, a := range we.Template.Inputs.Artifacts {
 		if !a.HasLocationOrKey() && a.Optional {
 			continue
 		}
-		if a.HTTP == nil {
+		if a.HTTP == nil && a.Raw == nil {
 			return fmt.Errorf("input artifact %q: argo-agent gives an actor's artifacts as pre-signed URLs, and gave this one none", a.Name)
 		}
 	}

@@ -220,7 +220,7 @@ func checkActorTemplateFields(tmpl *wfv1.Template) error {
 }
 
 // checkActorNotImplemented refuses what actor templates don't support yet:
-// literal artifacts other than s3 (E15) and memoize (E16).
+// literal artifacts other than s3, or raw inputs (E15), and memoize (E16).
 func checkActorNotImplemented(tmpl *wfv1.Template) error {
 	prefix := "templates." + tmpl.Name
 	if tmpl.ArchiveLocation != nil {
@@ -229,6 +229,11 @@ func checkActorNotImplemented(tmpl *wfv1.Template) error {
 		}
 	}
 	for _, art := range tmpl.Inputs.Artifacts {
+		// A raw input artifact's data is in the template, so it needs no
+		// store.
+		if art.Raw != nil {
+			continue
+		}
 		if err := checkActorArtifactKind(prefix+".inputs.artifacts."+art.Name, &art.ArtifactLocation); err != nil {
 			return err
 		}
@@ -252,7 +257,7 @@ func checkActorArtifactKind(path string, l *wfv1.ArtifactLocation) error {
 	if kind == "" || kind == "s3" {
 		return nil
 	}
-	return errors.Errorf(errors.CodeBadRequest, "%s: %s artifacts are not implemented yet for actor templates; only s3 is supported", path, kind)
+	return errors.Errorf(errors.CodeBadRequest, "%s: %s artifacts are not implemented yet for actor templates; only s3, and raw for inputs, are supported", path, kind)
 }
 
 // checkActorRuntime runs the checks that depend on the controller's actor

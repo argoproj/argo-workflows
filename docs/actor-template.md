@@ -198,7 +198,7 @@ No field is accepted and then ignored.
 | Field | Actor step |
 |---|---|
 | `inputs.parameters`, `outputs.parameters` (`valueFrom.path`), `outputs.result`, `outputs.exitCode`, `synchronization`, `metrics`, `pendingTimeout` | As for a pod. |
-| `inputs.artifacts`, `outputs.artifacts`, `archiveLocation` | S3 only, by pre-signed URL: no credential enters the actor. A literal location of another kind is refused at submit, and an artifact repository of another kind at the workflow's first reconcile. S3 settings a pre-signed URL cannot honour (see [Limitations](#limitations)) error the node when argo-agent hands the step out. |
+| `inputs.artifacts`, `outputs.artifacts`, `archiveLocation` | S3 by pre-signed URL, so no credential enters the actor, and raw input artifacts, whose data is in the workflow. A literal location of another kind, including a raw output, is refused at submit, and an artifact repository of another kind at the workflow's first reconcile. S3 settings a pre-signed URL cannot honour (see [Limitations](#limitations)) error the node when argo-agent hands the step out. |
 | `archiveLogs` on the template, in `spec`, or in the artifact repository | As for a pod: the step's log is archived as its `main-logs` artifact, S3 only, by pre-signed URL. |
 | `timeout`, `activeDeadlineSeconds`, `spec.activeDeadlineSeconds`, `retryStrategy.backoff.maxDuration` | The earliest is sent with the step as one deadline. The step's processes are stopped at the deadline, and killed 30 seconds later. Time spent `Pending` counts towards `timeout`. |
 | `retryStrategy` | As for a pod, except `affinity`, which is refused. Each retry restarts from a checkpoint. |
@@ -393,7 +393,7 @@ Set the [`COMPLETED_REQUEUE_TIME_MS`](environment-variables.md#completed_requeue
 
 Artifacts:
 
-* S3 only, with access keys in a Secret that the workflow's ServiceAccount can read.
+* S3 only, with access keys in a Secret that the workflow's ServiceAccount can read, apart from raw input artifacts, which need no artifact repository.
   IRSA, workload identity, `useSDKCreds`, `roleARN`, `caSecret`, encryption, `createBucketIfNotPresent`, and `archive: none` (directory) artifacts error the node when argo-agent hands the step out, since a pre-signed URL is one object.
 * At most 5GB per output artifact.
 * Outputs are signed when the step is handed out, so a step that runs longer than `actors.signedURLLifetime` (default 6h) or its deadline cannot save its outputs.

@@ -671,6 +671,52 @@ spec:
 		})
 }
 
+// TestActorRawInputArtifact checks that a raw input artifact, given as an
+// argument or declared on the template, reaches the actor without an
+// artifact store.
+func (s *ActorsSuite) TestActorRawInputArtifact() {
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-raw-input-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: read
+        template: read
+        arguments:
+          artifacts:
+          - name: prompt
+            raw:
+              data: write a haiku
+  - name: read
+    inputs:
+      artifacts:
+      - name: prompt
+        path: /tmp/prompt.txt
+      - name: style
+        path: /tmp/style.txt
+        raw:
+          data: terse
+    actor:
+      image: `+actorImage+`
+      command: [sh, -c, 'echo "$(cat /tmp/prompt.txt), $(cat /tmp/style.txt)"']
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			read := nodeByName(status, "read")
+			require.NotNil(t, read)
+			require.NotNil(t, read.Outputs)
+			require.NotNil(t, read.Outputs.Result)
+			assert.Equal(t, "write a haiku, terse", *read.Outputs.Result)
+		})
+}
+
 // TestActorArchiveLogs checks that a failing actor step's stdout and
 // stderr are archived, through a pre-signed URL, as its main-logs artifact,
 // at the key a pod's log would have.

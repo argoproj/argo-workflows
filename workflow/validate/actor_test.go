@@ -302,19 +302,31 @@ func TestActorTemplateChecks(t *testing.T) {
 			func(wf *wfv1.Workflow) {
 				tmplNamed(wf, "agent").Outputs.Artifacts = []wfv1.Artifact{{Name: "report", Path: "/tmp/r", ArtifactLocation: wfv1.ArtifactLocation{GCS: &wfv1.GCSArtifact{Key: "r"}}}}
 			},
-			"templates.agent.outputs.artifacts.report: gcs artifacts are not implemented yet for actor templates; only s3 is supported",
+			"templates.agent.outputs.artifacts.report: gcs artifacts are not implemented yet for actor templates; only s3, and raw for inputs, are supported",
 		},
 		"E15 input artifact": {
 			func(wf *wfv1.Workflow) {
 				tmplNamed(wf, "agent").Inputs.Artifacts = []wfv1.Artifact{{Name: "src", Path: "/src", ArtifactLocation: wfv1.ArtifactLocation{Git: &wfv1.GitArtifact{Repo: "https://example.com/r.git"}}}}
 			},
-			"templates.agent.inputs.artifacts.src: git artifacts are not implemented yet for actor templates; only s3 is supported",
+			"templates.agent.inputs.artifacts.src: git artifacts are not implemented yet for actor templates; only s3, and raw for inputs, are supported",
 		},
 		"E15 archiveLocation": {
 			func(wf *wfv1.Workflow) {
 				tmplNamed(wf, "agent").ArchiveLocation = &wfv1.ArtifactLocation{Azure: &wfv1.AzureArtifact{Blob: "b"}}
 			},
-			"templates.agent.archiveLocation: azure artifacts are not implemented yet for actor templates; only s3 is supported",
+			"templates.agent.archiveLocation: azure artifacts are not implemented yet for actor templates; only s3, and raw for inputs, are supported",
+		},
+		"E15 raw output artifact": {
+			func(wf *wfv1.Workflow) {
+				tmplNamed(wf, "agent").Outputs.Artifacts = []wfv1.Artifact{{Name: "report", Path: "/tmp/r", ArtifactLocation: wfv1.ArtifactLocation{Raw: &wfv1.RawArtifact{Data: "x"}}}}
+			},
+			"templates.agent.outputs.artifacts.report: raw artifacts are not implemented yet for actor templates",
+		},
+		"E15 http input artifact": {
+			func(wf *wfv1.Workflow) {
+				tmplNamed(wf, "agent").Inputs.Artifacts = []wfv1.Artifact{{Name: "src", Path: "/src", ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: "http://example.com/x"}}}}
+			},
+			"templates.agent.inputs.artifacts.src: http artifacts are not implemented yet for actor templates",
 		},
 		"output parameter without path": {
 			func(wf *wfv1.Workflow) {

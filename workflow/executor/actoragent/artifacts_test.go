@@ -101,6 +101,22 @@ func TestPrepareSignsS3Artifacts(t *testing.T) {
 	assert.Equal(t, "/my-bucket/my-wf/my-node/raw.tgz", raw.Path)
 }
 
+// TestPrepareKeepsRawInputs checks that a raw input artifact reaches the
+// actor as it is, and that a raw output is still refused.
+func TestPrepareKeepsRawInputs(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	tmpl := artifactTemplate(s3Bucket("minio.argo:9000", "us-east-1", true))
+	raw := wfv1.Artifact{Name: "prompt", Path: "/work/prompt", ArtifactLocation: wfv1.ArtifactLocation{Raw: &wfv1.RawArtifact{Data: "hello"}}}
+	tmpl.Inputs.Artifacts = append(tmpl.Inputs.Artifacts, raw)
+	require.NoError(t, newSigner(s3Keys()).prepare(ctx, &tmpl, time.Hour, time.Hour))
+	assert.Equal(t, raw, tmpl.Inputs.Artifacts[2])
+	parseURL(t, tmpl.Inputs.Artifacts[0])
+
+	tmpl = artifactTemplate(s3Bucket("minio.argo:9000", "us-east-1", true))
+	tmpl.Outputs.Artifacts[0].ArtifactLocation = wfv1.ArtifactLocation{Raw: &wfv1.RawArtifact{Data: "x"}}
+	require.ErrorContains(t, newSigner(s3Keys()).prepare(ctx, &tmpl, time.Hour, time.Hour), `output artifact "out": key unsupported: cannot set key for raw artifact`)
+}
+
 func TestPrepareSecureAndAWSDefaultEndpoint(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	for _, tc := range []struct {

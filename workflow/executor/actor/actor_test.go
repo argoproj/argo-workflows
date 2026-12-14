@@ -460,6 +460,23 @@ func TestRun_RefusesArtifactWithoutURL(t *testing.T) {
 	assert.Contains(t, got.result.Message, `output artifact "data": argo-agent gives an actor's artifacts as pre-signed URLs, and gave this one none`)
 }
 
+// TestRun_LoadsRawInputArtifact checks that a raw input artifact, whose
+// data is in the template, is written to its path.
+func TestRun_LoadsRawInputArtifact(t *testing.T) {
+	agent := newFakeAgent(t)
+	startActor(t, agent, time.Second)
+	in := filepath.Join(t.TempDir(), "prompt.txt")
+	task := shellTask("wf-1", `grep -qx "write a haiku" "$IN"`, apiv1.EnvVar{Name: "IN", Value: in})
+	task.Template.Inputs.Artifacts = []wfv1.Artifact{{
+		Name: "prompt", Path: in,
+		ArtifactLocation: wfv1.ArtifactLocation{Raw: &wfv1.RawArtifact{Data: "write a haiku\n"}},
+	}}
+	agent.offers <- task
+
+	got := agent.nextResult(t)
+	require.Equal(t, wfv1.NodeSucceeded, got.result.Phase, got.result.Message)
+}
+
 // TestRun_InputReplacesExistingPath checks that an input artifact replaces
 // what an earlier step in the actor left at its path, as in a pod.
 func TestRun_InputReplacesExistingPath(t *testing.T) {

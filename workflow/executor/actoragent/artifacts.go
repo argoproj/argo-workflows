@@ -82,12 +82,16 @@ func (a *artifactSigner) urlLifetime(deadline time.Time, grace time.Duration) ti
 // lifetime. If tmpl archives its logs, its archive location becomes the
 // URL of main's log, signed for logLifetime, which the actor's executor
 // saves the log to; otherwise it is removed, as an actor doesn't use it.
-// It fails, naming the artifact, for any other kind of artifact and any S3
+// A raw input artifact is left as it is: its data is in the template. It
+// fails, naming the artifact, for any other kind of artifact and any S3
 // store whose credentials aren't access keys from Secrets.
 func (a *artifactSigner) prepare(ctx context.Context, tmpl *wfv1.Template, lifetime, logLifetime time.Duration) error {
 	keys := secretCache{}
 	for i := range tmpl.Inputs.Artifacts {
 		art := &tmpl.Inputs.Artifacts[i]
+		if art.Raw != nil {
+			continue
+		}
 		loc, err := inputLocation(tmpl, art)
 		if err != nil {
 			return err

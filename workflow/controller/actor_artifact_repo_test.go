@@ -27,6 +27,20 @@ var artifactSteps = actorWorkflow(`
         path: /tmp/out
 `)
 
+// rawInputSteps has an actor step whose only artifact is a raw input.
+var rawInputSteps = actorWorkflow(`
+  - name: main
+    actor:
+      image: ` + actorImage + `
+      command: [true]
+    inputs:
+      artifacts:
+      - name: prompt
+        path: /tmp/prompt
+        raw:
+          data: hello
+`)
+
 var testS3Repository = &wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{S3Bucket: wfv1.S3Bucket{
 	Bucket:   "my-bucket",
 	Endpoint: "minio.example.com:9000",
@@ -76,6 +90,7 @@ func TestActorArtifactRepositoryAccepted(t *testing.T) {
 		{"S3, another egress host", artifactSteps, testS3Repository, "llm.example.com"},
 		// Admin egress rules are for port 443 only.
 		{"S3, an egress host on another port", artifactSteps, testS3Repository, actors.S3EgressRule(testS3Repository.S3.S3Bucket).Host},
+		{"only raw input artifacts", rawInputSteps, &wfv1.ArtifactRepository{GCS: &wfv1.GCSArtifactRepository{GCSBucket: wfv1.GCSBucket{Bucket: "my-bucket"}}}, "llm.example.com"},
 		{"no actor artifacts", keyedSteps, &wfv1.ArtifactRepository{GCS: &wfv1.GCSArtifactRepository{GCSBucket: wfv1.GCSBucket{Bucket: "my-bucket"}}}, "llm.example.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

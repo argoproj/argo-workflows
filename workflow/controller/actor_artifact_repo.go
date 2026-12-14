@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -78,10 +79,12 @@ func (woc *wfOperationCtx) actorTemplatesUseRepository() bool {
 }
 
 // actorTemplateUsesRepository reports whether t is an actor template with
-// input or output artifacts, or one that archives its logs, as a pod would
+// input artifacts other than raw ones, whose data is in the template, or
+// output artifacts, or one that archives its logs, as a pod would
 // (isArchiveLogs).
 func (woc *wfOperationCtx) actorTemplateUsesRepository(t *wfv1.Template) bool {
-	return t.Actor != nil && (len(t.Inputs.Artifacts) > 0 || len(t.Outputs.Artifacts) > 0 || isArchiveLogs(woc.artifactRepository, &woc.execWf.Spec, t))
+	notRaw := func(a wfv1.Artifact) bool { return a.Raw == nil }
+	return t.Actor != nil && (slices.ContainsFunc(t.Inputs.Artifacts, notRaw) || len(t.Outputs.Artifacts) > 0 || isArchiveLogs(woc.artifactRepository, &woc.execWf.Spec, t))
 }
 
 // artifactRepositoryName names the workflow's artifact repository in a
