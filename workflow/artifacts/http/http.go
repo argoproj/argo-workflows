@@ -191,7 +191,7 @@ func (h *ArtifactDriver) Save(ctx context.Context, path string, outputArtifact *
 		// reports it when it reads the body.
 		if size == 0 {
 			var first [1]byte
-			if n, err := f.Read(first[:]); n > 0 || err != io.EOF {
+			if n, readErr := f.Read(first[:]); n > 0 || readErr != io.EOF {
 				body = io.MultiReader(bytes.NewReader(first[:n]), f)
 				size = -1
 			}
