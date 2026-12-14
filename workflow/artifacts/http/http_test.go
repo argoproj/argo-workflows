@@ -202,6 +202,34 @@ func TestSaveContentLength(t *testing.T) {
 	}
 }
 
+// TestSaveZeroSizeFileWithContent checks that Save uploads the content of a file
+// that reports size zero but is not empty, such as a procfs file.
+func TestSaveZeroSizeFileWithContent(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	const path = "/proc/self/cmdline"
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Skipf("%s is not available: %v", path, err)
+	}
+	require.Zero(t, info.Size())
+	want, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NotEmpty(t, want)
+
+	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, []string{"chunked"}, r.TransferEncoding)
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Equal(t, want, body)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer svr.Close()
+
+	driver := &ArtifactDriver{Client: svr.Client()}
+	art := &wfv1.Artifact{ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: svr.URL}}}
+	require.NoError(t, driver.Save(ctx, path, art))
+}
+
 func TestSaveStream(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	content := "streamed artifact content"

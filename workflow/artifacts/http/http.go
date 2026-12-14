@@ -1,6 +1,7 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -179,14 +180,27 @@ func (h *ArtifactDriver) Save(ctx context.Context, path string, outputArtifact *
 		if err != nil {
 			return true, err
 		}
-		req, url, err := h.buildPutRequest(ctx, f, outputArtifact)
-		if err != nil {
-			return true, err
-		}
 		// http.NewRequest only infers the length of in-memory bodies, so without
 		// this the file is sent chunked, which some servers (e.g. S3 pre-signed
 		// URLs) reject.
-		req.ContentLength = info.Size()
+		var body io.Reader = f
+		size := info.Size()
+		// Some files report size zero but have content (e.g. procfs), so read one
+		// byte to tell an empty file from one of unknown length, which is sent
+		// chunked. A read error other than EOF is also sent chunked, so the client
+		// reports it when it reads the body.
+		if size == 0 {
+			var first [1]byte
+			if n, err := f.Read(first[:]); n > 0 || err != io.EOF {
+				body = io.MultiReader(bytes.NewReader(first[:n]), f)
+				size = -1
+			}
+		}
+		req, url, err := h.buildPutRequest(ctx, body, outputArtifact)
+		if err != nil {
+			return true, err
+		}
+		req.ContentLength = size
 		// we set the GetBody func of the request in order to enable following 307 POST/PUT redirects, needed e.g. for webHDFS
 		req.GetBody = func() (io.ReadCloser, error) {
 			return os.Open(cleanPath)
