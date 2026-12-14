@@ -893,7 +893,7 @@ spec:
 			main := status.Nodes.FindByDisplayName(metadata.Name)
 			require.NotNil(t, main)
 			assert.Equal(t, wfv1.NodeFailed, main.Phase)
-			exit := status.Nodes.FindByDisplayName(metadata.Name+".onExit")
+			exit := status.Nodes.FindByDisplayName(metadata.Name + ".onExit")
 			require.NotNil(t, exit)
 			assert.Equal(t, wfv1.NodeSucceeded, exit.Phase)
 			read := status.Nodes.FindByDisplayName("read")
