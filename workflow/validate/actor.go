@@ -148,7 +148,8 @@ func (tctx *templateValidationCtx) validateActorTemplate(tmpl *wfv1.Template) er
 	return nil
 }
 
-// checkActorCreation checks the command and the creation fields (E3-E7).
+// checkActorCreation checks the command and the fields that say how the
+// actor is created.
 func checkActorCreation(tmpl *wfv1.Template) error {
 	a := tmpl.Actor
 	prefix := "templates." + tmpl.Name + ".actor"
@@ -174,7 +175,7 @@ func hasActorResources(r apiv1.ResourceRequirements) bool {
 	return len(r.Limits) > 0 || len(r.Requests) > 0 || len(r.Claims) > 0
 }
 
-// checkActorImage checks that a literal image is pinned by digest (E8). A
+// checkActorImage checks that a literal image is pinned by digest. A
 // templated one is checked by the controller once substituted.
 func checkActorImage(tmpl *wfv1.Template) error {
 	image := tmpl.Actor.Image
@@ -184,7 +185,7 @@ func checkActorImage(tmpl *wfv1.Template) error {
 	return errors.New(errors.CodeBadRequest, ActorImageNotPinnedMessage(tmpl.Name, image))
 }
 
-// checkActorEnv refuses env values from a source (E9).
+// checkActorEnv refuses env values from a source.
 func checkActorEnv(tmpl *wfv1.Template) error {
 	for i, e := range tmpl.Actor.Env {
 		if e.ValueFrom != nil {
@@ -194,7 +195,7 @@ func checkActorEnv(tmpl *wfv1.Template) error {
 	return nil
 }
 
-// checkActorResources refuses resources other than cpu and memory (E12).
+// checkActorResources refuses resources other than cpu and memory.
 func checkActorResources(tmpl *wfv1.Template) error {
 	r := tmpl.Actor.Resources
 	var found []string
@@ -216,12 +217,12 @@ func checkActorResources(tmpl *wfv1.Template) error {
 }
 
 // checkActorTemplateFields refuses the template fields an actor step can't
-// honour (E10, E11, E20).
+// honour: those with rulePodField in actorFieldPolicies.
 func checkActorTemplateFields(tmpl *wfv1.Template) error {
 	v := reflect.ValueOf(tmpl).Elem()
 	for i := range v.NumField() {
 		name := jsonFieldName(v.Type().Field(i))
-		if actorFieldPolicies["Template."+name].rule == ruleE10 && !v.Field(i).IsZero() {
+		if actorFieldPolicies["Template."+name].rule == rulePodField && !v.Field(i).IsZero() {
 			return errors.Errorf(errors.CodeBadRequest, "templates.%s.%s is not supported for actor templates", tmpl.Name, name)
 		}
 	}
@@ -234,8 +235,9 @@ func checkActorTemplateFields(tmpl *wfv1.Template) error {
 	return nil
 }
 
-// checkActorNotImplemented refuses what actor templates don't support yet:
-// literal artifacts other than s3, or raw inputs (E15), and memoize (E16).
+// checkActorNotImplemented refuses what actor templates don't support:
+// literal artifact locations other than s3, other than raw input artifacts,
+// and memoize.
 func checkActorNotImplemented(tmpl *wfv1.Template) error {
 	prefix := "templates." + tmpl.Name
 	if tmpl.ArchiveLocation != nil {
@@ -276,7 +278,8 @@ func checkActorArtifactKind(path string, l *wfv1.ArtifactLocation) error {
 }
 
 // checkActorRuntime runs the checks that depend on the controller's actor
-// runtime (E1, E2, E13). They are skipped when the runtime is unknown, as in
+// runtime: that one is configured, that the namespace is mapped to an
+// atespace, and that the actor's size and worker pool are allowed. They are skipped when the runtime is unknown, as in
 // offline lint, and for WorkflowTemplates and ClusterWorkflowTemplates, which
 // may be stored before the runtime is set up. The namespace checks are
 // skipped when the namespace isn't known yet.
@@ -326,7 +329,7 @@ func (tctx *templateValidationCtx) checkActorPool(tmpl *wfv1.Template, namespace
 // validateActorSteps runs the checks that need every template the workflow
 // runs, once they have all been validated, on a workflow with an actor
 // template only, so pod-only workflows are never refused for them:
-// spec.templateDefaults.actor (E22). submitted
+// spec.templateDefaults.actor. submitted
 // are the workflow specs the user wrote: the workflow's own and its
 // workflowTemplateRef's. workflowDefaults.spec.templateDefaults.actor is
 // dropped at config load instead.

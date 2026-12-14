@@ -274,8 +274,8 @@ func (h *actorRuntimeHolder) setPrepared(ref actors.ActorRef, prepared bool) {
 	h.preparedActors[ref.String()] = true
 }
 
-// serviceFound reports whether the namespace's argo-agents Service was found
-// in the last actorServiceCheckInterval, and records found as of now.
+// serviceFound reports whether the namespace's argo-agents Service was found,
+// as setServiceFound records, in the actorServiceCheckInterval before now.
 func (h *actorRuntimeHolder) serviceFound(namespace string, now time.Time) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -577,8 +577,8 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 
 	woc.actorAgent = &info
 	if pod, podErr := woc.controller.PodController.GetPod(woc.wf.Namespace, woc.getAgentPodName()); podErr == nil && pod != nil && !agentServesActors(pod) {
-		// It is never replaced, as that would run its HTTP and plugin tasks
-		// again.
+		// It is replaced only once Failed, so a running one would keep
+		// serving the HTTP and plugin tasks it has.
 		return woc.errorActorNode(ctx, node, "the workflow's argo-agent was created while actor templates were not available, so it does not serve actors; use argo resubmit to run the workflow again"), nil
 	}
 	req, refusal := woc.actorStartRequest(rec, a, tmpl, info)

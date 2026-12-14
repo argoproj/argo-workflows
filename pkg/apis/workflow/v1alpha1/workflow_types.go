@@ -559,7 +559,6 @@ func (wfs WorkflowSpec) GetActorGCStrategy() ActorGCStrategy {
 }
 
 // GetArtifactGC returns the ArtifactGC that was defined in the workflow spec. If none was provided, a default value is returned.
-
 func (wfs WorkflowSpec) GetArtifactGC() *ArtifactGC {
 	if wfs.ArtifactGC == nil {
 		return &ArtifactGC{Strategy: ArtifactGCStrategyUndefined}
@@ -2930,7 +2929,6 @@ func (n *NodeStatus) IsActiveSuspendNode() bool {
 	return n.Type == NodeTypeSuspend && n.Phase == NodeRunning
 }
 
-// IsTaskSetNode returns whether this node uses the taskset
 // IsTaskSetNode reports whether the node's task is handed out through the
 // workflow's WorkflowTaskSet: an HTTP, plugin or actor node.
 func (n *NodeStatus) IsTaskSetNode() bool {

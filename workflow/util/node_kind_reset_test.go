@@ -136,3 +136,69 @@ func TestNodeKindMemoizedResubmitReRunsUnfinishedTaskSetNodes(t *testing.T) {
 	assert.False(t, newWf.Status.Nodes.Has(newWf.NodeID(newWf.Name+"[0].plugin")))
 	assert.True(t, newWf.Status.Nodes.Has(newWf.NodeID(newWf.Name+"[0].pod")))
 }
+
+// TestMemoizedResubmitActorPlaceholder pins that a memoized resubmit turns a
+// succeeded actor node into a Skipped placeholder that names the original
+// actor step, not a pod.
+func TestMemoizedResubmitActorPlaceholder(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: wf
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: act
+        template: act
+      - name: pod
+        template: pod
+  - name: act
+    actor:
+      image: busybox@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      command: [true]
+  - name: pod
+    container:
+      image: busybox
+status:
+  phase: Failed
+  nodes:
+    wf:
+      id: wf
+      name: wf
+      type: Steps
+      phase: Failed
+      children: [wf-g]
+    wf-g:
+      id: wf-g
+      name: wf[0]
+      type: StepGroup
+      boundaryID: wf
+      phase: Failed
+      children: [wf-act, wf-pod]
+    wf-act:
+      id: wf-act
+      name: wf[0].act
+      type: Actor
+      templateName: act
+      boundaryID: wf
+      phase: Succeeded
+    wf-pod:
+      id: wf-pod
+      name: wf[0].pod
+      type: Pod
+      templateName: pod
+      boundaryID: wf
+      phase: Failed
+`)
+	newWf, err := FormulateResubmitWorkflow(ctx, wf, true, nil)
+	require.NoError(t, err)
+	act, err := newWf.Status.Nodes.Get(newWf.NodeID(newWf.Name + "[0].act"))
+	require.NoError(t, err)
+	assert.Equal(t, wfv1.NodeTypeSkipped, act.Type)
+	assert.Equal(t, wfv1.NodeSkipped, act.Phase)
+	assert.Equal(t, "original actor step: wf-act", act.Message)
+}

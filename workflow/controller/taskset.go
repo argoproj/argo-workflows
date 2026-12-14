@@ -205,7 +205,7 @@ func (woc *wfOperationCtx) taskSetReconciliation(ctx context.Context) {
 		// fit rather than leave them pending with no message.
 		switch {
 		case argokubeerr.IsRequestEntityTooLargeErr(err):
-			woc.markUnwrittenTaskSetNodesError(ctx, fmt.Errorf("WorkflowTaskSet would exceed the Kubernetes object size limit; reduce the number or size of HTTP and plugin templates running at once: %w", err))
+			woc.markUnwrittenTaskSetNodesError(ctx, fmt.Errorf("WorkflowTaskSet would exceed the Kubernetes object size limit; reduce the number or size of HTTP, plugin and actor templates running at once: %w", err))
 		case errors.Is(err, errPooledTaskSetName):
 			woc.markUnwrittenTaskSetNodesError(ctx, err)
 		}

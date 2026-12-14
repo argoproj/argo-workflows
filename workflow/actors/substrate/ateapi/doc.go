@@ -6,6 +6,4 @@
 // says. ateapi.pb.go and ateapi_grpc.pb.go are generated from it by
 // `make codegen` (buf.gen.yaml). To move to a newer Substrate, copy the
 // proto again, update the tag and commit here, and regenerate.
-//
-// EXPERIMENTAL and not yet functional.
 package ateapi

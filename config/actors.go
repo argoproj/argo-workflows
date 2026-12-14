@@ -18,135 +18,106 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// ActorsConfig configures actor templates: steps that run in long-lived
-// Agent Substrate actors, which keep their memory, processes and files
-// between steps, instead of in pods.
-// Actor templates are available only while `actors.substrate` is set; without
-// it, the workflow controller refuses every workflow with an actor template.
-// The key is parsed strictly: an unknown key or a value of the wrong type
-// stops the workflow controller, as for any other key. A setting that parses
-// but cannot be used leaves actor templates unavailable: the workflow
-// controller logs the error and keeps running.
+// ActorsConfig configures actor templates: steps that run in long-lived Agent Substrate actors, which keep their memory, processes and files between steps, instead of in pods.
+// Actor templates are available only while `actors.substrate` is set; without it, the workflow controller refuses every workflow with an actor template.
+// The key is parsed strictly: an unknown key or a value of the wrong type stops the workflow controller, as for any other key.
+// A setting that parses but cannot be used leaves actor templates unavailable: the workflow controller logs the error and keeps running.
 // The workflow controller applies a changed `actors` key without a restart.
 // See [Actor Templates](https://argo-workflows.readthedocs.io/en/latest/actor-template/) for more details.
 //
-// BETA: off by default, and may change in incompatible ways in future minor
-// releases.
+// BETA: off by default, and may change in incompatible ways in future minor releases.
 type ActorsConfig struct {
-	// Substrate connects the workflow controller to the Agent Substrate that
-	// runs the actors. Required to use actor templates.
+	// Substrate connects the workflow controller to the Agent Substrate that runs the actors.
+	// Required to use actor templates.
 	Substrate *SubstrateConfig `json:"substrate,omitempty"`
 
 	// Limits sizes actors.
 	Limits ActorLimits `json:"limits,omitzero"`
 
-	// SignedURLLifetime is the longest an actor step's pre-signed S3 artifact
-	// URLs stay valid. A step's URLs expire sooner when its deadline, plus
-	// its grace period, comes first. A step with artifacts must finish
-	// within it. It must be between 1m and 168h, the longest S3 allows.
+	// SignedURLLifetime is the longest an actor step's pre-signed S3 artifact URLs stay valid.
+	// A step's URLs expire sooner when its deadline, plus its grace period, comes first.
+	// A step with artifacts must finish within it.
+	// It must be between 1m and 168h, the longest S3 allows.
 	// Default is 6h.
 	SignedURLLifetime *metav1.Duration `json:"signedURLLifetime,omitempty"`
 }
 
-// SubstrateConfig connects the workflow controller to Agent Substrate's
-// control API and says how actors are made.
+// SubstrateConfig connects the workflow controller to Agent Substrate's control API and says how actors are made.
 //
-// BETA. See Config.Actors.
+// BETA.
+// See Config.Actors.
 type SubstrateConfig struct {
-	// Address is the host and port of Agent Substrate's control API, for
-	// example `api.ate-system.svc:443`. Required.
+	// Address is the host and port of Agent Substrate's control API, for example `api.ate-system.svc:443`.
+	// Required.
 	Address string `json:"address,omitempty"`
 
-	// CAFile is the PEM file of the certificate authorities that issue the
-	// control API's TLS certificate. Required.
+	// CAFile is the PEM file of the certificate authorities that issue the control API's TLS certificate.
+	// Required.
 	CAFile string `json:"caFile,omitempty"`
 
-	// TokenFile holds the token the workflow controller presents to the
-	// control API: a projected ServiceAccount token with audience
-	// `api.ate-system.svc`. It is read again for every call, so a rotated
-	// token is picked up. Required.
+	// TokenFile holds the token the workflow controller presents to the control API: a projected ServiceAccount token with audience `api.ate-system.svc`.
+	// It is read again for every call, so a rotated token is picked up.
+	// Required.
 	TokenFile string `json:"tokenFile,omitempty"`
 
-	// CallTimeout is the longest the workflow controller waits for an answer
-	// to a call to the control API: a call that an Agent Substrate that
-	// cannot be reached, or does not answer, leaves unanswered then fails,
-	// and the actor step stays Pending and is retried with backoff. A call
-	// that resumes an actor may take up to 40s, or CallTimeout if longer, and
-	// one that waits for a snapshot to be stored, to fork or checkpoint an
-	// actor, up to 10m. It must be more than 0 and at most 1m. Default is
-	// 10s.
+	// CallTimeout is the longest the workflow controller waits for an answer to a call to the control API: a call that an Agent Substrate that cannot be reached, or does not answer, leaves unanswered then fails, and the actor step stays Pending and is retried with backoff.
+	// A call that resumes an actor may take up to 40s, or CallTimeout if longer, and one that waits for a snapshot to be stored, to fork or checkpoint an actor, up to 10m.
+	// It must be more than 0 and at most 1m.
+	// Default is 10s.
 	CallTimeout *metav1.Duration `json:"callTimeout,omitempty"`
 
-	// Issuer is the issuer of the JWTs that name actors, which argo-agent
-	// verifies. Required.
+	// Issuer is the issuer of the JWTs that name actors, which argo-agent verifies.
+	// Required.
 	Issuer SubstrateIssuer `json:"issuer,omitzero"`
 
-	// ExecutorImage is the argoexec image mounted into every actor to run its
-	// steps. Default is the workflow controller's executor image
-	// (`--executor-image`). Either way it must be pinned by digest, for
-	// example `quay.io/argoproj/argoexec:v4.2.0@sha256:<digest>`: Agent
-	// Substrate requires it, because changing the image invalidates
-	// snapshots. The image is used as given; tags are not resolved.
+	// ExecutorImage is the argoexec image mounted into every actor to run its steps.
+	// Default is the workflow controller's executor image (`--executor-image`).
+	// Either way it must be pinned by digest, for example `quay.io/argoproj/argoexec:v4.2.0@sha256:<digest>`: Agent Substrate requires it, because changing the image invalidates snapshots.
+	// The image is used as given; tags are not resolved.
 	ExecutorImage string `json:"executorImage,omitempty"`
 
 	// executorImageDefaulted says that ExecutorImage is the workflow
 	// controller's executor image, set by WithExecutorImage.
 	executorImageDefaulted bool
 
-	// ClusterDomain is the cluster's DNS domain, which actors reach argo-agent
-	// under, as `<agent>.argo-agents.<namespace>.svc.<clusterDomain>`.
+	// ClusterDomain is the cluster's DNS domain, which actors reach argo-agent under, as `<agent>.argo-agents.<namespace>.svc.<clusterDomain>`.
 	// Default is `cluster.local`.
 	ClusterDomain string `json:"clusterDomain,omitempty"`
 
-	// Atespaces maps each Kubernetes namespace whose workflows may run actor
-	// steps to the Agent Substrate atespace its actors live in. The `"*"`
-	// key maps every namespace not listed, and `{{namespace}}` in an
-	// atespace is replaced by the namespace's name. Unset, it is
-	// `{"*": "{{namespace}}"}`: each namespace's actors live in the
-	// atespace of the same name. Without `"*"`, namespaces not listed cannot
-	// run actor steps. The atespace must exist, and the workflow controller
-	// must be its editor. Never reuse the name of a deleted atespace, as a
-	// re-created namespace would with `{{namespace}}`: map it to a new name.
-	// Several namespaces may share an atespace, but Agent Substrate then does
-	// not isolate them from each other, and an atespace must never be shared
-	// with another user of the same Agent Substrate, such as kagent, which
-	// also names atespaces after namespaces.
+	// Atespaces maps each Kubernetes namespace whose workflows may run actor steps to the Agent Substrate atespace its actors live in.
+	// The `"*"` key maps every namespace not listed, and `{{namespace}}` in an atespace is replaced by the namespace's name.
+	// Unset, it is `{"*": "{{namespace}}"}`: each namespace's actors live in the atespace of the same name.
+	// Without `"*"`, namespaces not listed cannot run actor steps.
+	// The atespace must exist, and the workflow controller must be its editor.
+	// Never reuse the name of a deleted atespace, as a re-created namespace would with `{{namespace}}`: map it to a new name.
+	// Several namespaces may share an atespace, but Agent Substrate then does not isolate them from each other, and an atespace must never be shared with another user of the same Agent Substrate, such as kagent, which also names atespaces after namespaces.
 	Atespaces map[string]string `json:"atespaces,omitempty"`
 
-	// WorkerSelector selects, by label, the Agent Substrate worker pools that
-	// actors run on, in the namespaces that set no workerSelector of their
-	// own (Namespaces). Unset, any worker pool Agent Substrate offers the
-	// atespace may run them. An actor's placement is fixed when it is
-	// created.
+	// WorkerSelector selects, by label, the Agent Substrate worker pools that actors run on, in the namespaces that set no workerSelector of their own (Namespaces).
+	// Unset, any worker pool Agent Substrate offers the atespace may run them.
+	// An actor's placement is fixed when it is created.
 	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
 
-	// WorkerPools names the worker pools a workflow may pick for its actors
-	// with the `workflows.argoproj.io/actor-pool` annotation, on the
-	// workflow or on an actor template, in place of the namespace's worker
-	// selector.
+	// WorkerPools names the worker pools a workflow may pick for its actors with the `workflows.argoproj.io/actor-pool` annotation, on the workflow or on an actor template, in place of the namespace's worker selector.
 	WorkerPools map[string]SubstrateWorkerPool `json:"workerPools,omitempty"`
 
 	// Namespaces sets where the actors of the namespaces listed run.
 	Namespaces map[string]SubstrateNamespace `json:"namespaces,omitempty"`
 
-	// Egress lets every actor reach these hosts over HTTPS on port 443,
-	// besides argo-agent and its artifact stores. The egress gateway
-	// intercepts the TLS connection, so actors trust its certificate
-	// authority: the gateway's and the public trust bundles are mounted into
-	// every actor, and SSL_CERT_FILE points at them. A rule can put a
-	// credential from a Secret in the workflow's namespace in a request
-	// header, which Agent Substrate's credential provider reads; the
-	// credential never enters the actor. An actor's egress is fixed when it
-	// first runs.
+	// Egress lets every actor reach these hosts over HTTPS on port 443, besides argo-agent and its artifact stores.
+	// The egress gateway intercepts the TLS connection, so actors trust its certificate authority: the gateway's and the public trust bundles are mounted into every actor, and SSL_CERT_FILE points at them.
+	// A rule can put a credential from a Secret in the workflow's namespace in a request header, which Agent Substrate's credential provider reads; the credential never enters the actor.
+	// An actor's egress is fixed when it first runs.
 	Egress []SubstrateEgressRule `json:"egress,omitempty"`
 }
 
 // SubstrateWorkerPool is a worker pool that workflows may pick by name.
 //
-// BETA. See Config.Actors.
+// BETA.
+// See Config.Actors.
 type SubstrateWorkerPool struct {
-	// WorkerSelector selects the pool's Agent Substrate worker pools by
-	// label. Required.
+	// WorkerSelector selects the pool's Agent Substrate worker pools by label.
+	// Required.
 	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
 
 	// Namespaces lists the namespaces whose workflows may pick the pool.
@@ -156,42 +127,42 @@ type SubstrateWorkerPool struct {
 
 // SubstrateNamespace is where one namespace's actors run.
 //
-// BETA. See Config.Actors.
+// BETA.
+// See Config.Actors.
 type SubstrateNamespace struct {
-	// WorkerSelector replaces actors.substrate.workerSelector for the
-	// namespace's actors.
+	// WorkerSelector replaces actors.substrate.workerSelector for the namespace's actors.
 	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
 }
 
 // SubstrateEgressRule lets actors reach one host over HTTPS on port 443.
 //
-// BETA. See Config.Actors.
+// BETA.
+// See Config.Actors.
 type SubstrateEgressRule struct {
-	// Host is the host's DNS name, in lowercase, for example
-	// `llm-gateway.example.com`. Required.
+	// Host is the host's DNS name, in lowercase, for example `llm-gateway.example.com`.
+	// Required.
 	Host string `json:"host,omitempty"`
 
-	// Credential, if set, replaces the value of a header in each request to
-	// the host that carries that header. The gateway never adds the header:
-	// a request must carry it, with a placeholder value, to get the
-	// credential.
+	// Credential, if set, replaces the value of a header in each request to the host that carries that header.
+	// The gateway never adds the header: a request must carry it, with a placeholder value, to get the credential.
 	Credential *SubstrateEgressCredential `json:"credential,omitempty"`
 }
 
 // SubstrateEgressCredential puts a credential in a request header.
 //
-// BETA. See Config.Actors.
+// BETA.
+// See Config.Actors.
 type SubstrateEgressCredential struct {
-	// Header is the header's name. Default is `Authorization`.
+	// Header is the header's name.
+	// Default is `Authorization`.
 	Header string `json:"header,omitempty"`
 
-	// Prefix goes before the credential in the header's value, for example
-	// `Bearer ` (with its space).
+	// Prefix goes before the credential in the header's value, for example `Bearer` followed by a space.
 	Prefix string `json:"prefix,omitempty"`
 
-	// SecretKeyRef is the Secret key, in the workflow's namespace, that holds
-	// the credential. Agent Substrate's credential provider reads it, and
-	// needs `get` on Secrets in that namespace. Required.
+	// SecretKeyRef is the Secret key, in the workflow's namespace, that holds the credential.
+	// Agent Substrate's credential provider reads it, and needs `get` on Secrets in that namespace.
+	// Required.
 	SecretKeyRef SubstrateSecretKeyRef `json:"secretKeyRef,omitzero"`
 }
 
@@ -319,12 +290,15 @@ func (c *SubstrateEgressCredential) GetHeader() string {
 
 // SubstrateSecretKeyRef names a key of a Secret in the workflow's namespace.
 //
-// BETA. See Config.Actors.
+// BETA.
+// See Config.Actors.
 type SubstrateSecretKeyRef struct {
-	// Name is the Secret's name. Required.
+	// Name is the Secret's name.
+	// Required.
 	Name string `json:"name,omitempty"`
 
-	// Key is the key in the Secret. Required.
+	// Key is the key in the Secret.
+	// Required.
 	Key string `json:"key,omitempty"`
 
 	// Optional must not be true: a rule's credential is never optional.
@@ -333,7 +307,8 @@ type SubstrateSecretKeyRef struct {
 
 // SubstrateIssuer is the issuer of the JWTs that name actors.
 //
-// BETA. See Config.Actors.
+// BETA.
+// See Config.Actors.
 type SubstrateIssuer struct {
 	// URL identifies the issuer, for example `https://idp.ate-system.svc`.
 	// Required.
@@ -343,25 +318,27 @@ type SubstrateIssuer struct {
 	TrustBundle SubstrateTrustBundle `json:"trustBundle,omitzero"`
 }
 
-// SubstrateTrustBundle names the ClusterTrustBundle that holds the issuer's
-// certificate authority.
+// SubstrateTrustBundle names the ClusterTrustBundle that holds the issuer's certificate authority.
 //
-// BETA. See Config.Actors.
+// BETA.
+// See Config.Actors.
 type SubstrateTrustBundle struct {
-	// SignerName is the ClusterTrustBundle signer name, for example
-	// `servicedns.podcert.ate.dev/identity`. Required.
+	// SignerName is the ClusterTrustBundle signer name, for example `servicedns.podcert.ate.dev/identity`.
+	// Required.
 	SignerName string `json:"signerName,omitempty"`
 }
 
 // ActorLimits sizes actors.
 //
-// BETA. See Config.Actors.
+// BETA.
+// See Config.Actors.
 type ActorLimits struct {
 	// Default is the size of an actor whose template sets none, key by key.
 	// Default is 1 CPU and 1Gi of memory.
 	Default ActorSize `json:"default,omitzero"`
 
-	// Max is the largest size an actor may ask for. Unset, there is no limit.
+	// Max is the largest size an actor may ask for.
+	// Unset, there is no limit.
 	Max ActorSize `json:"max,omitzero"`
 
 	// Namespaces overrides Max, key by key, for the namespaces listed.
@@ -370,7 +347,8 @@ type ActorLimits struct {
 
 // ActorNamespaceLimits are a namespace's own limits.
 //
-// BETA. See Config.Actors.
+// BETA.
+// See Config.Actors.
 type ActorNamespaceLimits struct {
 	// Max overrides actors.limits.max, key by key, in the namespace.
 	Max ActorSize `json:"max,omitzero"`
@@ -378,7 +356,8 @@ type ActorNamespaceLimits struct {
 
 // ActorSize is an actor's CPU and memory.
 //
-// BETA. See Config.Actors.
+// BETA.
+// See Config.Actors.
 type ActorSize struct {
 	// CPU is the actor's CPU.
 	CPU *resource.Quantity `json:"cpu,omitempty"`
@@ -387,8 +366,7 @@ type ActorSize struct {
 	Memory *resource.Quantity `json:"memory,omitempty"`
 }
 
-// ActorLimit is the size an actor in one namespace gets when its template
-// sets none, and the largest size it may ask for.
+// ActorLimit is the size an actor in one namespace gets when its template sets none, and the largest size it may ask for.
 type ActorLimit struct {
 	// Default is set, key by key.
 	Default ActorSize
@@ -662,24 +640,6 @@ func (l ActorLimits) validate() error {
 	for _, ns := range slices.Sorted(maps.Keys(l.Namespaces)) {
 		path := "actors.limits.namespaces." + ns
 		if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
-// Get returns the size's resource name, cpu or memory, or nil if it sets none.
-func (s ActorSize) Get(name apiv1.ResourceName) *resource.Quantity {
-	switch name {
-	case apiv1.ResourceCPU:
-		return s.CPU
-	case apiv1.ResourceMemory:
-		return s.Memory
-	}
-	return nil
-}
-
-// Exceeds reports whether q, an amount of resource name, cpu or memory, is larger than the max, and returns the max.
-// A max that is unset is no limit.
-func (l ActorLimit) Exceeds(name apiv1.ResourceName, q resource.Quantity) (*resource.Quantity, bool) {
-	limit := l.Max.Get(name)
-	return limit, limit != nil && q.Cmp(*limit) > 0
-}
-
 			return fmt.Errorf("actors.limits.namespaces: %q is not a namespace name: %s", ns, strings.Join(errs, "; "))
 		}
 		if err := l.Namespaces[ns].Max.validate(path + ".max"); err != nil {
@@ -700,6 +660,24 @@ func (s ActorSize) validate(path string) error {
 		return fmt.Errorf("%s.memory must be positive, got %s", path, s.Memory)
 	}
 	return nil
+}
+
+// Get returns the size's resource name, cpu or memory, or nil if it sets none.
+func (s ActorSize) Get(name apiv1.ResourceName) *resource.Quantity {
+	switch name {
+	case apiv1.ResourceCPU:
+		return s.CPU
+	case apiv1.ResourceMemory:
+		return s.Memory
+	}
+	return nil
+}
+
+// Exceeds reports whether q, an amount of resource name, cpu or memory, is larger than the max, and returns the max.
+// A max that is unset is no limit.
+func (l ActorLimit) Exceeds(name apiv1.ResourceName, q resource.Quantity) (*resource.Quantity, bool) {
+	limit := l.Max.Get(name)
+	return limit, limit != nil && q.Cmp(*limit) > 0
 }
 
 // validate checks that the default size is within the max.

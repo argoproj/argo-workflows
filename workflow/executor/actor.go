@@ -335,7 +335,7 @@ func (we *WorkflowExecutor) runActorMain(ctx context.Context) error {
 // template's env and the task's ARGO_* variables over the actor's own
 // environment, resolved as the kubelet resolves a container's.
 func (we *WorkflowExecutor) actorCommand(ctx context.Context) (command, env []string, err error) {
-	// An actor template always has a command (validation E3): an actor's
+	// Validation requires an actor template to have a command: an actor's
 	// image has no entrypoint the executor could read.
 	spec, err := we.mainTaskSpec("an actor", nil)
 	if err != nil {

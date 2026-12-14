@@ -586,7 +586,7 @@ SubstrateEgressCredential puts a credential in a request header. BETA. See Confi
 |   Field Name   |                    Field Type                     |                                                                                           Description                                                                                           |
 |----------------|---------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `Header`       | `string`                                          | Header is the header's name. Default is `Authorization`.                                                                                                                                        |
-| `Prefix`       | `string`                                          | Prefix goes before the credential in the header's value, for example `Bearer` (with its space).                                                                                                |
+| `Prefix`       | `string`                                          | Prefix goes before the credential in the header's value, for example `Bearer` followed by a space.                                                                                              |
 | `SecretKeyRef` | [`SubstrateSecretKeyRef`](#substratesecretkeyref) | SecretKeyRef is the Secret key, in the workflow's namespace, that holds the credential. Agent Substrate's credential provider reads it, and needs `get` on Secrets in that namespace. Required. |
 
 ## SubstrateSecretKeyRef

@@ -882,11 +882,15 @@ func FormulateResubmitWorkflow(ctx context.Context, wf *wfv1.Workflow, memoized 
 		node.FinishedAt = now
 		if node.Type == wfv1.NodeTypePod || node.Type == wfv1.NodeTypeActor {
 			// A completed pod or actor step is memoized: it keeps its phase and outputs but
-			// becomes a placeholder that points at the pod of the original
-			// workflow rather than expecting one here. A failed pod is only
-			// still here because the workflow carried on past it, through
-			// continueOn or a later attempt that succeeded, so it keeps its
-			// failure and its message.
+			// becomes a placeholder that points at the node of the original
+			// workflow rather than expecting a pod or actor here. A failed
+			// step is only still here because the workflow carried on past
+			// it, through continueOn or a later attempt that succeeded, so it
+			// keeps its failure and its message.
+			original := "original pod"
+			if node.Type == wfv1.NodeTypeActor {
+				original = "original actor step"
+			}
 			node.Type = wfv1.NodeTypeSkipped
 			// A pooled task's ledger, like a pod, belongs to the original
 			// workflow: the placeholder isn't pooled.
@@ -894,10 +898,10 @@ func FormulateResubmitWorkflow(ctx context.Context, wf *wfv1.Workflow, memoized 
 			// So does an actor step's task: the placeholder has no actor.
 			node.ActorTask = nil
 			if node.FailedOrError() {
-				node.Message = fmt.Sprintf("original pod: %s: %s", node.ID, node.Message)
+				node.Message = fmt.Sprintf("%s: %s: %s", original, node.ID, node.Message)
 			} else {
 				node.Phase = wfv1.NodeSkipped
-				node.Message = fmt.Sprintf("original pod: %s", node.ID)
+				node.Message = fmt.Sprintf("%s: %s", original, node.ID)
 			}
 		}
 		return node

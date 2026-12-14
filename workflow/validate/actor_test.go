@@ -189,7 +189,7 @@ func TestActorFieldPolicyCoversEveryField(t *testing.T) {
 }
 
 // TestActorFieldPolicyRejectionsHaveCases checks that every refused entry
-// has a validation case: E10 and template type entries are tested
+// has a validation case: pod field and template type entries are tested
 // generically, the others by actorPolicyCases.
 func TestActorFieldPolicyRejectionsHaveCases(t *testing.T) {
 	for key, p := range actorFieldPolicies {
@@ -209,9 +209,9 @@ func TestActorPolicyCases(t *testing.T) {
 	}
 }
 
-// TestActorTemplateRejectedFields sets each E10 field on an actor template.
+// TestActorTemplateRejectedFields sets each pod field on an actor template.
 func TestActorTemplateRejectedFields(t *testing.T) {
-	fields := policyFields("Template", ruleE10)
+	fields := policyFields("Template", rulePodField)
 	require.NotEmpty(t, fields)
 	for _, name := range fields {
 		t.Run(name, func(t *testing.T) {
@@ -420,7 +420,7 @@ func TestActorTemplateAccepted(t *testing.T) {
 
 // TestActorTemplateDefaults checks that templateDefaults.actor is refused
 // from the workflow and its WorkflowTemplate on a workflow with an actor
-// template (E22), and that pod-only workflows and workflowDefaults, refused
+// template, and that pod-only workflows and workflowDefaults, refused
 // at config load instead, are not refused for it.
 func TestActorTemplateDefaults(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
@@ -486,7 +486,7 @@ func TestActorGC(t *testing.T) {
 	}
 }
 
-// TestActorRuntimeChecks checks the config-dependent checks (E1, E2, E13)
+// TestActorRuntimeChecks checks the config-dependent checks
 // and where they are skipped.
 func TestActorRuntimeChecks(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
@@ -497,14 +497,15 @@ func TestActorRuntimeChecks(t *testing.T) {
 		"submit":     {Submit: true, ActorRuntime: unconfigured},
 		"controller": {ActorRuntime: unconfigured},
 	} {
-		t.Run("E1 "+name, func(t *testing.T) {
+		t.Run("no runtime "+name, func(t *testing.T) {
 			assert.ErrorContains(t, validateActor(t, actorWorkflow(), nil, opts), errNoActorRuntime)
 		})
 	}
 
 	t.Run("CronWorkflow accepted without a runtime", func(t *testing.T) {
 		// The cron controller passes no runtime: each scheduled run fails
-		// with E1 or E2 in the workflow controller instead.
+		// in the workflow controller instead, as no runtime is configured
+		// or the namespace is not mapped.
 		cronWf := &wfv1.CronWorkflow{
 			ObjectMeta: metav1.ObjectMeta{Name: "actor-cron", Namespace: "team-x"},
 			Spec:       wfv1.CronWorkflowSpec{Schedules: []string{"* * * * *"}, WorkflowSpec: actorWorkflow().Spec},

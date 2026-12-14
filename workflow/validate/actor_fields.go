@@ -16,8 +16,9 @@ type actorFieldPolicy struct {
 const (
 	// ruleTemplateType: one type per template (validateTemplateType).
 	ruleTemplateType = "type"
-	// ruleE10: refused on an actor template when set (checkActorTemplateFields).
-	ruleE10 = "E10"
+	// rulePodField: a pod field, refused on an actor template when set
+	// (checkActorTemplateFields).
+	rulePodField = "podField"
 )
 
 // allowed is a field that works for an actor step, as for a pod step or with
@@ -53,10 +54,10 @@ var actorFieldPolicies = map[string]actorFieldPolicy{
 	"Template.inputs.artifacts":             allowed(), // s3 only
 	"Template.outputs":                      allowed(),
 	"Template.outputs.artifacts":            allowed(), // s3 only
-	"Template.nodeSelector":                 refused(ruleE10),
-	"Template.affinity":                     refused(ruleE10),
-	"Template.metadata":                     refused(ruleE10),
-	"Template.daemon":                       refused(ruleE10),
+	"Template.nodeSelector":                 refused(rulePodField),
+	"Template.affinity":                     refused(rulePodField),
+	"Template.metadata":                     refused(rulePodField),
+	"Template.daemon":                       refused(rulePodField),
 	"Template.steps":                        refused(ruleTemplateType),
 	"Template.container":                    refused(ruleTemplateType),
 	"Template.containerSet":                 refused(ruleTemplateType),
@@ -67,33 +68,33 @@ var actorFieldPolicies = map[string]actorFieldPolicy{
 	"Template.data":                         refused(ruleTemplateType),
 	"Template.http":                         refused(ruleTemplateType),
 	"Template.plugin":                       refused(ruleTemplateType),
-	"Template.volumes":                      refused(ruleE10),
-	"Template.initContainers":               refused(ruleE10),
-	"Template.sidecars":                     refused(ruleE10),
+	"Template.volumes":                      refused(rulePodField),
+	"Template.initContainers":               refused(rulePodField),
+	"Template.sidecars":                     refused(rulePodField),
 	"Template.archiveLocation":              allowed(), // s3 only
 	"Template.activeDeadlineSeconds":        allowed(),
 	"Template.retryStrategy":                allowed(),
 	"Template.retryStrategy.affinity":       refused(),
-	"Template.parallelism":                  refused(ruleE10),
-	"Template.failFast":                     refused(ruleE10),
-	"Template.tolerations":                  refused(ruleE10),
-	"Template.schedulerName":                refused(ruleE10),
-	"Template.priorityClassName":            refused(ruleE10),
-	"Template.serviceAccountName":           refused(ruleE10),
+	"Template.parallelism":                  refused(rulePodField),
+	"Template.failFast":                     refused(rulePodField),
+	"Template.tolerations":                  refused(rulePodField),
+	"Template.schedulerName":                refused(rulePodField),
+	"Template.priorityClassName":            refused(rulePodField),
+	"Template.serviceAccountName":           refused(rulePodField),
 	"Template.automountServiceAccountToken": allowed(),
-	"Template.executor":                     refused(ruleE10),
-	"Template.hostAliases":                  refused(ruleE10),
-	"Template.securityContext":              refused(ruleE10),
-	"Template.podSpecPatch":                 refused(ruleE10),
+	"Template.executor":                     refused(rulePodField),
+	"Template.hostAliases":                  refused(rulePodField),
+	"Template.securityContext":              refused(rulePodField),
+	"Template.podSpecPatch":                 refused(rulePodField),
 	"Template.metrics":                      allowed(),
 	"Template.synchronization":              allowed(),
 	"Template.memoize":                      refused(),
 	"Template.timeout":                      allowed(),
 	"Template.annotations":                  allowed(),
 	"Template.pendingTimeout":               allowed(),
-	"Template.podResources":                 refused(ruleE10),
-	"Template.resourceClaims":               refused(ruleE10),
-	"Template.pool":                         refused(ruleE10),
+	"Template.podResources":                 refused(rulePodField),
+	"Template.resourceClaims":               refused(rulePodField),
+	"Template.pool":                         refused(rulePodField),
 	"Template.actor":                        allowed(),
 
 	"ActorTemplate.key":                   allowed(),

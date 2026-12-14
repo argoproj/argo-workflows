@@ -156,10 +156,8 @@ type Config struct {
 	// See [Hot Workers](https://argo-workflows.readthedocs.io/en/latest/hot-workers/) for more details.
 	HotWorkers *HotWorkersConfig `json:"hotWorkers,omitempty"`
 
-	// Actors runs the steps of actor templates in long-lived Agent Substrate
-	// actors, which keep their memory, processes and files between steps,
-	// instead of in pods. Off by default: actor templates are available only
-	// while `actors.substrate` is set.
+	// Actors runs the steps of actor templates in long-lived Agent Substrate actors, which keep their memory, processes and files between steps, instead of in pods.
+	// Off by default: actor templates are available only while `actors.substrate` is set.
 	// BETA: may change in incompatible ways in future minor releases.
 	// See [Actor Templates](https://argo-workflows.readthedocs.io/en/latest/actor-template/) for more details.
 	Actors *ActorsConfig `json:"actors,omitempty"`

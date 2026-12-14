@@ -36,7 +36,8 @@ The workflow controller calls Agent Substrate from 8 goroutines of its own, neve
 While a call is out, the actor step waits in `Pending` with a message such as `the actor is starting`, and the workflow is looked at again as soon as the call returns, so a slow or unreachable Agent Substrate does not hold up the controller's `--workflow-workers` or the workflows without actor steps.
 Most calls that Agent Substrate does not answer, as when its address drops traffic, are given up after `actors.substrate.callTimeout` (default 10s).
 `callTimeout` does not bound every call.
-A call that resumes an actor is allowed up to 40 seconds, and one that waits for a snapshot to be stored (suspending an actor, taking a checkpoint of it, or forking it) up to 10 minutes, or `callTimeout` if it is longer.
+A call that resumes an actor is allowed up to 40 seconds, or `callTimeout` if it is longer.
+A call that waits for a snapshot to be stored (suspending an actor, taking a checkpoint of it, or forking it) is allowed up to 10 minutes.
 If the workflow controller restarts while a call is out, it makes the call again, and Agent Substrate carries on where the first one stopped.
 
 After a call finds Agent Substrate unreachable or finds that it does not answer in time, the workflow controller makes no call to it, for any workflow, for three times `callTimeout` (30s by default).
@@ -58,6 +59,9 @@ Its nodes have the type `Actor`.
 | `args`, `workingDir` | No | As for a container. |
 | `source` | No | A script, saved to a file whose path is the command's last argument, as for a `script` template. |
 | `env` | No | Literal values only. `valueFrom` is refused. |
+
+The namespace's default size is [`actors.limits.default`](workflow-controller-configmap.md#actorlimits), which is 1 CPU and 1Gi of memory when it is unset.
+Unlike a pod's request, an actor's whole size is reserved on an Agent Substrate worker while the actor runs.
 
 How a step finds its actor:
 
@@ -112,7 +116,24 @@ The workflow controller then removes the finalizer without calling Agent Substra
 The event names up to 15 actors.
 `status.actors` keeps every record as it was, so the rest are the ones not `Deleted` or `Released` there.
 On a workflow that is still running, the annotation takes effect once the workflow has completed or is being deleted: until then, its actor steps run as usual, and at completion its actors are left instead of deleted or released.
-If the workflow controller cannot act on the annotation, for example because it is not running, remove the finalizer by hand with `kubectl patch` as a last resort.
+If the workflow controller cannot act on the annotation, for example because it is not running, remove the finalizer by hand as a last resort.
+First find its index in the workflow's finalizers:
+
+```bash
+kubectl get workflow my-workflow -o jsonpath='{.metadata.finalizers}'
+```
+
+Then remove it, here at index 0; the `test` operation makes the patch fail if another finalizer is at that index:
+
+```bash
+kubectl patch workflow my-workflow --type json -p '[{"op": "test", "path": "/metadata/finalizers/0", "value": "workflows.argoproj.io/actors"}, {"op": "remove", "path": "/metadata/finalizers/0"}]'
+```
+
+Removing the finalizer by hand leaves the workflow's actors in Agent Substrate: delete them there, for example with `kubectl ate delete actor`.
+
+If you roll the workflow controller back to a version without actor templates, it never removes the `workflows.argoproj.io/actors` finalizer.
+Before the rollback, delete the workflows that ran actor steps, or let them complete, and wait until their finalizers are gone.
+After the rollback, a workflow that still has the finalizer cannot be deleted until you remove it by hand, as above.
 
 An actor whose step was stopped is deleted or suspended once the step's grace period is over.
 Under `Retain`, an actor that crashed cannot be suspended, and is released as it is, with state `Crashed`.
@@ -209,7 +230,7 @@ No field is accepted and then ignored.
 | Template `parallelism` on steps and DAG templates | An actor step counts while its node is `Pending` or `Running`, as a pod step does. |
 | `daemon`, `sidecars`, `initContainers`, `volumes`, `podSpecPatch`, `nodeSelector`, `affinity`, `tolerations`, `securityContext`, `serviceAccountName`, `executor`, `metadata` and the other pod fields of the template | Refused: an actor has no pod. |
 | `automountServiceAccountToken` | Only `false`: no token enters the actor. |
-| `memoize` | Refused as not implemented yet. |
+| `memoize` | Refused. |
 | `spec.templateDefaults.actor` | Refused: set actor fields on each template. In the controller's `workflowDefaults` it is ignored, with an error in the controller log and a Warning event on its ConfigMap. |
 | Pod fields of the workflow spec, for example `spec.nodeSelector` or `spec.podGC` | Apply to pod steps and to the workflow's argo-agent pod only. |
 
@@ -254,6 +275,7 @@ These steps are for the cluster administrator.
 Every key is described in the [`workflow-controller-configmap` reference](workflow-controller-configmap.md#actorsconfig).
 
 1. Use a Kubernetes version that Agent Substrate v1.0.0 supports and that serves the `ClusterTrustBundle` API at `certificates.k8s.io/v1`: 1.37 or later, or an earlier version with the `ClusterTrustBundle` and `ClusterTrustBundleProjection` feature gates.
+   Agent Substrate's pod identities also need the `PodCertificateRequest` API: on a version that does not serve it, enable the `PodCertificateRequest` feature gate and the `certificates.k8s.io/v1beta1` API (`--runtime-config=certificates.k8s.io/v1beta1=true` on the API server).
 2. Install Agent Substrate v1.0.0 with its egress gateway and identity provider.
    Create an atespace for each namespace whose workflows may run actor steps, and make the workflow controller's ServiceAccount an `editor` of it in the atespace's access policy.
    By default each namespace's actors live in the atespace of the same name; see [Atespaces](#atespaces) to map them otherwise.
@@ -361,7 +383,7 @@ An actor stays on the worker pool it was created on: the annotation of a later s
 
 RBAC:
 
-* The workflow controller needs `get` on Services in the workflow namespaces, and `create` on Events in its own namespace, which the install manifests grant.
+* The workflow controller needs `get` and `create` on Services in the workflow namespaces, to create the `argo-agents` Service, and `create` on Events in the workflow namespaces and in its own namespace, which the install manifests grant.
 * argo-agent runs as the workflow's ServiceAccount, which needs the [agent role](https://github.com/argoproj/argo-workflows/blob/main/manifests/quick-start/base/agent-role.yaml): `get` on WorkflowTaskSets, `create`, `get`, `list`, `watch` and `patch` on WorkflowTaskResults, and `get` on the Secret that holds the artifact repository's S3 access keys.
 * To reach hosts outside the cluster, for example a model's API, list them in `actors.substrate.egress`.
   Agent Substrate's credential provider needs `get` on the Secrets those rules name, and a grant from each atespace to the namespaces whose Secrets it may read; without it every such request fails with `PermissionDenied`.

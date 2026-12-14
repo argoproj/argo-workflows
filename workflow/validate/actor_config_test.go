@@ -61,7 +61,7 @@ func TestActorRuntimeFromConfig(t *testing.T) {
 	})
 }
 
-// TestActorRuntimeFromConfigChecks checks E1 and E2 as the configuration
+// TestActorRuntimeFromConfigChecks checks the runtime checks as the configuration
 // makes them: without `actors` actor templates are refused, an invalid
 // configuration is refused with what is wrong with it, and a valid one
 // allows the namespaces it maps.
