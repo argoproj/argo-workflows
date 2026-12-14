@@ -323,6 +323,25 @@ func TestFacade_PostFile(t *testing.T) {
 		assert.Less(t, len(err.Error()), 2<<10)
 	})
 
+	t.Run("reports the explanation of a server that rejects the body while it is still being sent", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			_ = http.NewResponseController(w).Flush()
+			time.Sleep(100 * time.Millisecond)
+			_, _ = w.Write([]byte("upload exceeds the limit"))
+		}))
+		defer srv.Close()
+		f := Facade{baseURL: srv.URL}
+
+		var postErr error
+		requireRejectedWithinTimeout(t, func() error {
+			postErr = f.PostFile(logging.TestContext(t.Context()), "/", "file", "big.bin", io.LimitReader(zeroReader{}, 1<<30), nil)
+			return postErr
+		})
+
+		require.ErrorContains(t, postErr, "upload exceeds the limit")
+	})
+
 	t.Run("returns without leaking a goroutine when the server rejects the body before reading it", func(t *testing.T) {
 		before := runtime.NumGoroutine()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -330,11 +349,14 @@ func TestFacade_PostFile(t *testing.T) {
 		}))
 		f := Facade{baseURL: srv.URL}
 
+		var postErr error
 		requireRejectedWithinTimeout(t, func() error {
-			return f.PostFile(logging.TestContext(t.Context()), "/", "file", "big.bin", io.LimitReader(zeroReader{}, 1<<30), nil)
+			postErr = f.PostFile(logging.TestContext(t.Context()), "/", "file", "big.bin", io.LimitReader(zeroReader{}, 1<<30), nil)
+			return postErr
 		})
 		srv.Close()
 
+		require.ErrorContains(t, postErr, "413")
 		assertGoroutinesSettle(t, before)
 	})
 

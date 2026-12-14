@@ -71,7 +71,7 @@ func (a *argoServerClient) NewSyncServiceClient(_ context.Context) (syncpkg.Sync
 }
 
 func (a *argoServerClient) NewInputArtifactUploader() (InputArtifactUploader, error) {
-	// The upload endpoint is plain HTTP, not gRPC; headers stay HTTP1-only as --header documents.
+	// Omits opts.Headers: --header applies only with --argo-http1, even though this upload is HTTP.
 	facade, err := http1.NewFacade(http1.FacadeConfig{
 		BaseURL:            a.opts.GetURL(),
 		Authorization:      a.auth,
