@@ -1057,7 +1057,15 @@ func (we *WorkflowExecutor) saveContainerLogs(ctx context.Context, tempLogsDir, 
 		return nil, err
 	}
 
-	art := &wfv1.Artifact{Name: containerName + "-logs"}
+	art := &wfv1.Artifact{Name: containerName + wfv1.LogsSuffix}
+	if we.layout == LayoutActor {
+		// argo-agent gives an actor's task the pre-signed URL of main's log
+		// as its archive location, its only use there.
+		if we.Template.ArchiveLocation == nil || we.Template.ArchiveLocation.HTTP == nil {
+			return nil, fmt.Errorf("%s's log: argo-agent gives an actor's archived log a pre-signed URL, and gave this one none", containerName)
+		}
+		art.HTTP = we.Template.ArchiveLocation.HTTP.DeepCopy()
+	}
 	err = we.saveArtifactFromFile(ctx, art, fileName, filePath)
 	if err != nil {
 		return nil, err

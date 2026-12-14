@@ -10,5 +10,5 @@ An invalid `actors` setting leaves them unavailable and is named in the failure,
 Validation checks every template and workflow field against a policy, so a field an actor step cannot honour is refused rather than ignored.
 A retried actor step restarts from a checkpoint of its actor, every actor is deleted when its workflow completes unless `spec.actorGC.strategy: Retain` keeps its keyed actors suspended, and `argo retry` and `argo resubmit --memoized` refuse to run again an actor step they cannot restart.
 `argo stop`, `argo terminate`, deadlines, `parallelism`, `failFast` and `resourcesDuration` apply to actor steps, which appear in the workflow graph and in `argo get`.
-S3 artifacts reach an actor by pre-signed URL, so no credential enters it, and actor step logs are not archived: `argo logs` and the UI say so instead of showing an empty stream.
+S3 artifacts reach an actor by pre-signed URL, so no credential enters it.
 See the actor templates page of the docs for how they work, how to configure Agent Substrate, and their limitations.

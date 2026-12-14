@@ -62,7 +62,35 @@ func actorLogsWorkflow() *wfv1.Workflow {
 	}
 }
 
-const actorLogsNotice = `logs of actor step "build" are not available: actor steps run in no pod and their logs are not archived`
+const actorLogsNotice = `logs of actor step "build" are not available live: actor steps run in no pod; it has no archived logs`
+
+// TestActorLogNoticesSayWhereLogsAre checks that the notice for an actor
+// step says how to fetch its archived log, once it has one, as argo logs
+// does for a pooled task.
+func TestActorLogNoticesSayWhereLogsAre(t *testing.T) {
+	wf := actorLogsWorkflow()
+	for _, tc := range []struct {
+		name    string
+		phase   wfv1.NodePhase
+		outputs *wfv1.Outputs
+		want    string
+	}{
+		{"archived", wfv1.NodeFailed, &wfv1.Outputs{Artifacts: wfv1.Artifacts{{Name: "main-logs"}}},
+			"logs of actor step \"build\" are not available live: actor steps run in no pod; fetch its archived logs with `argo cp -n ns wf . --node-id wf-123 --artifact-name main-logs`"},
+		{"running", wfv1.NodeRunning, nil,
+			`logs of actor step "build" are not available live: actor steps run in no pod; its logs are archived when it finishes, if log archiving is enabled`},
+		{"not archived", wfv1.NodeSucceeded, &wfv1.Outputs{Artifacts: wfv1.Artifacts{{Name: "out"}}}, actorLogsNotice},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node := wf.Status.Nodes["wf-123"]
+			node.Phase, node.Outputs = tc.phase, tc.outputs
+			wf.Status.Nodes["wf-123"] = node
+			notices, matchedOnly := actorLogNotices(wf, "wf-123")
+			assert.True(t, matchedOnly)
+			assert.Equal(t, []*workflowpkg.LogEntry{{PodName: "wf-make-123", Content: tc.want}}, notices)
+		})
+	}
+}
 
 // Actor steps run in no pod, so the log API says their logs are not
 // available instead of showing an empty stream.

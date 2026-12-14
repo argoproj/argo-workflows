@@ -905,8 +905,9 @@ func (woc *wfOperationCtx) offerActorTask(ctx context.Context, node *wfv1.NodeSt
 
 // actorExecutorTemplate is the actor template tmpl as the executor in the
 // actor runs it: a container template, or a script template when it has a
-// source, carrying its archive location, substituted as a pooled task's is
-// with taskName as its task name.
+// source, carrying its archive location, with whether to archive its logs
+// as for a pod (isArchiveLogs), substituted as a pooled task's is with
+// taskName as its task name.
 func (woc *wfOperationCtx) actorExecutorTemplate(ctx context.Context, tmpl *wfv1.Template, taskName string) (*wfv1.Template, error) {
 	t := tmpl.DeepCopy()
 	a := t.Actor
@@ -924,8 +925,7 @@ func (woc *wfOperationCtx) actorExecutorTemplate(ctx context.Context, tmpl *wfv1
 	} else {
 		t.Container = &c
 	}
-	// Actor step logs are not archived (archiveLogs is refused for them).
-	addArchiveLocation(ctx, t, woc.artifactRepository, false)
+	addArchiveLocation(ctx, t, woc.artifactRepository, isArchiveLogs(woc.artifactRepository, &woc.execWf.Spec, t))
 	return substituteTaskParams(ctx, t, woc.globalParams(), taskName)
 }
 

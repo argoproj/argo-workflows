@@ -132,12 +132,6 @@ type actorCase struct {
 // that isn't checked by a generic rule (see
 // TestActorFieldPolicyRejectionsHaveCases).
 var actorPolicyCases = map[string]actorCase{
-	"Template.archiveLocation.archiveLogs": {
-		func(wf *wfv1.Workflow) {
-			tmplNamed(wf, "agent").ArchiveLocation = &wfv1.ArtifactLocation{ArchiveLogs: new(true)}
-		},
-		"archiveLogs is not implemented yet for actor templates",
-	},
 	"Template.memoize": {
 		func(wf *wfv1.Workflow) {
 			tmplNamed(wf, "agent").Memoize = &wfv1.Memoize{Key: "k", MaxAge: "1h", Cache: &wfv1.Cache{ConfigMap: &apiv1.LocalObjectReference{Name: "c"}}}
@@ -167,10 +161,6 @@ var actorPolicyCases = map[string]actorCase{
 			wf.Spec.TemplateDefaults = &wfv1.Template{Actor: &wfv1.ActorTemplate{Image: actorImage}}
 		},
 		"spec.templateDefaults.actor is not supported: set actor fields on each template",
-	},
-	"WorkflowSpec.archiveLogs": {
-		func(wf *wfv1.Workflow) { wf.Spec.ArchiveLogs = new(true) },
-		"archiveLogs is not implemented yet for actor templates",
 	},
 }
 
@@ -393,6 +383,13 @@ func TestActorTemplateAccepted(t *testing.T) {
 			// They apply to argo-agent.
 			wf.Spec.NodeSelector = map[string]string{"a": "b"}
 			wf.Spec.PodSpecPatch = `{"terminationGracePeriodSeconds": 3}`
+		},
+		// Main's log is archived through argo-agent, as for a pod step.
+		"archiveLogs on an actor template": func(wf *wfv1.Workflow) {
+			tmplNamed(wf, "agent").ArchiveLocation = &wfv1.ArtifactLocation{ArchiveLogs: new(true)}
+		},
+		"archiveLogs on a workflow with actor steps": func(wf *wfv1.Workflow) {
+			wf.Spec.ArchiveLogs = new(true)
 		},
 		"archiveLogs without actor steps": func(wf *wfv1.Workflow) {
 			wf.Spec.ArchiveLogs = new(true)

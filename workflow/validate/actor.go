@@ -192,12 +192,8 @@ func checkActorTemplateFields(tmpl *wfv1.Template) error {
 }
 
 // checkActorNotImplemented refuses what actor templates don't support yet:
-// archived logs (E14), literal artifacts other than s3 (E15) and memoize
-// (E16).
+// literal artifacts other than s3 (E15) and memoize (E16).
 func checkActorNotImplemented(tmpl *wfv1.Template) error {
-	if tmpl.ArchiveLocation.IsArchiveLogs() {
-		return errActorArchiveLogs
-	}
 	prefix := "templates." + tmpl.Name
 	if tmpl.ArchiveLocation != nil {
 		if err := checkActorArtifactKind(prefix+".archiveLocation", tmpl.ArchiveLocation); err != nil {
@@ -219,8 +215,6 @@ func checkActorNotImplemented(tmpl *wfv1.Template) error {
 	}
 	return nil
 }
-
-var errActorArchiveLogs = errors.New(errors.CodeBadRequest, "archiveLogs is not implemented yet for actor templates")
 
 // checkActorArtifactKind refuses a literal artifact location other than s3.
 // An artifact without a location uses the artifact repository, which is
@@ -295,7 +289,7 @@ func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error 
 // validateActorSteps runs the checks that need every template the workflow
 // runs, once they have all been validated, on a workflow with an actor
 // template only, so pod-only workflows are never refused for them:
-// spec.templateDefaults.actor (E22) and spec.archiveLogs (E14). submitted
+// spec.templateDefaults.actor (E22). submitted
 // are the workflow specs the user wrote: the workflow's own and its
 // workflowTemplateRef's. workflowDefaults.spec.templateDefaults.actor is
 // dropped at config load instead.
@@ -311,11 +305,6 @@ func (tctx *templateValidationCtx) validateActorSteps(submitted []*wfv1.Workflow
 	for _, spec := range submitted {
 		if spec.TemplateDefaults != nil && spec.TemplateDefaults.Actor != nil {
 			return errors.New(errors.CodeBadRequest, "spec.templateDefaults.actor is not supported: set actor fields on each template")
-		}
-	}
-	for _, spec := range submitted {
-		if spec.ArchiveLogs != nil && *spec.ArchiveLogs {
-			return errActorArchiveLogs
 		}
 	}
 	return nil

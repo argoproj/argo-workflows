@@ -667,6 +667,43 @@ spec:
 		})
 }
 
+// TestActorArchiveLogs checks that a failing actor step's stdout and
+// stderr are archived, through a pre-signed URL, as its main-logs artifact,
+// at the key a pod's log would have.
+func (s *ActorsSuite) TestActorArchiveLogs() {
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-archive-logs-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    archiveLocation:
+      archiveLogs: true
+    actor:
+      image: `+actorImage+`
+      command: [sh, -c, "echo to-stdout; echo to-stderr >&2; exit 1"]
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeFailed, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			n := nodeByName(status, metadata.Name)
+			require.NotNil(t, n)
+			assert.Equal(t, wfv1.NodeFailed, n.Phase)
+			assert.Equal(t, "main: Error (exit code 1)", n.Message)
+			logs := n.Outputs.GetArtifactByName("main-logs")
+			require.NotNil(t, logs, "the step's log was not archived")
+			key, err := logs.GetKey()
+			require.NoError(t, err)
+			assert.True(t, strings.HasSuffix(key, "/main.log"), key)
+			// Each stream's lines are in order, but not with the other's.
+			assert.ElementsMatch(t, []string{"to-stdout", "to-stderr"}, strings.Fields(fixtures.ArtifactContent(t, "my-bucket", key)))
+		})
+}
+
 // TestActorTimeout checks that a step that outlives its timeout fails, and
 // that the workflow completes with its actor deleted.
 func (s *ActorsSuite) TestActorTimeout() {

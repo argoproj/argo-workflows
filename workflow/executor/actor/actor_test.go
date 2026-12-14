@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -557,4 +558,93 @@ func TestRun_ReportsScriptResult(t *testing.T) {
 	require.NotNil(t, got.result.Outputs)
 	require.NotNil(t, got.result.Outputs.Result)
 	assert.Equal(t, "42", *got.result.Outputs.Result)
+}
+
+// archiveLogsTo makes task archive main's log to the store's key, as
+// argo-agent gives it: the pre-signed URL of the log as the archive
+// location.
+func archiveLogsTo(task *Task, store *fakeStore, key string) {
+	task.Template.ArchiveLocation = &wfv1.ArtifactLocation{
+		ArchiveLogs: new(true),
+		HTTP:        &wfv1.HTTPArtifact{URL: store.signedURL(key, time.Now())},
+	}
+}
+
+// requireArchivedLog checks that the result reports main's log, saved to
+// the store's key with the lines want, through its pre-signed URL. Lines
+// written to stdout and stderr are in the order each was written, but not
+// in order with each other's.
+func requireArchivedLog(t *testing.T, store *fakeStore, got result, key string, want ...string) {
+	t.Helper()
+	data, ok := store.object(key)
+	require.True(t, ok, "main's log was not saved: %s", got.result.Message)
+	assert.ElementsMatch(t, want, strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"))
+	require.NotNil(t, got.result.Outputs)
+	i := slices.IndexFunc(got.result.Outputs.Artifacts, func(a wfv1.Artifact) bool { return a.Name == "main-logs" })
+	require.GreaterOrEqual(t, i, 0, "the result reports no main-logs artifact")
+	art := got.result.Outputs.Artifacts[i]
+	require.NotNil(t, art.HTTP)
+	assert.True(t, strings.HasPrefix(art.HTTP.URL, store.URL+key+"?"), "saved through the URL argo-agent gave: %s", art.HTTP.URL)
+}
+
+// TestRun_ArchivesLogs checks that a task that archives its logs saves
+// main's stdout and stderr, combined as a pod's are, through the URL
+// argo-agent gave as its archive location, and reports them as a pod's
+// main-logs artifact.
+func TestRun_ArchivesLogs(t *testing.T) {
+	agent := newFakeAgent(t)
+	store := newFakeStore(t)
+	startActor(t, agent, time.Second)
+	task := shellTask("wf-1", "echo out; echo err >&2")
+	archiveLogsTo(&task, store, "/wf/wf-1/main.log")
+	agent.offers <- task
+
+	got := agent.nextResult(t)
+	require.Equal(t, wfv1.NodeSucceeded, got.result.Phase, got.result.Message)
+	requireArchivedLog(t, store, got, "/wf/wf-1/main.log", "out", "err")
+}
+
+// TestRun_ArchivesLogsOfFailedTask checks that main's log is archived when
+// its command fails, and when it is stopped at its deadline, with what it
+// wrote until then.
+func TestRun_ArchivesLogsOfFailedTask(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, message string
+		deadline              time.Duration
+	}{
+		{name: "command fails", script: "echo failing; exit 3", message: "main: Error (exit code 3)"},
+		{name: "deadline", script: "echo failing; sleep 30", message: common.DeadlineExceededMessage, deadline: time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := newFakeAgent(t)
+			store := newFakeStore(t)
+			startActor(t, agent, time.Second)
+			task := shellTask("wf-1", tc.script)
+			if tc.deadline != 0 {
+				task.Deadline = &metav1.Time{Time: time.Now().Add(tc.deadline)}
+			}
+			archiveLogsTo(&task, store, "/main.log")
+			agent.offers <- task
+
+			got := agent.nextResult(t)
+			assert.Equal(t, wfv1.NodeFailed, got.result.Phase)
+			assert.Equal(t, tc.message, got.result.Message)
+			requireArchivedLog(t, store, got, "/main.log", "failing")
+		})
+	}
+}
+
+// TestRun_ArchiveLogsWithoutURL checks that a task told to archive its
+// logs without a URL to save them to says so: an actor holds no
+// credentials to reach the repository itself.
+func TestRun_ArchiveLogsWithoutURL(t *testing.T) {
+	agent := newFakeAgent(t)
+	startActor(t, agent, time.Second)
+	task := shellTask("wf-1", "echo hi")
+	task.Template.ArchiveLocation = &wfv1.ArtifactLocation{ArchiveLogs: new(true), S3: &wfv1.S3Artifact{Key: "k"}}
+	agent.offers <- task
+
+	got := agent.nextResult(t)
+	assert.Equal(t, wfv1.NodeError, got.result.Phase)
+	assert.Contains(t, got.result.Message, "main's log: argo-agent gives an actor's archived log a pre-signed URL, and gave this one none")
 }

@@ -81,7 +81,9 @@ type Task struct {
 	WorkflowName string    `json:"workflowName"`
 	WorkflowUID  types.UID `json:"workflowUID"`
 	// Template is the container or script template to run, as a pod's
-	// executor gets it.
+	// executor gets it, but with pre-signed HTTP URLs for its S3
+	// artifacts, and, when it archives its logs, the URL of main's log as
+	// its archive location (which it otherwise has none of).
 	Template            wfv1.Template `json:"template"`
 	IncludeScriptOutput bool          `json:"includeScriptOutput,omitempty"`
 	// Deadline is when the task is stopped: the controller's one absolute

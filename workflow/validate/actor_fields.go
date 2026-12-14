@@ -71,7 +71,6 @@ var actorFieldPolicies = map[string]actorFieldPolicy{
 	"Template.initContainers":               refused(ruleE10),
 	"Template.sidecars":                     refused(ruleE10),
 	"Template.archiveLocation":              allowed(), // s3 only
-	"Template.archiveLocation.archiveLogs":  refused(),
 	"Template.activeDeadlineSeconds":        allowed(),
 	"Template.retryStrategy":                allowed(),
 	"Template.retryStrategy.affinity":       refused(),
@@ -148,7 +147,7 @@ var actorFieldPolicies = map[string]actorFieldPolicy{
 	"WorkflowSpec.podMetadata":                  allowed(),
 	"WorkflowSpec.templateDefaults":             allowed(), // pod-only fields are skipped for actor templates
 	"WorkflowSpec.templateDefaults.actor":       refused(),
-	"WorkflowSpec.archiveLogs":                  refused(),
+	"WorkflowSpec.archiveLogs":                  allowed(), // as for pod steps
 	"WorkflowSpec.hooks":                        allowed(),
 	"WorkflowSpec.workflowMetadata":             allowed(),
 	"WorkflowSpec.artifactGC":                   allowed(),

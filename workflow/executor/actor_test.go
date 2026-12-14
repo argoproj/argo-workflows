@@ -75,7 +75,7 @@ func TestPlanFor_ActorLayout(t *testing.T) {
 	plan := planFor(&wfv1.Template{Container: &apiv1.Container{}}, LayoutActor, nil)
 	assert.Equal(t, []string{"check-output-paths", "check-actor-artifacts", "create-actor-task", "stage-files", "load-artifacts"}, stageNames(plan.Prepare))
 	assert.Equal(t, []string{"run-in-actor"}, stageNames(plan.Run))
-	assert.Equal(t, []string{"capture-script-result", "save-parameters", "save-artifacts", "report-outputs"}, stageNames(plan.Collect))
+	assert.Equal(t, []string{"capture-script-result", "save-parameters", "save-artifacts", "save-logs", "report-outputs"}, stageNames(plan.Collect))
 }
 
 func TestCheckSignedURL(t *testing.T) {

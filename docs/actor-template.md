@@ -182,13 +182,14 @@ No field is accepted and then ignored.
 |---|---|
 | `inputs.parameters`, `outputs.parameters` (`valueFrom.path`), `outputs.result`, `outputs.exitCode`, `synchronization`, `metrics`, `pendingTimeout` | As for a pod. |
 | `inputs.artifacts`, `outputs.artifacts`, `archiveLocation` | S3 only, by pre-signed URL: no credential enters the actor. Other stores are refused. |
+| `archiveLogs` on the template, in `spec`, or in the artifact repository | As for a pod: the step's log is archived as its `main-logs` artifact, S3 only, by pre-signed URL. |
 | `timeout`, `activeDeadlineSeconds`, `spec.activeDeadlineSeconds`, `retryStrategy.backoff.maxDuration` | The earliest is sent with the step as one deadline. The step's processes are stopped at the deadline, and killed 30 seconds later. Time spent `Pending` counts towards `timeout`. |
 | `retryStrategy` | As for a pod, except `affinity`, which is refused. Each retry restarts from a checkpoint. |
 | `argo stop`, `argo terminate`, `spec.shutdown` | As for a pod, the node fails at once and the workflow completes. `argo stop` interrupts actor steps other than exit handlers, and `argo terminate` all of them. The actor stays busy until its step stops, at most 60 seconds, before a later step, such as an exit handler, runs in it. |
 | `spec.parallelism`, template `parallelism` on steps and DAG templates | An actor step counts once its task is handed to its actor. |
 | `daemon`, `sidecars`, `initContainers`, `volumes`, `podSpecPatch`, `nodeSelector`, `affinity`, `tolerations`, `securityContext`, `serviceAccountName`, `executor`, `metadata` and the other pod fields of the template | Refused: an actor has no pod. |
 | `automountServiceAccountToken` | Only `false`: no token enters the actor. |
-| `memoize`, `archiveLogs: true` | Refused as not implemented yet. |
+| `memoize` | Refused as not implemented yet. |
 | `spec.templateDefaults.actor` | Refused: set actor fields on each template. In the controller's `workflowDefaults` it is ignored, with an error in the controller log and a Warning event on its ConfigMap. |
 | Pod fields of the workflow spec, for example `spec.nodeSelector` or `spec.podGC` | Apply to pod steps and to the workflow's argo-agent pod only. |
 
@@ -198,15 +199,20 @@ Unknown fields in an actor template are refused there too.
 
 ## Logs
 
-Actor step logs are not archived, and `argo logs` and the UI cannot show them.
-Instead of an empty stream, they show:
+Actor steps have no live logs, but their logs can be [archived](configure-archive-logs.md) as a pod's are.
+`archiveLogs` on the template, in `spec` or in the artifact repository decides, with the same precedence as for pods.
+The step's stdout and stderr, combined, are saved as the node's `main-logs` artifact, at the key a pod's would have, once the step ends, also when it fails or reaches the template's `timeout` or `activeDeadlineSeconds`.
+The executor in the actor saves them through a pre-signed URL from argo-agent, as for output artifacts, so log archiving needs an S3 artifact repository.
+
+The UI offers a finished actor step's archived logs from its node panel and in the logs view.
+`argo logs` and the log API don't stream them: for each actor step they print a notice instead of an empty stream, saying how to fetch the archived log, for example:
 
 ```text
-logs of actor step "plan" are not available: actor steps run in no pod and their logs are not archived
+logs of actor step "plan" are not available live: actor steps run in no pod; fetch its archived logs with `argo cp -n argo my-wf . --node-id my-wf-1234 --artifact-name main-logs`
 ```
 
-`archiveLogs: true` on an actor template, or in `spec` of a workflow with actor steps, is refused.
-When the artifact repository sets `archiveLogs`, actor steps don't archive their logs, and the node message says so.
+Before the step ends the notice says its logs are archived when it finishes, if log archiving is enabled, and for a finished step without archived logs that it has none.
+`argo cp` downloads through the Argo Server, so it fails when the CLI talks to Kubernetes directly, without one.
 
 Agent Substrate copies each actor's output into the log of the worker pod it runs on, where your cluster's log pipeline may collect it.
 That output is not redacted, so don't print secrets in actor steps.
@@ -301,6 +307,7 @@ Artifacts:
 * S3 only, with access keys in a Secret that the workflow's ServiceAccount can read. IRSA, workload identity, `useSDKCreds`, `roleARN`, `caSecret`, encryption, `createBucketIfNotPresent`, and `archive: none` (directory) artifacts are refused, since a pre-signed URL is one object.
 * At most 5GB per output artifact.
 * Outputs are signed when the step is handed out, so a step that runs longer than `actors.signedURLLifetime` (default 6h) or its deadline cannot save its outputs.
+  Its archived log has 30 more seconds after the deadline and grace period, so the log of a step killed at its deadline is saved.
 * Only declared outputs are kept.
 * The artifact repository's endpoint becomes an egress host of the actor, chosen by whoever can write artifact repository ConfigMaps in the namespace.
 * An actor resolves the endpoint through Agent Substrate's egress gateway, not the namespace's DNS search path: an in-cluster store needs its full name, for example `minio.argo.svc.cluster.local:9000`, not `minio:9000`.
@@ -331,7 +338,8 @@ Released actors (`actorGC` `Retain`):
 
 Stop, deadlines and failures:
 
-* A stopped or terminated actor step's last result is lost, as for a pod.
+* A stopped or terminated actor step's last result is lost, as for a pod, and so is its archived log, as for a step still running at the workflow's deadline: the node has ended before the executor reports, so the log is saved to the artifact repository but not recorded on the node, and artifact GC does not delete it.
+* When the actor or its executor crashes, the step's log is not archived: its output is only in the log of the Agent Substrate worker pod.
 * Time spent `Pending`, including about 16 seconds for Agent Substrate's first snapshot of a new image, counts towards `timeout`.
 * If argo-agent restarts while a step runs and the executor cannot report the step's result, the node fails 60 seconds after its deadline, or, with no deadline, waits for `argo stop` or `argo terminate`.
 * A crash is noticed within 10 seconds.

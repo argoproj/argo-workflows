@@ -360,7 +360,8 @@ func (s *Server) handOut(ctx context.Context, nodeID string, at wfv1.ActorTask, 
 	if task.Deadline != nil {
 		deadline = task.Deadline.Time
 	}
-	if prepareErr := s.signer.prepare(ctx, &task.Template, s.signer.urlLifetime(deadline, grace)); prepareErr != nil {
+	lifetime, logLifetime := s.signer.urlLifetime(deadline, grace), s.signer.urlLifetime(deadline, grace+logUploadSlack)
+	if prepareErr := s.signer.prepare(ctx, &task.Template, lifetime, logLifetime); prepareErr != nil {
 		failure := wfv1.NodeResult{Phase: wfv1.NodeError, Message: "cannot give the task its artifacts: " + prepareErr.Error()}
 		if err := s.store.patchResult(ctx, nodeID, result.UID, failure, true); err != nil && !errors.Is(err, errStale) {
 			return nil, fmt.Errorf("failed to fail a task whose artifacts can't be given: %w", err)

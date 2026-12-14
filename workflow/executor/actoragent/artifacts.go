@@ -19,6 +19,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 // This file gives an actor's task its S3 artifacts by pre-signed URL. No
@@ -27,7 +28,8 @@ import (
 // signed with the store's access keys, for one operation on one object
 // (GET for an input, PUT for an output). When the result comes back it
 // puts the real locations back, so the workflow never records a signed
-// URL.
+// URL. A task that archives its logs gets one more URL, for main's log, as
+// its archive location.
 
 const (
 	// DefaultSignedURLLifetime is how long a signed URL stays valid at
@@ -38,9 +40,18 @@ const (
 	// minSignedURLLifetime is the shortest lifetime a URL is signed for,
 	// for a task already past its deadline, which its executor fails.
 	minSignedURLLifetime = time.Second
-	// archiveLogsWarning is added to the node message of an actor step
-	// whose artifact repository archives logs: actors don't archive them.
-	archiveLogsWarning = "logs are not archived for actor steps (archiveLogs is set by the artifact repository)"
+	// logUploadSlack is how much longer than the task's deadline plus its
+	// grace period the URL of main's log stays valid: a command that
+	// ignores SIGTERM is killed only once the grace period is over, and
+	// its log is saved after that. It matches the controller's backstop
+	// slack, after which the controller ends the task's node itself.
+	logUploadSlack = 30 * time.Second
+	// logFileName is the name main's log is saved under in the archive
+	// location, as a pod's executor saves it (WorkflowExecutor.SaveLogs).
+	logFileName = common.MainContainerName + ".log"
+	// logArtifactName is the name of main's archived log in a node's
+	// outputs, as for a pod.
+	logArtifactName = common.MainContainerName + wfv1.LogsSuffix
 	// errNoSecretKeys refuses an S3 store whose credentials aren't access
 	// keys from Secrets: argo-agent couldn't sign with them.
 	errNoSecretKeys = "actor steps need S3 access keys from a Secret; IRSA, workload identity and useSDKCreds are not implemented yet"
@@ -72,10 +83,12 @@ func (a *artifactSigner) urlLifetime(deadline time.Time, grace time.Duration) ti
 
 // prepare replaces every S3 artifact of tmpl, which the controller wrote
 // for a pod's executor, with an HTTP artifact whose URL it signed for
-// lifetime, and removes its archive location, which an actor doesn't use.
+// lifetime. If tmpl archives its logs, its archive location becomes the
+// URL of main's log, signed for logLifetime, which the actor's executor
+// saves the log to; otherwise it is removed, as an actor doesn't use it.
 // It fails, naming the artifact, for any other kind of artifact and any S3
 // store whose credentials aren't access keys from Secrets.
-func (a *artifactSigner) prepare(ctx context.Context, tmpl *wfv1.Template, lifetime time.Duration) error {
+func (a *artifactSigner) prepare(ctx context.Context, tmpl *wfv1.Template, lifetime, logLifetime time.Duration) error {
 	keys := secretCache{}
 	for i := range tmpl.Inputs.Artifacts {
 		art := &tmpl.Inputs.Artifacts[i]
@@ -111,7 +124,22 @@ func (a *artifactSigner) prepare(ctx context.Context, tmpl *wfv1.Template, lifet
 		}
 		art.ArtifactLocation = wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: u}}
 	}
-	tmpl.ArchiveLocation = nil
+	if !tmpl.SaveLogsAsArtifact() {
+		tmpl.ArchiveLocation = nil
+		return nil
+	}
+	loc, err := logLocation(tmpl)
+	if err != nil {
+		return err
+	}
+	if err = loc.Relocate(tmpl.ArchiveLocation); err != nil {
+		return fmt.Errorf("main's log: %w", err)
+	}
+	u, err := a.sign(ctx, keys, logArtifactName, loc, logLifetime, true)
+	if err != nil {
+		return err
+	}
+	tmpl.ArchiveLocation = &wfv1.ArtifactLocation{ArchiveLogs: new(true), HTTP: &wfv1.HTTPArtifact{URL: u}}
 	return nil
 }
 
@@ -141,21 +169,38 @@ func outputLocation(tmpl *wfv1.Template, art *wfv1.Artifact) (*wfv1.ArtifactLoca
 	if loc.HasKey() {
 		return loc, nil
 	}
-	key, err := tmpl.ArchiveLocation.GetKey()
-	if err != nil {
-		return nil, fmt.Errorf("output artifact %q: %w", art.Name, err)
-	}
-	kind, err := tmpl.ArchiveLocation.Get()
-	if err != nil {
-		return nil, fmt.Errorf("output artifact %q: %w", art.Name, err)
-	}
-	if err := loc.SetType(kind); err != nil {
-		return nil, fmt.Errorf("output artifact %q: %w", art.Name, err)
-	}
-	if err := loc.SetKey(path.Join(key, outputFileName(art))); err != nil {
+	if err := setArchiveKey(tmpl, loc, outputFileName(art)); err != nil {
 		return nil, fmt.Errorf("output artifact %q: %w", art.Name, err)
 	}
 	return loc, nil
+}
+
+// logLocation is where main's log is saved, as a pod's executor records
+// it (WorkflowExecutor.saveContainerLogs): the archive location's kind with
+// the archive key and main.log.
+func logLocation(tmpl *wfv1.Template) (*wfv1.ArtifactLocation, error) {
+	loc := &wfv1.ArtifactLocation{}
+	if err := setArchiveKey(tmpl, loc, logFileName); err != nil {
+		return nil, fmt.Errorf("main's log: %w", err)
+	}
+	return loc, nil
+}
+
+// setArchiveKey gives loc the kind of tmpl's archive location and its key
+// joined with fileName.
+func setArchiveKey(tmpl *wfv1.Template, loc *wfv1.ArtifactLocation, fileName string) error {
+	key, err := tmpl.ArchiveLocation.GetKey()
+	if err != nil {
+		return err
+	}
+	kind, err := tmpl.ArchiveLocation.Get()
+	if err != nil {
+		return err
+	}
+	if err := loc.SetType(kind); err != nil {
+		return err
+	}
+	return loc.SetKey(path.Join(key, fileName))
 }
 
 // outputFileName is the name the executor saves an output artifact under
@@ -270,10 +315,10 @@ func (a *artifactSigner) secret(ctx context.Context, keys secretCache, name, key
 // restore keeps only the outputs tmpl, the task's template as the
 // controller wrote it, declares, taking every field but the produced value
 // from tmpl, so a sandbox cannot point an artifact at another bucket or key,
-// or set an undeclared or global parameter. It puts the real locations of
-// the output artifacts back, and removes every signed URL from the result.
-// It adds a warning to the message if the artifact repository archives
-// logs, which actor steps don't. It returns what it dropped.
+// or set an undeclared or global parameter. It keeps main's log only if
+// tmpl archives logs. It puts the real locations of the output artifacts
+// and of the log back, and removes every signed URL from the result. It
+// returns what it dropped.
 func restore(tmpl *wfv1.Template, result *wfv1.NodeResult) (dropped []string, err error) {
 	if outputs := result.Outputs; outputs != nil {
 		var params []wfv1.Parameter
@@ -290,6 +335,14 @@ func restore(tmpl *wfv1.Template, result *wfv1.NodeResult) (dropped []string, er
 		outputs.Parameters = params
 		var arts wfv1.Artifacts
 		for _, art := range outputs.Artifacts {
+			if art.Name == logArtifactName && tmpl.SaveLogsAsArtifact() {
+				loc, err := logLocation(tmpl)
+				if err != nil {
+					return dropped, err
+				}
+				arts = append(arts, wfv1.Artifact{Name: logArtifactName, ArtifactLocation: *loc})
+				continue
+			}
 			i := slices.IndexFunc(tmpl.Outputs.Artifacts, func(d wfv1.Artifact) bool { return d.Name == art.Name })
 			if i < 0 {
 				dropped = append(dropped, fmt.Sprintf("artifact %q", art.Name))
@@ -307,12 +360,5 @@ func restore(tmpl *wfv1.Template, result *wfv1.NodeResult) (dropped []string, er
 		outputs.Artifacts = arts
 	}
 	result.Message = signedURLPattern.ReplaceAllString(result.Message, "$1")
-	if tmpl.ArchiveLocation.IsArchiveLogs() {
-		if result.Message == "" {
-			result.Message = archiveLogsWarning
-		} else {
-			result.Message += "; " + archiveLogsWarning
-		}
-	}
 	return dropped, nil
 }

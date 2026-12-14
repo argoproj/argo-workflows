@@ -66,8 +66,8 @@ func (l Layout) String() string {
 // actor's executor refuses a task whose output or input artifact paths an
 // earlier step left, prepares it in its own directories, loads its
 // artifacts through the pre-signed URLs argo-agent gave it, runs its command
-// itself, and saves its output artifacts through their URLs; it doesn't
-// archive logs. The template decides how outputs are collected.
+// itself, and saves its output artifacts and its archived log through
+// their URLs. The template decides how outputs are collected.
 func planFor(tmpl *wfv1.Template, layout Layout, inputPlugins []wfv1.ArtifactPluginName) Plan {
 	plan := Plan{
 		Prepare: []Stage{installArgoexec, stageFiles, loadArtifacts},
@@ -87,7 +87,6 @@ func planFor(tmpl *wfv1.Template, layout Layout, inputPlugins []wfv1.ArtifactPlu
 	case LayoutActor:
 		plan.Prepare = []Stage{checkOutputPaths, checkActorArtifacts, createActorTask, stageFiles, loadArtifacts}
 		plan.Run = []Stage{runInActor}
-		plan.Collect = []Stage{captureScriptResult, saveParameters, saveArtifacts, reportOutputs}
 	}
 	if tmpl.Resource != nil {
 		plan.Collect = []Stage{reportLogs}

@@ -25,22 +25,28 @@ export function hasArtifactLogs(workflow: Workflow, nodeId: string, container: s
     return node?.outputs?.artifacts?.some(a => a.name === `${container}-logs`);
 }
 
-// nodeHasLogs is whether a pod node has logs to show: a pooled node runs on a worker pod shared with other tasks,
-// so it has only the archived logs of its only container, main
-export function nodeHasLogs(workflow: Workflow, node: NodeStatus) {
-    return !node.pooledTask || !!hasArtifactLogs(workflow, node.id, 'main');
+// hasOnlyArchivedLogs is whether a node has only the archived logs of its only container, main, and no live logs: a
+// pooled node runs on a worker pod shared with other tasks, and an actor step runs in no pod
+export function hasOnlyArchivedLogs(node: NodeStatus) {
+    return !!node?.pooledTask || node?.type === 'Actor';
 }
 
-// pooledNoLogsMessage says why a pooled node has no logs to show yet, or none for container: only main's logs are
-// archived, once the task finishes
-function pooledNoLogsMessage(container: string, isPendingOrRunning: boolean) {
+// nodeHasLogs is whether a pod or actor node has logs to show
+export function nodeHasLogs(workflow: Workflow, node: NodeStatus) {
+    return !hasOnlyArchivedLogs(node) || !!hasArtifactLogs(workflow, node.id, 'main');
+}
+
+// noArchivedLogsMessage says why a node with only archived logs has none to show yet, or none for container: only
+// main's logs are archived, once the task finishes
+function noArchivedLogsMessage(node: NodeStatus, container: string, isPendingOrRunning: boolean) {
+    const [kind, aKind] = node.type === 'Actor' ? ['actor step', 'An actor step'] : ['pooled task', 'A pooled task'];
     if (container !== 'main') {
-        return `A pooled task has only main's archived logs, not ${container}'s`;
+        return `${aKind} has only main's archived logs, not ${container}'s`;
     }
     if (isPendingOrRunning) {
-        return 'A pooled task has no live logs; its logs are archived when it finishes, if log archiving is enabled';
+        return `${aKind} has no live logs; its logs are archived when it finishes, if log archiving is enabled`;
     }
-    return 'This pooled task has no archived logs';
+    return `This ${kind} has no archived logs`;
 }
 
 export const WorkflowsService = {
@@ -284,11 +290,12 @@ export const WorkflowsService = {
         // Return archived logs when the node has finished and has a <container>-logs artifact for one of its main containers.
         return from(this.getWorkflowNodePendingOrRunning(workflow, nodeId)).pipe(
             switchMap(({workflow: updatedWorkflow, isPendingOrRunning}) => {
-                // A pooled node runs on a worker pod shared with other tasks, so it has only archived logs.
-                // With no pod picked, the logs are the whole workflow's, whichever node the viewer opened on.
-                if (podName && updatedWorkflow.status.nodes[nodeId]?.pooledTask) {
+                // A pooled node runs on a worker pod shared with other tasks, and an actor step in no pod, so they have only
+                // archived logs. With no pod picked, the logs are the whole workflow's, whichever node the viewer opened on.
+                const node = updatedWorkflow.status.nodes[nodeId];
+                if (podName && hasOnlyArchivedLogs(node)) {
                     if (!hasArtifactLogs(updatedWorkflow, nodeId, container)) {
-                        return throwError(() => new Error(pooledNoLogsMessage(container, isPendingOrRunning)));
+                        return throwError(() => new Error(noArchivedLogsMessage(node, container, isPendingOrRunning)));
                     }
                     return getLogsFromArtifact(updatedWorkflow);
                 }

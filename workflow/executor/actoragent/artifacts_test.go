@@ -81,7 +81,7 @@ func parseURL(t *testing.T, art wfv1.Artifact) *url.URL {
 func TestPrepareSignsS3Artifacts(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	tmpl := artifactTemplate(s3Bucket("minio.argo:9000", "us-east-1", true))
-	require.NoError(t, newSigner(s3Keys()).prepare(ctx, &tmpl, 2*time.Hour))
+	require.NoError(t, newSigner(s3Keys()).prepare(ctx, &tmpl, 2*time.Hour, 3*time.Hour))
 
 	assert.Nil(t, tmpl.ArchiveLocation, "an actor gets no archive location")
 	in := parseURL(t, tmpl.Inputs.Artifacts[0])
@@ -110,7 +110,7 @@ func TestPrepareSecureAndAWSDefaultEndpoint(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmpl := artifactTemplate(s3Bucket("", tc.region, false))
-			require.NoError(t, newSigner(s3Keys()).prepare(ctx, &tmpl, time.Hour))
+			require.NoError(t, newSigner(s3Keys()).prepare(ctx, &tmpl, time.Hour, time.Hour))
 			in := parseURL(t, tmpl.Inputs.Artifacts[0])
 			assert.Equal(t, "https", in.Scheme)
 			assert.Equal(t, tc.host, in.Host)
@@ -169,7 +169,7 @@ func TestPrepareRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tmpl := artifactTemplate(s3Bucket("minio:9000", "us-east-1", true))
 			tc.mutate(&tmpl)
-			err := newSigner(s3Keys()).prepare(ctx, &tmpl, time.Hour)
+			err := newSigner(s3Keys()).prepare(ctx, &tmpl, time.Hour, time.Hour)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.msg)
 		})
@@ -221,26 +221,66 @@ func TestRestore(t *testing.T) {
 	assert.NotContains(t, result.Message, "X-Amz-Signature")
 }
 
-func TestRestoreWarnsArchiveLogs(t *testing.T) {
-	tmpl := artifactTemplate(s3Bucket("minio:9000", "us-east-1", true))
+// TestPrepareSignsLogURL checks that a task that archives its logs gets
+// the URL of main's log, at the key a pod's executor saves it to, as its
+// archive location, signed for the log's own lifetime.
+func TestPrepareSignsLogURL(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	tmpl := artifactTemplate(s3Bucket("minio.argo:9000", "us-east-1", true))
 	tmpl.ArchiveLocation.ArchiveLogs = new(true)
-	result := wfv1.NodeResult{Phase: wfv1.NodeSucceeded}
-	_, err := restore(&tmpl, &result)
-	require.NoError(t, err)
-	assert.Equal(t, archiveLogsWarning, result.Message)
+	require.NoError(t, newSigner(s3Keys()).prepare(ctx, &tmpl, time.Hour, 2*time.Hour))
 
-	result = wfv1.NodeResult{Phase: wfv1.NodeFailed, Message: "main: Error (exit code 1)"}
-	_, err = restore(&tmpl, &result)
-	require.NoError(t, err)
-	assert.Equal(t, "main: Error (exit code 1); "+archiveLogsWarning, result.Message)
+	require.NotNil(t, tmpl.ArchiveLocation)
+	assert.True(t, tmpl.SaveLogsAsArtifact())
+	assert.Nil(t, tmpl.ArchiveLocation.S3, "no credential reaches the actor")
+	log := parseURL(t, wfv1.Artifact{Name: "main-logs", ArtifactLocation: *tmpl.ArchiveLocation})
+	assert.Equal(t, "/my-bucket/my-wf/my-node/main.log", log.Path)
+	assert.Equal(t, "7200", log.Query().Get("X-Amz-Expires"))
+	assert.Equal(t, "3600", parseURL(t, tmpl.Outputs.Artifacts[0]).Query().Get("X-Amz-Expires"), "outputs keep their lifetime")
+
+	// A log repository argo-agent can't sign for fails the task.
+	tmpl = artifactTemplate(s3Bucket("minio.argo:9000", "us-east-1", true))
+	tmpl.Inputs.Artifacts, tmpl.Outputs.Artifacts = nil, nil
+	tmpl.ArchiveLocation.ArchiveLogs = new(true)
+	tmpl.ArchiveLocation.S3.UseSDKCreds = true
+	err := newSigner(s3Keys()).prepare(ctx, &tmpl, time.Hour, time.Hour)
+	require.Error(t, err)
+	assert.Equal(t, `artifact "main-logs": `+errNoSecretKeys, err.Error())
 }
 
-// TestHandOutGivesArtifactsBySignedURL runs a task with artifacts through
-// argo-agent: it is handed out with signed URLs valid until its deadline,
+// TestRestoreArchivedLog checks that main's log is recorded at its real
+// location, as a pod's, when the task archives its logs, and dropped
+// otherwise, so a sandbox cannot add an artifact.
+func TestRestoreArchivedLog(t *testing.T) {
+	logArt := wfv1.Artifact{Name: "main-logs", ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{
+		URL: "http://minio:9000/my-bucket/my-wf/my-node/main.log?X-Amz-Expires=60&X-Amz-Signature=abc",
+	}}}
+	tmpl := artifactTemplate(s3Bucket("minio:9000", "us-east-1", true))
+	tmpl.ArchiveLocation.ArchiveLogs = new(true)
+	result := wfv1.NodeResult{Phase: wfv1.NodeFailed, Message: "main: Error (exit code 1)", Outputs: &wfv1.Outputs{Artifacts: []wfv1.Artifact{logArt}}}
+	dropped, err := restore(&tmpl, &result)
+	require.NoError(t, err)
+	assert.Empty(t, dropped)
+	assert.Equal(t, "main: Error (exit code 1)", result.Message, "no warning: the log is archived")
+	assert.Equal(t, wfv1.Artifacts{{Name: "main-logs", ArtifactLocation: wfv1.ArtifactLocation{S3: &wfv1.S3Artifact{Key: "my-wf/my-node/main.log"}}}}, result.Outputs.Artifacts)
+
+	tmpl.ArchiveLocation.ArchiveLogs = new(false)
+	result = wfv1.NodeResult{Phase: wfv1.NodeSucceeded, Outputs: &wfv1.Outputs{Artifacts: []wfv1.Artifact{logArt}}}
+	dropped, err = restore(&tmpl, &result)
+	require.NoError(t, err)
+	assert.Equal(t, []string{`artifact "main-logs"`}, dropped)
+	assert.Empty(t, result.Outputs.Artifacts)
+}
+
+// TestHandOutGivesArtifactsBySignedURL runs a task with artifacts and
+// archived logs through argo-agent: it is handed out with signed URLs valid
+// until its deadline plus its grace period, a little longer for main's log,
 // and its result records the real locations.
 func TestHandOutGivesArtifactsBySignedURL(t *testing.T) {
 	ts := taskSet(map[string]string{"wf-1": "a-1", "wf-2": "a-1"})
-	ts.Spec.Tasks["wf-1"] = artifactTemplate(s3Bucket("minio:9000", "us-east-1", true))
+	withLogs := artifactTemplate(s3Bucket("minio:9000", "us-east-1", true))
+	withLogs.ArchiveLocation.ArchiveLogs = new(true)
+	ts.Spec.Tasks["wf-1"] = withLogs
 	deadline := metav1.NewTime(time.Now().Add(time.Hour))
 	ts.Spec.ActorDispatch["wf-1"] = wfv1.ActorTask{ActorName: "a-1", Scope: testAtespace, Deadline: &deadline, GracePeriod: &metav1.Duration{Duration: 10 * time.Second}}
 	bad := artifactTemplate(s3Bucket("minio:9000", "us-east-1", true))
@@ -252,21 +292,27 @@ func TestHandOutGivesArtifactsBySignedURL(t *testing.T) {
 	task, resp := h.nextTask("a-1", time.Second)
 	require.NotNil(t, task, resp.body)
 	assert.Equal(t, "wf-1", task.NodeID)
-	assert.Nil(t, task.Template.ArchiveLocation)
 	in := parseURL(t, task.Template.Inputs.Artifacts[0])
 	expires, err := strconv.Atoi(in.Query().Get("X-Amz-Expires"))
 	require.NoError(t, err)
 	assert.InDelta(t, 3610, expires, 5, "valid until the deadline plus grace")
+	require.NotNil(t, task.Template.ArchiveLocation)
+	logArt := wfv1.Artifact{Name: "main-logs", ArtifactLocation: *task.Template.ArchiveLocation}
+	logArt.ArchiveLogs = nil
+	expires, err = strconv.Atoi(parseURL(t, logArt).Query().Get("X-Amz-Expires"))
+	require.NoError(t, err)
+	assert.InDelta(t, 3640, expires, 5, "main's log: valid until the deadline plus grace plus logUploadSlack")
 
 	out := task.Template.Outputs.Artifacts[0]
-	resp = h.writeResult("a-1", "wf-1", wfv1.NodeResult{Phase: wfv1.NodeSucceeded, Outputs: &wfv1.Outputs{Artifacts: []wfv1.Artifact{out}}})
+	resp = h.writeResult("a-1", "wf-1", wfv1.NodeResult{Phase: wfv1.NodeSucceeded, Outputs: &wfv1.Outputs{Artifacts: []wfv1.Artifact{out, logArt}}})
 	require.Equal(t, http.StatusNoContent, resp.status, resp.body)
 	r := h.result("wf-1")
 	require.NotNil(t, r.Outputs)
-	require.Len(t, r.Outputs.Artifacts, 1)
+	require.Len(t, r.Outputs.Artifacts, 2)
 	assert.Nil(t, r.Outputs.Artifacts[0].HTTP)
 	require.NotNil(t, r.Outputs.Artifacts[0].S3)
 	assert.Equal(t, "my-wf/my-node/out.tgz", r.Outputs.Artifacts[0].S3.Key)
+	assert.Equal(t, wfv1.Artifact{Name: "main-logs", ArtifactLocation: wfv1.ArtifactLocation{S3: &wfv1.S3Artifact{Key: "my-wf/my-node/main.log"}}}, r.Outputs.Artifacts[1])
 
 	// The task whose artifacts can't be given fails, and is never handed
 	// out.
