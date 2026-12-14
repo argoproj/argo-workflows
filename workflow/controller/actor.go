@@ -37,10 +37,13 @@ import (
 //  2. The actor's record in status.actors is written, and persisted, before
 //     the actor is started, so no actor exists without a record. Every
 //     runtime call for the actor names the atespace recorded there.
-//  3. Once argo-agent is ready, and the record was persisted by an earlier
-//     operation, Runtime.Start makes the actor exist and run: it creates,
-//     forks or resumes it. The node stays Pending while the call is out, and
-//     a transient runtime error leaves it Pending with backoff.
+//  3. Once the record was persisted by an earlier operation, Runtime.Start
+//     makes the actor exist and run: it creates, forks or resumes it. An
+//     actor no step has run in is created, or forked, while the workflow's
+//     argo-agent starts, so building its first snapshot overlaps the pod's
+//     start; only the resume waits for argo-agent to be ready, as the
+//     executor calls it at once. The node stays Pending while a call is
+//     out, and a transient runtime error leaves it Pending with backoff.
 //  4. The task is offered: the template, as the executor runs it, in
 //     spec.tasks, and its hand-out settings in spec.actorDispatch, both keyed
 //     by node ID. NodeStatus.actorTask records it.
@@ -118,8 +121,9 @@ func (s ActorSettings) withDefaults() ActorSettings {
 
 // actorRuntimeHolder is the controller's actor runtime, which configuration
 // reloads replace, with the pool that calls it and the pool's breaker, the
-// times each actor was last polled, and when each namespace's argo-agents
-// Service was last found.
+// times each actor was last polled, the actors created while argo-agent
+// starts and not yet started, and when each namespace's argo-agents Service
+// was last found.
 type actorRuntimeHolder struct {
 	mu       sync.RWMutex
 	runtime  actors.Runtime
@@ -127,7 +131,12 @@ type actorRuntimeHolder struct {
 	breaker  *actorBreaker
 	pool     *actorPool
 	polledAt map[string]time.Time
-	services map[string]time.Time
+	// preparedActors are the actors created while argo-agent starts, so not
+	// to be created again; forgotten once started or deleted. A controller
+	// restart forgets them, and the next operation asks again, which costs
+	// a runtime call.
+	preparedActors map[string]bool
+	services       map[string]time.Time
 	// now is the breaker's clock; nil is time.Now. Tests set it.
 	now func() time.Time
 	// requeue queues a workflow, by key, at once.
@@ -238,6 +247,30 @@ func (h *actorRuntimeHolder) forget(ref actors.ActorRef) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.polledAt, ref.String())
+	delete(h.preparedActors, ref.String())
+}
+
+// prepared reports whether the actor ref was created while argo-agent
+// starts, and has not been started since.
+func (h *actorRuntimeHolder) prepared(ref actors.ActorRef) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.preparedActors[ref.String()]
+}
+
+// setPrepared records whether the actor ref was created while argo-agent
+// starts, and has not been started since.
+func (h *actorRuntimeHolder) setPrepared(ref actors.ActorRef, prepared bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !prepared {
+		delete(h.preparedActors, ref.String())
+		return
+	}
+	if h.preparedActors == nil {
+		h.preparedActors = map[string]bool{}
+	}
+	h.preparedActors[ref.String()] = true
 }
 
 // serviceFound reports whether the namespace's argo-agents Service was found
@@ -553,7 +586,16 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 		// again.
 		return woc.errorActorNode(ctx, node, "the workflow's argo-agent was created while actor templates were not available, so it does not serve actors; use argo resubmit to run the workflow again"), nil
 	}
+	req, refusal := woc.actorStartRequest(rec, a, tmpl, info)
+	if refusal != "" {
+		return woc.errorActorNode(ctx, node, refusal), nil
+	}
 	if ready, reason := woc.agentReady(); !ready {
+		// Only the resume needs argo-agent, as the executor calls it at
+		// once: an actor that may not exist yet is created meanwhile.
+		if waiting, started, prepareErr := woc.prepareActor(ctx, node, rec, a, req); waiting {
+			return started, prepareErr
+		}
 		message := "waiting for argo-agent to be ready"
 		if reason != "" {
 			message += ": " + reason
@@ -571,6 +613,29 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 		return woc.waitActorNode(ctx, node, wait, actorStartPollInterval), nil
 	}
 
+	// The node uses the actor from now on, before it is started, so the
+	// actor is settled if the node ends before its task is out.
+	if rec.LastNodeID != node.ID || !actorInUse(rec) {
+		rec.LastNodeID = node.ID
+		if rec.State != wfv1.ActorCreating {
+			rec.State = wfv1.ActorRunning
+		}
+		woc.updated = true
+	}
+	res, err := calls.Start(node.ID, req)
+	if done, ended, endErr := woc.actorStartFailed(ctx, node, rec, a, req, res, err, "waiting for the actor to start"); done {
+		return ended, endErr
+	}
+	woc.controller.actorRuntime.setPrepared(req.Actor, false)
+	rec.State = wfv1.ActorRunning
+	rec.StepCount++
+	woc.updated = true
+	return woc.dispatchActorTask(ctx, node, tmpl, opts, rec.Name, woc.actorRetryNotice(ctx, rec, node))
+}
+
+// actorStartRequest is the request that starts rec, the actor of the
+// template tmpl, whose actor template is a, or why the node cannot start.
+func (woc *wfOperationCtx) actorStartRequest(rec *wfv1.ActorStatus, a *wfv1.ActorTemplate, tmpl *wfv1.Template, info actors.AgentInfo) (actors.StartRequest, string) {
 	req := actors.StartRequest{
 		Actor:     woc.actorRef(rec),
 		Image:     a.Image,
@@ -583,54 +648,75 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 		src := woc.currentKeyedActorIndex(a.ForkFrom)
 		switch {
 		case src < 0 && woc.keyedActorRan(a.ForkFrom):
-			return woc.errorActorNode(ctx, node, actorMissingMessage(a.ForkFrom)), nil
+			return req, actorMissingMessage(a.ForkFrom)
 		case src < 0:
-			return woc.errorActorNode(ctx, node, actorNotCreatedMessage(a.ForkFrom)), nil
+			return req, actorNotCreatedMessage(a.ForkFrom)
 		}
 		req.ForkFrom = woc.wf.Status.Actors[src].Name
 	}
+	return req, ""
+}
 
-	// The node uses the actor from now on, before it is started, so the
-	// actor is settled if the node ends before its task is out.
-	if rec.LastNodeID != node.ID || !actorInUse(rec) {
+// prepareActor makes rec, the actor of the node, exist while argo-agent is
+// not ready, if no step has run in it, so it may not exist yet: it creates
+// or forks it, without resuming it, so building its first snapshot overlaps
+// argo-agent's start. Once the call says the actor exists, it is not asked
+// again. It reports whether the node waits for the call, or has ended, with
+// the node and error to return then.
+func (woc *wfOperationCtx) prepareActor(ctx context.Context, node *wfv1.NodeStatus, rec *wfv1.ActorStatus, a *wfv1.ActorTemplate, req actors.StartRequest) (bool, *wfv1.NodeStatus, error) {
+	h := &woc.controller.actorRuntime
+	if rec.StepCount > 0 || rec.State != wfv1.ActorCreating || h.prepared(req.Actor) {
+		return false, nil, nil
+	}
+	// The node uses the actor from now on, so the actor is deleted if the
+	// node ends before it runs.
+	if rec.LastNodeID != node.ID {
 		rec.LastNodeID = node.ID
-		if rec.State != wfv1.ActorCreating {
-			rec.State = wfv1.ActorRunning
-		}
 		woc.updated = true
 	}
-	res, err := calls.Start(node.ID, req)
+	req.Prepare = true
+	res, err := woc.actorCalls.Prepare(node.ID, req)
+	if done, ended, endErr := woc.actorStartFailed(ctx, node, rec, a, req, res, err, "creating the actor while argo-agent starts"); done {
+		return true, ended, endErr
+	}
+	h.setPrepared(req.Actor, true)
+	woc.log.WithFields(logging.Fields{"nodeID": node.ID, "actor": rec.Name}).Info(ctx, "Created the actor while argo-agent starts")
+	return false, nil, nil
+}
+
+// actorStartFailed applies the outcome of the Start req made for the node,
+// res or err, unless the actor is ready: it fails the node, or leaves it
+// waiting, with notReady as its message if the runtime gives none. It
+// reports whether it did, with the node and error to return.
+func (woc *wfOperationCtx) actorStartFailed(ctx context.Context, node *wfv1.NodeStatus, rec *wfv1.ActorStatus, a *wfv1.ActorTemplate, req actors.StartRequest, res actors.StartResult, err error, notReady string) (bool, *wfv1.NodeStatus, error) {
 	switch {
 	case actors.IsTransient(err):
 		// Including while the call is out: the node says so.
-		return woc.requeueIfTransientErr(ctx, err, node.Name)
+		started, requeueErr := woc.requeueIfTransientErr(ctx, err, node.Name)
+		return true, started, requeueErr
 	case errors.Is(err, actors.ErrAtespaceNotFound):
 		// The namespace is mapped, but its atespace does not exist.
-		return woc.errorActorNode(ctx, node, fmt.Sprintf("atespace %q for namespace %q does not exist", rec.Scope, woc.wf.Namespace)), nil
+		return true, woc.errorActorNode(ctx, node, fmt.Sprintf("atespace %q for namespace %q does not exist", rec.Scope, woc.wf.Namespace)), nil
 	case errors.Is(err, actors.ErrNotFound) && req.RequireExisting:
 		rec.State = wfv1.ActorDeleted
-		return woc.errorActorNode(ctx, node, actorMissingMessage(rec.Key)), nil
+		return true, woc.errorActorNode(ctx, node, actorMissingMessage(rec.Key)), nil
 	case errors.Is(err, actors.ErrNotFound):
-		return woc.errorActorNode(ctx, node, actorNotCreatedMessage(rec.Key)), nil
+		return true, woc.errorActorNode(ctx, node, actorNotCreatedMessage(rec.Key)), nil
 	case errors.Is(err, actors.ErrSourceUnusable):
-		return woc.errorActorNode(ctx, node, fmt.Sprintf("cannot fork actor key %q: %v", a.ForkFrom, err)), nil
+		return true, woc.errorActorNode(ctx, node, fmt.Sprintf("cannot fork actor key %q: %v", a.ForkFrom, err)), nil
 	case errors.Is(err, actors.ErrCrashed):
 		rec.State = wfv1.ActorCrashed
-		return woc.errorActorNode(ctx, node, "actor crashed: "+err.Error()), nil
+		return true, woc.errorActorNode(ctx, node, "actor crashed: "+err.Error()), nil
 	case err != nil:
-		return woc.errorActorNode(ctx, node, err.Error()), nil
+		return true, woc.errorActorNode(ctx, node, err.Error()), nil
 	case !res.Ready:
 		message := res.Message
 		if message == "" {
-			message = "waiting for the actor to start"
+			message = notReady
 		}
-		return woc.waitActorNode(ctx, node, message, actorStartPollInterval), nil
+		return true, woc.waitActorNode(ctx, node, message, actorStartPollInterval), nil
 	}
-
-	rec.State = wfv1.ActorRunning
-	rec.StepCount++
-	woc.updated = true
-	return woc.dispatchActorTask(ctx, node, tmpl, opts, rec.Name, woc.actorRetryNotice(ctx, rec, node))
+	return false, nil, nil
 }
 
 // actorFor finds or creates the record of the actor the node runs in, at

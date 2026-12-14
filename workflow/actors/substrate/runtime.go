@@ -178,6 +178,9 @@ func (r *Runtime) Start(ctx context.Context, req actors.StartRequest) (actors.St
 	case err != nil:
 		return actors.StartResult{}, err
 	}
+	if req.Prepare {
+		return actors.StartResult{Ready: true}, nil
+	}
 	return r.run(ctx, req.Actor.Namespace, ref, a, req.Egress)
 }
 

@@ -34,8 +34,9 @@ import (
 // Beta.
 type Runtime interface {
 	// Start makes the actor exist and run: it creates it from an image, forks
-	// it from another actor, or resumes it. It is repeatable;
-	// call it until StartResult.Ready.
+	// it from another actor, or resumes it. With StartRequest.Prepare it only
+	// makes the actor exist. It is repeatable; call it until
+	// StartResult.Ready.
 	Start(ctx context.Context, req StartRequest) (StartResult, error)
 	// Suspend snapshots a running actor, stores the snapshot and frees its
 	// worker. Suspending a suspended actor does nothing.
@@ -100,6 +101,12 @@ type StartRequest struct {
 	// if it does not exist. The controller sets it for an actor that has
 	// already run, which is never created again.
 	RequireExisting bool
+	// Prepare makes the actor exist, creating it from Image or by forking as
+	// Start would, but does not resume it: Start returns Ready once the
+	// actor exists, whatever its state. The controller prepares an actor
+	// while the argo-agent its executor calls on resuming starts, so that
+	// building the actor's first snapshot overlaps the pod's start.
+	Prepare bool
 	// Egress is written as the actor's egress policy when the actor is
 	// created, and never changed afterwards.
 	Egress []EgressRule

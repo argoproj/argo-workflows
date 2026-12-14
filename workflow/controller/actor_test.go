@@ -15,7 +15,10 @@ import (
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 	apiresource "k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -100,6 +103,14 @@ func newActorHarness(t *testing.T, manifest string, options ...any) *actorHarnes
 	}
 	cancel, controller := newController(ctx, objects...)
 	t.Cleanup(cancel)
+	// The API server gives a new pod the phase Pending, which argo-agent's
+	// pod has while it starts.
+	controller.kubeclientset.(*kubefake.Clientset).PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if pod, ok := action.(k8stesting.CreateAction).GetObject().(*apiv1.Pod); ok && pod.Status.Phase == "" {
+			pod.Status.Phase = apiv1.PodPending
+		}
+		return false, nil, nil
+	})
 	rt := fake.New()
 	rt.AddNamespace("default", "argo-default")
 	settings := ActorSettings{crashPollInterval: time.Nanosecond}
@@ -375,7 +386,8 @@ func TestActorKeyedLifecycle(t *testing.T) {
 	create = h.node("create")
 	assert.Equal(t, wfv1.NodePending, create.Phase)
 	assert.Equal(t, "waiting for argo-agent to be ready", create.Message)
-	assert.Empty(t, h.rt.Actors("default"))
+	assert.Len(t, h.rt.Actors("default"), 1, "the actor is created while argo-agent starts")
+	assert.Zero(t, countStarts(h.rt), "but resumed only once argo-agent is ready")
 
 	h.readyAgent()
 	h.reconcile()
@@ -587,11 +599,12 @@ func TestActorStartNotReady(t *testing.T) {
 	h := newActorHarness(t, keyedSteps, func(rt *fake.Runtime, _ *ActorSettings) { rt.SetStartDelay(1) })
 	h.reconcile()
 	h.reconcile()
-	h.readyAgent()
-	h.reconcile()
 	create := h.node("create")
 	assert.Equal(t, wfv1.NodePending, create.Phase)
-	assert.Equal(t, "waiting for the actor to be created", create.Message)
+	assert.Equal(t, "waiting for the actor to be created", create.Message, "created while argo-agent starts")
+	h.reconcile()
+	assert.Equal(t, "waiting for argo-agent to be ready", h.node("create").Message)
+	h.readyAgent()
 	h.reconcile()
 	assert.NotNil(t, h.node("create").ActorTask)
 }
@@ -861,7 +874,8 @@ func TestActorManyStarts(t *testing.T) {
 		assert.Equal(t, "the actor is starting", node.Message, "a%d waits for its call", i)
 	}
 	h.runCalls()
-	assert.Equal(t, steps, countCalls(h.rt, fake.OpStart), "one start for each actor")
+	assert.Equal(t, steps, countStarts(h.rt), "one start for each actor")
+	assert.Equal(t, steps, countPrepares(h.rt), "each created once, while argo-agent started")
 	h.reconcileOnce()
 	for i := range steps {
 		assert.NotNil(t, h.node(fmt.Sprintf("a%d", i)).ActorTask, "a%d is offered once its start has returned", i)
@@ -888,4 +902,92 @@ func (h *actorHarness) readyAgentIfCreated() {
 	if _, err := h.controller.kubeclientset.CoreV1().Pods(h.wf.Namespace).Get(h.ctx(), h.woc.getAgentPodName(), metav1.GetOptions{}); err == nil {
 		h.readyAgent()
 	}
+}
+
+// startCalls lists the Start calls made on rt, in order: "prepare" for one
+// that only creates the actor, "start" for one that resumes it.
+func startCalls(rt *fake.Runtime) []string {
+	var calls []string
+	for _, c := range rt.Calls() {
+		switch {
+		case c.Op == fake.OpStart && c.Prepare:
+			calls = append(calls, "prepare")
+		case c.Op == fake.OpStart:
+			calls = append(calls, "start")
+		}
+	}
+	return calls
+}
+
+// An actor no step has run in is created while argo-agent starts, once its
+// record is persisted, and resumed only once argo-agent is ready; it is
+// created once, however many operations wait for argo-agent.
+func TestActorCreatedWhileAgentStarts(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	h.reconcile()
+	assert.Empty(t, startCalls(h.rt), "the record is persisted first")
+
+	h.reconcile()
+	assert.Equal(t, []string{"prepare"}, startCalls(h.rt))
+	agentReady, _ := h.woc.agentReady()
+	assert.False(t, agentReady)
+	rec := h.stored().Status.Actors[0]
+	assert.Equal(t, wfv1.ActorCreating, rec.State)
+	assert.Equal(t, h.node("create").ID, rec.LastNodeID, "the step that creates the actor owns it")
+	ref := h.woc.actorRef(&rec)
+	assert.True(t, h.controller.actorRuntime.prepared(ref))
+
+	for range 2 {
+		h.reconcile()
+		assert.Equal(t, "waiting for argo-agent to be ready", h.node("create").Message)
+	}
+	assert.Equal(t, []string{"prepare"}, startCalls(h.rt), "created once")
+
+	h.readyAgent()
+	h.reconcile()
+	assert.NotNil(t, h.node("create").ActorTask)
+	assert.Equal(t, []string{"prepare", "start"}, startCalls(h.rt), "resumed once argo-agent is ready")
+	assert.False(t, h.controller.actorRuntime.prepared(ref), "forgotten once started")
+}
+
+// A cold start, whose actor takes longer to create than argo-agent to
+// start: the step's Start carries the creation on once argo-agent is ready,
+// and the actor is created once.
+func TestActorColdStart(t *testing.T) {
+	h := newActorHarness(t, keyedSteps, func(rt *fake.Runtime, _ *ActorSettings) { rt.SetStartDelay(4) })
+	h.reconcile()
+	h.reconcile()
+	assert.Equal(t, "waiting for the actor to be created", h.node("create").Message)
+	h.readyAgent()
+	for range 5 {
+		if h.node("create").ActorTask != nil {
+			break
+		}
+		h.reconcile()
+	}
+	require.NotNil(t, h.node("create").ActorTask)
+	calls := startCalls(h.rt)
+	require.NotEmpty(t, calls)
+	assert.Equal(t, "prepare", calls[0], "creation began while argo-agent started")
+	assert.Equal(t, "start", calls[len(calls)-1])
+	assert.Len(t, h.rt.Actors("default"), 1)
+	h.handOut(h.node("create").ID)
+	h.complete(h.node("create").ID, wfv1.NodeSucceeded, "")
+	h.reconcile()
+	assert.Equal(t, wfv1.NodeSucceeded, h.node("create").Phase)
+}
+
+// A step that ends while argo-agent starts deletes the actor created for it.
+func TestActorCreatedWhileAgentStartsIsDeleted(t *testing.T) {
+	h := newActorHarness(t, ownSteps(1), pollHourly)
+	h.reconcile()
+	h.reconcile()
+	require.Equal(t, []string{"prepare"}, startCalls(h.rt))
+	require.Len(t, h.rt.Actors("default"), 1)
+	h.shutdown(wfv1.ShutdownStrategyStop)
+	h.reconcile()
+	h.reconcile()
+	assert.Equal(t, wfv1.NodeFailed, h.node("a0").Phase)
+	assert.Empty(t, h.rt.Actors("default"))
+	assert.Equal(t, []string{"prepare"}, startCalls(h.rt), "never resumed")
 }

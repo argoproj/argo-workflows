@@ -48,6 +48,24 @@ func countCalls(rt *fake.Runtime, op fake.Op) int {
 	return n
 }
 
+// countStarts counts the Start calls made on rt that resume an actor, not
+// those that only create it while argo-agent starts.
+func countStarts(rt *fake.Runtime) int {
+	n := 0
+	for _, c := range rt.Calls() {
+		if c.Op == fake.OpStart && !c.Prepare {
+			n++
+		}
+	}
+	return n
+}
+
+// countPrepares counts the Start calls made on rt that only create an actor
+// while argo-agent starts.
+func countPrepares(rt *fake.Runtime) int {
+	return countCalls(rt, fake.OpStart) - countStarts(rt)
+}
+
 // failAttempt dispatches the attempt, writes value under key in its actor as
 // the step would, and fails it.
 func (h *actorHarness) failAttempt(name, value string) *wfv1.NodeStatus {

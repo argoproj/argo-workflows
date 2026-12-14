@@ -12,7 +12,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -473,12 +472,10 @@ func TestActorsWithUnreachableSubstrate(t *testing.T) {
 			require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, woc.wf.Status.Message)
 			assert.Equal(t, "recording the actor before starting it", woc.wf.Status.Nodes.FindByDisplayName("actor").Message)
 			woc = operate()
-			assert.True(t, strings.HasPrefix(woc.wf.Status.Nodes.FindByDisplayName("actor").Message, "waiting for argo-agent to be ready"))
-			readyAgentPod(ctx, t, woc)
-			woc = operate()
 			actor := woc.wf.Status.Nodes.FindByDisplayName("actor")
 			require.NotNil(t, actor)
-			assert.Equal(t, "the actor is starting", actor.Message, "the actor pool makes the call")
+			assert.Equal(t, "creating the actor while argo-agent starts", actor.Message, "the actor pool makes the call")
+			readyAgentPod(ctx, t, woc)
 			waitActorPool(t, controller)
 			woc = operate()
 			actor = woc.wf.Status.Nodes.FindByDisplayName("actor")

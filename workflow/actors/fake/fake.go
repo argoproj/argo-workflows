@@ -36,6 +36,8 @@ type Call struct {
 	Op Op
 	// Actor is the actor called on; for OpAgent only its Namespace is set.
 	Actor actors.ActorRef
+	// Prepare is set for an OpStart that only makes the actor exist.
+	Prepare bool
 }
 
 type snapshot struct {
@@ -283,6 +285,7 @@ func (r *Runtime) Start(_ context.Context, req actors.StartRequest) (actors.Star
 	if err := r.begin(OpStart, ref); err != nil {
 		return actors.StartResult{}, err
 	}
+	r.calls[len(r.calls)-1].Prepare = req.Prepare
 	if err := r.checkRef(ref); err != nil {
 		return actors.StartResult{}, err
 	}
@@ -302,7 +305,21 @@ func (r *Runtime) Start(_ context.Context, req actors.StartRequest) (actors.Star
 		}
 		r.actors[nameOf(ref)] = a
 	}
+	if req.Prepare {
+		return a.prepare(), nil
+	}
 	return r.advance(ref, a)
+}
+
+// prepare answers a Start that only makes the actor exist: an actor being
+// created takes the start delay's not-ready answers first, as Substrate
+// builds a template's first snapshot. The runtime's mutex is held.
+func (a *actor) prepare() actors.StartResult {
+	if a.state == actors.StateCreating && a.pending > 0 {
+		a.pending--
+		return actors.StartResult{Message: "waiting for the actor to be created"}
+	}
+	return actors.StartResult{Ready: true}
 }
 
 // create makes a new actor, or returns a nil actor and a not-ready result

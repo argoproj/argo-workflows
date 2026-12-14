@@ -401,10 +401,10 @@ func TestActorPoolOneCallPerActor(t *testing.T) {
 	h.shutdown(wfv1.ShutdownStrategyStop)
 	h.reconcileOnce()
 	assert.Equal(t, submitted+1, actorPoolSubmitted(h.controller), "the delete waits for the start")
-	assert.Zero(t, countCalls(h.rt, fake.OpStart))
+	assert.Zero(t, countStarts(h.rt))
 
 	h.runCalls()
-	assert.Equal(t, 1, countCalls(h.rt, fake.OpStart), "one start, however many reconciles asked for it")
+	assert.Equal(t, 1, countStarts(h.rt), "one start, however many reconciles asked for it")
 	h.reconcile()
 	assert.Equal(t, wfv1.NodeFailed, h.node("a0").Phase)
 	assert.Equal(t, 1, countCalls(h.rt, fake.OpDelete))
@@ -440,10 +440,10 @@ func TestActorPoolRestartAsksAgain(t *testing.T) {
 	// The controller stops while the start is out.
 	h.controller.actorRuntime.stopPool()
 	assert.Nil(t, h.controller.actorRuntime.currentPool())
-	assert.Zero(t, countCalls(h.rt, fake.OpStart), "the start was cancelled before it reached the runtime")
+	assert.Zero(t, countStarts(h.rt), "the start was cancelled before it reached the runtime")
 
 	h.reconcile()
-	assert.Equal(t, 1, countCalls(h.rt, fake.OpStart), "asked for again by the next reconcile")
+	assert.Equal(t, 1, countStarts(h.rt), "asked for again by the next reconcile")
 	assert.NotNil(t, h.node("a0").ActorTask)
 
 	// The outcome of a call that returned but was not taken is lost too.
@@ -481,9 +481,11 @@ func TestActorPoolRecordPersistedBeforeStart(t *testing.T) {
 		before := actorPoolSubmitted(h.controller)
 		h.reconcileOnce()
 		if actorPoolSubmitted(h.controller) > before {
-			assert.True(t, recorded, "the operation that starts the actor found its record persisted")
+			assert.True(t, recorded, "the operation that creates the actor found its record persisted")
 			h.runCalls()
 			h.reconcileOnce()
+			h.readyAgentIfCreated()
+			h.reconcile()
 			assert.NotNil(t, h.node("a0").ActorTask)
 			return
 		}

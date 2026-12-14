@@ -705,3 +705,36 @@ func TestForkFromSourceWithUnstoredSnapshot(t *testing.T) {
 	start(t, r, actors.StartRequest{Actor: ref("abc-fork"), ForkFrom: "abc-src"})
 	assert.Equal(t, 1, count(srv.Calls(), "CreateTag"))
 }
+
+// A prepared actor is created, from its image or by forking, and left
+// suspended: only a Start without Prepare resumes it.
+func TestStartPrepare(t *testing.T) {
+	r, srv := newTestRuntime(t, testConfig())
+	srv.SetGoldenDelay(1)
+	req := actors.StartRequest{Actor: ref("abc-1"), Image: image, Egress: []actors.EgressRule{agentRule()}, Prepare: true}
+	res, err := r.Start(t.Context(), req)
+	require.NoError(t, err)
+	assert.False(t, res.Ready, "the template's first snapshot is being built")
+	res = start(t, r, req)
+	assert.True(t, res.Ready)
+	a := srv.Actor(atespace, "abc-1")
+	require.NotNil(t, a)
+	assert.Equal(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED, a.GetStatus().GetState())
+	assert.Zero(t, count(srv.Calls(), "ResumeActor"))
+	assert.Nil(t, srv.EgressPolicy(atespace, "abc-1"), "written before the first resume")
+	start(t, r, req)
+	assert.Equal(t, 1, count(srv.Calls(), "CreateActor"), "preparing again creates nothing")
+
+	req.Prepare = false
+	start(t, r, req)
+	assert.Equal(t, ateapi.ActorState_ACTOR_STATE_RUNNING, srv.Actor(atespace, "abc-1").GetStatus().GetState())
+	assert.Equal(t, 1, count(srv.Calls(), "ResumeActor"))
+	assert.NotNil(t, srv.EgressPolicy(atespace, "abc-1"))
+
+	require.NoError(t, r.Suspend(t.Context(), ref("abc-1")))
+	start(t, r, actors.StartRequest{Actor: ref("abc-fork"), ForkFrom: "abc-1", Prepare: true})
+	fork := srv.Actor(atespace, "abc-fork")
+	require.NotNil(t, fork)
+	assert.Equal(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED, fork.GetStatus().GetState())
+	assert.Equal(t, "abc-fork-fork", fork.GetSourceTag().GetName())
+}

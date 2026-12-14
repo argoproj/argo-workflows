@@ -259,6 +259,7 @@ const actorCleanupCaller = "cleanup"
 // The ops of the calls.
 const (
 	actorOpStart      = "start"
+	actorOpPrepare    = "prepare"
 	actorOpSuspend    = "suspend"
 	actorOpCheckpoint = "checkpoint"
 	actorOpRevert     = "revert"
@@ -282,6 +283,14 @@ func (c *actorCaller) Agent(ctx context.Context, namespace string) (actors.Agent
 
 func (c *actorCaller) Start(caller string, req actors.StartRequest) (actors.StartResult, error) {
 	return actorPoolCall(c, req.Actor, actorOpStart, caller, "", "the actor is starting", func(ctx context.Context, rt actors.Runtime) (actors.StartResult, error) {
+		return rt.Start(ctx, req)
+	})
+}
+
+// Prepare is Start with req.Prepare set: it makes the actor exist without
+// resuming it.
+func (c *actorCaller) Prepare(caller string, req actors.StartRequest) (actors.StartResult, error) {
+	return actorPoolCall(c, req.Actor, actorOpPrepare, caller, "", "creating the actor while argo-agent starts", func(ctx context.Context, rt actors.Runtime) (actors.StartResult, error) {
 		return rt.Start(ctx, req)
 	})
 }
