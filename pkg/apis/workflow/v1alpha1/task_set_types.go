@@ -31,7 +31,6 @@ type WorkflowTaskSetSpec struct {
 
 	// ActorDispatch holds, for each actor step handed out to argo-agent and
 	// keyed by its node ID, what argo-agent needs to hand it to its actor.
-	// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 	// +optional
 	ActorDispatch map[string]ActorTask `json:"actorDispatch,omitempty" protobuf:"bytes,4,rep,name=actorDispatch"`
 }

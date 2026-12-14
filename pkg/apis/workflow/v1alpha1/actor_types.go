@@ -69,7 +69,6 @@ type ActorTemplate struct {
 
 // ActorGC says what happens to a workflow's keyed actors when it completes.
 // An actor without a key is always deleted when its step finishes.
-// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 type ActorGC struct {
 	// Strategy is OnWorkflowCompletion, the default: the keyed actors are
 	// deleted when the workflow completes. Or Retain: they are suspended and
@@ -110,7 +109,6 @@ const (
 )
 
 // ActorStatus records an actor the workflow is responsible for.
-// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 type ActorStatus struct {
 	// Name is the actor's runtime name. Each re-creation gets a new name.
 	Name string `json:"name" protobuf:"bytes,1,opt,name=name"`
@@ -174,7 +172,7 @@ type ActorCheckpoint struct {
 }
 
 // ActorTaskStatus records the task of a node whose template is an actor
-// template. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
+// template.
 type ActorTaskStatus struct {
 	// ActorName is the runtime name of the actor the task was handed to.
 	ActorName string `json:"actorName" protobuf:"bytes,1,opt,name=actorName"`
@@ -194,7 +192,6 @@ type ActorTaskStatus struct {
 
 // ActorTask is what argo-agent needs to hand one actor step to its actor.
 // Field names follow TaskDispatch where they mean the same thing.
-// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 type ActorTask struct {
 	// ActorName is the runtime name of the actor that runs the task.
 	ActorName string `json:"actorName" protobuf:"bytes,1,opt,name=actorName"`

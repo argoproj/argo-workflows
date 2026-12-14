@@ -90,7 +90,7 @@ func getPluginAddresses(ctx context.Context) []string {
 }
 
 // agentActorOptions are `argoexec agent main`'s flags for serving the
-// workflow's actors (package actoragent). Beta.
+// workflow's actors (package actoragent).
 type agentActorOptions struct {
 	port        int
 	issuerURL   string
@@ -119,7 +119,7 @@ func NewAgentMainCommand() *cobra.Command {
 			})
 		},
 	}
-	command.Flags().IntVar(&actorOpts.port, "actor-port", 0, "port to serve the workflow's actors on; 0 serves none (beta)")
+	command.Flags().IntVar(&actorOpts.port, "actor-port", 0, "port to serve the workflow's actors on; 0 serves none")
 	command.Flags().StringVar(&actorOpts.issuerURL, "actor-issuer-url", "", "URL of the issuer of actor tokens, whose keys are found through its OpenID discovery document")
 	command.Flags().StringVar(&actorOpts.trustBundle, "actor-trust-bundle", "", "PEM bundle that verifies the actor token issuer's TLS certificate; empty for the system's roots")
 	command.Flags().StringVar(&actorOpts.audience, "actor-audience", "", "audience every actor token must have; the controller sets it")

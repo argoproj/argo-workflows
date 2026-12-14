@@ -8,7 +8,7 @@
 // their hash, so actors that can share a template do. Every snapshot keeps
 // memory, processes and files.
 //
-// Beta. The workflow controller makes its actor runtime with New when
+// The workflow controller makes its actor runtime with New when
 // `actors.substrate` is set.
 package substrate
 

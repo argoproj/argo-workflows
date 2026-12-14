@@ -505,7 +505,7 @@ ActorsConfig configures actor templates: steps that run in long-lived Agent Subs
 
 ## SubstrateConfig
 
-SubstrateConfig connects the workflow controller to Agent Substrate's control API and says how actors are made. BETA. See Config.Actors.
+SubstrateConfig connects the workflow controller to Agent Substrate's control API and says how actors are made. See Config.Actors.
 
 ### Fields
 
@@ -526,7 +526,7 @@ SubstrateConfig connects the workflow controller to Agent Substrate's control AP
 
 ## SubstrateIssuer
 
-SubstrateIssuer is the issuer of the JWTs that name actors. BETA. See Config.Actors.
+SubstrateIssuer is the issuer of the JWTs that name actors. See Config.Actors.
 
 ### Fields
 
@@ -537,7 +537,7 @@ SubstrateIssuer is the issuer of the JWTs that name actors. BETA. See Config.Act
 
 ## SubstrateTrustBundle
 
-SubstrateTrustBundle names the ClusterTrustBundle that holds the issuer's certificate authority. BETA. See Config.Actors.
+SubstrateTrustBundle names the ClusterTrustBundle that holds the issuer's certificate authority. See Config.Actors.
 
 ### Fields
 
@@ -547,7 +547,7 @@ SubstrateTrustBundle names the ClusterTrustBundle that holds the issuer's certif
 
 ## SubstrateWorkerPool
 
-SubstrateWorkerPool is a worker pool that workflows may pick by name. BETA. See Config.Actors.
+SubstrateWorkerPool is a worker pool that workflows may pick by name. See Config.Actors.
 
 ### Fields
 
@@ -558,7 +558,7 @@ SubstrateWorkerPool is a worker pool that workflows may pick by name. BETA. See 
 
 ## SubstrateNamespace
 
-SubstrateNamespace is where one namespace's actors run. BETA. See Config.Actors.
+SubstrateNamespace is where one namespace's actors run. See Config.Actors.
 
 ### Fields
 
@@ -568,7 +568,7 @@ SubstrateNamespace is where one namespace's actors run. BETA. See Config.Actors.
 
 ## SubstrateEgressRule
 
-SubstrateEgressRule lets actors reach one host over HTTPS on port 443. BETA. See Config.Actors.
+SubstrateEgressRule lets actors reach one host over HTTPS on port 443. See Config.Actors.
 
 ### Fields
 
@@ -579,7 +579,7 @@ SubstrateEgressRule lets actors reach one host over HTTPS on port 443. BETA. See
 
 ## SubstrateEgressCredential
 
-SubstrateEgressCredential puts a credential in a request header. BETA. See Config.Actors.
+SubstrateEgressCredential puts a credential in a request header. See Config.Actors.
 
 ### Fields
 
@@ -591,7 +591,7 @@ SubstrateEgressCredential puts a credential in a request header. BETA. See Confi
 
 ## SubstrateSecretKeyRef
 
-SubstrateSecretKeyRef names a key of a Secret in the workflow's namespace. BETA. See Config.Actors.
+SubstrateSecretKeyRef names a key of a Secret in the workflow's namespace. See Config.Actors.
 
 ### Fields
 
@@ -603,7 +603,7 @@ SubstrateSecretKeyRef names a key of a Secret in the workflow's namespace. BETA.
 
 ## ActorLimits
 
-ActorLimits sizes actors. BETA. See Config.Actors.
+ActorLimits sizes actors. See Config.Actors.
 
 ### Fields
 
@@ -615,7 +615,7 @@ ActorLimits sizes actors. BETA. See Config.Actors.
 
 ## ActorSize
 
-ActorSize is an actor's CPU and memory. BETA. See Config.Actors.
+ActorSize is an actor's CPU and memory. See Config.Actors.
 
 ### Fields
 
@@ -626,7 +626,7 @@ ActorSize is an actor's CPU and memory. BETA. See Config.Actors.
 
 ## ActorNamespaceLimits
 
-ActorNamespaceLimits are a namespace's own limits. BETA. See Config.Actors.
+ActorNamespaceLimits are a namespace's own limits. See Config.Actors.
 
 ### Fields
 

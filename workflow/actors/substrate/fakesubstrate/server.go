@@ -6,8 +6,6 @@
 // what Substrate v1.0.0 refuses, with the same gRPC codes: each refusal names
 // the file of Substrate's source (under cmd/ateapi/internal/ or internal/)
 // that it copies. It implements only the calls the driver makes.
-//
-// Beta.
 package fakesubstrate
 
 import (

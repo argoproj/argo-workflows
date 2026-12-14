@@ -1,4 +1,4 @@
-# The optional per-namespace manifest for actor templates (beta): apply it to
+# The optional per-namespace manifest for actor templates: apply it to
 # each namespace mapped in actors.substrate.atespaces whose CNI enforces
 # NetworkPolicy, for example
 #

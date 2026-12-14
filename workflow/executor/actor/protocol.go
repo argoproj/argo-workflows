@@ -8,9 +8,6 @@
 // writes the task's WorkflowTaskResult. Substrate's egress gateway carries
 // every request and replaces its Authorization header with a token naming
 // the actor, so the executor sends only a placeholder.
-//
-// Beta: the protocol may change in incompatible ways in future minor
-// releases.
 package actor
 
 import (

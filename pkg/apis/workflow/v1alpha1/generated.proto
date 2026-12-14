@@ -31,7 +31,6 @@ message ActorCheckpoint {
 
 // ActorGC says what happens to a workflow's keyed actors when it completes.
 // An actor without a key is always deleted when its step finishes.
-// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 message ActorGC {
   // Strategy is OnWorkflowCompletion, the default: the keyed actors are
   // deleted when the workflow completes. Or Retain: they are suspended and
@@ -54,7 +53,6 @@ message ActorResources {
 }
 
 // ActorStatus records an actor the workflow is responsible for.
-// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 message ActorStatus {
   // Name is the actor's runtime name. Each re-creation gets a new name.
   optional string name = 1;
@@ -97,7 +95,6 @@ message ActorStatus {
 
 // ActorTask is what argo-agent needs to hand one actor step to its actor.
 // Field names follow TaskDispatch where they mean the same thing.
-// Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 message ActorTask {
   // ActorName is the runtime name of the actor that runs the task.
   optional string actorName = 1;
@@ -138,7 +135,7 @@ message ActorTask {
 }
 
 // ActorTaskStatus records the task of a node whose template is an actor
-// template. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
+// template.
 message ActorTaskStatus {
   // ActorName is the runtime name of the actor the task was handed to.
   optional string actorName = 1;
@@ -1423,7 +1420,6 @@ message NodeStatus {
 
   // ActorTask records the task of a node whose template is an actor
   // template, which runs in an actor instead of a pod. Nil for other nodes.
-  // Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
   // +optional
   optional ActorTaskStatus actorTask = 32;
 }
@@ -2441,8 +2437,8 @@ message Template {
   optional Pool pool = 48;
 
   // Actor runs a command in an Agent Substrate actor instead of a pod.
-  // Available only when the workflow controller is configured with Agent
-  // Substrate. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
+  // Beta: it needs actors.substrate in the workflow controller configmap, and without it a workflow with an actor template is refused.
+  // See https://argo-workflows.readthedocs.io/en/latest/actor-template/
   // +optional
   optional ActorTemplate actor = 49;
 }
@@ -2828,7 +2824,6 @@ message WorkflowSpec {
 
   // ActorGC says what happens to the workflow's keyed actors when it
   // completes. Defaults to deleting them.
-  // Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
   // +optional
   optional ActorGC actorGC = 48;
 }
@@ -2898,7 +2893,6 @@ message WorkflowStatus {
 
   // Actors records every actor the workflow is responsible for. Each is
   // recorded before it starts.
-  // Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
   // +listType=map
   // +listMapKey=name
   // +optional
@@ -3017,7 +3011,6 @@ message WorkflowTaskSetSpec {
 
   // ActorDispatch holds, for each actor step handed out to argo-agent and
   // keyed by its node ID, what argo-agent needs to hand it to its actor.
-  // Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
   // +optional
   map<string, ActorTask> actorDispatch = 4;
 }

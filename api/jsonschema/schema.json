@@ -4036,7 +4036,7 @@
       "type": "object"
     },
     "io.argoproj.workflow.v1alpha1.ActorGC": {
-      "description": "ActorGC says what happens to a workflow's keyed actors when it completes. An actor without a key is always deleted when its step finishes. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
+      "description": "ActorGC says what happens to a workflow's keyed actors when it completes. An actor without a key is always deleted when its step finishes.",
       "properties": {
         "strategy": {
           "description": "Strategy is OnWorkflowCompletion, the default: the keyed actors are deleted when the workflow completes. Or Retain: they are suspended and released, so they use storage only, and Argo stops tracking them; they are recorded as Released in status.actors. Nothing deletes a released actor, released actors are not counted against actors.limits, and no other workflow can reuse one.",
@@ -4064,7 +4064,7 @@
       "type": "object"
     },
     "io.argoproj.workflow.v1alpha1.ActorStatus": {
-      "description": "ActorStatus records an actor the workflow is responsible for. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
+      "description": "ActorStatus records an actor the workflow is responsible for.",
       "properties": {
         "checkpoint": {
           "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorCheckpoint",
@@ -4111,7 +4111,7 @@
       "type": "object"
     },
     "io.argoproj.workflow.v1alpha1.ActorTaskStatus": {
-      "description": "ActorTaskStatus records the task of a node whose template is an actor template. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
+      "description": "ActorTaskStatus records the task of a node whose template is an actor template.",
       "properties": {
         "actorName": {
           "description": "ActorName is the runtime name of the actor the task was handed to.",
@@ -6365,7 +6365,7 @@
       "properties": {
         "actorTask": {
           "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorTaskStatus",
-          "description": "ActorTask records the task of a node whose template is an actor template, which runs in an actor instead of a pod. Nil for other nodes. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/"
+          "description": "ActorTask records the task of a node whose template is an actor template, which runs in an actor instead of a pod. Nil for other nodes."
         },
         "boundaryID": {
           "description": "BoundaryID indicates the node ID of the associated template root node in which this node belongs to",
@@ -7762,7 +7762,7 @@
         },
         "actor": {
           "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorTemplate",
-          "description": "Actor runs a command in an Agent Substrate actor instead of a pod. Available only when the workflow controller is configured with Agent Substrate. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/"
+          "description": "Actor runs a command in an Agent Substrate actor instead of a pod. Beta: it needs actors.substrate in the workflow controller configmap, and without it a workflow with an actor template is refused. See https://argo-workflows.readthedocs.io/en/latest/actor-template/"
         },
         "affinity": {
           "$ref": "#/definitions/io.k8s.api.core.v1.Affinity",
@@ -8491,7 +8491,7 @@
         },
         "actorGC": {
           "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorGC",
-          "description": "ActorGC says what happens to the workflow's keyed actors when it completes. Defaults to deleting them. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/"
+          "description": "ActorGC says what happens to the workflow's keyed actors when it completes. Defaults to deleting them."
         },
         "affinity": {
           "$ref": "#/definitions/io.k8s.api.core.v1.Affinity",
@@ -8712,7 +8712,7 @@
       "description": "WorkflowStatus contains overall status information about a workflow",
       "properties": {
         "actors": {
-          "description": "Actors records every actor the workflow is responsible for. Each is recorded before it starts. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
+          "description": "Actors records every actor the workflow is responsible for. Each is recorded before it starts.",
           "items": {
             "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorStatus"
           },

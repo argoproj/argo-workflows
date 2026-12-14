@@ -159,7 +159,6 @@ var (
 	// deadline passes or it is interrupted, collects its outputs and
 	// writes its result through argo-agent, then removes the task's
 	// directories. A task whose preparation failed has nothing collected.
-	// Beta.
 	ActorRole = Role{
 		Name:   "actor",
 		Layout: LayoutActor,

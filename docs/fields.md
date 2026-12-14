@@ -935,7 +935,7 @@ WorkflowSpec is the specification of a Workflow.
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
 |`activeDeadlineSeconds`|`integer`|Optional duration in seconds relative to the workflow start time which the workflow is allowed to run before the controller terminates the io.argoproj.workflow.v1alpha1. A value of zero is used to terminate a Running workflow|
-|`actorGC`|[`ActorGC`](#actorgc)|ActorGC says what happens to the workflow's keyed actors when it completes. Defaults to deleting them. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/|
+|`actorGC`|[`ActorGC`](#actorgc)|ActorGC says what happens to the workflow's keyed actors when it completes. Defaults to deleting them.|
 |`affinity`|[`Affinity`](#affinity)|Affinity sets the scheduling constraints for all pods in the io.argoproj.workflow.v1alpha1. Can be overridden by an affinity specified in the template|
 |`archiveLogs`|`boolean`|ArchiveLogs indicates if the container logs should be archived|
 |`arguments`|[`Arguments`](#arguments)|Arguments contain the parameters and artifacts sent to the workflow entrypoint Parameters are referencable globally using the 'workflow' variable prefix. e.g. io.argoproj.workflow.v1alpha1.parameters.myparam|
@@ -987,7 +987,7 @@ WorkflowStatus contains overall status information about a workflow
 ### Fields
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
-|`actors`|`Array<`[`ActorStatus`](#actorstatus)`>`|Actors records every actor the workflow is responsible for. Each is recorded before it starts. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/|
+|`actors`|`Array<`[`ActorStatus`](#actorstatus)`>`|Actors records every actor the workflow is responsible for. Each is recorded before it starts.|
 |`artifactGCStatus`|[`ArtGCStatus`](#artgcstatus)|ArtifactGCStatus maintains the status of Artifact Garbage Collection|
 |`artifactRepositoryRef`|[`ArtifactRepositoryRefStatus`](#artifactrepositoryrefstatus)|ArtifactRepositoryRef is used to cache the repository to use so we do not need to determine it everytime we reconcile.|
 |`compressedNodes`|`string`|Compressed and base64 decoded Nodes map|
@@ -1494,7 +1494,7 @@ Link is a link to another app.
 
 ## ActorGC
 
-ActorGC says what happens to a workflow's keyed actors when it completes. An actor without a key is always deleted when its step finishes. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
+ActorGC says what happens to a workflow's keyed actors when it completes. An actor without a key is always deleted when its step finishes.
 
 ### Fields
 | Field Name | Field Type | Description   |
@@ -2356,7 +2356,7 @@ Template is a reusable and composable unit of execution in a workflow
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
 |`activeDeadlineSeconds`|[`IntOrString`](#intorstring)|Optional duration in seconds relative to the StartTime that the pod may be active on a node before the system actively tries to terminate the pod; value must be positive integer This field is only applicable to container and script templates.|
-|`actor`|[`ActorTemplate`](#actortemplate)|Actor runs a command in an Agent Substrate actor instead of a pod. Available only when the workflow controller is configured with Agent Substrate. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/|
+|`actor`|[`ActorTemplate`](#actortemplate)|Actor runs a command in an Agent Substrate actor instead of a pod. Beta: it needs actors.substrate in the workflow controller configmap, and without it a workflow with an actor template is refused. See https://argo-workflows.readthedocs.io/en/latest/actor-template/|
 |`affinity`|[`Affinity`](#affinity)|Affinity sets the pod's scheduling constraints Overrides the affinity set at the workflow level (if any)|
 |`annotations`|`Map< string , string >`|Annotations is a list of annotations to add to the template at runtime|
 |`archiveLocation`|[`ArtifactLocation`](#artifactlocation)|Location in which all files related to the step will be stored (logs, artifacts, etc...). Can be overridden by individual items in Outputs. If omitted, will use the default artifact repository location configured in the controller, appended with the <workflowname>/<nodename> in the key.|
@@ -2477,7 +2477,7 @@ WorkflowTemplateRef is a reference to a WorkflowTemplate resource.
 
 ## ActorStatus
 
-ActorStatus records an actor the workflow is responsible for. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
+ActorStatus records an actor the workflow is responsible for.
 
 ### Fields
 | Field Name | Field Type | Description   |
@@ -2540,7 +2540,7 @@ NodeStatus contains status information about an individual node in the workflow
 ### Fields
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
-|`actorTask`|[`ActorTaskStatus`](#actortaskstatus)|ActorTask records the task of a node whose template is an actor template, which runs in an actor instead of a pod. Nil for other nodes. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/|
+|`actorTask`|[`ActorTaskStatus`](#actortaskstatus)|ActorTask records the task of a node whose template is an actor template, which runs in an actor instead of a pod. Nil for other nodes.|
 |`boundaryID`|`string`|BoundaryID indicates the node ID of the associated template root node in which this node belongs to|
 |`children`|`Array< string >`|Children is a list of child node IDs|
 |`daemoned`|`boolean`|Daemoned tracks whether or not this node was daemoned and need to be terminated|
@@ -4264,7 +4264,7 @@ ArtifactRepository represents an artifact repository in which a controller will 
 
 ## ActorTaskStatus
 
-ActorTaskStatus records the task of a node whose template is an actor template. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
+ActorTaskStatus records the task of a node whose template is an actor template.
 
 ### Fields
 | Field Name | Field Type | Description   |

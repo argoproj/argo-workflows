@@ -34,9 +34,6 @@ import (
 // A task that doesn't end by its deadline plus the grace period and
 // backstopSlack is ended by the controller, in the kubelet's role: its node
 // fails, and its actor is settled the same way.
-//
-// Beta. See
-// https://github.com/argoproj/argo-workflows/issues/17931
 
 // actorTaskHandedOut reports whether argo-agent has handed the actor node's
 // task out: it created the task's result.

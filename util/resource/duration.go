@@ -46,8 +46,6 @@ func DurationForPod(pod *corev1.Pod) wfv1.ResourcesDuration {
 // the time from startedAt to finishedAt. Other resources in size are not
 // counted. Time the actor spends suspended between steps is not counted,
 // since only the step's own run is passed in.
-// Beta. See
-// https://github.com/argoproj/argo-workflows/issues/17931
 func DurationForActor(size corev1.ResourceList, startedAt, finishedAt time.Time) wfv1.ResourcesDuration {
 	size = maps.Clone(size)
 	maps.DeleteFunc(size, func(n corev1.ResourceName, _ resource.Quantity) bool {

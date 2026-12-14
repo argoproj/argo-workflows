@@ -149,14 +149,12 @@ const (
 	// controller, once the workflow has completed or is being deleted,
 	// remove its FinalizerActors without deleting or touching its actors,
 	// which stay in the actor runtime, and record their names in an Event.
-	// It is the way out when the actors cannot be deleted. Beta. See
-	// https://github.com/argoproj/argo-workflows/issues/17931
+	// It is the way out when the actors cannot be deleted.
 	AnnotationKeyActorsAbandon = workflow.WorkflowFullName + "/actors-abandon"
 
 	// AnnotationKeyActorPool on a workflow, or on an actor template, names
 	// the worker pool, in actors.substrate.workerPools, that the actors
 	// its steps create run on. The template's wins over the workflow's.
-	// Beta.
 	AnnotationKeyActorPool = workflow.WorkflowFullName + "/actor-pool"
 
 	// LabelKeyCronWorkflowCompleted is a label applied to the cron workflow when the configured stopping condition is achieved
@@ -273,8 +271,6 @@ const (
 
 	// FinalizerActors blocks the deletion of a workflow until every actor it
 	// is responsible for (status.actors) is deleted or released.
-	// Beta. See
-	// https://github.com/argoproj/argo-workflows/issues/17931
 	FinalizerActors = workflow.WorkflowFullName + "/actors"
 
 	// LabelKeyConfigMapType is the label key for the type of configmap.

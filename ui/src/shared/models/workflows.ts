@@ -727,7 +727,7 @@ export interface NodeStatus {
     pooledTask?: PooledTaskStatus;
 
     /**
-     * ActorTask records the task of an actor step: the actor it was handed to. Beta.
+     * ActorTask records the task of an actor step: the actor it was handed to.
      */
     actorTask?: ActorTaskStatus;
 }
@@ -810,7 +810,7 @@ export interface WorkflowStatus {
 
     /**
      * Actors records the actors the workflow is responsible for. An actor with a key stays listed, Deleted, once the
-     * workflow completes; an actor without a key is dropped when its step ends. Beta.
+     * workflow completes; an actor without a key is dropped when its step ends.
      */
     actors?: ActorStatus[];
 }
@@ -818,7 +818,7 @@ export interface WorkflowStatus {
 export type ActorState = 'Creating' | 'Running' | 'Suspended' | 'Crashed' | 'Deleted' | 'Released';
 
 /**
- * ActorStatus records an actor the workflow is responsible for. Beta.
+ * ActorStatus records an actor the workflow is responsible for.
  */
 export interface ActorStatus {
     /**
@@ -846,7 +846,7 @@ export interface ActorStatus {
 }
 
 /**
- * ActorTaskStatus records the task of an actor step. Beta.
+ * ActorTaskStatus records the task of an actor step.
  */
 export interface ActorTaskStatus {
     /**

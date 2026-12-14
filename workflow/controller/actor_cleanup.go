@@ -35,9 +35,6 @@ import (
 // controller makes no call. A Warning event on the workflow names the way
 // out: the workflows.argoproj.io/actors-abandon annotation, which releases
 // the finalizer and leaves the actors in the runtime.
-//
-// Beta. See
-// https://github.com/argoproj/argo-workflows/issues/17931
 
 // finishWorkflowActors deletes every actor the finished or deleted workflow
 // is responsible for, then removes its actors finalizer and its argo-agent

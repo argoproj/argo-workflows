@@ -3,7 +3,7 @@
 # cannot be replayed from another pod. It needs a CNI that enforces
 # NetworkPolicy. The gateway's namespace and pod labels are those of Agent
 # Substrate v1.0.0's default gateway; change them for another gateway. Apply
-# it once per namespace mapped in actors.substrate.atespaces. Beta.
+# it once per namespace mapped in actors.substrate.atespaces.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

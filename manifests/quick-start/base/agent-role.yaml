@@ -9,7 +9,7 @@ metadata:
 
       If <= v3.2 you must replace `workflowtasksets/status` with `patch workflowtasksets`.
 
-      Actor templates (beta) also need `get` on workflowtasksets, the workflowtaskresults
+      Actor templates also need `get` on workflowtasksets, the workflowtaskresults
       rules, and `get` on the Secret that holds the artifact repository's S3 access keys.
 rules:
   - apiGroups:

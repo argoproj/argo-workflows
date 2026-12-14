@@ -16,7 +16,6 @@ import (
 // change meaning after an upgrade. argo submit and argo lint already decode
 // strictly; this covers kubectl create and kubectl apply. spec.actorGC is
 // decoded strictly too. Other templates are not checked.
-// Beta. See https://github.com/argoproj/argo-workflows/issues/17931
 func StrictActorTemplates(wf map[string]any) error {
 	spec, _ := wf["spec"].(map[string]any)
 	if gc, ok := spec["actorGC"]; ok && gc != nil {

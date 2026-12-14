@@ -52,7 +52,6 @@ spec:
                 description: |-
                   ActorGC says what happens to the workflow's keyed actors when it
                   completes. Defaults to deleting them.
-                  Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                 properties:
                   strategy:
                     description: |-
@@ -17846,8 +17845,8 @@ spec:
                     actor:
                       description: |-
                         Actor runs a command in an Agent Substrate actor instead of a pod.
-                        Available only when the workflow controller is configured with Agent
-                        Substrate. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
+                        Beta: it needs actors.substrate in the workflow controller configmap, and without it a workflow with an actor template is refused.
+                        See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                       properties:
                         args:
                           description: Args are the command's arguments, as for a
@@ -44525,7 +44524,6 @@ spec:
                     description: |-
                       ActorGC says what happens to the workflow's keyed actors when it
                       completes. Defaults to deleting them.
-                      Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                     properties:
                       strategy:
                         description: |-
@@ -62415,8 +62413,8 @@ spec:
                         actor:
                           description: |-
                             Actor runs a command in an Agent Substrate actor instead of a pod.
-                            Available only when the workflow controller is configured with Agent
-                            Substrate. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
+                            Beta: it needs actors.substrate in the workflow controller configmap, and without it a workflow with an actor template is refused.
+                            See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                           properties:
                             args:
                               description: Args are the command's arguments, as for
@@ -92130,7 +92128,6 @@ spec:
                 description: |-
                   ActorGC says what happens to the workflow's keyed actors when it
                   completes. Defaults to deleting them.
-                  Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                 properties:
                   strategy:
                     description: |-
@@ -109924,8 +109921,8 @@ spec:
                     actor:
                       description: |-
                         Actor runs a command in an Agent Substrate actor instead of a pod.
-                        Available only when the workflow controller is configured with Agent
-                        Substrate. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
+                        Beta: it needs actors.substrate in the workflow controller configmap, and without it a workflow with an actor template is refused.
+                        See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                       properties:
                         args:
                           description: Args are the command's arguments, as for a
@@ -154392,7 +154389,6 @@ spec:
                 description: |-
                   ActorGC says what happens to the workflow's keyed actors when it
                   completes. Defaults to deleting them.
-                  Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                 properties:
                   strategy:
                     description: |-
@@ -172186,8 +172182,8 @@ spec:
                     actor:
                       description: |-
                         Actor runs a command in an Agent Substrate actor instead of a pod.
-                        Available only when the workflow controller is configured with Agent
-                        Substrate. Beta. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
+                        Beta: it needs actors.substrate in the workflow controller configmap, and without it a workflow with an actor template is refused.
+                        See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                       properties:
                         args:
                           description: Args are the command's arguments, as for a
@@ -198776,7 +198772,7 @@ metadata:
 
       If <= v3.2 you must replace `workflowtasksets/status` with `patch workflowtasksets`.
 
-      Actor templates (beta) also need `get` on workflowtasksets, the workflowtaskresults
+      Actor templates also need `get` on workflowtasksets, the workflowtaskresults
       rules, and `get` on the Secret that holds the artifact repository's S3 access keys.
   name: agent
 rules:

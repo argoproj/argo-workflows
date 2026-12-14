@@ -1,8 +1,6 @@
 // Package actors defines the Runtime the workflow controller uses to run actor
 // steps: long-lived sandboxes that keep their memory, processes and files
 // between steps.
-//
-// Beta: it may change in incompatible ways.
 package actors
 
 import (
@@ -30,8 +28,6 @@ import (
 //
 // Errors wrap the sentinels below, and IsTransient reports the ones worth
 // retrying with backoff.
-//
-// Beta.
 type Runtime interface {
 	// Start makes the actor exist and run: it creates it from an image, forks
 	// it from another actor, or resumes it. With StartRequest.Prepare it only

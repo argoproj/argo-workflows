@@ -16,9 +16,6 @@ import (
 // cannot know it. It checks the workflow's own templates at its first
 // reconcile, and each actor step's template, which may come from a
 // template reference, before the step starts.
-//
-// Beta. See
-// https://github.com/argoproj/argo-workflows/issues/17931
 
 // checkActorArtifactRepository is run once the workflow's artifact
 // repository is resolved: a workflow whose actor templates use artifacts or

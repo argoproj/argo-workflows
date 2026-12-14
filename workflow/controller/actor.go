@@ -66,7 +66,7 @@ import (
 // call finds the runtime unavailable, the pool makes no call for a while
 // (actorBreaker).
 //
-// Beta. Actor templates are available while `actors.substrate` is set in
+// Actor templates are available while `actors.substrate` is set in
 // workflow-controller-configmap (configureActors). See
 // https://github.com/argoproj/argo-workflows/issues/17931
 
@@ -85,7 +85,6 @@ const (
 )
 
 // ActorSettings tune how the controller runs actor steps.
-// Beta.
 type ActorSettings struct {
 	// SignedURLLifetime is the longest an actor step's pre-signed artifact
 	// URL stays valid. Zero takes argo-agent's default, 6h.
@@ -151,7 +150,6 @@ type actorRuntimeHolder struct {
 // by the next operations. The pool's calls carry ctx's values, but not its
 // cancellation. With a nil rt there is no pool. Each workflow operation uses
 // the runtime set when it started.
-// Beta.
 func (wfc *WorkflowController) SetActorRuntime(ctx context.Context, rt actors.Runtime, settings ActorSettings) {
 	h := &wfc.actorRuntime
 	h.mu.Lock()

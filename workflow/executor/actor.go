@@ -27,8 +27,6 @@ import (
 // task's command as its own child, and stops it itself, at the task's
 // deadline or when argo-agent says the task was interrupted, with SIGTERM
 // to its process group and SIGKILL once the task's grace period is over.
-//
-// Beta.
 
 // actorInterruptedMessage is the failure of an actor's task interrupted
 // by the controller, which has already ended its node and ignores it.

@@ -125,7 +125,7 @@ func (p TaskPaths) ScriptSource() string {
 // ActorTaskPaths returns the paths of one task in an actor whose tasks'
 // directories are beneath base: each task has a tree of its own, named
 // task, which the actor's executor removes once the task is over. task
-// must name a single directory. Beta.
+// must name a single directory.
 func ActorTaskPaths(base, task string) (TaskPaths, error) {
 	if task == "" || task == "." || task == ".." || strings.ContainsAny(task, `/\`) {
 		return TaskPaths{}, fmt.Errorf("%q cannot name an actor task's directory: it must be a single path element", task)

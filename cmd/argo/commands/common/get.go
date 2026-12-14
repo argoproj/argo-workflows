@@ -594,7 +594,7 @@ func getArtifactsString(node wfv1.NodeStatus) string {
 // state, scope, how many steps ran in it and the node that last used it.
 // A keyed actor stays listed, Deleted, once the workflow completes; an
 // actor without a key is dropped when its step ends, and its name stays on
-// the step's node only. Beta.
+// the step's node only.
 func printActors(wf *wfv1.Workflow) string {
 	if len(wf.Status.Actors) == 0 {
 		return ""

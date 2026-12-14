@@ -24,9 +24,6 @@ import (
 // A step that runs after a failed step on its key, through continueOn,
 // depends on its failure or an exit handler, finds the actor as the failure
 // left it.
-//
-// Beta. See
-// https://github.com/argoproj/argo-workflows/issues/17931
 
 // refuseActorNode fails the unended node with message, and its Retry parent
 // with it, so that retryStrategy doesn't spin through its limit on a step

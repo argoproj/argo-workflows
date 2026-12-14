@@ -3,8 +3,6 @@
 // It keeps each actor's state machine, snapshot generations and fork tags as
 // Agent Substrate does, and lets a test change an actor's contents, crash it,
 // remove it behind the controller's back, and inject errors.
-//
-// Beta.
 package fake
 
 import (

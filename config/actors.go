@@ -44,7 +44,6 @@ type ActorsConfig struct {
 
 // SubstrateConfig connects the workflow controller to Agent Substrate's control API and says how actors are made.
 //
-// BETA.
 // See Config.Actors.
 type SubstrateConfig struct {
 	// Address is the host and port of Agent Substrate's control API, for example `api.ate-system.svc:443`.
@@ -113,7 +112,6 @@ type SubstrateConfig struct {
 
 // SubstrateWorkerPool is a worker pool that workflows may pick by name.
 //
-// BETA.
 // See Config.Actors.
 type SubstrateWorkerPool struct {
 	// WorkerSelector selects the pool's Agent Substrate worker pools by label.
@@ -127,7 +125,6 @@ type SubstrateWorkerPool struct {
 
 // SubstrateNamespace is where one namespace's actors run.
 //
-// BETA.
 // See Config.Actors.
 type SubstrateNamespace struct {
 	// WorkerSelector replaces actors.substrate.workerSelector for the namespace's actors.
@@ -136,7 +133,6 @@ type SubstrateNamespace struct {
 
 // SubstrateEgressRule lets actors reach one host over HTTPS on port 443.
 //
-// BETA.
 // See Config.Actors.
 type SubstrateEgressRule struct {
 	// Host is the host's DNS name, in lowercase, for example `llm-gateway.example.com`.
@@ -150,7 +146,6 @@ type SubstrateEgressRule struct {
 
 // SubstrateEgressCredential puts a credential in a request header.
 //
-// BETA.
 // See Config.Actors.
 type SubstrateEgressCredential struct {
 	// Header is the header's name.
@@ -290,7 +285,6 @@ func (c *SubstrateEgressCredential) GetHeader() string {
 
 // SubstrateSecretKeyRef names a key of a Secret in the workflow's namespace.
 //
-// BETA.
 // See Config.Actors.
 type SubstrateSecretKeyRef struct {
 	// Name is the Secret's name.
@@ -307,7 +301,6 @@ type SubstrateSecretKeyRef struct {
 
 // SubstrateIssuer is the issuer of the JWTs that name actors.
 //
-// BETA.
 // See Config.Actors.
 type SubstrateIssuer struct {
 	// URL identifies the issuer, for example `https://idp.ate-system.svc`.
@@ -320,7 +313,6 @@ type SubstrateIssuer struct {
 
 // SubstrateTrustBundle names the ClusterTrustBundle that holds the issuer's certificate authority.
 //
-// BETA.
 // See Config.Actors.
 type SubstrateTrustBundle struct {
 	// SignerName is the ClusterTrustBundle signer name, for example `servicedns.podcert.ate.dev/identity`.
@@ -330,7 +322,6 @@ type SubstrateTrustBundle struct {
 
 // ActorLimits sizes actors.
 //
-// BETA.
 // See Config.Actors.
 type ActorLimits struct {
 	// Default is the size of an actor whose template sets none, key by key.
@@ -347,7 +338,6 @@ type ActorLimits struct {
 
 // ActorNamespaceLimits are a namespace's own limits.
 //
-// BETA.
 // See Config.Actors.
 type ActorNamespaceLimits struct {
 	// Max overrides actors.limits.max, key by key, in the namespace.
@@ -356,7 +346,6 @@ type ActorNamespaceLimits struct {
 
 // ActorSize is an actor's CPU and memory.
 //
-// BETA.
 // See Config.Actors.
 type ActorSize struct {
 	// CPU is the actor's CPU.

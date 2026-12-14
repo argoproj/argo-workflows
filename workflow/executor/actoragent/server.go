@@ -19,8 +19,6 @@
 // issuer's keys, for its own per-workflow audience, hands a task only to
 // the actor in the scope the controller recorded for it, and drops it from the request: argo-agent's own calls to the
 // Kubernetes API carry only argo-agent's credentials.
-//
-// Beta. See https://github.com/argoproj/argo-workflows/issues/17931
 package actoragent
 
 import (

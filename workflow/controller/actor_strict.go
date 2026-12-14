@@ -20,9 +20,6 @@ import (
 // ClusterWorkflowTemplates its validation reads that hold an actor template.
 // The typed clients drop an unknown field, so each of those is read again
 // through the dynamic client.
-//
-// Beta. See
-// https://github.com/argoproj/argo-workflows/issues/17931
 
 // actorTemplateRefs records the WorkflowTemplates and
 // ClusterWorkflowTemplates with an actor template that validation reads.
