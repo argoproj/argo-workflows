@@ -1,6 +1,6 @@
 import {Select} from 'argo-ui/src/components/select/select';
 import {History} from 'history';
-import React, {useContext, useEffect, useMemo, useState} from 'react';
+import React, {useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 
 import {uiUrl} from '../../shared/base';
 import {ArtifactsInput, ArtifactUploadResponse} from '../../shared/components/artifacts-input';
@@ -59,7 +59,16 @@ export function SubmitWorkflowPanel(props: Props) {
         setUploadingArtifacts(prev => new Set(prev).add(artifactName));
     };
 
-    const handleArtifactUpload = (artifactName: string, response: ArtifactUploadResponse) => {
+    const currentNamespace = useRef(props.namespace);
+    useLayoutEffect(() => {
+        currentNamespace.current = props.namespace;
+    }, [props.namespace]);
+
+    const handleArtifactUpload = (artifactName: string, uploadNamespace: string, response: ArtifactUploadResponse) => {
+        // A load can land after the namespace changed and before the unmount abort ran.
+        if (uploadNamespace !== currentNamespace.current) {
+            return;
+        }
         setUploadedArtifacts(prev => ({...prev, [artifactName]: response}));
         setArtifactsDiscarded(false);
         setUploadingArtifacts(prev => {
@@ -183,7 +192,7 @@ export function SubmitWorkflowPanel(props: Props) {
                                     artifactName={artifact.name}
                                     clusterScope={props.kind === 'ClusterWorkflowTemplate'}
                                     onUploadStart={() => handleArtifactUploadStart(artifact.name)}
-                                    onUploadComplete={response => handleArtifactUpload(artifact.name, response)}
+                                    onUploadComplete={response => handleArtifactUpload(artifact.name, props.namespace, response)}
                                     onError={err => handleArtifactUploadError(artifact.name, err)}
                                 />
                                 {uploadedArtifacts[artifact.name] && <small style={{color: 'green'}}>✓ Uploaded: {uploadedArtifacts[artifact.name].key}</small>}

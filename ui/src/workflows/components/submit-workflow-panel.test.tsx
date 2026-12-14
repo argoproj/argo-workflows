@@ -137,4 +137,42 @@ describe('SubmitWorkflowPanel input artifacts', () => {
         const submitButton = screen.getByText('Submit').closest('button') as HTMLButtonElement;
         expect(submitButton.disabled).toBe(false);
     });
+
+    // abort() is mocked, so firing onload by hand stands in for a load that lands before the unmount cleanup has run.
+    it('ignores an upload that completes after the namespace changed', async () => {
+        const xhr = installMockXHR();
+        const {container, rerender} = render(panel());
+
+        selectFile(container);
+        rerender(panel({namespace: 'other'}));
+        await completeUpload(xhr);
+
+        expect(screen.queryByText(uploadedText)).toBeNull();
+        expect(screen.getByText(noticeText)).toBeTruthy();
+
+        fireEvent.click(screen.getByText('Submit'));
+        await flush();
+        expect(submit).toHaveBeenCalledWith('ClusterWorkflowTemplate', 'my-cwft', 'other', expect.objectContaining({artifacts: undefined}));
+    });
+
+    it('does not end the upload in the new namespace when the previous namespace completes late', async () => {
+        const xhr = installMockXHR();
+        const {container, rerender} = render(panel());
+
+        selectFile(container);
+        const staleOnload = xhr.onload;
+        rerender(panel({namespace: 'other'}));
+        selectFile(container);
+        expect(screen.getByText('Uploading...')).toBeTruthy();
+
+        xhr.status = 200;
+        xhr.responseText = JSON.stringify({name: 'input-artifact', key: 'uploads/argo/abc/input.zip'});
+        act(() => {
+            staleOnload?.();
+        });
+        await flush();
+
+        expect(screen.getByText('Uploading...')).toBeTruthy();
+        expect(screen.queryByText(uploadedText)).toBeNull();
+    });
 });
