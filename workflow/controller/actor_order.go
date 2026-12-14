@@ -25,7 +25,7 @@ import (
 // left it.
 //
 // Beta. See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// https://github.com/argoproj/argo-workflows/issues/17931
 
 // refuseActorNode fails the unended node with message, and its Retry parent
 // with it, so that retryStrategy doesn't spin through its limit on a step

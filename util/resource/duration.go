@@ -47,7 +47,7 @@ func DurationForPod(pod *corev1.Pod) wfv1.ResourcesDuration {
 // the defaults the actor was created with. Time the actor spends suspended
 // between steps is not counted, since only the step's own run is passed in.
 // Beta. See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// https://github.com/argoproj/argo-workflows/issues/17931
 func DurationForActor(resources corev1.ResourceRequirements, startedAt, finishedAt time.Time) wfv1.ResourcesDuration {
 	size := corev1.ResourceList{}
 	for _, list := range []corev1.ResourceList{resources.Limits, resources.Requests} {

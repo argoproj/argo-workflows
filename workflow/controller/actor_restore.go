@@ -37,7 +37,7 @@ import (
 // neither. retryStrategy {limit: 0} is a retryStrategy like any other.
 //
 // Beta. See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// https://github.com/argoproj/argo-workflows/issues/17931
 
 // actorCheckpointMessage is the message of a node waiting for its actor's
 // checkpoint.

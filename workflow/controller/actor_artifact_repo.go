@@ -18,7 +18,7 @@ import (
 // template reference, before the step starts.
 //
 // Beta. See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// https://github.com/argoproj/argo-workflows/issues/17931
 
 // checkActorArtifactRepository is run once the workflow's artifact
 // repository is resolved: a workflow whose actor templates use artifacts or

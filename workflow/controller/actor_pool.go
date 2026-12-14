@@ -34,7 +34,7 @@ import (
 // open, no call is queued, and a queued call is answered with the breaker's
 // error without reaching the runtime.
 //
-// Beta. See https://github.com/argoproj/argo-workflows/issues/00000
+// Beta. See https://github.com/argoproj/argo-workflows/issues/17931
 
 const (
 	// actorPoolSize is how many runtime calls are made at once.

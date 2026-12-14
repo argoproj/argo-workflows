@@ -55,7 +55,7 @@ type Opts struct {
 	// ActorRuntime describes the workflow controller's actor runtime, for the
 	// actor template checks that depend on its configuration. nil means it is
 	// not known, as in offline lint, and those checks are skipped.
-	// Beta. See https://github.com/argoproj/argo-workflows/issues/00000
+	// Beta. See https://github.com/argoproj/argo-workflows/issues/17931
 	ActorRuntime *ActorRuntimeInfo
 }
 

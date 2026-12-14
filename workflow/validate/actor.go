@@ -18,7 +18,7 @@ import (
 // ActorRuntimeInfo is what validation needs to know about the workflow
 // controller's actor runtime: whether one is configured, which namespaces
 // may run actor steps, and how large their actors may be.
-// Beta. See https://github.com/argoproj/argo-workflows/issues/00000
+// Beta. See https://github.com/argoproj/argo-workflows/issues/17931
 type ActorRuntimeInfo struct {
 	// Configured says whether the workflow controller has an actor runtime.
 	Configured bool

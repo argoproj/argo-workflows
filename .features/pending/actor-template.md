@@ -1,7 +1,7 @@
 Description: Run steps in Agent Substrate actors with actor templates (beta)
 Authors: [Riccardo Capraro](https://github.com/ricCap)
 Component: General
-Issues: 00000
+Issues: 17931
 
 An actor template runs a command or a script in an Agent Substrate actor instead of a pod: a long-lived sandbox that keeps its memory, processes and files from one step to the next.
 Steps that name the same `key` run in one actor, one after another, each with its declared output paths cleared of what an earlier step left, `forkFrom` gives a step its own copy of an actor, and an idle actor is suspended so it uses no compute, for example while a workflow waits for approval, though the workflow's argo-agent pod keeps running.

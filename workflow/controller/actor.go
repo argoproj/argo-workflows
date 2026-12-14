@@ -67,7 +67,7 @@ import (
 //
 // Beta. Actor templates are available while `actors.substrate` is set in
 // workflow-controller-configmap (configureActors). See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// https://github.com/argoproj/argo-workflows/issues/17931
 
 const (
 	// actorRuntimeNotConfiguredMessage refuses an actor step when the

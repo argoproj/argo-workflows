@@ -36,7 +36,7 @@ import (
 // fails, and its actor is settled the same way.
 //
 // Beta. See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// https://github.com/argoproj/argo-workflows/issues/17931
 
 // actorTaskHandedOut reports whether argo-agent has handed the actor node's
 // task out: it created the task's result.

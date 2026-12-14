@@ -37,7 +37,7 @@ import (
 // the finalizer and leaves the actors in the runtime.
 //
 // Beta. See
-// https://github.com/argoproj/argo-workflows/issues/00000
+// https://github.com/argoproj/argo-workflows/issues/17931
 
 // finishWorkflowActors deletes every actor the finished or deleted workflow
 // is responsible for, then removes its actors finalizer and its argo-agent
