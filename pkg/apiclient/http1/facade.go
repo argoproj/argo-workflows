@@ -114,7 +114,7 @@ func (h Facade) PostFile(ctx context.Context, path, fieldName, filename string, 
 		pw.CloseWithError(writeMultipartFile(mw, fieldName, filename, content))
 	}()
 	defer func() {
-		// Closing the pipe before the response is read could abort the transport's final body write and the response with it.
+		// Closing pr before the response is drained makes the transport fail the body read and drop the connection, losing the response.
 		_ = pr.Close()
 		<-done
 	}()
