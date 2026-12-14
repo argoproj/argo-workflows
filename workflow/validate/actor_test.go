@@ -15,6 +15,7 @@ import (
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 const actorImage = "my/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000"
@@ -529,6 +530,38 @@ func TestActorRuntimeChecks(t *testing.T) {
 		rt := actorRuntime()
 		rt.Namespaces["team-a"] = ActorNamespaceLimits{}
 		assert.NoError(t, validateActor(t, wf, nil, Opts{Submit: true, ActorRuntime: rt}))
+	})
+
+	t.Run("worker pool", func(t *testing.T) {
+		rt := actorRuntime()
+		rt.Namespaces["team-a"] = ActorNamespaceLimits{WorkerPools: []string{"large"}}
+		opts := Opts{Submit: true, ActorRuntime: rt}
+
+		wf := actorWorkflow()
+		wf.Annotations = map[string]string{common.AnnotationKeyActorPool: "large"}
+		require.NoError(t, validateActor(t, wf, nil, opts))
+
+		wf.Annotations[common.AnnotationKeyActorPool] = "gpu"
+		require.ErrorContains(t, validateActor(t, wf, nil, opts), `worker pool "gpu" (workflows.argoproj.io/actor-pool) is not one that namespace "team-a" may use: it may use large, in actors.substrate.workerPools`)
+
+		// The template's annotation wins over the workflow's.
+		for i := range wf.Spec.Templates {
+			if wf.Spec.Templates[i].Actor != nil {
+				wf.Spec.Templates[i].Annotations = map[string]string{common.AnnotationKeyActorPool: "large"}
+			}
+		}
+		require.NoError(t, validateActor(t, wf, nil, opts))
+		tmplNamed(wf, "create").Annotations[common.AnnotationKeyActorPool] = "gpu"
+		require.ErrorContains(t, validateActor(t, wf, nil, opts), `templates.create: worker pool "gpu"`)
+
+		// A templated pool is checked when the actor is created.
+		wf.Spec.Arguments.Parameters = []wfv1.Parameter{{Name: "pool", Value: wfv1.AnyStringPtr("gpu")}}
+		tmplNamed(wf, "create").Annotations[common.AnnotationKeyActorPool] = "{{workflow.parameters.pool}}"
+		require.NoError(t, validateActor(t, wf, nil, opts))
+
+		rt.Namespaces["team-a"] = ActorNamespaceLimits{}
+		tmplNamed(wf, "create").Annotations[common.AnnotationKeyActorPool] = "large"
+		require.ErrorContains(t, validateActor(t, wf, nil, opts), "it may use no named worker pool")
 	})
 
 	t.Run("skipped when the runtime is unknown", func(t *testing.T) {

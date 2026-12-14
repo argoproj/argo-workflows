@@ -12,6 +12,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 // ActorRuntimeInfo is what validation needs to know about the workflow
@@ -29,11 +30,14 @@ type ActorRuntimeInfo struct {
 	Namespaces map[string]ActorNamespaceLimits
 }
 
-// ActorNamespaceLimits are the largest actor a namespace's steps may ask for.
-// nil means no cap.
+// ActorNamespaceLimits are the largest actor a namespace's steps may ask
+// for, nil for no cap, and the worker pools they may pick.
 type ActorNamespaceLimits struct {
 	MaxCPU    *resource.Quantity
 	MaxMemory *resource.Quantity
+	// WorkerPools are the names in actors.substrate.workerPools the
+	// namespace's workflows may pick with the actor-pool annotation.
+	WorkerPools []string
 }
 
 // ActorRuntimeFromConfig returns what validation knows of the actor runtime
@@ -50,7 +54,7 @@ func ActorRuntimeFromConfig(cfg *config.ActorsConfig) *ActorRuntimeInfo {
 	info := &ActorRuntimeInfo{Configured: true, Namespaces: map[string]ActorNamespaceLimits{}}
 	for namespace := range cfg.Substrate.Atespaces {
 		limits := cfg.Limits.For(namespace)
-		info.Namespaces[namespace] = ActorNamespaceLimits{MaxCPU: limits.Max.CPU, MaxMemory: limits.Max.Memory}
+		info.Namespaces[namespace] = ActorNamespaceLimits{MaxCPU: limits.Max.CPU, MaxMemory: limits.Max.Memory, WorkerPools: cfg.Substrate.WorkerPoolsFor(namespace)}
 	}
 	return info
 }
@@ -265,7 +269,22 @@ func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error 
 			return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.resources.%s.%s %s exceeds the maximum actor size for namespace %q (%s: %s)", tmpl.Name, field, c.name, q.String(), namespace, c.key, c.max.String())
 		}
 	}
-	return nil
+	return tctx.checkActorPool(tmpl, namespace, limits.WorkerPools)
+}
+
+// checkActorPool refuses a literal actor-pool annotation, on the template or
+// the workflow, that names a worker pool the namespace may not pick. A
+// templated one is checked when the actor is created.
+func (tctx *templateValidationCtx) checkActorPool(tmpl *wfv1.Template, namespace string, allowed []string) error {
+	pool := actors.PoolOf(tctx.wf.GetAnnotations(), tmpl.Annotations)
+	if pool == "" || isTemplated(pool) || slices.Contains(allowed, pool) {
+		return nil
+	}
+	may := "no named worker pool"
+	if len(allowed) > 0 {
+		may = strings.Join(allowed, ", ")
+	}
+	return errors.Errorf(errors.CodeBadRequest, "templates.%s: worker pool %q (%s) is not one that namespace %q may use: it may use %s, in actors.substrate.workerPools", tmpl.Name, pool, common.AnnotationKeyActorPool, namespace, may)
 }
 
 // validateActorSteps runs the checks that need every template the workflow

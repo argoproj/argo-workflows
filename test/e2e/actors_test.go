@@ -845,3 +845,74 @@ spec:
 func TestActorsSuite(t *testing.T) {
 	suite.Run(t, new(ActorsSuite))
 }
+
+// TestActorPool checks that an actor runs on the namespace's worker
+// selector, or on the worker pool its template's actor-pool annotation
+// names.
+func (s *ActorsSuite) TestActorPool() {
+	s.requireFake()
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-pool-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: default
+        template: default
+      - name: large
+        template: large
+  - name: default
+    actor:
+      image: `+actorImage+`
+      command: [cat, /argo-actor/info/worker-selector]
+  - name: large
+    annotations:
+      workflows.argoproj.io/actor-pool: large
+    actor:
+      image: `+actorImage+`
+      command: [cat, /argo-actor/info/worker-selector]
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeSucceeded, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			for name, want := range map[string]string{"default": "workload=argo-e2e", "large": "size=large,workload=argo-e2e"} {
+				n := nodeByName(status, name)
+				require.NotNil(t, n, name)
+				require.NotNil(t, n.Outputs, name)
+				require.NotNil(t, n.Outputs.Result, name)
+				assert.Equal(t, want, *n.Outputs.Result, name)
+			}
+		})
+}
+
+// TestActorPoolRefused checks that a workflow naming a worker pool that is
+// not configured is refused when it is submitted.
+func (s *ActorsSuite) TestActorPoolRefused() {
+	s.requireFake()
+	s.Given().
+		Workflow(`
+metadata:
+  generateName: actor-pool-refused-
+  annotations:
+    workflows.argoproj.io/actor-pool: gpu
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    actor:
+      image: `+actorImage+`
+      command: ["true"]
+`).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeFailed, actorTimeout).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			assert.Contains(t, status.Message, `worker pool "gpu"`)
+		})
+}

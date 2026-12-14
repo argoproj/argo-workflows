@@ -665,6 +665,7 @@ func (woc *wfOperationCtx) actorStartRequest(rec *wfv1.ActorStatus, a *wfv1.Acto
 		Image:     a.Image,
 		Resources: actorResources(a),
 		Egress:    woc.actorEgress(info, tmpl),
+		Pool:      actors.PoolOf(woc.wf.GetAnnotations(), tmpl.Annotations),
 		// An actor that has run a step is never created again.
 		RequireExisting: rec.StepCount > 0,
 	}

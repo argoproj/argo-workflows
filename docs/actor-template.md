@@ -212,7 +212,7 @@ No field is accepted and then ignored.
 | Pod fields of the workflow spec, for example `spec.nodeSelector` or `spec.podGC` | Apply to pod steps and to the workflow's argo-agent pod only. |
 
 `argo lint` runs the checks that need no configuration.
-The checks against the `actors` configuration, that the namespace is mapped to an atespace and that `resources` are within the namespace's `actors.limits`, run in the workflow controller when the workflow starts, and fail the workflow.
+The checks against the `actors` configuration, that the namespace is mapped to an atespace, that `resources` are within the namespace's `actors.limits`, and that the `workflows.argoproj.io/actor-pool` annotation names a worker pool the namespace may pick, run in the workflow controller when the workflow starts, and fail the workflow.
 Unknown fields in an actor template are refused there too.
 
 ## Logs
@@ -291,6 +291,52 @@ Every key is described in the [`workflow-controller-configmap` reference](workfl
     A changed key that parses but cannot be used is not applied: the controller keeps the last good one, logs an error, and records a Warning event on its ConfigMap.
     A changed key that does not parse, for example with an unknown key, stops the workflow controller, as for any other key.
 
+### Worker pools
+
+Agent Substrate runs actors on its worker pools.
+Without a worker selector, an actor runs on any worker pool Agent Substrate offers its atespace.
+`actors.substrate.workerSelector` selects, by label, the worker pools every actor runs on, and `actors.substrate.namespaces.<namespace>.workerSelector` replaces it for one namespace.
+`actors.substrate.workerPools` names worker pools that workflows may pick, each with its worker selector, and optionally the only namespaces that may pick it:
+
+```yaml
+actors: |
+  substrate:
+    workerSelector:
+      workload: argo
+    namespaces:
+      team-a:
+        workerSelector:
+          workload: team-a
+    workerPools:
+      large:
+        workerSelector:
+          workload: argo
+          size: large
+      gpu:
+        workerSelector:
+          gpu: "true"
+        namespaces: [ml]
+```
+
+A workflow picks a named pool for its actors with the `workflows.argoproj.io/actor-pool` annotation, on the workflow, or on an actor template, which wins over the workflow's:
+
+```yaml
+metadata:
+  annotations:
+    workflows.argoproj.io/actor-pool: large
+spec:
+  templates:
+  - name: train
+    annotations:
+      workflows.argoproj.io/actor-pool: gpu
+    actor:
+      image: python:3.13@sha256:<digest>
+      source: ...
+```
+
+A pool that is not in `workerPools`, or that the workflow's namespace may not pick, fails the workflow when it starts, or, if the annotation is templated, the step that would create the actor.
+An actor stays on the worker pool it was created on: the annotation of a later step on its `key` changes nothing, and a fork runs where its source's template says.
+
 RBAC:
 
 * The workflow controller needs `get` on Services in the workflow namespaces, and `create` on Events in its own namespace, which the install manifests grant.
@@ -341,6 +387,7 @@ Egress and security:
 * An actor's egress is fixed when it first runs; a later step cannot add a host or an artifact store.
 * Egress rules are HTTPS on port 443, with an optional credential from a Secret in a header.
 * The gateway to argo-agent hop is plain HTTP.
+* Worker selectors are the only placement Agent Substrate offers: there are no node selectors, tolerations or affinity for actors.
 * Any pod creator in a mapped namespace can pose as an argo-agent: the namespace is the tenant boundary.
 * Agent Substrate copies each actor's output into the log of the worker pod it runs on, without redacting secrets.
 

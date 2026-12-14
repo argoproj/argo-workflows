@@ -110,6 +110,10 @@ type StartRequest struct {
 	// Egress is written as the actor's egress policy when the actor is
 	// created, and never changed afterwards.
 	Egress []EgressRule
+	// Pool names the worker pool an actor created from Image runs on (PoolOf),
+	// or is empty for the namespace's default. A fork runs where its
+	// source's template says.
+	Pool string
 }
 
 // Resources is an actor's size.

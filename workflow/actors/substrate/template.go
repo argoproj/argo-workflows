@@ -74,6 +74,9 @@ type templateKey struct {
 	// TrustBundle mounts the egress gateway's certificate authority and
 	// sets SSL_CERT_FILE, for https egress rules.
 	TrustBundle bool `json:"trustBundle,omitempty"`
+	// WorkerSelector selects the worker pools the actors run on; unset for
+	// any.
+	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
 }
 
 // name is the actor template's name: a hash of the key.
@@ -88,20 +91,26 @@ func (k templateKey) name() string {
 
 // templateFor returns the actor template an actor created from image needs
 // in namespace, sized by res where it sets a size and by the namespace's
-// default size where it does not.
-func (r *Runtime) templateFor(namespace, image string, res actors.Resources) (*ateapi.ActorTemplate, error) {
+// default size where it does not, on the worker pools pool selects
+// (config.SubstrateConfig.WorkerSelectorFor).
+func (r *Runtime) templateFor(namespace, image string, res actors.Resources, pool string) (*ateapi.ActorTemplate, error) {
 	cpu, memory := r.cfg.Limits.Size(namespace, res.CPU, res.Memory)
 	if cpu.Sign() <= 0 || memory.Sign() <= 0 {
 		return nil, fmt.Errorf("actor size must be positive, got cpu %s and memory %s", cpu.String(), memory.String())
 	}
+	selector, err := r.substrate.WorkerSelectorFor(namespace, pool)
+	if err != nil {
+		return nil, err
+	}
 	key := templateKey{
-		Version:       templateKeyVersion,
-		Image:         image,
-		CPUMillicores: cpu.MilliValue(),
-		MemoryBytes:   memory.Value(),
-		ExecutorImage: r.substrate.ExecutorImage,
-		Command:       r.command(namespace),
-		TrustBundle:   len(r.substrate.Egress) > 0,
+		Version:        templateKeyVersion,
+		Image:          image,
+		CPUMillicores:  cpu.MilliValue(),
+		MemoryBytes:    memory.Value(),
+		ExecutorImage:  r.substrate.ExecutorImage,
+		Command:        r.command(namespace),
+		TrustBundle:    len(r.substrate.Egress) > 0,
+		WorkerSelector: selector,
 	}
 	info := []*ateapi.SystemInfoDataSource{{
 		ActorMetadata: &ateapi.ActorMetadataDataSource{Items: []*ateapi.ActorMetadataItem{
@@ -116,8 +125,13 @@ func (r *Runtime) templateFor(namespace, image string, res actors.Resources) (*a
 		}})
 		env = append(env, &ateapi.EnvVar{Name: "SSL_CERT_FILE", Value: caBundleFile})
 	}
+	var workerSelector *ateapi.Selector
+	if len(selector) > 0 {
+		workerSelector = &ateapi.Selector{MatchLabels: selector}
+	}
 	return &ateapi.ActorTemplate{
-		Metadata: &ateapi.ResourceMetadata{Name: key.name()},
+		Metadata:       &ateapi.ResourceMetadata{Name: key.name()},
+		WorkerSelector: workerSelector,
 		Containers: []*ateapi.Container{{
 			Name:    mainContainer,
 			Image:   image,

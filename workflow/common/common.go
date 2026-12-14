@@ -153,6 +153,12 @@ const (
 	// https://github.com/argoproj/argo-workflows/issues/00000
 	AnnotationKeyActorsAbandon = workflow.WorkflowFullName + "/actors-abandon"
 
+	// AnnotationKeyActorPool on a workflow, or on an actor template, names
+	// the worker pool, in actors.substrate.workerPools, that the actors
+	// its steps create run on. The template's wins over the workflow's.
+	// Beta.
+	AnnotationKeyActorPool = workflow.WorkflowFullName + "/actor-pool"
+
 	// LabelKeyCronWorkflowCompleted is a label applied to the cron workflow when the configured stopping condition is achieved
 	LabelKeyCronWorkflowCompleted = workflow.CronWorkflowFullName + "/completed"
 

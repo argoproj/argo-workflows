@@ -166,7 +166,7 @@ func TestTemplateNameDependsOnSettings(t *testing.T) {
 	r, err := NewForConn(cfg, nil)
 	require.NoError(t, err)
 	name := func(r *Runtime) string {
-		tmpl, err := r.templateFor(namespace, image, actors.Resources{})
+		tmpl, err := r.templateFor(namespace, image, actors.Resources{}, "")
 		require.NoError(t, err)
 		return tmpl.GetMetadata().GetName()
 	}
@@ -175,9 +175,10 @@ func TestTemplateNameDependsOnSettings(t *testing.T) {
 	assert.Len(t, base, len("argo-")+40)
 
 	for desc, change := range map[string]func(*config.SubstrateConfig){
-		"executor image": func(c *config.SubstrateConfig) { c.ExecutorImage = "quay.io/argoproj/argoexec:v4.2.1" + digest },
-		"cluster domain": func(c *config.SubstrateConfig) { c.ClusterDomain = "example.internal" },
-		"admin egress":   func(c *config.SubstrateConfig) { c.Egress = []config.SubstrateEgressRule{{Host: "llm.example.com"}} },
+		"executor image":  func(c *config.SubstrateConfig) { c.ExecutorImage = "quay.io/argoproj/argoexec:v4.2.1" + digest },
+		"cluster domain":  func(c *config.SubstrateConfig) { c.ClusterDomain = "example.internal" },
+		"admin egress":    func(c *config.SubstrateConfig) { c.Egress = []config.SubstrateEgressRule{{Host: "llm.example.com"}} },
+		"worker selector": func(c *config.SubstrateConfig) { c.WorkerSelector = map[string]string{"workload": "argo"} },
 	} {
 		cfg := testConfig()
 		change(cfg.Substrate)
@@ -185,6 +186,46 @@ func TestTemplateNameDependsOnSettings(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEqual(t, base, name(other), desc)
 	}
+}
+
+func TestStartPlacesActor(t *testing.T) {
+	cfg := testConfig()
+	cfg.Substrate.WorkerSelector = map[string]string{"workload": "argo"}
+	cfg.Substrate.WorkerPools = map[string]config.SubstrateWorkerPool{
+		"large": {WorkerSelector: map[string]string{"workload": "argo", "size": "large"}},
+		"gpu":   {WorkerSelector: map[string]string{"gpu": "true"}, Namespaces: []string{"ml"}},
+	}
+	r, srv := newTestRuntime(t, cfg)
+	selector := func(actor string) map[string]string {
+		name := srv.Actor(atespace, actor).GetActorTemplate().GetName()
+		for _, tmpl := range srv.Templates(atespace) {
+			if tmpl.GetMetadata().GetName() == name {
+				return tmpl.GetWorkerSelector().GetMatchLabels()
+			}
+		}
+		t.Fatalf("no template %s", name)
+		return nil
+	}
+
+	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image})
+	assert.Equal(t, map[string]string{"workload": "argo"}, selector("abc-1"), "the default worker selector")
+	start(t, r, actors.StartRequest{Actor: ref("abc-2"), Image: image, Pool: "large"})
+	assert.Equal(t, map[string]string{"workload": "argo", "size": "large"}, selector("abc-2"))
+
+	_, err := r.Start(t.Context(), actors.StartRequest{Actor: ref("abc-3"), Image: image, Pool: "gpu"})
+	require.EqualError(t, err, `namespace "argo" may not use worker pool "gpu"; namespace "argo" may use large`)
+	assert.False(t, actors.IsTransient(err))
+	_, err = r.Start(t.Context(), actors.StartRequest{Actor: ref("abc-3"), Image: image, Pool: "huge"})
+	require.EqualError(t, err, `worker pool "huge" is not in actors.substrate.workerPools; namespace "argo" may use large`)
+	assert.Nil(t, srv.Actor(atespace, "abc-3"))
+
+	// A namespace's own worker selector replaces the default.
+	cfg = testConfig()
+	cfg.Substrate.WorkerSelector = map[string]string{"workload": "argo"}
+	cfg.Substrate.Namespaces = map[string]config.SubstrateNamespace{namespace: {WorkerSelector: map[string]string{"team": "a"}}}
+	r, srv = newTestRuntime(t, cfg)
+	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image})
+	assert.Equal(t, map[string]string{"team": "a"}, selector("abc-1"))
 }
 
 func TestStartWaitsForGoldenSnapshot(t *testing.T) {

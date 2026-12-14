@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -155,6 +156,26 @@ func TestActorsConfigValidate(t *testing.T) {
 			c.Substrate.Egress = []SubstrateEgressRule{{Host: "x.svc.example.internal"}}
 		}, `is in the cluster domain svc.example.internal`},
 		{"bad namespace", func(c *ActorsConfig) { c.Substrate.Atespaces["Team"] = "b" }, `actors.substrate.atespaces: "Team" is not a namespace name`},
+		{"worker selector key", func(c *ActorsConfig) { c.Substrate.WorkerSelector = map[string]string{"bad key": "x"} }, `actors.substrate.workerSelector: "bad key" is not a label key`},
+		{"worker selector value", func(c *ActorsConfig) { c.Substrate.WorkerSelector = map[string]string{"pool": "a b"} }, `actors.substrate.workerSelector.pool: "a b" is not a label value`},
+		{"worker selector too long", func(c *ActorsConfig) {
+			c.Substrate.WorkerSelector = map[string]string{}
+			for i := range 11 {
+				c.Substrate.WorkerSelector[fmt.Sprintf("k%d", i)] = "v"
+			}
+		}, "actors.substrate.workerSelector: at most 10 labels, got 11"},
+		{"worker pool name", func(c *ActorsConfig) {
+			c.Substrate.WorkerPools = map[string]SubstrateWorkerPool{"GPU": {WorkerSelector: map[string]string{"gpu": "true"}}}
+		}, `actors.substrate.workerPools: "GPU" is not a valid worker pool name`},
+		{"worker pool without selector", func(c *ActorsConfig) {
+			c.Substrate.WorkerPools = map[string]SubstrateWorkerPool{"gpu": {}}
+		}, "actors.substrate.workerPools.gpu.workerSelector is required"},
+		{"worker pool namespace", func(c *ActorsConfig) {
+			c.Substrate.WorkerPools = map[string]SubstrateWorkerPool{"gpu": {WorkerSelector: map[string]string{"gpu": "true"}, Namespaces: []string{"Team"}}}
+		}, `actors.substrate.workerPools.gpu.namespaces: "Team" is not a namespace name`},
+		{"namespace worker selector", func(c *ActorsConfig) {
+			c.Substrate.Namespaces = map[string]SubstrateNamespace{"team-a": {WorkerSelector: map[string]string{"pool": "a b"}}}
+		}, `actors.substrate.namespaces.team-a.workerSelector.pool: "a b" is not a label value`},
 		{"zero max", func(c *ActorsConfig) { c.Limits.Max.CPU = new(resource.MustParse("0")) }, "actors.limits.max.cpu must be positive, got 0"},
 		{"zero default", func(c *ActorsConfig) { c.Limits.Default.Memory = new(resource.MustParse("0")) }, "actors.limits.default.memory must be positive, got 0"},
 		{"zero namespace max", func(c *ActorsConfig) {
@@ -266,4 +287,45 @@ func TestActorLimitsSize(t *testing.T) {
 	cpu, memory = limits.Size("argo", resource.MustParse("500m"), resource.MustParse("4Gi"))
 	assert.Equal(t, "500m", cpu.String())
 	assert.Equal(t, "4Gi", memory.String())
+}
+
+func TestSubstrateConfigWorkerSelectorFor(t *testing.T) {
+	c := &SubstrateConfig{
+		WorkerSelector: map[string]string{"workload": "argo"},
+		Namespaces:     map[string]SubstrateNamespace{"team-a": {WorkerSelector: map[string]string{"team": "a"}}, "team-c": {}},
+		WorkerPools: map[string]SubstrateWorkerPool{
+			"large": {WorkerSelector: map[string]string{"size": "large"}},
+			"gpu":   {WorkerSelector: map[string]string{"gpu": "true"}, Namespaces: []string{"team-a"}},
+		},
+	}
+	for _, tc := range []struct {
+		namespace, pool string
+		want            map[string]string
+		err             string
+	}{
+		{"team-b", "", map[string]string{"workload": "argo"}, ""},
+		{"team-a", "", map[string]string{"team": "a"}, ""},
+		{"team-c", "", map[string]string{"workload": "argo"}, ""},
+		{"team-b", "large", map[string]string{"size": "large"}, ""},
+		{"team-a", "gpu", map[string]string{"gpu": "true"}, ""},
+		{"team-b", "gpu", nil, `namespace "team-b" may not use worker pool "gpu"; namespace "team-b" may use large`},
+		{"team-a", "huge", nil, `worker pool "huge" is not in actors.substrate.workerPools; namespace "team-a" may use gpu, large`},
+	} {
+		got, err := c.WorkerSelectorFor(tc.namespace, tc.pool)
+		if tc.err != "" {
+			require.EqualError(t, err, tc.err)
+			continue
+		}
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, got, "%s %s", tc.namespace, tc.pool)
+	}
+	assert.Equal(t, []string{"gpu", "large"}, c.WorkerPoolsFor("team-a"))
+	assert.Equal(t, []string{"large"}, c.WorkerPoolsFor("team-b"))
+
+	none := &SubstrateConfig{}
+	got, err := none.WorkerSelectorFor("team-a", "")
+	require.NoError(t, err)
+	assert.Nil(t, got, "any worker pool")
+	_, err = none.WorkerSelectorFor("team-a", "gpu")
+	require.EqualError(t, err, `worker pool "gpu" is not in actors.substrate.workerPools; namespace "team-a" may use no named worker pool`)
 }

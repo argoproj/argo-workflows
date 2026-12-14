@@ -234,7 +234,7 @@ func (r *Runtime) create(ctx context.Context, ref objectRef, req actors.StartReq
 // golden snapshot, and returns its name. It returns an empty name and a
 // not-ready result while Substrate builds the golden snapshot.
 func (r *Runtime) ensureTemplate(ctx context.Context, atespace string, req actors.StartRequest) (string, actors.StartResult, error) {
-	want, err := r.templateFor(req.Actor.Namespace, req.Image, req.Resources)
+	want, err := r.templateFor(req.Actor.Namespace, req.Image, req.Resources, req.Pool)
 	if err != nil {
 		return "", actors.StartResult{}, err
 	}

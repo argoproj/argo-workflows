@@ -106,6 +106,22 @@ type SubstrateConfig struct {
 	// and `{{namespace}}` in an atespace are not implemented yet.
 	Atespaces map[string]string `json:"atespaces,omitempty"`
 
+	// WorkerSelector selects, by label, the Agent Substrate worker pools that
+	// actors run on, in the namespaces that set no workerSelector of their
+	// own (Namespaces). Unset, any worker pool Agent Substrate offers the
+	// atespace may run them. An actor's placement is fixed when it is
+	// created.
+	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
+
+	// WorkerPools names the worker pools a workflow may pick for its actors
+	// with the `workflows.argoproj.io/actor-pool` annotation, on the
+	// workflow or on an actor template, in place of the namespace's worker
+	// selector.
+	WorkerPools map[string]SubstrateWorkerPool `json:"workerPools,omitempty"`
+
+	// Namespaces sets where the actors of the namespaces listed run.
+	Namespaces map[string]SubstrateNamespace `json:"namespaces,omitempty"`
+
 	// Egress lets every actor reach these hosts over HTTPS on port 443,
 	// besides argo-agent and its artifact stores. The egress gateway
 	// intercepts the TLS connection, so actors trust its certificate
@@ -116,6 +132,28 @@ type SubstrateConfig struct {
 	// credential never enters the actor. An actor's egress is fixed when it
 	// first runs.
 	Egress []SubstrateEgressRule `json:"egress,omitempty"`
+}
+
+// SubstrateWorkerPool is a worker pool that workflows may pick by name.
+//
+// BETA. See Config.Actors.
+type SubstrateWorkerPool struct {
+	// WorkerSelector selects the pool's Agent Substrate worker pools by
+	// label. Required.
+	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
+
+	// Namespaces lists the namespaces whose workflows may pick the pool.
+	// Unset, every namespace may.
+	Namespaces []string `json:"namespaces,omitempty"`
+}
+
+// SubstrateNamespace is where one namespace's actors run.
+//
+// BETA. See Config.Actors.
+type SubstrateNamespace struct {
+	// WorkerSelector replaces actors.substrate.workerSelector for the
+	// namespace's actors.
+	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
 }
 
 // SubstrateEgressRule lets actors reach one host over HTTPS on port 443.
@@ -152,6 +190,52 @@ type SubstrateEgressCredential struct {
 
 // AdminEgressPort is the port of every actors.substrate.egress rule.
 const AdminEgressPort = 443
+
+// maxWorkerSelectorLabels is the most labels Agent Substrate takes in a
+// worker selector.
+const maxWorkerSelectorLabels = 10
+
+// WorkerSelectorFor returns the worker selector of an actor created in
+// namespace on pool, a name in WorkerPools, or on the namespace's own or
+// the default worker selector if pool is empty. It is nil for any worker
+// pool. It refuses a pool that is not configured, or that the namespace may
+// not pick.
+func (c *SubstrateConfig) WorkerSelectorFor(namespace, pool string) (map[string]string, error) {
+	if pool == "" {
+		if ns, ok := c.Namespaces[namespace]; ok && len(ns.WorkerSelector) > 0 {
+			return ns.WorkerSelector, nil
+		}
+		return c.WorkerSelector, nil
+	}
+	p, ok := c.WorkerPools[pool]
+	if !ok {
+		return nil, fmt.Errorf("worker pool %q is not in actors.substrate.workerPools; %s", pool, c.workerPoolsHint(namespace))
+	}
+	if len(p.Namespaces) > 0 && !slices.Contains(p.Namespaces, namespace) {
+		return nil, fmt.Errorf("namespace %q may not use worker pool %q; %s", namespace, pool, c.workerPoolsHint(namespace))
+	}
+	return p.WorkerSelector, nil
+}
+
+// WorkerPoolsFor returns the names of the worker pools namespace may pick,
+// sorted.
+func (c *SubstrateConfig) WorkerPoolsFor(namespace string) []string {
+	var pools []string
+	for _, name := range slices.Sorted(maps.Keys(c.WorkerPools)) {
+		if ns := c.WorkerPools[name].Namespaces; len(ns) == 0 || slices.Contains(ns, namespace) {
+			pools = append(pools, name)
+		}
+	}
+	return pools
+}
+
+func (c *SubstrateConfig) workerPoolsHint(namespace string) string {
+	pools := c.WorkerPoolsFor(namespace)
+	if len(pools) == 0 {
+		return fmt.Sprintf("namespace %q may use no named worker pool", namespace)
+	}
+	return fmt.Sprintf("namespace %q may use %s", namespace, strings.Join(pools, ", "))
+}
 
 // HasEgressRule reports whether an actors.substrate.egress rule decides
 // host and port: its host, compared case-insensitively, on AdminEgressPort.
@@ -405,6 +489,32 @@ func (c *SubstrateConfig) validate() error {
 			return err
 		}
 	}
+	if err := validateWorkerSelector("actors.substrate.workerSelector", c.WorkerSelector, false); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.WorkerPools)) {
+		path := "actors.substrate.workerPools." + name
+		if errs := validation.IsDNS1123Label(name); len(errs) > 0 {
+			return fmt.Errorf("actors.substrate.workerPools: %q is not a valid worker pool name: %s", name, strings.Join(errs, "; "))
+		}
+		pool := c.WorkerPools[name]
+		if err := validateWorkerSelector(path+".workerSelector", pool.WorkerSelector, true); err != nil {
+			return err
+		}
+		for _, ns := range pool.Namespaces {
+			if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
+				return fmt.Errorf("%s.namespaces: %q is not a namespace name: %s", path, ns, strings.Join(errs, "; "))
+			}
+		}
+	}
+	for _, ns := range slices.Sorted(maps.Keys(c.Namespaces)) {
+		if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
+			return fmt.Errorf("actors.substrate.namespaces: %q is not a namespace name: %s", ns, strings.Join(errs, "; "))
+		}
+		if err := validateWorkerSelector("actors.substrate.namespaces."+ns+".workerSelector", c.Namespaces[ns].WorkerSelector, false); err != nil {
+			return err
+		}
+	}
 	hosts := map[string]bool{}
 	for i, rule := range c.Egress {
 		if err := rule.validate(fmt.Sprintf("actors.substrate.egress[%d]", i)); err != nil {
@@ -419,6 +529,26 @@ func (c *SubstrateConfig) validate() error {
 			return fmt.Errorf("actors.substrate.egress[%d].host: %q is listed twice", i, rule.Host)
 		}
 		hosts[rule.Host] = true
+	}
+	return nil
+}
+
+// validateWorkerSelector checks the labels of a worker selector, which
+// Agent Substrate matches against its worker pools' labels.
+func validateWorkerSelector(path string, selector map[string]string, required bool) error {
+	if required && len(selector) == 0 {
+		return fmt.Errorf("%s is required", path)
+	}
+	if len(selector) > maxWorkerSelectorLabels {
+		return fmt.Errorf("%s: at most %d labels, got %d", path, maxWorkerSelectorLabels, len(selector))
+	}
+	for _, key := range slices.Sorted(maps.Keys(selector)) {
+		if errs := validation.IsQualifiedName(key); len(errs) > 0 {
+			return fmt.Errorf("%s: %q is not a label key: %s", path, key, strings.Join(errs, "; "))
+		}
+		if errs := validation.IsValidLabelValue(selector[key]); len(errs) > 0 {
+			return fmt.Errorf("%s.%s: %q is not a label value: %s", path, key, selector[key], strings.Join(errs, "; "))
+		}
 	}
 	return nil
 }

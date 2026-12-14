@@ -608,6 +608,21 @@ data:
       # The namespaces whose workflows may run actor steps, and the atespace each maps to.
       atespaces:
         argo: argo
+      # The labels of the Agent Substrate worker pools every actor runs on. Default: any worker pool.
+      workerSelector:
+        workload: argo
+      # Worker pools a workflow may pick with the workflows.argoproj.io/actor-pool annotation, on the
+      # workflow or on an actor template, and the only namespaces that may pick each (default: every namespace).
+      workerPools:
+        gpu:
+          workerSelector:
+            gpu: "true"
+          namespaces: [ml]
+      # A namespace's own worker selector, in place of workerSelector.
+      namespaces:
+        team-a:
+          workerSelector:
+            workload: team-a
       # Hosts every actor may reach over HTTPS, optionally with a credential from a Secret in a request header.
       egress:
       - host: llm-gateway.example.com

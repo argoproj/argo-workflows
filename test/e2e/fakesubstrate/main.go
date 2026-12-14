@@ -69,6 +69,11 @@ const (
 	// annotationActor holds the actor's name, which the pod's info volume
 	// projects as the name file.
 	annotationActor = "fake.ate.dev/actor-name"
+	// annotationWorkerSelector holds the actor template's worker selector,
+	// as sorted key=value pairs joined by commas, which the pod's info
+	// volume projects as the worker-selector file, for the tests: the fake
+	// has no worker pools and runs every actor in its own namespace.
+	annotationWorkerSelector = "fake.ate.dev/worker-selector"
 )
 
 func main() {
@@ -294,6 +299,9 @@ func (f *fake) actorPod(atespace, name string, tmpl *ateapi.ActorTemplate) (*api
 			vol.DownwardAPI = &apiv1.DownwardAPIVolumeSource{Items: []apiv1.DownwardAPIVolumeFile{{
 				Path:     "name",
 				FieldRef: &apiv1.ObjectFieldSelector{FieldPath: "metadata.annotations['" + annotationActor + "']"},
+			}, {
+				Path:     "worker-selector",
+				FieldRef: &apiv1.ObjectFieldSelector{FieldPath: "metadata.annotations['" + annotationWorkerSelector + "']"},
 			}}}
 		case v.GetDurableDir() != nil:
 			vol.EmptyDir = &apiv1.EmptyDirVolumeSource{}
@@ -306,7 +314,7 @@ func (f *fake) actorPod(atespace, name string, tmpl *ateapi.ActorTemplate) (*api
 		ObjectMeta: metav1.ObjectMeta{
 			GenerateName: "actor-",
 			Labels:       map[string]string{labelAtespace: atespace, labelActor: name},
-			Annotations:  map[string]string{annotationActor: name},
+			Annotations:  map[string]string{annotationActor: name, annotationWorkerSelector: workerSelector(tmpl)},
 		},
 		Spec: apiv1.PodSpec{
 			RestartPolicy:                 apiv1.RestartPolicyNever,
@@ -323,6 +331,17 @@ func (f *fake) actorPod(atespace, name string, tmpl *ateapi.ActorTemplate) (*api
 			Volumes: volumes,
 		},
 	}, nil
+}
+
+// workerSelector is tmpl's worker selector as sorted key=value pairs joined
+// by commas, or empty for any worker pool.
+func workerSelector(tmpl *ateapi.ActorTemplate) string {
+	labels := tmpl.GetWorkerSelector().GetMatchLabels()
+	pairs := make([]string, 0, len(labels))
+	for _, key := range slices.Sorted(maps.Keys(labels)) {
+		pairs = append(pairs, key+"="+labels[key])
+	}
+	return strings.Join(pairs, ",")
 }
 
 // watchPods keeps the IP of each actor pod, for the gateway, and crashes

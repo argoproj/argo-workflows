@@ -18,3 +18,12 @@ data:
       executorImage: quay.io/argoproj/argoexec:latest@sha256:0000000000000000000000000000000000000000000000000000000000000000
       atespaces:
         argo: argo-e2e
+      # The fake has no worker pools: it shows an actor's worker selector to
+      # the actor, in /argo-actor/info/worker-selector.
+      workerSelector:
+        workload: argo-e2e
+      workerPools:
+        large:
+          workerSelector:
+            workload: argo-e2e
+            size: large
