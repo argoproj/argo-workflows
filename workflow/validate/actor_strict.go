@@ -8,13 +8,14 @@ import (
 	jsonutil "github.com/argoproj/argo-workflows/v4/util/json"
 )
 
-// StrictActorTemplates decodes each actor template of the workflow wf, as
-// the API server stored it, strictly, and refuses an unknown field. The
+// StrictActorTemplates decodes each actor template of wf, a Workflow,
+// WorkflowTemplate or ClusterWorkflowTemplate as the API server stored it,
+// strictly, and refuses an unknown field. The
 // minimal CRDs keep unknown fields, so a field a later version adds to actor
 // templates or their retryStrategy would otherwise be stored, ignored, and
 // change meaning after an upgrade. argo submit and argo lint already decode
-// strictly; this covers kubectl create. spec.actorGC is decoded strictly
-// too. Other templates are not checked.
+// strictly; this covers kubectl create and kubectl apply. spec.actorGC is
+// decoded strictly too. Other templates are not checked.
 // Beta. See https://github.com/argoproj/argo-workflows/issues/17931
 func StrictActorTemplates(wf map[string]any) error {
 	spec, _ := wf["spec"].(map[string]any)

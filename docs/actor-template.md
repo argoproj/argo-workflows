@@ -215,7 +215,7 @@ No field is accepted and then ignored.
 
 `argo lint` runs the checks that need no configuration.
 The checks against the `actors` configuration, that the namespace is mapped to an atespace, that `resources` are within the namespace's `actors.limits`, and that the `workflows.argoproj.io/actor-pool` annotation names a worker pool the namespace may pick, run in the workflow controller when the workflow starts, and fail the workflow.
-Unknown fields in an actor template are refused there too.
+Unknown fields in an actor template are refused there too, also in the WorkflowTemplates and ClusterWorkflowTemplates the workflow references.
 
 ## Logs
 

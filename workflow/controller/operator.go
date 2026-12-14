@@ -4541,8 +4541,9 @@ func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context
 	// Perform one-time workflow validation
 	if woc.wf.Status.Phase == wfv1.WorkflowUnknown {
 		validateOpts := woc.controller.validateOpts
-		wftmplGetter := templateresolution.WrapWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(woc.wf.Namespace))
-		cwftmplGetter := templateresolution.WrapClusterWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
+		refs := newActorTemplateRefs()
+		wftmplGetter := refs.wrapWorkflowTemplates(templateresolution.WrapWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(woc.wf.Namespace)))
+		cwftmplGetter := refs.wrapClusterWorkflowTemplates(templateresolution.WrapClusterWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates()))
 
 		// validate.Workflow treats the defaults' workflowMetadata labels and annotations as
 		// valid sources for {{workflow.labels.x}}, so it needs the namespace layer too or a
@@ -4562,6 +4563,9 @@ func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context
 		err = waitutil.Backoff(retry.DefaultRetry(ctx),
 			func() (bool, error) {
 				validationErr := validate.Workflow(ctx, wftmplGetter, cwftmplGetter, woc.wf, wfDefaults, validateOpts)
+				if validationErr == nil {
+					validationErr = woc.strictActorTemplates(ctx, refs)
+				}
 				if validationErr != nil {
 					return !errorsutil.IsTransientErr(ctx, validationErr), validationErr
 				}
