@@ -232,8 +232,7 @@ func newWorkflowOperationCtx(ctx context.Context, wf *wfv1.Workflow, wfc *Workfl
 	}
 	if wfc != nil {
 		woc.eventRecorder = wfc.eventRecorderManager.Get(ctx, wf.Namespace)
-		rt, settings := wfc.actorRuntime.get()
-		woc.actorRuntime, woc.actorSettings = newBudgetedRuntime(rt), settings
+		woc.actorRuntime, woc.actorSettings = wfc.actorRuntime.forOperation()
 	}
 
 	if woc.wf.Status.Nodes == nil {

@@ -725,7 +725,7 @@ func TestActorUnreachableSubstrateAtScale(t *testing.T) {
 `))
 	unavailable := make([]error, 10*steps)
 	for i := range unavailable {
-		unavailable[i] = actors.Transient(errors.New("rpc error: code = Unavailable desc = connection refused"))
+		unavailable[i] = actors.Unavailable(errors.New("rpc error: code = Unavailable desc = connection refused"))
 	}
 	h.rt.FailNext(fake.OpStart, unavailable...)
 	h.reconcile() // records the actors

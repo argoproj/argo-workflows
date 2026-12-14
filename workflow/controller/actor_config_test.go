@@ -272,11 +272,16 @@ func TestActorsExecutorImageDefault(t *testing.T) {
 func TestActorsConfigDefaults(t *testing.T) {
 	assert.Equal(t, ActorSettings{
 		SignedURLLifetime: 6 * time.Hour,
+		callTimeout:       10 * time.Second,
 		crashPollInterval: 10 * time.Second,
 		gracePeriod:       30 * time.Second,
 		backstopSlack:     30 * time.Second,
 	}, actorSettingsFromConfig(nil))
 	assert.Equal(t, actorSettingsFromConfig(nil), actorSettingsFromConfig(testActorsConfig(t, "a:1")))
+
+	cfg := testActorsConfig(t, "a:1")
+	cfg.Substrate.CallTimeout = &metav1.Duration{Duration: 3 * time.Second}
+	assert.Equal(t, 3*time.Second, actorSettingsFromConfig(cfg).callTimeout, "the budget and the breaker follow actors.substrate.callTimeout")
 }
 
 // TestActorsConfigInvalid checks that an actors configuration that cannot be

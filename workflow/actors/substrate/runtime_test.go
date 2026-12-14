@@ -678,6 +678,17 @@ func TestClassify(t *testing.T) {
 	assert.Same(t, plain, classify(plain))
 	assert.True(t, actors.IsTransient(classify(status.Error(codes.Unavailable, "x"))))
 	assert.False(t, actors.IsTransient(classify(status.Error(codes.PermissionDenied, "x"))))
+	for _, code := range []codes.Code{codes.Unavailable, codes.DeadlineExceeded} {
+		err := classify(status.Error(code, "x"))
+		assert.True(t, actors.IsUnavailable(err), code.String())
+		assert.True(t, actors.IsTransient(err), code.String())
+		assert.Equal(t, code, status.Code(err), "the gRPC status survives")
+	}
+	for _, code := range []codes.Code{codes.ResourceExhausted, codes.Aborted} {
+		err := classify(status.Error(code, "x"))
+		assert.True(t, actors.IsTransient(err), code.String())
+		assert.False(t, actors.IsUnavailable(err), "%s: Agent Substrate answered", code)
+	}
 }
 
 // A source whose snapshot is still being uploaded, after an asynchronous

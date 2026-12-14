@@ -128,7 +128,11 @@ func (wfc *WorkflowController) recordConfigWarning(ctx context.Context, reason, 
 // actorSettingsFromConfig returns the settings the `actors` configuration
 // gives, with the defaults of the ones it leaves out.
 func actorSettingsFromConfig(cfg *config.ActorsConfig) ActorSettings {
-	return ActorSettings{SignedURLLifetime: cfg.GetSignedURLLifetime()}.withDefaults()
+	var substrate *config.SubstrateConfig
+	if cfg != nil {
+		substrate = cfg.Substrate
+	}
+	return ActorSettings{SignedURLLifetime: cfg.GetSignedURLLifetime(), callTimeout: substrate.GetCallTimeout()}.withDefaults()
 }
 
 // closeActorRuntimeLater closes rt, if it can be closed, after

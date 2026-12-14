@@ -221,6 +221,9 @@ var (
 	// ErrAtespaceChanged means the namespace is no longer mapped to the
 	// atespace recorded for the actor.
 	ErrAtespaceChanged = errors.New("namespace no longer mapped to the actor's atespace")
+	// ErrUnavailable means the runtime could not be reached, or did not
+	// answer in time. Errors that wrap it are transient; see Unavailable.
+	ErrUnavailable = errors.New("actor runtime unavailable")
 )
 
 // TransientError marks an error worth retrying with backoff, such as no worker
@@ -252,6 +255,33 @@ func IsTransient(err error) bool {
 	_, ok := errors.AsType[*TransientError](err)
 	return ok
 }
+
+// Unavailable wraps err, from a call the runtime could not be reached for or
+// did not answer in time, as a TransientError that also satisfies
+// errors.Is(err, ErrUnavailable), with err's message. It returns nil for nil.
+// The controller stops calling a runtime for a while after such an error.
+func Unavailable(err error) error {
+	if err == nil {
+		return nil
+	}
+	return Transient(&unavailableError{err: err})
+}
+
+// IsUnavailable reports whether err, or an error it wraps, came from
+// Unavailable.
+func IsUnavailable(err error) bool {
+	return errors.Is(err, ErrUnavailable)
+}
+
+type unavailableError struct {
+	err error
+}
+
+func (e *unavailableError) Error() string { return e.err.Error() }
+
+func (e *unavailableError) Unwrap() error { return e.err }
+
+func (e *unavailableError) Is(target error) bool { return target == ErrUnavailable }
 
 // GenerationMismatchError is ErrGenerationMismatch for the actor whose
 // latest snapshot is generation Found, stored or not, where Want was asked

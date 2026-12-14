@@ -54,9 +54,11 @@ import (
 // When the workflow finishes, or is deleted, every actor it is responsible
 // for is deleted and its actors finalizer removed (actor_cleanup.go).
 //
-// Each operation makes at most actorCallBudget runtime calls, and none after
-// one fails transiently, so an unreachable or slow runtime holds a worker
-// for little longer than one call.
+// Each operation makes at most actorCallBudget runtime calls, none after one
+// fails transiently, and none once its calls have taken callTimeout in all,
+// so an unreachable or slow runtime holds a worker for about one call
+// timeout. After a call finds the runtime unavailable, no operation calls it
+// for a while (actorBreaker).
 //
 // Beta. Actor templates are available while `actors.substrate` is set in
 // workflow-controller-configmap (configureActors). See
@@ -83,6 +85,11 @@ type ActorSettings struct {
 	// URL stays valid. Zero takes argo-agent's default, 6h.
 	SignedURLLifetime time.Duration
 
+	// callTimeout is actors.substrate.callTimeout: the longest one runtime
+	// call waits for an answer, and so the time one operation spends in
+	// runtime calls before it stops making them.
+	callTimeout time.Duration
+
 	// crashPollInterval is how often the actor of a step whose task is out
 	// is polled for a crash, gracePeriod how long an interrupted step has to
 	// stop before it is killed, and backstopSlack how much longer a task that
@@ -93,6 +100,9 @@ type ActorSettings struct {
 }
 
 func (s ActorSettings) withDefaults() ActorSettings {
+	if s.callTimeout <= 0 {
+		s.callTimeout = (*config.SubstrateConfig)(nil).GetCallTimeout()
+	}
 	if s.crashPollInterval <= 0 {
 		s.crashPollInterval = 10 * time.Second
 	}
@@ -106,14 +116,18 @@ func (s ActorSettings) withDefaults() ActorSettings {
 }
 
 // actorRuntimeHolder is the controller's actor runtime, which configuration
-// reloads replace, the times each actor was last polled, and when each
-// namespace's argo-agents Service was last found.
+// reloads replace, with its breaker, the times each actor was last polled,
+// and when each namespace's argo-agents Service was last found.
 type actorRuntimeHolder struct {
 	mu       sync.RWMutex
 	runtime  actors.Runtime
 	settings ActorSettings
+	breaker  *actorBreaker
 	polledAt map[string]time.Time
 	services map[string]time.Time
+	// now is the clock of the budget and the breaker; nil is time.Now.
+	// Tests set it.
+	now func() time.Time
 }
 
 // SetActorRuntime makes the controller run actor steps with rt, or, with a
@@ -126,12 +140,30 @@ func (wfc *WorkflowController) SetActorRuntime(rt actors.Runtime, settings Actor
 	defer h.mu.Unlock()
 	h.runtime = rt
 	h.settings = settings.withDefaults()
+	h.breaker = newActorBreaker(h.settings.callTimeout)
 }
 
 func (h *actorRuntimeHolder) get() (actors.Runtime, ActorSettings) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.runtime, h.settings.withDefaults()
+}
+
+// forOperation returns the runtime one workflow operation calls, within its
+// budget and through the runtime's breaker, or nil if none is configured,
+// and the settings.
+func (h *actorRuntimeHolder) forOperation() (actors.Runtime, ActorSettings) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	settings := h.settings.withDefaults()
+	if h.runtime == nil {
+		return nil, settings
+	}
+	now := h.now
+	if now == nil {
+		now = time.Now
+	}
+	return &budgetedRuntime{Runtime: h.runtime, left: actorCallBudget, timeLeft: settings.callTimeout, breaker: h.breaker, now: now}, settings
 }
 
 // pollDue reports whether the actor ref is due a poll, at most every
@@ -175,32 +207,60 @@ func (h *actorRuntimeHolder) setServiceFound(namespace string, now time.Time) {
 	h.services[namespace] = now
 }
 
-// budgetedRuntime is the runtime one operation calls: once it has made
-// actorCallBudget calls, or one failed transiently, every further call
-// fails transiently without reaching the runtime, so the nodes wait with
-// backoff. Agent makes no call, so is not counted.
+// budgetedRuntime is the runtime one operation calls. Once it has made
+// actorCallBudget calls, or its calls have taken callTimeout in all, or one
+// failed transiently, or while the runtime's breaker is open, every further
+// call fails transiently without reaching the runtime, so the nodes wait
+// with backoff. Agent makes no call, so is not counted.
+//
+// The time budget is checked before each call and does not shorten the call
+// it lets through, so an operation holds its worker for about one
+// callTimeout, plus the call in flight when the budget ran out, bounded by
+// its own deadline. A call that waits for a snapshot to be stored (a
+// suspend, a checkpoint, or the fork tag a fork's start creates) keeps the
+// longer deadline the runtime gives it, as cutting it short would fail every
+// large snapshot, and counts in full: once it has taken callTimeout, the
+// operation makes no more calls.
 type budgetedRuntime struct {
 	actors.Runtime
-	left    int
-	stopped error
+	left     int
+	timeLeft time.Duration
+	breaker  *actorBreaker
+	now      func() time.Time
+	stopped  error
 }
 
-func newBudgetedRuntime(rt actors.Runtime) actors.Runtime {
-	if rt == nil {
-		return nil
+// budgetedCall makes one runtime call, f, within b's budget and through its
+// breaker.
+func budgetedCall[T any](b *budgetedRuntime, f func() (T, error)) (T, error) {
+	var zero T
+	probe, err := b.take()
+	if err != nil {
+		return zero, err
 	}
-	return &budgetedRuntime{Runtime: rt, left: actorCallBudget}
+	start := b.now()
+	res, err := f()
+	end := b.now()
+	b.timeLeft -= end.Sub(start)
+	b.breaker.record(probe, err, end)
+	return res, b.note(err)
 }
 
-func (b *budgetedRuntime) take() error {
-	if b.stopped == nil && b.left <= 0 {
+func (b *budgetedRuntime) take() (probe bool, err error) {
+	switch {
+	case b.stopped != nil:
+	case b.left <= 0:
 		b.stopped = actors.Transient(errors.New("this operation made its most actor runtime calls; the rest wait for the next one"))
+	case b.timeLeft <= 0:
+		b.stopped = actors.Transient(errors.New("this operation spent its time on actor runtime calls; the rest wait for the next one"))
+	default:
+		probe, b.stopped = b.breaker.allow(b.now())
 	}
 	if b.stopped != nil {
-		return b.stopped
+		return false, b.stopped
 	}
 	b.left--
-	return nil
+	return probe, nil
 }
 
 func (b *budgetedRuntime) note(err error) error {
@@ -211,48 +271,38 @@ func (b *budgetedRuntime) note(err error) error {
 }
 
 func (b *budgetedRuntime) Start(ctx context.Context, req actors.StartRequest) (actors.StartResult, error) {
-	if err := b.take(); err != nil {
-		return actors.StartResult{}, err
-	}
-	res, err := b.Runtime.Start(ctx, req)
-	return res, b.note(err)
+	return budgetedCall(b, func() (actors.StartResult, error) { return b.Runtime.Start(ctx, req) })
 }
 
 func (b *budgetedRuntime) Suspend(ctx context.Context, ref actors.ActorRef) error {
-	if err := b.take(); err != nil {
-		return err
-	}
-	return b.note(b.Runtime.Suspend(ctx, ref))
+	_, err := budgetedCall(b, func() (struct{}, error) { return struct{}{}, b.Runtime.Suspend(ctx, ref) })
+	return err
 }
 
 func (b *budgetedRuntime) Checkpoint(ctx context.Context, ref actors.ActorRef) (int64, bool, error) {
-	if err := b.take(); err != nil {
-		return 0, false, err
+	type checkpoint struct {
+		gen    int64
+		stored bool
 	}
-	gen, stored, err := b.Runtime.Checkpoint(ctx, ref)
-	return gen, stored, b.note(err)
+	cp, err := budgetedCall(b, func() (checkpoint, error) {
+		gen, stored, err := b.Runtime.Checkpoint(ctx, ref)
+		return checkpoint{gen, stored}, err
+	})
+	return cp.gen, cp.stored, err
 }
 
 func (b *budgetedRuntime) Revert(ctx context.Context, req actors.RevertRequest) error {
-	if err := b.take(); err != nil {
-		return err
-	}
-	return b.note(b.Runtime.Revert(ctx, req))
+	_, err := budgetedCall(b, func() (struct{}, error) { return struct{}{}, b.Runtime.Revert(ctx, req) })
+	return err
 }
 
 func (b *budgetedRuntime) Delete(ctx context.Context, ref actors.ActorRef) error {
-	if err := b.take(); err != nil {
-		return err
-	}
-	return b.note(b.Runtime.Delete(ctx, ref))
+	_, err := budgetedCall(b, func() (struct{}, error) { return struct{}{}, b.Runtime.Delete(ctx, ref) })
+	return err
 }
 
 func (b *budgetedRuntime) Status(ctx context.Context, ref actors.ActorRef) (actors.Status, error) {
-	if err := b.take(); err != nil {
-		return actors.Status{}, err
-	}
-	st, err := b.Runtime.Status(ctx, ref)
-	return st, b.note(err)
+	return budgetedCall(b, func() (actors.Status, error) { return b.Runtime.Status(ctx, ref) })
 }
 
 // actorAgentKey names the workflow's argo-agent for its actors: every actor

@@ -28,7 +28,13 @@ Unknown keys are invalid, as is any typo.
 
 The workflow controller does not call Agent Substrate when it starts or reads its configuration.
 If Agent Substrate is unreachable, pod steps run as usual and actor steps wait in `Pending`, retried with backoff, until Agent Substrate answers or the step's `pendingTimeout` or `timeout` fails it.
-A call that Agent Substrate does not answer, as when its address drops traffic, is given up after `actors.substrate.callTimeout` (default 10s), so it holds up the workflow no longer than that.
+A call that Agent Substrate does not answer, as when its address drops traffic, is given up after `actors.substrate.callTimeout` (default 10s).
+Each time the workflow controller looks at a workflow, it stops calling Agent Substrate after a call fails this way, or once its calls have taken `callTimeout` in all, and looks at the workflow again later, so one workflow holds up the others for about one `callTimeout`.
+A call that waits for a snapshot to be stored (suspending an actor, taking a checkpoint of it, or forking it) is allowed up to 10 minutes, and all of its time counts towards that `callTimeout`.
+
+After a call finds Agent Substrate unreachable or finds that it does not answer in time, the workflow controller makes no call to it, for any workflow, for three times `callTimeout` (30s by default).
+Then it lets one call through: if Agent Substrate answers, calls resume; if not, the pause doubles, up to ten times the first one (5 minutes by default).
+During the pause, actor steps stay `Pending` with a message that starts `not calling the actor runtime for now`, actors of completed workflows are deleted after it, and pod steps are not affected.
 
 ## The `actor` template
 
@@ -324,6 +330,7 @@ Scale:
 
 * Every actor step takes at least one second.
 * Each running actor is polled for a crash every 10 seconds, one Agent Substrate call each.
+* The workflow controller calls Agent Substrate while it looks at a workflow, so with a slow Agent Substrate, for example one slow to resume actors, each look at a workflow with actor steps holds one of the controller's `--workflow-workers` for up to about one `actors.substrate.callTimeout`, and many such workflows can delay others, pod-only ones included.
 * The WorkflowTaskSet holds the template of each step in flight and is not offloaded, so bound a wide fan-out of actor steps with `parallelism`.
 * `status.actors` is not offloaded; a workflow with thousands of keys can outgrow its status.
 * argo-agent runs, and costs a pod, while the workflow waits, for example at an approval.
