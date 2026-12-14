@@ -295,7 +295,7 @@ func TestActorsConfigInvalid(t *testing.T) {
 		{"no substrate", func(c *config.ActorsConfig) { c.Substrate = nil }, "actors.substrate is required"},
 		{"invalid key", func(c *config.ActorsConfig) { c.Substrate.CAFile = "" }, "actors.substrate.caFile is required"},
 		{"bad atespace", func(c *config.ActorsConfig) {
-			c.Substrate.Atespaces["default"] = "argo-{{namespace}}"
+			c.Substrate.Atespaces["default"] = "Argo_Default"
 		}, `actors.substrate.atespaces.default: `},
 		{"egress host in the cluster domain", func(c *config.ActorsConfig) {
 			c.Substrate.Egress = []config.SubstrateEgressRule{{Host: "minio.argo.svc.cluster.local"}}

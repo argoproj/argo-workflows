@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,8 +147,10 @@ func TestActorsConfigValidate(t *testing.T) {
 		{"cluster domain", func(c *ActorsConfig) { c.Substrate.ClusterDomain = "Cluster_Local" }, "actors.substrate.clusterDomain"},
 		{"no atespace", func(c *ActorsConfig) { c.Substrate.Atespaces["team-b"] = "" }, "actors.substrate.atespaces.team-b is required"},
 		{"bad atespace", func(c *ActorsConfig) { c.Substrate.Atespaces["team-b"] = "Team_B" }, "actors.substrate.atespaces.team-b: "},
-		{"wildcard namespace", func(c *ActorsConfig) { c.Substrate.Atespaces["*"] = "shared" }, `actors.substrate.atespaces: "*" is not implemented yet`},
-		{"templated atespace", func(c *ActorsConfig) { c.Substrate.Atespaces["team-b"] = "argo-{{namespace}}" }, "actors.substrate.atespaces.team-b: {{namespace}} is not implemented yet"},
+		{"no wildcard atespace", func(c *ActorsConfig) { c.Substrate.Atespaces["*"] = "" }, `actors.substrate.atespaces["*"] is required`},
+		{"bad wildcard atespace", func(c *ActorsConfig) { c.Substrate.Atespaces["*"] = "Argo-{{namespace}}" }, `actors.substrate.atespaces["*"]: `},
+		{"unknown variable", func(c *ActorsConfig) { c.Substrate.Atespaces["*"] = "{{workflow.name}}" }, `actors.substrate.atespaces["*"]: "{{workflow.name}}": {{namespace}} is the only variable an atespace may use`},
+		{"templated atespace too long", func(c *ActorsConfig) { c.Substrate.Atespaces["team-b"] = strings.Repeat("a", 63) + "{{namespace}}" }, "actors.substrate.atespaces.team-b: must be no more than 63 characters"},
 		{"egress host in the cluster domain", func(c *ActorsConfig) {
 			c.Substrate.Egress = []SubstrateEgressRule{{Host: "minio.argo.svc.cluster.local"}}
 		}, `actors.substrate.egress[0].host: "minio.argo.svc.cluster.local" is in the cluster domain svc.cluster.local`},
@@ -328,4 +331,39 @@ func TestSubstrateConfigWorkerSelectorFor(t *testing.T) {
 	assert.Nil(t, got, "any worker pool")
 	_, err = none.WorkerSelectorFor("team-a", "gpu")
 	require.EqualError(t, err, `worker pool "gpu" is not in actors.substrate.workerPools; namespace "team-a" may use no named worker pool`)
+}
+
+func TestSubstrateConfigAtespaceFor(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		atespaces map[string]string
+		namespace string
+		want      string
+		err       string
+	}{
+		{"unset maps each namespace to its own name", nil, "team-a", "team-a", ""},
+		{"explicit", map[string]string{"team-a": "argo-a"}, "team-a", "argo-a", ""},
+		{"not mapped", map[string]string{"team-a": "argo-a"}, "team-b", "", `namespace "team-b" is not in actors.substrate.atespaces: namespace not mapped to an atespace`},
+		{"wildcard", map[string]string{"*": "shared"}, "team-b", "shared", ""},
+		{"templated wildcard", map[string]string{"*": "argo-{{namespace}}"}, "team-b", "argo-team-b", ""},
+		{"explicit wins over the wildcard", map[string]string{"*": "argo-{{namespace}}", "team-a": "team-a-2026"}, "team-a", "team-a-2026", ""},
+		{"templated explicit", map[string]string{"team-a": "{{namespace}}-2026"}, "team-a", "team-a-2026", ""},
+		{"too long once templated", map[string]string{"*": "argo-actors-{{namespace}}"}, strings.Repeat("n", 60), "", `actors.substrate.atespaces maps namespace "` + strings.Repeat("n", 60) + `" to "argo-actors-` + strings.Repeat("n", 60) + `", which is not a valid atespace name: must be no more than 63 characters`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &SubstrateConfig{Atespaces: tc.atespaces}
+			got, err := c.AtespaceFor(tc.namespace)
+			if tc.err != "" {
+				require.EqualError(t, err, tc.err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+	assert.True(t, (&SubstrateConfig{}).MapsAnyNamespace())
+	assert.True(t, (&SubstrateConfig{Atespaces: map[string]string{"*": "x"}}).MapsAnyNamespace())
+	assert.False(t, (&SubstrateConfig{Atespaces: map[string]string{"team-a": "x"}}).MapsAnyNamespace())
+	_, err := (&SubstrateConfig{Atespaces: map[string]string{"team-a": "x"}}).AtespaceFor("team-b")
+	assert.ErrorIs(t, err, ErrNamespaceNotMapped)
 }

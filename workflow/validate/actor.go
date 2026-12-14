@@ -25,9 +25,25 @@ type ActorRuntimeInfo struct {
 	// Reason says why there is no actor runtime when the `actors` key is
 	// set but cannot be used.
 	Reason string
-	// Namespaces maps each namespace whose workflows may run actor steps to
-	// its actor size caps.
+	// Namespaces maps namespaces whose workflows may run actor steps to
+	// their actor size caps.
 	Namespaces map[string]ActorNamespaceLimits
+	// AnyNamespace, if set, returns the caps of a namespace not in
+	// Namespaces, which may then run actor steps too: actors.substrate.atespaces
+	// maps every namespace.
+	AnyNamespace func(namespace string) ActorNamespaceLimits
+}
+
+// namespace returns the caps of a namespace whose workflows may run actor
+// steps, or false.
+func (i *ActorRuntimeInfo) namespace(namespace string) (ActorNamespaceLimits, bool) {
+	if limits, ok := i.Namespaces[namespace]; ok {
+		return limits, true
+	}
+	if i.AnyNamespace != nil {
+		return i.AnyNamespace(namespace), true
+	}
+	return ActorNamespaceLimits{}, false
 }
 
 // ActorNamespaceLimits are the largest actor a namespace's steps may ask
@@ -52,9 +68,16 @@ func ActorRuntimeFromConfig(cfg *config.ActorsConfig) *ActorRuntimeInfo {
 		return &ActorRuntimeInfo{Reason: err.Error()}
 	}
 	info := &ActorRuntimeInfo{Configured: true, Namespaces: map[string]ActorNamespaceLimits{}}
-	for namespace := range cfg.Substrate.Atespaces {
+	limitsOf := func(namespace string) ActorNamespaceLimits {
 		limits := cfg.Limits.For(namespace)
-		info.Namespaces[namespace] = ActorNamespaceLimits{MaxCPU: limits.Max.CPU, MaxMemory: limits.Max.Memory, WorkerPools: cfg.Substrate.WorkerPoolsFor(namespace)}
+		return ActorNamespaceLimits{MaxCPU: limits.Max.CPU, MaxMemory: limits.Max.Memory, WorkerPools: cfg.Substrate.WorkerPoolsFor(namespace)}
+	}
+	if cfg.Substrate.MapsAnyNamespace() {
+		info.AnyNamespace = limitsOf
+		return info
+	}
+	for namespace := range cfg.Substrate.Atespaces {
+		info.Namespaces[namespace] = limitsOf(namespace)
 	}
 	return info
 }
@@ -249,7 +272,7 @@ func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error 
 		return nil
 	}
 	namespace := tctx.wf.Namespace
-	limits, ok := rt.Namespaces[namespace]
+	limits, ok := rt.namespace(namespace)
 	if !ok {
 		return errors.Errorf(errors.CodeBadRequest, "actor templates are not available in namespace %q: it is not mapped to an atespace in actors.substrate.atespaces", namespace)
 	}

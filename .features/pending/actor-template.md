@@ -11,6 +11,7 @@ As for any other key, an unknown key or a value of the wrong type under `actors`
 Validation checks every template and workflow field against a policy, so a field an actor step cannot honour is refused rather than ignored.
 A retried actor step restarts from a checkpoint of its actor, every actor is deleted when its workflow completes unless `spec.actorGC.strategy: Retain` keeps its keyed actors suspended, and `argo retry` and `argo resubmit --memoized` refuse to run again an actor step they cannot restart.
 `argo stop`, `argo terminate`, deadlines, `parallelism`, `failFast` and `resourcesDuration` apply to actor steps, which appear in the workflow graph and in `argo get`.
+By default each namespace's actors live in the Agent Substrate atespace of the same name; `actors.substrate.atespaces` maps namespaces to other atespaces, with `"*"` and `{{namespace}}`, or lists the only namespaces that may run actor steps.
 An administrator picks the Agent Substrate worker pools actors run on with a worker selector, by default and per namespace, and names pools that a workflow or an actor template may pick with the `workflows.argoproj.io/actor-pool` annotation.
 S3 artifacts reach an actor by pre-signed URL, so no credential enters it.
 See the actor templates page of the docs for how they work, how to configure Agent Substrate, and their limitations.

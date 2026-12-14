@@ -97,13 +97,18 @@ type SubstrateConfig struct {
 	ClusterDomain string `json:"clusterDomain,omitempty"`
 
 	// Atespaces maps each Kubernetes namespace whose workflows may run actor
-	// steps to the Agent Substrate atespace its actors live in. The atespace
-	// must exist, and the workflow controller must be its editor. Never reuse
-	// the name of a deleted atespace. Namespaces not listed cannot run actor
-	// steps. Several namespaces may share an atespace, but Agent Substrate
-	// then does not isolate them from each other, and an atespace must never
-	// be shared with another user of the same Agent Substrate. The `"*"` key
-	// and `{{namespace}}` in an atespace are not implemented yet.
+	// steps to the Agent Substrate atespace its actors live in. The `"*"`
+	// key maps every namespace not listed, and `{{namespace}}` in an
+	// atespace is replaced by the namespace's name. Unset, it is
+	// `{"*": "{{namespace}}"}`: each namespace's actors live in the
+	// atespace of the same name. Without `"*"`, namespaces not listed cannot
+	// run actor steps. The atespace must exist, and the workflow controller
+	// must be its editor. Never reuse the name of a deleted atespace, as a
+	// re-created namespace would with `{{namespace}}`: map it to a new name.
+	// Several namespaces may share an atespace, but Agent Substrate then does
+	// not isolate them from each other, and an atespace must never be shared
+	// with another user of the same Agent Substrate, such as kagent, which
+	// also names atespaces after namespaces.
 	Atespaces map[string]string `json:"atespaces,omitempty"`
 
 	// WorkerSelector selects, by label, the Agent Substrate worker pools that
@@ -246,6 +251,56 @@ func (c *SubstrateConfig) HasEgressRule(host string, port int32) bool {
 		return false
 	}
 	return slices.ContainsFunc(c.Egress, func(r SubstrateEgressRule) bool { return strings.EqualFold(r.Host, host) })
+}
+
+const (
+	// AnyNamespace is the key of actors.substrate.atespaces that maps every
+	// namespace not listed.
+	AnyNamespace = "*"
+	// namespacePlaceholder in an atespace is replaced by the namespace.
+	namespacePlaceholder = "{{namespace}}"
+)
+
+// ErrNamespaceNotMapped means actors.substrate.atespaces maps no atespace to
+// the namespace.
+var ErrNamespaceNotMapped = errors.New("namespace not mapped to an atespace")
+
+// defaultAtespaces is actors.substrate.atespaces when it is unset.
+var defaultAtespaces = map[string]string{AnyNamespace: namespacePlaceholder}
+
+// atespaces returns actors.substrate.atespaces, or its default.
+func (c *SubstrateConfig) atespaces() map[string]string {
+	if len(c.Atespaces) == 0 {
+		return defaultAtespaces
+	}
+	return c.Atespaces
+}
+
+// MapsAnyNamespace reports whether every namespace is mapped to an
+// atespace: actors.substrate.atespaces has the "*" key, or is unset.
+func (c *SubstrateConfig) MapsAnyNamespace() bool {
+	_, ok := c.atespaces()[AnyNamespace]
+	return ok
+}
+
+// AtespaceFor returns the atespace namespace is mapped to: its own entry in
+// actors.substrate.atespaces, else the "*" entry, with {{namespace}}
+// replaced. It fails if the namespace is not mapped, or is mapped to a name
+// that is not a valid atespace name.
+func (c *SubstrateConfig) AtespaceFor(namespace string) (string, error) {
+	atespaces := c.atespaces()
+	value, ok := atespaces[namespace]
+	if !ok {
+		if value, ok = atespaces[AnyNamespace]; !ok {
+			return "", fmt.Errorf("namespace %q is not in actors.substrate.atespaces: %w", namespace, ErrNamespaceNotMapped)
+		}
+	}
+	atespace := strings.ReplaceAll(value, namespacePlaceholder, namespace)
+	// Agent Substrate names atespaces with DNS labels (k8s-short-name).
+	if errs := validation.IsDNS1123Label(atespace); len(errs) > 0 {
+		return "", fmt.Errorf("actors.substrate.atespaces maps namespace %q to %q, which is not a valid atespace name: %s", namespace, atespace, strings.Join(errs, "; "))
+	}
+	return atespace, nil
 }
 
 // defaultEgressCredentialHeader is the header a credential goes in when its
@@ -575,21 +630,27 @@ func (r SubstrateEgressRule) validate(path string) error {
 }
 
 func validateAtespace(namespace, atespace string) error {
-	if namespace == "*" {
-		return errors.New(`actors.substrate.atespaces: "*" is not implemented yet`)
-	}
-	if errs := validation.IsDNS1123Label(namespace); len(errs) > 0 {
-		return fmt.Errorf("actors.substrate.atespaces: %q is not a namespace name: %s", namespace, strings.Join(errs, "; "))
+	if namespace != AnyNamespace {
+		if errs := validation.IsDNS1123Label(namespace); len(errs) > 0 {
+			return fmt.Errorf("actors.substrate.atespaces: %q is not a namespace name: %s", namespace, strings.Join(errs, "; "))
+		}
 	}
 	path := "actors.substrate.atespaces." + namespace
+	if namespace == AnyNamespace {
+		path = `actors.substrate.atespaces["*"]`
+	}
 	if atespace == "" {
 		return fmt.Errorf("%s is required", path)
 	}
-	if strings.Contains(atespace, "{{") {
-		return fmt.Errorf("%s: {{namespace}} is not implemented yet", path)
+	// {{namespace}} is the only variable. A one-letter namespace stands in
+	// for it: a longer one may still give too long a name, which is
+	// refused when an actor of that namespace is started.
+	name := strings.ReplaceAll(atespace, namespacePlaceholder, "a")
+	if strings.Contains(name, "{{") {
+		return fmt.Errorf("%s: %q: {{namespace}} is the only variable an atespace may use", path, atespace)
 	}
 	// Agent Substrate names atespaces with DNS labels (k8s-short-name).
-	if errs := validation.IsDNS1123Label(atespace); len(errs) > 0 {
+	if errs := validation.IsDNS1123Label(name); len(errs) > 0 {
 		return fmt.Errorf("%s: %s", path, strings.Join(errs, "; "))
 	}
 	return nil

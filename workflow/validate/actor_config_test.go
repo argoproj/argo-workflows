@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -75,6 +76,21 @@ func TestActorRuntimeFromConfigChecks(t *testing.T) {
 	unmapped := substrateConfig()
 	unmapped.Substrate.Atespaces = map[string]string{"team-x": "argo-team-x"}
 	require.ErrorContains(t, submit(unmapped), `actor templates are not available in namespace "team-a"`)
+
+	// Unset, every namespace is mapped to the atespace of the same name.
+	every := substrateConfig()
+	every.Substrate.Atespaces = nil
+	require.NoError(t, submit(every))
+	wildcard := substrateConfig()
+	wildcard.Substrate.Atespaces = map[string]string{"*": "argo-{{namespace}}", "team-x": "argo-team-x"}
+	require.NoError(t, submit(wildcard))
+
+	// The caps of a namespace mapped by "*" are its own.
+	every.Limits.Max.CPU = new(resource.MustParse("4"))
+	every.Limits.Namespaces = map[string]config.ActorNamespaceLimits{"team-a": {Max: config.ActorSize{CPU: new(resource.MustParse("1"))}}}
+	wf := actorWorkflow()
+	tmplNamed(wf, "create").Actor.Resources.Limits = apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("2")}
+	require.ErrorContains(t, validateActor(t, wf, nil, Opts{Submit: true, ActorRuntime: ActorRuntimeFromConfig(every)}), `exceeds the maximum actor size for namespace "team-a" (max cpu: 1)`)
 }
 
 // TestActorExamples checks that the actor template examples pass validation

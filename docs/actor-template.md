@@ -254,6 +254,7 @@ Every key is described in the [`workflow-controller-configmap` reference](workfl
 1. Use a Kubernetes version that Agent Substrate v1.0.0 supports and that serves the `ClusterTrustBundle` API at `certificates.k8s.io/v1`: 1.37 or later, or an earlier version with the `ClusterTrustBundle` and `ClusterTrustBundleProjection` feature gates.
 2. Install Agent Substrate v1.0.0 with its egress gateway and identity provider.
    Create an atespace for each namespace whose workflows may run actor steps, and make the workflow controller's ServiceAccount an `editor` of it in the atespace's access policy.
+   By default each namespace's actors live in the atespace of the same name; see [Atespaces](#atespaces) to map them otherwise.
    Don't share an atespace with another user of the same Agent Substrate: Agent Substrate does not isolate the actors of one atespace from each other.
    Never reuse the name of a deleted atespace.
 3. Label the workflow controller's namespace `ate.dev/api-access=true`, so that Agent Substrate admits the controller to its control API.
@@ -283,13 +284,32 @@ Every key is described in the [`workflow-controller-configmap` reference](workfl
             trustBundle:
               signerName: servicedns.podcert.ate.dev/identity
           executorImage: quay.io/argoproj/argoexec:v4.2.0@sha256:<digest>
-          atespaces:
-            argo: argo
     ```
 
     The workflow controller applies a changed `actors` key without a restart.
     A changed key that parses but cannot be used is not applied: the controller keeps the last good one, logs an error, and records a Warning event on its ConfigMap.
     A changed key that does not parse, for example with an unknown key, stops the workflow controller, as for any other key.
+
+### Atespaces
+
+`actors.substrate.atespaces` maps each namespace whose workflows may run actor steps to the atespace its actors live in.
+The `"*"` key maps every namespace not listed, and `{{namespace}}` in an atespace is replaced by the namespace's name; an entry for a namespace wins over `"*"`.
+Unset, it is `"*": "{{namespace}}"`: every namespace may run actor steps, in the atespace of the same name, which must exist.
+To let only some namespaces run actor steps, list them without `"*"`:
+
+```yaml
+actors: |
+  substrate:
+    atespaces:
+      "*": argo-{{namespace}}   # every other namespace, in argo-<namespace>
+      team-a: team-a-2026       # in place of argo-team-a
+```
+
+Each namespace is a tenant, with its own atespace, unless several are mapped to one.
+Agent Substrate forbids reusing the name of a deleted atespace, so when you delete a namespace and create it again, map it to a new atespace name, as `team-a` above.
+An atespace must never be shared with another user of the same Agent Substrate.
+kagent, for example, also names its atespaces after namespaces: if it uses the same Agent Substrate, map your namespaces to names it does not use, for example with `"*": argo-{{namespace}}`.
+A namespace whose atespace name would not be a valid DNS label, for example longer than 63 characters, fails its actor steps.
 
 ### Worker pools
 
@@ -389,6 +409,7 @@ Egress and security:
 * The gateway to argo-agent hop is plain HTTP.
 * Worker selectors are the only placement Agent Substrate offers: there are no node selectors, tolerations or affinity for actors.
 * Any pod creator in a mapped namespace can pose as an argo-agent: the namespace is the tenant boundary.
+  Unless `actors.substrate.atespaces` lists the namespaces, every namespace is mapped.
 * Agent Substrate copies each actor's output into the log of the worker pod it runs on, without redacting secrets.
 
 Ordering, retries and forks:

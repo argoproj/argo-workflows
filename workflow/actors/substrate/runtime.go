@@ -2,7 +2,8 @@
 // over Substrate's control API.
 //
 // Each actor is a Substrate actor in the atespace actors.substrate.atespaces
-// maps the workflow's namespace to, created from an actor template the driver
+// maps the workflow's namespace to, by default the namespace's own name,
+// created from an actor template the driver
 // derives from the image, the size and the namespace's settings, and named by
 // their hash, so actors that can share a template do. Every snapshot keeps
 // memory, processes and files.
@@ -113,11 +114,11 @@ func (r *Runtime) Close() error {
 
 // atespace returns the atespace namespace is mapped to.
 func (r *Runtime) atespace(namespace string) (string, error) {
-	atespace, ok := r.substrate.Atespaces[namespace]
-	if !ok {
-		return "", fmt.Errorf("namespace %q is not in actors.substrate.atespaces: %w", namespace, actors.ErrAtespaceNotFound)
+	atespace, err := r.substrate.AtespaceFor(namespace)
+	if errors.Is(err, config.ErrNamespaceNotMapped) {
+		return "", fmt.Errorf("%w: %w", err, actors.ErrAtespaceNotFound)
 	}
-	return atespace, nil
+	return atespace, err
 }
 
 // ref returns the Substrate reference of an actor: in its recorded atespace,

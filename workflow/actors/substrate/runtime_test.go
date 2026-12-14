@@ -292,6 +292,34 @@ func TestStartReportsMissingAtespace(t *testing.T) {
 	start(t, r, actors.StartRequest{Actor: ref("abc-2"), Image: image})
 }
 
+// TestAtespaceOfNamespace checks that, unset, actors.substrate.atespaces
+// maps each namespace to the atespace of the same name, and that "*" with
+// {{namespace}} maps the namespaces not listed.
+func TestAtespaceOfNamespace(t *testing.T) {
+	cfg := testConfig()
+	cfg.Substrate.Atespaces = nil
+	r, srv := newTestRuntime(t, cfg)
+	srv.AddAtespace(namespace)
+	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image})
+	assert.NotNil(t, srv.Actor(namespace, "abc-1"), "in the atespace named after the namespace")
+
+	cfg = testConfig()
+	cfg.Substrate.Atespaces = map[string]string{"*": "argo-{{namespace}}", "team-b": atespace}
+	r, srv = newTestRuntime(t, cfg)
+	srv.AddAtespace("argo-" + namespace)
+	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image})
+	assert.NotNil(t, srv.Actor("argo-"+namespace, "abc-1"))
+	start(t, r, actors.StartRequest{Actor: actors.ActorRef{Namespace: "team-b", Name: "abc-2"}, Image: image})
+	assert.NotNil(t, srv.Actor(atespace, "abc-2"), "an explicit entry wins over *")
+
+	// A namespace whose atespace name would be invalid fails, without
+	// being taken for an unmapped namespace.
+	long := strings.Repeat("n", 60)
+	_, err := r.Start(t.Context(), actors.StartRequest{Actor: actors.ActorRef{Namespace: long, Name: "abc-3"}, Image: image})
+	require.ErrorContains(t, err, "which is not a valid atespace name")
+	require.NotErrorIs(t, err, actors.ErrAtespaceNotFound)
+}
+
 func TestStartFailsWhenGoldenSnapshotFails(t *testing.T) {
 	r, srv := newTestRuntime(t, testConfig())
 	srv.SetGoldenError("ProbeFailed: wake-up probe timed out")

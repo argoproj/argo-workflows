@@ -605,8 +605,11 @@ data:
       executorImage: quay.io/argoproj/argoexec:v4.2.0@sha256:<digest>
       # The cluster's DNS domain.
       clusterDomain: cluster.local
-      # The namespaces whose workflows may run actor steps, and the atespace each maps to.
+      # The namespaces whose workflows may run actor steps, and the atespace each maps to. "*" maps every
+      # namespace not listed, and {{namespace}} is replaced by the namespace's name.
+      # Default: "*": "{{namespace}}", every namespace in the atespace of the same name.
       atespaces:
+        "*": argo-{{namespace}}
         argo: argo
       # The labels of the Agent Substrate worker pools every actor runs on. Default: any worker pool.
       workerSelector:
