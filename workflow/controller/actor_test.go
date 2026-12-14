@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -421,15 +422,13 @@ func TestActorKeyedLifecycle(t *testing.T) {
 
 	h.complete(create.ID, wfv1.NodeSucceeded, "")
 	h.reconcile()
-	// The actor pool makes one call for the actor at a time: create's end
-	// suspends it, and join's start resumes it once that has returned.
 	h.reconcile()
 	create = h.node("create")
 	assert.Equal(t, wfv1.NodeSucceeded, create.Phase)
 	assert.Equal(t, "0", *create.Outputs.ExitCode)
 	status, err := h.rt.Status(h.ctx(), h.ref(rec.Name))
 	require.NoError(t, err)
-	assert.Equal(t, actors.StateRunning, status.State, "the next step's join resumes the actor")
+	assert.Equal(t, actors.StateRunning, status.State, "the next step, join, takes the running actor over")
 	ts = h.taskSet()
 	assert.NotContains(t, ts.Spec.Tasks, create.ID, "a finished task leaves the task set")
 	assert.NotContains(t, ts.Spec.ActorDispatch, create.ID)
@@ -990,4 +989,130 @@ func TestActorCreatedWhileAgentStartsIsDeleted(t *testing.T) {
 	assert.Equal(t, wfv1.NodeFailed, h.node("a0").Phase)
 	assert.Empty(t, h.rt.Actors("default"))
 	assert.Equal(t, []string{"prepare"}, startCalls(h.rt), "never resumed")
+}
+
+// suspendsOf lists the actors suspended by calls.
+func suspendsOf(calls []fake.Call) []string {
+	var names []string
+	for _, c := range calls {
+		if c.Op == fake.OpSuspend {
+			names = append(names, c.Actor.Name)
+		}
+	}
+	return names
+}
+
+// A step that runs next on a key takes the actor over running, in the
+// operation that ends the step before it: the actor is not suspended, so
+// not snapshotted, in between. It is suspended once no step uses it.
+func TestActorBackToBackStepsKeepActorRunning(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+    - - name: join
+        template: join
+    - - name: pod
+        template: pod
+  - name: pod
+    container:
+      image: argoproj/argosay:v2
+`+actorTemplates))
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	before := len(h.rt.Calls())
+	h.reconcile()
+	join := h.node("join")
+	require.NotNil(t, join.ActorTask, join.Message)
+	assert.Equal(t, create.ActorTask.ActorName, join.ActorTask.ActorName)
+	assert.Empty(t, suspendsOf(h.rt.Calls()[before:]), "not suspended between create and join")
+	rec := h.sRecord()
+	assert.Equal(t, join.ID, rec.LastNodeID)
+	assert.Equal(t, wfv1.ActorRunning, rec.State)
+	assert.Equal(t, int32(2), rec.StepCount)
+
+	h.handOut(join.ID)
+	h.complete(join.ID, wfv1.NodeSucceeded, "")
+	before = len(h.rt.Calls())
+	h.reconcile()
+	assert.Equal(t, wfv1.NodeSucceeded, h.node("join").Phase)
+	assert.Equal(t, []string{rec.Name}, suspendsOf(h.rt.Calls()[before:]), "suspended once no step runs next in it")
+	assert.Equal(t, wfv1.ActorSuspended, h.sRecord().State)
+}
+
+// A step that runs next with a retryStrategy checkpoints the running actor
+// it takes over, which suspends it, and a failed attempt is reverted to
+// that checkpoint: the last snapshot taken.
+func TestActorBackToBackStepWithRetryStrategyCheckpoints(t *testing.T) {
+	h := newActorHarness(t, retriedJoin("      limit: 1"))
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	name := create.ActorTask.ActorName
+	require.NoError(t, h.rt.Write(h.ref(name), "state", "base"))
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	before := len(h.rt.Calls())
+	h.reconcileOnce()
+	assert.Equal(t, actorCheckpointMessage, h.node("fix(0)").Message)
+	assert.Equal(t, h.node("fix(0)").ID, h.sRecord().LastNodeID, "fix owns the actor while the checkpoint is out, so it is not suspended")
+	h.runCalls()
+	h.reconcile()
+	calls := h.rt.Calls()[before:]
+	assert.Empty(t, suspendsOf(calls), "no suspend besides the checkpoint")
+	assert.True(t, slices.ContainsFunc(calls, func(c fake.Call) bool { return c.Op == fake.OpCheckpoint && c.Actor.Name == name }))
+	rec := h.sRecord()
+	require.NotNil(t, rec.Checkpoint)
+	status, err := h.rt.Status(h.ctx(), h.ref(name))
+	require.NoError(t, err)
+	assert.Equal(t, strconv.FormatInt(status.SnapshotGeneration, 10), rec.Checkpoint.ID, "the checkpoint is the actor's last snapshot")
+
+	h.failAttempt("fix(0)", "broken")
+	retry := h.dispatch("fix(1)")
+	require.NotNil(t, retry.ActorTask, retry.Message)
+	value, _ := h.rt.Read(h.ref(name), "state")
+	assert.Equal(t, "base", value, "reverted to the checkpoint")
+}
+
+// A step that ends with no step running next in its actor suspends it in
+// the same operation, as before.
+func TestActorSuspendedWithoutNextStep(t *testing.T) {
+	h := newActorHarness(t, actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+    - - name: pod
+        template: pod
+    - - name: join
+        template: join
+  - name: pod
+    container:
+      image: argoproj/argosay:v2
+`+actorTemplates))
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	before := len(h.rt.Calls())
+	h.reconcile()
+	assert.Equal(t, []string{create.ActorTask.ActorName}, suspendsOf(h.rt.Calls()[before:]))
+	rec := h.sRecord()
+	assert.Equal(t, wfv1.ActorSuspended, rec.State)
+	assert.Equal(t, create.ID, rec.LastNodeID)
+}
+
+// An operation that returns before running the workflow's steps, here as the
+// workflow is suspended, still suspends the actor of a step that ended.
+func TestActorSuspendedWhenOperationReturnsEarly(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	create := h.dispatch("create")
+	h.handOut(create.ID)
+	h.updateStored(func(wf *wfv1.Workflow) { wf.Spec.Suspend = new(true) })
+	h.complete(create.ID, wfv1.NodeSucceeded, "")
+	before := len(h.rt.Calls())
+	h.reconcile()
+	assert.Equal(t, wfv1.NodeSucceeded, h.node("create").Phase)
+	assert.Nil(t, h.stored().Status.Nodes.FindByDisplayName("join"), "the suspended workflow runs no step")
+	assert.Equal(t, []string{create.ActorTask.ActorName}, suspendsOf(h.rt.Calls()[before:]))
+	assert.Equal(t, wfv1.ActorSuspended, h.sRecord().State)
 }

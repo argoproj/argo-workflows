@@ -12,6 +12,7 @@ Steps that name the same `key` run in one actor, one after another, and find wha
 
 Use actor templates for agents and other work that builds up state over several steps, for example: plan, wait for approval, then implement, all in one workspace.
 An idle actor is suspended and uses no compute, so a long approval costs only the storage of its snapshot.
+When the next step on a key is ready as the previous one ends, the actor runs it without being suspended in between.
 Keep work that does not need shared state on ordinary pods.
 
 ## Requirements

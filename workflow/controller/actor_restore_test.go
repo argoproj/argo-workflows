@@ -405,9 +405,14 @@ func TestActorRetryCheckpointErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newActorHarness(t, retriedJoin("      limit: 1"))
-			h.runStep("create")
+			// fix takes create's actor over as create ends, and checkpoints
+			// it at once.
 			h.rt.FailNext(fake.OpCheckpoint, tc.err)
-			fix := h.dispatch("fix(0)")
+			create := h.dispatch("create")
+			h.handOut(create.ID)
+			h.complete(create.ID, wfv1.NodeSucceeded, "")
+			h.reconcile()
+			fix := h.node("fix(0)")
 			assert.Equal(t, wfv1.NodeError, fix.Phase)
 			assert.Equal(t, tc.message, fix.Message)
 			assert.Nil(t, fix.ActorTask, "not offered")

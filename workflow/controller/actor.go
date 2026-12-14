@@ -605,6 +605,7 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 	if woc.actorTaskStillOffered(rec.Name, node) {
 		return woc.waitActorNode(ctx, node, "waiting for the previous attempt's task to leave the task set", actorStartPollInterval), nil
 	}
+	woc.takeOverRunningActor(ctx, rec, node)
 	if wait, failure, cpErr := woc.checkpointActor(ctx, rec, node); cpErr != nil {
 		return woc.requeueIfTransientErr(ctx, cpErr, node.Name)
 	} else if failure != "" {
@@ -631,6 +632,29 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 	rec.StepCount++
 	woc.updated = true
 	return woc.dispatchActorTask(ctx, node, tmpl, opts, rec.Name, woc.actorRetryNotice(ctx, rec, node))
+}
+
+// takeOverRunningActor hands rec, the running keyed actor of a step that
+// has ended and is not suspended yet, to the node, the next step to use it,
+// without suspending it in between: the actor is not snapshotted, and the
+// node's Start finds it running. A node with a retryStrategy still
+// checkpoints the actor, which suspends it. No step waits to fork the
+// actor meanwhile: a fork is refused unless it is ordered with every step
+// that uses its source.
+func (woc *wfOperationCtx) takeOverRunningActor(ctx context.Context, rec *wfv1.ActorStatus, node *wfv1.NodeStatus) {
+	if rec.Key == "" || rec.State != wfv1.ActorRunning || rec.LastNodeID == "" || rec.LastNodeID == node.ID {
+		return
+	}
+	prev, err := woc.wf.Status.Nodes.Get(rec.LastNodeID)
+	if err != nil || !prev.Fulfilled() || woc.actorSettling(rec, prev) {
+		// The actor is in use, or a call settling it is out, which the
+		// node's Start waits for.
+		return
+	}
+	rec.LastNodeID = node.ID
+	woc.updated = true
+	woc.log.WithFields(logging.Fields{"nodeID": node.ID, "previousNodeID": prev.ID, "actor": rec.Name, "key": rec.Key}).
+		Info(ctx, "Handed the running actor to the next step without suspending it")
 }
 
 // actorStartRequest is the request that starts rec, the actor of the
@@ -1066,7 +1090,7 @@ func (woc *wfOperationCtx) reconcileActors(ctx context.Context) {
 	}
 	woc.backstopActorTasks(ctx)
 	woc.pollActors(ctx)
-	woc.endActorSteps(ctx)
+	woc.endActorSteps(ctx, false)
 }
 
 // pollActors polls, at most every crash poll interval, the actor of each
@@ -1151,11 +1175,23 @@ func (woc *wfOperationCtx) endActorNode(ctx context.Context, node *wfv1.NodeStat
 	woc.setActorResourcesDuration(ctx, node.ID)
 }
 
+// endActorStepsOnce settles the actors of the actor steps that have ended,
+// suspending keyed ones, once in the operation: at its end, or on its
+// return before then.
+func (woc *wfOperationCtx) endActorStepsOnce(ctx context.Context) {
+	if woc.actorStepsEnded {
+		return
+	}
+	woc.actorStepsEnded = true
+	woc.endActorSteps(ctx, true)
+}
+
 // endActorSteps settles the actor of every actor step that has ended while
-// using it: an own actor is deleted, and a keyed actor suspended. An actor
-// the runtime fails to settle stays in use, and is settled at a later
-// reconcile.
-func (woc *wfOperationCtx) endActorSteps(ctx context.Context) {
+// using it: an own actor is deleted, and a keyed actor suspended, by the
+// operation's last pass only, so that a step that runs next in the
+// operation can take it over running. An actor the runtime fails to settle
+// stays in use, and is settled at a later reconcile.
+func (woc *wfOperationCtx) endActorSteps(ctx context.Context, last bool) {
 	if woc.actorCalls == nil {
 		return
 	}
@@ -1169,7 +1205,7 @@ func (woc *wfOperationCtx) endActorSteps(ctx context.Context) {
 		if err != nil || !node.Fulfilled() {
 			continue
 		}
-		woc.endActorStep(ctx, rec, node)
+		woc.endActorStep(ctx, rec, node, last)
 	}
 	woc.clearActorCheckpoints()
 }
@@ -1191,8 +1227,10 @@ func (woc *wfOperationCtx) actorNamesInUse() []string {
 // created for the node that never ran a step, and suspends a keyed one,
 // which records whether it crashed or has gone. A step ended while its task
 // was out, other than by its own result, had its task interrupted: its actor
-// is settled only after the grace period, so the task can stop.
-func (woc *wfOperationCtx) endActorStep(ctx context.Context, rec *wfv1.ActorStatus, node *wfv1.NodeStatus) {
+// is settled only after the grace period, so the task can stop. A keyed
+// actor is suspended only by the operation's last pass, unless an earlier
+// operation asked for it, so a step that runs next can take it over.
+func (woc *wfOperationCtx) endActorStep(ctx context.Context, rec *wfv1.ActorStatus, node *wfv1.NodeStatus, last bool) {
 	calls := woc.actorCalls
 	ref := woc.actorRef(rec)
 	if wait := woc.actorGraceLeft(node); wait > 0 && !woc.actorSettling(rec, node) {
@@ -1216,6 +1254,9 @@ func (woc *wfOperationCtx) endActorStep(ctx context.Context, rec *wfv1.ActorStat
 		if rec.Key == "" {
 			woc.dropActorRecord(rec.Name)
 		}
+		return
+	}
+	if !last && !woc.actorSettling(rec, node) {
 		return
 	}
 	err := calls.Suspend(node.ID, ref)

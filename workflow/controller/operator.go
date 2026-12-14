@@ -151,6 +151,9 @@ type wfOperationCtx struct {
 	// deferredActorSteps are the new actor nodes that start using their
 	// actors once this operation has linked them into the node graph.
 	deferredActorSteps []deferredActorStep
+	// actorStepsEnded is set once this operation has settled the actors of
+	// the actor steps that ended, at its end or on an early return.
+	actorStepsEnded bool
 	// actorCalls makes this operation's calls to the controller's actor
 	// runtime as the operation started, through its pool, and is nil when
 	// none is configured; actorSettings are the runtime's settings.
@@ -444,7 +447,11 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			woc.endPooledTasksOnShutdownOrDeadline(reconcileCtx)
 			woc.failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(reconcileCtx)
 			// Actor nodes have no pods either: their actors are polled, and the
-			// actors of the steps that finished are suspended or deleted.
+			// actors of the steps that finished are deleted or restored. A
+			// keyed actor is suspended at the end of the operation, unless a
+			// step that runs next has taken it over, including when the
+			// operation returns early.
+			defer woc.endActorStepsOnce(reconcileCtx)
 			woc.reconcileActors(reconcileCtx)
 			// Merge the results the agent reported in the WorkflowTaskSet for
 			// HTTP and plugin nodes before reconcileTemplate, so the nodes that
@@ -595,9 +602,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	// The new actor steps start using their actors now that they are linked
 	// into the node graph, and the actors of the actor steps this operation
 	// finished are suspended or deleted now, rather than at the next
-	// reconcile.
+	// reconcile, unless a step that runs next has taken one over.
 	woc.startDeferredActorSteps(ctx)
-	woc.endActorSteps(ctx)
+	woc.endActorStepsOnce(ctx)
 	// Hand the unfinished HTTP/Plugin nodes this operation visited to the
 	// agent, unless shutting down. Their results were merged before
 	// reconcileTemplate.

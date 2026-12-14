@@ -279,11 +279,12 @@ func TestActorAfterFailedStep(t *testing.T) {
 	h.reconcile()
 	rec := h.sRecord()
 	assert.Equal(t, build.ActorTask.ActorName, rec.Name)
-	// The failed step's actor is suspended like any other, and the same
-	// reconcile starts join in it.
-	assert.True(t, slices.ContainsFunc(h.rt.Calls()[before:], func(c fake.Call) bool {
+	// The failed step's actor is handed to join like any other, running,
+	// in the same reconcile.
+	assert.False(t, slices.ContainsFunc(h.rt.Calls()[before:], func(c fake.Call) bool {
 		return c.Op == fake.OpSuspend && c.Actor.Name == rec.Name
-	}), "the failed step's actor is suspended")
+	}), "the failed step's actor is not suspended before join")
+	assert.Equal(t, h.node("join").ID, rec.LastNodeID, "join took it over")
 
 	join := h.runStep("join")
 	assert.Equal(t, wfv1.NodeSucceeded, join.Phase, join.Message)

@@ -78,7 +78,7 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 			if _, answered := calls.asked(woc.actorRef(rec), node.ID, actorSettleOps...); answered && node.Fulfilled() {
 				// The call settling the ended step's actor has returned:
 				// the record takes what it found first.
-				woc.endActorStep(ctx, rec, node)
+				woc.endActorStep(ctx, rec, node, true)
 				idx := woc.actorRecordIndex(name)
 				if idx < 0 {
 					continue
