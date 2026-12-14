@@ -75,15 +75,13 @@ See [AWS S3 IAM Access](#aws-s3-iam-access) for how to attach a policy.
 }
 ```
 
-The Argo Server writes [uploads from the UI](#abandoned-upload-cleanup) under `uploads/{namespace}/` regardless of `keyFormat`, so a prefix-scoped policy needs to allow that prefix too.
+The Argo Server writes [input artifact uploads](#abandoned-upload-cleanup) from the UI and from `argo submit --input-artifact` under `uploads/{namespace}/` regardless of `keyFormat`, so a prefix-scoped policy needs to allow that prefix too.
 A bucket per namespace avoids this.
 
 ### Abandoned Upload Cleanup
 
-⚠️ When [uploading input artifacts from the UI](workflow-submitting-workflow.md), the uploaded file
-is written to `uploads/{namespace}/{uuid}/{filename}` in the artifact repository before the workflow
-is submitted. If the workflow is never submitted (the user navigates away, or the browser tab is
-closed), that object is not tied to any workflow's lifecycle and is not automatically deleted.
+⚠️ When [uploading input artifacts from the UI](workflow-submitting-workflow.md) or with [`argo submit --input-artifact`](workflow-templates.md#cli), the uploaded file is written to `uploads/{namespace}/{uuid}/{filename}` in the artifact repository before the workflow is submitted.
+If the workflow is never submitted (the user navigates away, the browser tab is closed, or the CLI fails on a later upload or on the submission), that object is not tied to any workflow's lifecycle and is not automatically deleted.
 
 Operators should configure a lifecycle/TTL rule on the `uploads/` prefix of their artifact bucket to
 reclaim these abandoned uploads.
