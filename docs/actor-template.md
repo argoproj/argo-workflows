@@ -90,7 +90,18 @@ Each step in an actor must also write its output files to paths no earlier step 
 
 An actor without a key is deleted when its step ends, whatever the strategy.
 A workflow is not deleted until its actors are deleted or released: the workflow controller adds the `workflows.argoproj.io/actors` finalizer and removes it once it is done with them.
-If Agent Substrate is unreachable, `actors` is removed from the configuration, or the workflow's namespace is now mapped to another atespace than the one its actors were created in, the finalizer stays and the workflow gets a Warning event; remove the finalizer by hand with `kubectl patch` to give up on the actors.
+If Agent Substrate is unreachable, `actors` is removed from the configuration, or the workflow's namespace is now mapped to another atespace than the one its actors were created in, the finalizer stays and the workflow gets a Warning event.
+
+To give up on the actors, annotate the workflow:
+
+```bash
+kubectl annotate workflow my-workflow workflows.argoproj.io/actors-abandon=true
+```
+
+The workflow controller then removes the finalizer without calling Agent Substrate, leaves the actors as they are, and records an `ActorsAbandoned` Warning event on the workflow that names them as `<atespace>/<name>`, so you can delete them through Agent Substrate, for example with `kubectl ate delete actor`.
+The event names up to 15 actors; `status.actors` keeps every record as it was, so the rest are the ones not `Deleted` or `Released` there.
+On a workflow that is still running, the annotation takes effect once the workflow has completed or is being deleted: until then, its actor steps run as usual, and at completion its actors are left instead of deleted or released.
+If the workflow controller cannot act on the annotation, for example because it is not running, remove the finalizer by hand with `kubectl patch` as a last resort.
 
 An actor whose step was stopped is deleted or suspended once the step's grace period is over.
 Under `Retain`, an actor that crashed cannot be suspended, and is released as it is, with state `Crashed`.
@@ -324,7 +335,7 @@ Stop, deadlines and failures:
 * Time spent `Pending`, including about 16 seconds for Agent Substrate's first snapshot of a new image, counts towards `timeout`.
 * If argo-agent restarts while a step runs and the executor cannot report the step's result, the node fails 60 seconds after its deadline, or, with no deadline, waits for `argo stop` or `argo terminate`.
 * A crash is noticed within 10 seconds.
-* A workflow with actors cannot be deleted while Agent Substrate is unreachable, or while its namespace is mapped to another atespace than its actors', except by removing its finalizer by hand.
+* A workflow with actors cannot be deleted while Agent Substrate is unreachable, or while its namespace is mapped to another atespace than its actors', unless it is annotated `workflows.argoproj.io/actors-abandon: "true"`, which leaves its actors in Agent Substrate.
 
 Scale:
 

@@ -145,6 +145,13 @@ const (
 	// LabelKeyActorAgent is set to "true" on an agent pod that serves actors:
 	// the namespace's headless Service argo-agents selects it.
 	LabelKeyActorAgent = workflow.WorkflowFullName + "/actor-agent"
+	// AnnotationKeyActorsAbandon set to "true" on a workflow makes the
+	// controller, once the workflow has completed or is being deleted,
+	// remove its FinalizerActors without deleting or touching its actors,
+	// which stay in the actor runtime, and record their names in an Event.
+	// It is the way out when the actors cannot be deleted. Beta. See
+	// https://github.com/argoproj/argo-workflows/issues/00000
+	AnnotationKeyActorsAbandon = workflow.WorkflowFullName + "/actors-abandon"
 
 	// LabelKeyCronWorkflowCompleted is a label applied to the cron workflow when the configured stopping condition is achieved
 	LabelKeyCronWorkflowCompleted = workflow.CronWorkflowFullName + "/completed"

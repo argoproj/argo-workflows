@@ -413,7 +413,7 @@ func actorMissingMessage(key string) string {
 // for the actor rec: its namespace is now mapped to another atespace than
 // the one recorded for it.
 func (woc *wfOperationCtx) actorAtespaceChangedMessage(rec *wfv1.ActorStatus, mapped string) string {
-	return fmt.Sprintf("actor %s was created in atespace %q, but namespace %q is now mapped to %q; restore the mapping, or remove the %s finalizer to leave the actor", rec.Name, rec.Scope, woc.wf.Namespace, mapped, common.FinalizerActors)
+	return fmt.Sprintf("actor %s was created in atespace %q, but namespace %q is now mapped to %q; restore the mapping, or annotate the workflow %s=\"true\" to leave its actors once it has completed", rec.Name, rec.Scope, woc.wf.Namespace, mapped, common.AnnotationKeyActorsAbandon)
 }
 
 // executeActor runs the actor node nodeName, whose processed template tmpl is

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
@@ -29,7 +30,8 @@ import (
 // finalizer: the runtime is gone or unreachable, or the actor's namespace
 // is now mapped to another atespace than the one recorded for it, where the
 // controller makes no call. A Warning event on the workflow names the way
-// out.
+// out: the workflows.argoproj.io/actors-abandon annotation, which releases
+// the finalizer and leaves the actors in the runtime.
 //
 // Beta. See
 // https://github.com/argoproj/argo-workflows/issues/00000
@@ -39,9 +41,14 @@ import (
 // pod. Under actorGC Retain it suspends and releases each keyed actor
 // instead: the record says Released, and nothing touches the actor again.
 // A crashed actor cannot be suspended, and is released as it is, with
-// state Crashed. An actor without a key is always deleted.
+// state Crashed. An actor without a key is always deleted. A workflow
+// annotated to abandon its actors has them left as they are instead.
 func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 	if !slices.Contains(woc.wf.GetFinalizers(), common.FinalizerActors) {
+		return
+	}
+	if woc.wf.GetAnnotations()[common.AnnotationKeyActorsAbandon] == "true" {
+		woc.abandonWorkflowActors(ctx)
 		return
 	}
 	rt := woc.actorRuntime
@@ -99,13 +106,46 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 		woc.requeueAfter(actorStartPollInterval)
 		return
 	}
+	woc.log.Info(ctx, "Deleted or released the workflow's actors, removing the actors finalizer")
+	woc.removeActorsFinalizer(ctx)
+}
+
+// removeActorsFinalizer removes the actors finalizer, and argo-agent, which
+// a finished workflow kept for the interrupts of its actor steps.
+func (woc *wfOperationCtx) removeActorsFinalizer(ctx context.Context) {
 	woc.wf.SetFinalizers(slices.DeleteFunc(woc.wf.GetFinalizers(), func(f string) bool { return f == common.FinalizerActors }))
 	woc.updated = true
-	woc.log.Info(ctx, "Deleted or released the workflow's actors, removing the actors finalizer")
 	if woc.wf.Status.Fulfilled() && woc.hasTaskSetNodes() {
-		// argo-agent was kept for the interrupts of the actor steps.
 		woc.controller.PodController.DeletePod(ctx, woc.wf.Namespace, woc.getAgentPodName())
 	}
+}
+
+// actorsAbandonedListed is the most actors an ActorsAbandoned event names,
+// to keep it within the size of an event's message; the log names all.
+const actorsAbandonedListed = 15
+
+// abandonWorkflowActors removes the actors finalizer of the finished or
+// deleted workflow without a runtime call, leaving every actor not yet
+// deleted or released as it is in the runtime, and names them, as
+// <atespace>/<name>, in a Warning event, so someone can delete them
+// through the runtime. Their records are left as they were. It works
+// without a runtime, with the runtime unreachable, and with the namespace
+// mapped to another atespace.
+func (woc *wfOperationCtx) abandonWorkflowActors(ctx context.Context) {
+	var left []string
+	for _, name := range woc.undeletedActorNames() {
+		rec := woc.wf.Status.Actors[woc.actorRecordIndex(name)]
+		left = append(left, rec.Scope+"/"+rec.Name)
+	}
+	woc.log.WithField("actors", left).Warn(ctx, "Abandoning the workflow's actors, as its annotation asks: removing the actors finalizer and leaving them in the actor runtime")
+	if len(left) > 0 {
+		listed := strings.Join(left[:min(len(left), actorsAbandonedListed)], ", ")
+		if more := len(left) - actorsAbandonedListed; more > 0 {
+			listed += fmt.Sprintf(" and %d more (see status.actors)", more)
+		}
+		woc.eventRecorder.Event(woc.wf, apiv1.EventTypeWarning, "ActorsAbandoned", fmt.Sprintf("%s is \"true\": removed the %s finalizer and left %d actors in the actor runtime, to be deleted there: %s", common.AnnotationKeyActorsAbandon, common.FinalizerActors, len(left), listed))
+	}
+	woc.removeActorsFinalizer(ctx)
 }
 
 // releaseActor suspends the keyed actor rec of a finished workflow under
@@ -154,7 +194,7 @@ func (woc *wfOperationCtx) undeletedActorNames() []string {
 // for reason, with a Warning event naming the way out, and tries again
 // later.
 func (woc *wfOperationCtx) actorCleanupBlocked(ctx context.Context, reason string) {
-	message := fmt.Sprintf("cannot delete the workflow's actors: %s; the %s finalizer stays until they are deleted, or until it is removed by hand, which leaves them in the actor runtime", reason, common.FinalizerActors)
+	message := fmt.Sprintf("cannot delete the workflow's actors: %s; the %s finalizer stays until they are deleted, or until the workflow is annotated %s=\"true\", which removes it and leaves them in the actor runtime", reason, common.FinalizerActors, common.AnnotationKeyActorsAbandon)
 	woc.log.Warn(ctx, message)
 	woc.eventRecorder.Event(woc.wf, apiv1.EventTypeWarning, "ActorCleanupBlocked", message)
 	woc.requeueAfter(time.Minute)
