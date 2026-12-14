@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,8 +14,10 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/cmd/argo/commands/client"
 	common "github.com/argoproj/argo-workflows/v4/cmd/argo/commands/common"
+	"github.com/argoproj/argo-workflows/v4/pkg/apiclient"
 	"github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto"
 	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
+	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	cmdutil "github.com/argoproj/argo-workflows/v4/util/cmd"
 	argoJson "github.com/argoproj/argo-workflows/v4/util/json"
@@ -23,13 +26,37 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
+type inputArtifact struct {
+	Name string
+	Path string
+}
+
+func parseInputArtifacts(values []string) ([]inputArtifact, error) {
+	var artifacts []inputArtifact
+	seen := map[string]bool{}
+	for _, value := range values {
+		name, path, ok := strings.Cut(value, "=")
+		if !ok || name == "" || path == "" {
+			return nil, fmt.Errorf("--input-artifact must be NAME=PATH, got %q", value)
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("--input-artifact %s is given more than once", name)
+		}
+		seen[name] = true
+		artifacts = append(artifacts, inputArtifact{Name: name, Path: path})
+	}
+	return artifacts, nil
+}
+
 func NewSubmitCommand() *cobra.Command {
 	var (
-		submitOpts     wfv1.SubmitOpts
-		parametersFile string
-		cliSubmitOpts  = common.NewCliSubmitOpts()
-		priority       int32
-		from           string
+		submitOpts          wfv1.SubmitOpts
+		parametersFile      string
+		cliSubmitOpts       = common.NewCliSubmitOpts()
+		priority            int32
+		from                string
+		inputArtifactValues []string
+		inputArtifacts      []inputArtifact
 	)
 	command := &cobra.Command{
 		Use:   "submit [FILE... | --from `kind/name]",
@@ -54,6 +81,10 @@ func NewSubmitCommand() *cobra.Command {
 
   argo submit --from cronwf/my-cron-wf
 
+# Submit from a WorkflowTemplate, uploading a local file as its input artifact through the Argo Server:
+
+  argo submit --from wftmpl/my-wftmpl --input-artifact my-artifact=./data.csv
+
 # Submit multiple workflows from stdin:
 
   cat my-wf.yaml | argo submit -
@@ -62,7 +93,12 @@ func NewSubmitCommand() *cobra.Command {
 			if from != "" && len(args) != 0 {
 				return errors.New("cannot combine --from with file arguments")
 			}
-			return nil
+			if len(inputArtifactValues) > 0 && from == "" {
+				return errors.New("--input-artifact needs --from wftmpl/NAME to name the WorkflowTemplate that declares the artifact")
+			}
+			var err error
+			inputArtifacts, err = parseInputArtifacts(inputArtifactValues)
+			return err
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -88,7 +124,7 @@ func NewSubmitCommand() *cobra.Command {
 			serviceClient := apiClient.NewWorkflowServiceClient(ctx)
 			namespace := client.Namespace(ctx)
 			if from != "" {
-				return submitWorkflowFromResource(ctx, serviceClient, namespace, from, &submitOpts, &cliSubmitOpts)
+				return submitWorkflowFromResource(ctx, serviceClient, apiClient.NewInputArtifactUploader, namespace, from, inputArtifacts, &submitOpts, &cliSubmitOpts)
 			}
 			return submitWorkflowsFromFile(ctx, serviceClient, namespace, args, &submitOpts, &cliSubmitOpts)
 		},
@@ -101,6 +137,7 @@ func NewSubmitCommand() *cobra.Command {
 	command.Flags().BoolVar(&cliSubmitOpts.Strict, "strict", true, "perform strict workflow validation")
 	command.Flags().Int32Var(&priority, "priority", 0, "workflow priority")
 	command.Flags().StringVar(&from, "from", "", "Submit from an existing `kind/name` E.g., --from=cronwf/hello-world-cwf")
+	command.Flags().StringArrayVar(&inputArtifactValues, "input-artifact", []string{}, "upload a local file as an input artifact of the WorkflowTemplate, as `NAME=PATH`. Only with --from wftmpl/NAME, and requires the Argo Server")
 	command.Flags().StringVar(&cliSubmitOpts.GetArgs.Status, "status", "", "Filter by status (Pending, Running, Succeeded, Skipped, Failed, Error). Should only be used with --watch.")
 	command.Flags().StringVar(&cliSubmitOpts.GetArgs.NodeFieldSelectorString, "node-field-selector", "", "selector of node to display, eg: --node-field-selector phase=abc")
 	command.Flags().StringVar(&cliSubmitOpts.ScheduledTime, "scheduled-time", "", "Override the workflow's scheduledTime parameter (useful for backfilling). The time must be RFC3339")
@@ -176,7 +213,7 @@ func validateOptions(workflows []wfv1.Workflow, submitOpts *wfv1.SubmitOpts, cli
 	return nil
 }
 
-func submitWorkflowFromResource(ctx context.Context, serviceClient workflowpkg.WorkflowServiceClient, namespace string, resourceIdentifier string, submitOpts *wfv1.SubmitOpts, cliOpts *common.CliSubmitOpts) error {
+func submitWorkflowFromResource(ctx context.Context, serviceClient workflowpkg.WorkflowServiceClient, newUploader func() (apiclient.InputArtifactUploader, error), namespace string, resourceIdentifier string, inputArtifacts []inputArtifact, submitOpts *wfv1.SubmitOpts, cliOpts *common.CliSubmitOpts) error {
 	parts := strings.SplitN(resourceIdentifier, "/", 2)
 	if len(parts) != 2 {
 		return fmt.Errorf("resource identifier '%s' is malformed. Should be `kind/name`, e.g. cronwf/hello-world-cwf", resourceIdentifier)
@@ -196,6 +233,13 @@ func submitWorkflowFromResource(ctx context.Context, serviceClient workflowpkg.W
 		}
 		submitOpts.Annotations = fmt.Sprintf("%s=%s", wfcommon.AnnotationKeyCronWfScheduledTime, cliOpts.ScheduledTime)
 	}
+	if len(inputArtifacts) > 0 {
+		overrides, err := uploadInputArtifacts(ctx, newUploader, namespace, kind, name, inputArtifacts, submitOpts)
+		if err != nil {
+			return err
+		}
+		submitOpts.Artifacts = append(submitOpts.Artifacts, overrides...)
+	}
 
 	created, err := serviceClient.SubmitWorkflow(ctx, &workflowpkg.WorkflowSubmitRequest{
 		Namespace:     namespace,
@@ -212,6 +256,51 @@ func submitWorkflowFromResource(ctx context.Context, serviceClient workflowpkg.W
 	}
 
 	return common.WaitWatchOrLog(ctx, serviceClient, namespace, []string{created.Name}, *cliOpts)
+}
+
+func uploadInputArtifacts(ctx context.Context, newUploader func() (apiclient.InputArtifactUploader, error), namespace, kind, workflowTemplateName string, artifacts []inputArtifact, submitOpts *wfv1.SubmitOpts) ([]string, error) {
+	switch kind {
+	case workflow.WorkflowTemplateKind, workflow.WorkflowTemplateSingular, workflow.WorkflowTemplatePlural, workflow.WorkflowTemplateShortName:
+	default:
+		return nil, fmt.Errorf("--input-artifact supports only --from wftmpl/NAME, not %s; ClusterWorkflowTemplate support follows argoproj/argo-workflows#17290", kind)
+	}
+	if submitOpts.DryRun {
+		return nil, errors.New("--input-artifact cannot be combined with --dry-run, because the upload writes to the artifact repository")
+	}
+	if submitOpts.ServerDryRun {
+		return nil, errors.New("--input-artifact cannot be combined with --server-dry-run, because the upload writes to the artifact repository")
+	}
+	for _, artifact := range artifacts {
+		info, err := os.Stat(artifact.Path)
+		if err != nil {
+			return nil, fmt.Errorf("--input-artifact %s: %w", artifact.Name, err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("--input-artifact %s: %s is not a regular file", artifact.Name, artifact.Path)
+		}
+	}
+	uploader, err := newUploader()
+	if err != nil {
+		return nil, fmt.Errorf("--input-artifact: %w", err)
+	}
+	overrides := make([]string, 0, len(artifacts))
+	for _, artifact := range artifacts {
+		key, err := uploadInputArtifact(ctx, uploader, namespace, workflowTemplateName, artifact)
+		if err != nil {
+			return nil, fmt.Errorf("failed to upload input artifact %s from %s: %w", artifact.Name, artifact.Path, err)
+		}
+		overrides = append(overrides, artifact.Name+"="+key)
+	}
+	return overrides, nil
+}
+
+func uploadInputArtifact(ctx context.Context, uploader apiclient.InputArtifactUploader, namespace, workflowTemplateName string, artifact inputArtifact) (string, error) {
+	file, err := os.Open(artifact.Path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	return uploader.UploadInputArtifact(ctx, namespace, workflowTemplateName, artifact.Name, filepath.Base(artifact.Path), file)
 }
 
 func submitWorkflows(ctx context.Context, serviceClient workflowpkg.WorkflowServiceClient, namespace string, workflows []wfv1.Workflow, submitOpts *wfv1.SubmitOpts, cliOpts *common.CliSubmitOpts) error {
