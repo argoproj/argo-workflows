@@ -184,9 +184,10 @@ func (h *ArtifactDriver) Save(ctx context.Context, path string, outputArtifact *
 			return true, err
 		}
 		// http.NewRequest only infers the length of in-memory bodies, so without
-		// this the file is sent chunked, which some servers (e.g. S3 pre-signed
-		// URLs) reject with 411 Length Required. An empty file must use
-		// http.NoBody, since a zero ContentLength with a non-nil Body means unknown.
+		// this the file is sent chunked, which some servers reject: S3 pre-signed
+		// URLs answer 501 Not Implemented on AWS and 411 Length Required on MinIO.
+		// An empty file must use http.NoBody, since a zero ContentLength with a
+		// non-nil Body means unknown.
 		req.ContentLength = info.Size()
 		// we set the GetBody func of the request in order to enable following 307 POST/PUT redirects, needed e.g. for webHDFS
 		req.GetBody = func() (io.ReadCloser, error) {
