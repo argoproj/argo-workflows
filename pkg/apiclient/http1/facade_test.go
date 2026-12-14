@@ -1,19 +1,25 @@
 package http1
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -208,6 +214,161 @@ func TestFacade_do_InvalidHeaderFormat(t *testing.T) {
 			require.ErrorContains(t, err, "additional headers must be colon(:)-separated")
 		})
 	}
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func requireRejectedWithinTimeout(t *testing.T, post func() error) {
+	t.Helper()
+	errc := make(chan error, 1)
+	go func() { errc <- post() }()
+	select {
+	case err := <-errc:
+		require.Error(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("PostFile did not return after the upload was rejected")
+	}
+}
+
+func assertGoroutinesSettle(t *testing.T, before int) {
+	t.Helper()
+	// assert.Eventually polls from its own goroutine, which NumGoroutine would count.
+	for deadline := time.Now().Add(10 * time.Second); runtime.NumGoroutine() > before && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	assert.LessOrEqual(t, runtime.NumGoroutine(), before, "goroutines still running after PostFile returned")
+}
+
+func TestFacade_PostFile(t *testing.T) {
+	t.Run("streams the content as a multipart file with the facade's headers", func(t *testing.T) {
+		type received struct {
+			method, path, authorization, custom, filename string
+			content                                       []byte
+		}
+		got := make(chan received, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			file, header, err := r.FormFile("file")
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			defer file.Close()
+			content, err := io.ReadAll(file)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			got <- received{r.Method, r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("X-Custom"), header.Filename, content}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"name":"my-artifact","key":"uploads/argo/1234/data.csv"}`))
+		}))
+		defer srv.Close()
+		f := Facade{baseURL: srv.URL, authorization: "Bearer my-token", headers: []string{"X-Custom:my-value"}}
+		content := bytes.Repeat([]byte("0123456789"), 100_000)
+
+		var out struct {
+			Name string `json:"name"`
+			Key  string `json:"key"`
+		}
+		err := f.PostFile(logging.TestContext(t.Context()), "/upload-artifacts/argo/my-wftmpl/my-artifact", "file", "data.csv", bytes.NewReader(content), &out)
+
+		require.NoError(t, err)
+		r := <-got
+		assert.Equal(t, http.MethodPost, r.method)
+		assert.Equal(t, "/upload-artifacts/argo/my-wftmpl/my-artifact", r.path)
+		assert.Equal(t, "Bearer my-token", r.authorization)
+		assert.Equal(t, "my-value", r.custom)
+		assert.Equal(t, "data.csv", r.filename)
+		assert.Equal(t, content, r.content)
+		assert.Equal(t, "my-artifact", out.Name)
+		assert.Equal(t, "uploads/argo/1234/data.csv", out.Key)
+	})
+
+	t.Run("returns the status and plain-text body of an error response", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			http.Error(w, "Artifact 'my-artifact' not found in WorkflowTemplate argo/my-wftmpl arguments.artifacts", http.StatusNotFound)
+		}))
+		defer srv.Close()
+		f := Facade{baseURL: srv.URL}
+
+		err := f.PostFile(logging.TestContext(t.Context()), "/", "file", "data.csv", strings.NewReader("x"), nil)
+
+		require.ErrorContains(t, err, "404 Not Found")
+		require.ErrorContains(t, err, "Artifact 'my-artifact' not found in WorkflowTemplate argo/my-wftmpl arguments.artifacts")
+	})
+
+	t.Run("caps the error response body it reports", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			http.Error(w, strings.Repeat("x", 64<<10), http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+		f := Facade{baseURL: srv.URL}
+
+		err := f.PostFile(logging.TestContext(t.Context()), "/", "file", "data.csv", strings.NewReader("x"), nil)
+
+		require.ErrorContains(t, err, "500 Internal Server Error")
+		assert.Less(t, len(err.Error()), 2<<10)
+	})
+
+	t.Run("returns without leaking a goroutine when the server rejects the body before reading it", func(t *testing.T) {
+		before := runtime.NumGoroutine()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+		}))
+		f := Facade{baseURL: srv.URL}
+
+		requireRejectedWithinTimeout(t, func() error {
+			return f.PostFile(logging.TestContext(t.Context()), "/", "file", "big.bin", io.LimitReader(zeroReader{}, 1<<30), nil)
+		})
+		srv.Close()
+
+		assertGoroutinesSettle(t, before)
+	})
+
+	t.Run("returns without leaking a goroutine when the HTTP client answers without reading or closing the body", func(t *testing.T) {
+		before := runtime.NumGoroutine()
+		f := Facade{baseURL: "http://argo-server", httpClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusRequestEntityTooLarge,
+				Status:     "413 Request Entity Too Large",
+				Body:       io.NopCloser(strings.NewReader("Request Entity Too Large")),
+			}, nil
+		})}}
+
+		requireRejectedWithinTimeout(t, func() error {
+			return f.PostFile(logging.TestContext(t.Context()), "/", "file", "big.bin", io.LimitReader(zeroReader{}, 1<<30), nil)
+		})
+
+		assertGoroutinesSettle(t, before)
+	})
+
+	t.Run("returns the error from reading the content", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		defer srv.Close()
+		f := Facade{baseURL: srv.URL}
+		readErr := errors.New("disk read error")
+
+		err := f.PostFile(logging.TestContext(t.Context()), "/", "file", "data.csv", io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(readErr)), nil)
+
+		require.ErrorIs(t, err, readErr)
+	})
 }
 
 func writeClientKeyPair(t *testing.T) (string, string) {

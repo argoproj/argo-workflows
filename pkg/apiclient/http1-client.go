@@ -47,6 +47,10 @@ func (h httpClient) NewSyncServiceClient(_ context.Context) (syncpkg.SyncService
 	return http1.SyncServiceClient(h), nil
 }
 
+func (h httpClient) NewInputArtifactUploader() (InputArtifactUploader, error) {
+	return http1.InputArtifactUploader(h), nil
+}
+
 func newHTTP1Client(ctx context.Context, opts ArgoServerOpts, auth string, proxy func(*http.Request) (*url.URL, error)) (context.Context, Client, error) {
 	facade, err := http1.NewFacade(http1.FacadeConfig{
 		BaseURL:            opts.GetURL(),
