@@ -26,6 +26,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/controller/actorcalls"
 )
 
 // The actor tests run workflows whose status says they are already Running:
@@ -175,15 +176,7 @@ func (h *actorHarness) runCalls() {
 	// together, as they would be with the runtime already answering.
 	if pool := h.controller.actorRuntime.currentPool(); pool != nil {
 		require.Eventually(h.t, func() bool {
-			pool.mu.Lock()
-			out := 0
-			for _, c := range pool.calls {
-				if !c.done {
-					out++
-				}
-			}
-			pool.mu.Unlock()
-			return int(h.gate.atGate.Load()) == min(out, actorPoolSize)
+			return int(h.gate.atGate.Load()) == min(pool.Outstanding(), actorcalls.PoolSize)
 		}, 10*time.Second, time.Millisecond)
 	}
 	h.gate.setOpen(true)
@@ -868,7 +861,7 @@ func TestActorUnreachableSubstrateAtScale(t *testing.T) {
 	h.reconcile()
 	starts := countCalls(h.rt, fake.OpStart)
 	assert.Positive(t, starts, "the steps start their actors")
-	assert.LessOrEqual(t, starts, actorPoolSize, "the calls out when the first failed, and none after")
+	assert.LessOrEqual(t, starts, actorcalls.PoolSize, "the calls out when the first failed, and none after")
 	h.reconcile()
 	assert.Equal(t, starts, countCalls(h.rt, fake.OpStart), "no call while the runtime is unavailable")
 	for i := range steps {
@@ -884,7 +877,7 @@ func TestActorUnreachableSubstrateAtScale(t *testing.T) {
 // asks the pool to start them all in one operation, which waits for none of
 // the calls, and offers every task once the calls have returned.
 func TestActorManyStarts(t *testing.T) {
-	const steps = actorPoolSize*3 + 5
+	const steps = actorcalls.PoolSize*3 + 5
 	var tasks strings.Builder
 	for i := range steps {
 		fmt.Fprintf(&tasks, "      - {name: a%d, template: own}\n", i)
@@ -1087,7 +1080,7 @@ func TestActorBackToBackStepWithRetryStrategyCheckpoints(t *testing.T) {
 	h.complete(create.ID, wfv1.NodeSucceeded, "")
 	before := len(h.rt.Calls())
 	h.reconcileOnce()
-	assert.Equal(t, actorCheckpointMessage, h.node("fix(0)").Message)
+	assert.Equal(t, actorcalls.CheckpointMessage, h.node("fix(0)").Message)
 	assert.Equal(t, h.node("fix(0)").ID, h.sRecord().LastNodeID, "fix owns the actor while the checkpoint is out, so it is not suspended")
 	h.runCalls()
 	h.reconcile()

@@ -50,7 +50,7 @@ func (h *actorHarness) useClock(clock *testClock) {
 // openBreaker opens the runtime's breaker as an unavailable answer at now
 // would.
 func (h *actorHarness) openBreaker(now time.Time) {
-	h.controller.actorRuntime.breaker.record(false, unavailableErr(), now)
+	h.controller.actorRuntime.breaker.Record(false, unavailableErr(), now)
 }
 
 func unavailableErr() error {
@@ -237,54 +237,4 @@ func TestActorBreakerDefersCleanup(t *testing.T) {
 	h.reconcile()
 	assert.NotContains(t, h.stored().Finalizers, common.FinalizerActors)
 	assert.Empty(t, h.rt.Actors("default"))
-}
-
-func TestActorBreakerWindows(t *testing.T) {
-	b := newActorBreaker(10 * time.Second)
-	start := newTestClock().now()
-	at := start.Add
-
-	probe, err := b.allow(at(0))
-	require.NoError(t, err)
-	assert.False(t, probe, "closed")
-	b.record(false, actors.Transient(errors.New("no worker has room")), at(0))
-	_, err = b.allow(at(0))
-	require.NoError(t, err, "an answer asking to retry does not open it")
-
-	b.record(false, unavailableErr(), at(0))
-	_, err = b.allow(at(29 * time.Second))
-	require.Error(t, err)
-	assert.True(t, actors.IsTransient(err))
-	assert.False(t, actors.IsUnavailable(err), "a skipped call is not itself an unavailable answer")
-	b.record(false, unavailableErr(), at(29*time.Second))
-	probe, err = b.allow(at(30 * time.Second))
-	require.NoError(t, err, "a late answer from before it opened does not extend the window")
-	assert.True(t, probe)
-	_, err = b.allow(at(31 * time.Second))
-	require.Error(t, err, "one probe at a time")
-
-	// Each failed probe doubles the window, up to ten first windows.
-	now := at(30 * time.Second)
-	for _, window := range []time.Duration{60 * time.Second, 120 * time.Second, 240 * time.Second, 300 * time.Second, 300 * time.Second} {
-		b.record(true, unavailableErr(), now)
-		_, err = b.allow(now.Add(window - time.Nanosecond))
-		require.Error(t, err, "window %s", window)
-		now = now.Add(window)
-		probe, err = b.allow(now)
-		require.NoError(t, err)
-		require.True(t, probe)
-	}
-
-	// A probe that never reports back is given up after a window.
-	_, err = b.allow(now.Add(300*time.Second - time.Nanosecond))
-	require.Error(t, err)
-	now = now.Add(300 * time.Second)
-	probe, err = b.allow(now)
-	require.NoError(t, err)
-	assert.True(t, probe)
-
-	b.record(true, actors.ErrNotFound, now)
-	probe, err = b.allow(now)
-	require.NoError(t, err, "any other answer closes it")
-	assert.False(t, probe)
 }

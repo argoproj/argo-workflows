@@ -15,6 +15,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/controller/actorcalls"
 )
 
 // retriedJoin creates the actor of key s, then runs fix in it with the
@@ -302,7 +303,7 @@ func TestActorRetryWaitsForCheckpoint(t *testing.T) {
 	}
 	fix := h.node("fix(0)")
 	assert.Equal(t, wfv1.NodePending, fix.Phase)
-	assert.Equal(t, actorCheckpointMessage, fix.Message)
+	assert.Equal(t, actorcalls.CheckpointMessage, fix.Message)
 	assert.Nil(t, fix.ActorTask, "not offered before the checkpoint is stored")
 	assert.Nil(t, h.sRecord().Checkpoint)
 

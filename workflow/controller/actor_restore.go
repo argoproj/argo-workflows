@@ -9,6 +9,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
+	"github.com/argoproj/argo-workflows/v4/workflow/controller/actorcalls"
 )
 
 // A keyed actor step with a retryStrategy restarts every failed attempt from
@@ -34,10 +35,6 @@ import (
 //
 // A step's own actor, and a one-off fork, are new for every attempt, so need
 // neither. retryStrategy {limit: 0} is a retryStrategy like any other.
-
-// actorCheckpointMessage is the message of a node waiting for its actor's
-// checkpoint.
-const actorCheckpointMessage = "checkpointing actor before step"
 
 // actorRetryParent is the Retry node of the actor node if it has a
 // retryStrategy, which restarts it from a checkpoint, or nil.
@@ -98,12 +95,12 @@ func (woc *wfOperationCtx) checkpointActor(ctx context.Context, rec *wfv1.ActorS
 	rec.State = wfv1.ActorSuspended
 	woc.updated = true
 	if !stored {
-		return actorCheckpointMessage, "", nil
+		return actorcalls.CheckpointMessage, "", nil
 	}
 	rec.Checkpoint = &wfv1.ActorCheckpoint{NodeID: parent.ID, Generation: gen}
 	woc.log.WithFields(logging.Fields{"actor": rec.Name, "generation": gen, "retryNode": parent.ID}).Info(ctx, "Checkpointed actor before the step")
 	// The task is offered only once the checkpoint is persisted.
-	return actorCheckpointMessage, "", nil
+	return actorcalls.CheckpointMessage, "", nil
 }
 
 // actorRestorable reports whether the ended node's actor, rec, is restored

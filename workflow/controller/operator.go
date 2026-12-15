@@ -58,6 +58,7 @@ import (
 	waitutil "github.com/argoproj/argo-workflows/v4/util/wait"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/controller/actorcalls"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/dag"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/estimation"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/indexes"
@@ -157,7 +158,7 @@ type wfOperationCtx struct {
 	// actorCalls makes this operation's calls to the controller's actor
 	// runtime as the operation started, through its pool, and is nil when
 	// none is configured; actorSettings are the runtime's settings.
-	actorCalls    *actorCaller
+	actorCalls    *actorcalls.Caller
 	actorSettings ActorSettings
 	// newActorRecords are the names of the actors this operation recorded:
 	// none is started before a later operation finds its record persisted.

@@ -25,6 +25,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/resource"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/controller/actorcalls"
 	wfutil "github.com/argoproj/argo-workflows/v4/workflow/util"
 	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
@@ -61,10 +62,10 @@ import (
 // for is deleted and its actors finalizer removed (actor_cleanup.go).
 //
 // An operation makes no runtime call itself: the controller's actor pool
-// makes it, and queues the workflow again once it returns (actor_pool.go),
+// makes it, and queues the workflow again once it returns (package actorcalls),
 // so a slow or unreachable runtime never holds a workflow worker. After a
 // call finds the runtime unavailable, the pool makes no call for a while
-// (actorBreaker).
+// (actorcalls.Breaker).
 //
 // Actor templates are available while `actors.substrate` is set in
 // workflow-controller-configmap (configureActors). See
@@ -128,8 +129,8 @@ type actorRuntimeHolder struct {
 	mu       sync.RWMutex
 	runtime  actors.Runtime
 	settings ActorSettings
-	breaker  *actorBreaker
-	pool     *actorPool
+	breaker  *actorcalls.Breaker
+	pool     *actorcalls.Pool
 	polledAt map[string]time.Time
 	// preparedActors are the actors created while argo-agent starts, so not
 	// to be created again; forgotten once started or deleted. A controller
@@ -145,7 +146,7 @@ type actorRuntimeHolder struct {
 
 // SetActorRuntime makes the controller run actor steps with rt, or, with a
 // nil rt, refuse them (actorRuntimeNotConfiguredMessage). The calls to rt
-// are made by a pool of actorPoolSize goroutines, which replaces the
+// are made by a pool of actorcalls.PoolSize goroutines, which replaces the
 // previous runtime's: its calls in flight are cancelled, and asked for again
 // by the next operations. The pool's calls carry ctx's values, but not its
 // cancellation. With a nil rt there is no pool. Each workflow operation uses
@@ -156,21 +157,21 @@ func (wfc *WorkflowController) SetActorRuntime(ctx context.Context, rt actors.Ru
 	old := h.pool
 	h.runtime = rt
 	h.settings = settings.withDefaults()
-	h.breaker = newActorBreaker(h.settings.callTimeout)
+	h.breaker = actorcalls.NewBreaker(h.settings.callTimeout)
 	h.requeue = func(key string) { wfc.wfQueue.Add(key) }
 	h.pool = h.newPool(ctx)
 	h.mu.Unlock()
 	if old != nil {
-		old.stop()
+		old.Stop()
 	}
 }
 
 // newPool returns a pool for the runtime, or nil without one. h.mu is held.
-func (h *actorRuntimeHolder) newPool(ctx context.Context) *actorPool {
+func (h *actorRuntimeHolder) newPool(ctx context.Context) *actorcalls.Pool {
 	if h.runtime == nil {
 		return nil
 	}
-	return newActorPool(ctx, h.runtime, h.breaker, h.clock, h.requeue)
+	return actorcalls.NewPool(ctx, h.runtime, h.breaker, h.clock, h.requeue)
 }
 
 func (h *actorRuntimeHolder) clock() time.Time {
@@ -191,12 +192,12 @@ func (h *actorRuntimeHolder) stopPool() {
 	h.pool = nil
 	h.mu.Unlock()
 	if pool != nil {
-		pool.stop()
+		pool.Stop()
 	}
 }
 
 // currentPool is the pool, nil without a runtime.
-func (h *actorRuntimeHolder) currentPool() *actorPool {
+func (h *actorRuntimeHolder) currentPool() *actorcalls.Pool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.pool
@@ -212,7 +213,7 @@ func (h *actorRuntimeHolder) get() (actors.Runtime, ActorSettings) {
 // made through the runtime's pool, or nil if no runtime is configured, and
 // the settings. A pool started here, after the controller stopped and leads
 // again, carries ctx's values but outlives the operation.
-func (h *actorRuntimeHolder) forOperation(ctx context.Context, wfKey string) (*actorCaller, ActorSettings) {
+func (h *actorRuntimeHolder) forOperation(ctx context.Context, wfKey string) (*actorcalls.Caller, ActorSettings) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	settings := h.settings.withDefaults()
@@ -222,7 +223,7 @@ func (h *actorRuntimeHolder) forOperation(ctx context.Context, wfKey string) (*a
 	if h.pool == nil {
 		h.pool = h.newPool(ctx)
 	}
-	return &actorCaller{pool: h.pool, wfKey: wfKey}, settings
+	return actorcalls.NewCaller(h.pool, wfKey), settings
 }
 
 // pollDue reports whether the actor ref is due a poll, at most every
@@ -1099,7 +1100,7 @@ func (woc *wfOperationCtx) pollActors(ctx context.Context) {
 		}
 		rec := &woc.wf.Status.Actors[idx]
 		ref := woc.actorRef(rec)
-		if _, answered := calls.asked(ref, node.ID, actorOpStatus); !answered {
+		if _, answered := calls.Asked(ref, node.ID, actorcalls.OpStatus); !answered {
 			due, wait := woc.controller.actorRuntime.pollDue(ref, interval, now)
 			if !due {
 				woc.requeueAfter(wait)
@@ -1109,7 +1110,7 @@ func (woc *wfOperationCtx) pollActors(ctx context.Context) {
 		woc.requeueAfter(interval)
 		status, err := calls.Status(node.ID, ref)
 		switch {
-		case isActorCallPending(err):
+		case actorcalls.IsPending(err):
 			// The pool queues the workflow once it has the answer.
 		case errors.Is(err, actors.ErrNotFound):
 			rec.State = wfv1.ActorDeleted
@@ -1261,7 +1262,7 @@ func (woc *wfOperationCtx) endActorStep(ctx context.Context, rec *wfv1.ActorStat
 // call still out needs nothing, as the pool queues the workflow once it
 // returns; a failed one is logged with message, and the workflow requeued.
 func (woc *wfOperationCtx) actorCallFailed(ctx context.Context, log logging.Logger, err error, message string) {
-	if isActorCallPending(err) {
+	if actorcalls.IsPending(err) {
 		return
 	}
 	log.WithError(err).Warn(ctx, message)
@@ -1276,7 +1277,7 @@ func (woc *wfOperationCtx) actorSettling(rec *wfv1.ActorStatus, node *wfv1.NodeS
 	if slices.Contains(woc.actorsCrashed, rec.Name) {
 		return true
 	}
-	asked, _ := woc.actorCalls.asked(woc.actorRef(rec), node.ID, actorSettleOps...)
+	asked, _ := woc.actorCalls.Asked(woc.actorRef(rec), node.ID, actorcalls.SettleOps...)
 	return asked
 }
 

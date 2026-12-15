@@ -13,6 +13,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/controller/actorcalls"
 )
 
 // A workflow with actors carries the workflows.argoproj.io/actors finalizer
@@ -72,7 +73,7 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 				done = false
 				continue
 			}
-			if _, answered := calls.asked(woc.actorRef(rec), node.ID, actorSettleOps...); answered && node.Fulfilled() {
+			if _, answered := calls.Asked(woc.actorRef(rec), node.ID, actorcalls.SettleOps...); answered && node.Fulfilled() {
 				// The call settling the ended step's actor has returned:
 				// the record takes what it found first.
 				woc.endActorStep(ctx, rec, node, true)
@@ -92,8 +93,8 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 			}
 			continue
 		}
-		if err := calls.Delete(actorCleanupCaller, ref); err != nil {
-			if !isActorCallPending(err) {
+		if err := calls.Delete(actorcalls.CleanupCaller, ref); err != nil {
+			if !actorcalls.IsPending(err) {
 				woc.log.WithField("actor", rec.Name).WithError(err).Warn(ctx, "Failed to delete an actor of a finished workflow")
 			}
 			if !actors.IsTransient(err) {
@@ -191,7 +192,7 @@ func (woc *wfOperationCtx) abandonWorkflowActors(ctx context.Context) {
 // transient is added to blocked.
 func (woc *wfOperationCtx) releaseActor(ctx context.Context, rec *wfv1.ActorStatus, ref actors.ActorRef, blocked *[]string) bool {
 	log := woc.log.WithField("actor", rec.Name)
-	err := woc.actorCalls.Suspend(actorCleanupCaller, ref)
+	err := woc.actorCalls.Suspend(actorcalls.CleanupCaller, ref)
 	switch {
 	case err == nil:
 		rec.State = wfv1.ActorReleased
@@ -199,7 +200,7 @@ func (woc *wfOperationCtx) releaseActor(ctx context.Context, rec *wfv1.ActorStat
 		rec.State = wfv1.ActorCrashed
 	case errors.Is(err, actors.ErrNotFound):
 		rec.State = wfv1.ActorDeleted
-	case isActorCallPending(err):
+	case actorcalls.IsPending(err):
 		return false
 	default:
 		log.WithError(err).Warn(ctx, "Failed to suspend an actor of a finished workflow to release it")

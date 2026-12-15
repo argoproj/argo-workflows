@@ -3,8 +3,6 @@ package controller
 import (
 	"context"
 	"errors"
-	"fmt"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -33,9 +31,7 @@ func actorPoolSubmitted(controller *WorkflowController) int {
 	if pool == nil {
 		return 0
 	}
-	pool.mu.Lock()
-	defer pool.mu.Unlock()
-	return pool.submitted
+	return pool.Submitted()
 }
 
 // waitActorPool waits until every call the controller's actor pool was asked
@@ -46,16 +42,7 @@ func waitActorPool(t *testing.T, controller *WorkflowController) {
 	if pool == nil {
 		return
 	}
-	require.Eventually(t, func() bool {
-		pool.mu.Lock()
-		defer pool.mu.Unlock()
-		for _, c := range pool.calls {
-			if !c.done {
-				return false
-			}
-		}
-		return true
-	}, 10*time.Second, time.Millisecond, "the actor pool's calls return")
+	require.Eventually(t, func() bool { return pool.Outstanding() == 0 }, 10*time.Second, time.Millisecond, "the actor pool's calls return")
 }
 
 // gatedRuntime is a runtime whose calls to Agent Substrate, every call but
@@ -302,86 +289,6 @@ spec:
 	}, 5*time.Second, 10*time.Millisecond, "the workflow without actor steps is reconciled while Agent Substrate does not answer")
 }
 
-// newTestActorPool is a pool calling rt, with the breaker of a 10s
-// callTimeout on clock, that records the workflows it queues.
-func newTestActorPool(t *testing.T, rt actors.Runtime, clock *testClock) (*actorPool, func() []string) {
-	t.Helper()
-	var mu sync.Mutex
-	var queued []string
-	pool := newActorPool(logging.TestContext(t.Context()), rt, newActorBreaker(10*time.Second), clock.now, func(key string) {
-		mu.Lock()
-		defer mu.Unlock()
-		queued = append(queued, key)
-	})
-	t.Cleanup(pool.stop)
-	return pool, func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(queued)
-	}
-}
-
-// waitPoolIdle waits until every call of pool has returned.
-func waitPoolIdle(t *testing.T, pool *actorPool) {
-	t.Helper()
-	require.Eventually(t, func() bool {
-		pool.mu.Lock()
-		defer pool.mu.Unlock()
-		for _, c := range pool.calls {
-			if !c.done {
-				return false
-			}
-		}
-		return true
-	}, 10*time.Second, time.Millisecond)
-}
-
-// The pool makes a call once, queues the workflow at once when it returns,
-// and hands its outcome to the one operation that asks for that call. An
-// outcome asked for under another name is dropped, and the call asked for
-// is made instead.
-func TestActorPoolOutcomes(t *testing.T) {
-	rt := fake.New()
-	rt.AddNamespace("default", "argo-default")
-	pool, queued := newTestActorPool(t, rt, newTestClock())
-	calls := &actorCaller{pool: pool, wfKey: "default/wf"}
-	ref := actors.ActorRef{Namespace: "default", Scope: "argo-default", Name: "a"}
-	start := actors.StartRequest{Actor: ref, Image: actorImage}
-
-	_, err := calls.Start("node-1", start)
-	require.True(t, isActorCallPending(err), err)
-	assert.Equal(t, "the actor is starting", err.Error())
-	assert.True(t, actors.IsTransient(err), "the node waits Pending")
-	waitPoolIdle(t, pool)
-	assert.Equal(t, []string{"default/wf"}, queued(), "the workflow is queued as the call returns")
-
-	res, err := calls.Start("node-1", start)
-	require.NoError(t, err)
-	assert.True(t, res.Ready)
-	assert.Equal(t, 1, countCalls(rt, fake.OpStart))
-
-	_, err = calls.Start("node-1", start)
-	assert.True(t, isActorCallPending(err), "an outcome is taken once: asking again makes the call again")
-	waitPoolIdle(t, pool)
-	assert.Equal(t, 2, countCalls(rt, fake.OpStart))
-
-	err = calls.Suspend("node-1", ref)
-	assert.True(t, isActorCallPending(err), "the start's outcome is not the suspend's")
-	waitPoolIdle(t, pool)
-	require.NoError(t, calls.Suspend("node-1", ref))
-	_, err = calls.Start("node-1", start)
-	assert.True(t, isActorCallPending(err), "the second start's outcome was dropped for the suspend")
-	waitPoolIdle(t, pool)
-
-	_, err = calls.Start("node-2", start)
-	assert.True(t, isActorCallPending(err), "an outcome for another node is not this node's")
-	waitPoolIdle(t, pool)
-	assert.Equal(t, 4, countCalls(rt, fake.OpStart))
-	status, err := rt.Status(t.Context(), ref)
-	require.NoError(t, err)
-	assert.Equal(t, actors.StateRunning, status.State)
-}
-
 // A reconcile that finds a call out for the actor waits for it, and asks for
 // no other: the pool has at most one call per actor.
 func TestActorPoolOneCallPerActor(t *testing.T) {
@@ -494,57 +401,6 @@ func TestActorPoolRecordPersistedBeforeStart(t *testing.T) {
 	require.FailNow(t, "the actor was never started")
 }
 
-// While the breaker is open the pool queues no call and makes none of those
-// already queued, which return its error; once the window ends one call
-// goes through as the probe, and its answer closes it.
-func TestActorPoolBreaker(t *testing.T) {
-	clock := newTestClock()
-	inner := fake.New()
-	inner.AddNamespace("default", "argo-default")
-	gated := newGatedRuntime(inner)
-	pool, _ := newTestActorPool(t, gated, clock)
-	calls := &actorCaller{pool: pool, wfKey: "default/wf"}
-	ref := func(i int) actors.ActorRef {
-		return actors.ActorRef{Namespace: "default", Scope: "argo-default", Name: fmt.Sprintf("a%d", i)}
-	}
-
-	// Every goroutine takes a call, and one more is queued behind them.
-	for i := range actorPoolSize + 1 {
-		_, err := calls.Status("node", ref(i))
-		require.True(t, isActorCallPending(err), err)
-	}
-	require.Eventually(t, func() bool { return gated.waiting.Load() == actorPoolSize }, 10*time.Second, time.Millisecond, "every goroutine's call is at the gate")
-	pool.mu.Lock()
-	require.Len(t, pool.queue, 1)
-	pool.mu.Unlock()
-	pool.breaker.record(false, unavailableErr(), clock.now())
-	gated.setOpen(true)
-	waitPoolIdle(t, pool)
-	assert.Len(t, inner.Calls(), actorPoolSize, "the queued call is not made")
-	_, err := calls.Status("node", ref(actorPoolSize))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not calling the actor runtime for now")
-
-	_, err = calls.Status("node", ref(0))
-	require.ErrorIs(t, err, actors.ErrNotFound, "the calls out before it opened answer")
-	_, err = calls.Status("node", ref(0))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not calling the actor runtime for now", "none is queued while it is open")
-	assert.Len(t, inner.Calls(), actorPoolSize)
-
-	clock.advance(30 * time.Second)
-	_, err = calls.Status("node", ref(0))
-	require.True(t, isActorCallPending(err), "the probe")
-	_, err = calls.Status("node", ref(1))
-	require.Error(t, err)
-	assert.False(t, isActorCallPending(err), "one probe at a time")
-	waitPoolIdle(t, pool)
-	_, err = calls.Status("node", ref(0))
-	require.ErrorIs(t, err, actors.ErrNotFound, "Agent Substrate answered")
-	_, err = calls.Status("node", ref(1))
-	assert.True(t, isActorCallPending(err), "the probe's answer closed it")
-}
-
 // Without an actor runtime the controller has no pool; replacing the
 // runtime stops the old pool.
 func TestActorPoolOnlyWithRuntime(t *testing.T) {
@@ -561,7 +417,7 @@ func TestActorPoolOnlyWithRuntime(t *testing.T) {
 	require.NotNil(t, pool)
 	controller.SetActorRuntime(ctx, nil, ActorSettings{})
 	assert.Nil(t, controller.actorRuntime.currentPool())
-	assert.True(t, pool.stopped, "the replaced runtime's pool is stopped")
+	assert.True(t, pool.Stopped(), "the replaced runtime's pool is stopped")
 	calls, _ = controller.actorRuntime.forOperation(ctx, "default/wf")
 	assert.Nil(t, calls)
 	assert.Nil(t, controller.actorRuntime.currentPool())
