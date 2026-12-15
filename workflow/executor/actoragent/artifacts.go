@@ -270,6 +270,11 @@ func (a *artifactSigner) sign(ctx context.Context, keys secretCache, name string
 	if err != nil {
 		return "", fmt.Errorf("artifact %q: failed to sign its URL: %w", name, err)
 	}
+	// minio-go also signs for us-east-1's host a region missing from its
+	// endpoint table, which no check before signing can know.
+	if host, _ := endpoint.Host(s3.Bucket); u.Hostname() != host {
+		return "", fmt.Errorf("artifact %q: its URL is signed for %s, not the endpoint's host %s, so the actor could not reach it", name, u.Hostname(), host)
+	}
 	return u.String(), nil
 }
 
@@ -297,6 +302,9 @@ func s3Location(loc *wfv1.ArtifactLocation) (*wfv1.S3Artifact, error) {
 		return nil, errors.New(actors.NoS3Endpoint)
 	case s3.Bucket == "":
 		return nil, errors.New("the S3 location has no bucket")
+	}
+	if err := actors.S3EndpointRewritten(s3.S3Bucket); err != nil {
+		return nil, err
 	}
 	return s3, nil
 }

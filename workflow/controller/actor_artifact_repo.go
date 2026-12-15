@@ -19,8 +19,9 @@ import (
 
 // checkActorArtifactRepository is run once the workflow's artifact
 // repository is resolved: a workflow whose actor templates use artifacts or
-// archive their logs needs an S3 repository with an endpoint that is not
-// also an admin egress host. It returns the workflow's error, or nil.
+// archive their logs needs an S3 repository with an endpoint that its signed
+// URLs keep, and that is not also an admin egress host. It returns the
+// workflow's error, or nil.
 func (woc *wfOperationCtx) checkActorArtifactRepository() error {
 	if !woc.actorTemplatesUseRepository() {
 		return nil
@@ -54,6 +55,9 @@ func (woc *wfOperationCtx) actorArtifactRepositoryRefusal() error {
 	}
 	if repo.S3.Endpoint == "" {
 		return fmt.Errorf("artifact repository %q has no endpoint: %s", woc.artifactRepositoryName(), actors.NoS3Endpoint)
+	}
+	if err := actors.S3EndpointRewritten(repo.S3.S3Bucket); err != nil {
+		return fmt.Errorf("artifact repository %q: %w", woc.artifactRepositoryName(), err)
 	}
 	if rule := actors.S3EgressRule(repo.S3.S3Bucket); cfg.Substrate.HasEgressRule(rule.Host, rule.Port) {
 		return fmt.Errorf("the artifact repository endpoint %s is also an admin egress host in actors.substrate.egress; Substrate allows one rule per host", net.JoinHostPort(rule.Host, strconv.Itoa(int(rule.Port))))

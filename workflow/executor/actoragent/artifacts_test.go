@@ -162,6 +162,11 @@ func TestPrepareRefuses(t *testing.T) {
 			t.ArchiveLocation.S3.EncryptionOptions = &wfv1.S3EncryptionOptions{EnableEncryption: true}
 		}, "encryptionOptions are not implemented yet"},
 		{"no endpoint", func(t *wfv1.Template) { t.ArchiveLocation.S3.Endpoint = "" }, `artifact "in": ` + actors.NoS3Endpoint},
+		{"global endpoint", func(t *wfv1.Template) { t.ArchiveLocation.S3.Endpoint = "s3.amazonaws.com" },
+			`artifact "in": actor steps need a regional S3 endpoint, s3.us-east-1.amazonaws.com, not s3.amazonaws.com`},
+		{"region missing from minio-go's endpoint table", func(t *wfv1.Template) {
+			t.ArchiveLocation.S3.Endpoint, t.ArchiveLocation.S3.Region = "s3.xx-test-1.amazonaws.com", "xx-test-1"
+		}, `artifact "in": its URL is signed for s3.us-east-1.amazonaws.com, not the endpoint's host s3.xx-test-1.amazonaws.com`},
 		{"missing Secret", func(t *wfv1.Template) { t.ArchiveLocation.S3.AccessKeySecret = keyRef("nope") }, `artifact "in": failed to read the S3 access key`},
 		{"createBucketIfNotPresent", func(t *wfv1.Template) {
 			t.ArchiveLocation.S3.CreateBucketIfNotPresent = &wfv1.CreateS3BucketOptions{}

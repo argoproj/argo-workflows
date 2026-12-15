@@ -79,6 +79,16 @@ func TestActorArtifactRepositoryNoEndpoint(t *testing.T) {
 	assert.Empty(t, wf.Status.Actors, "no actor is created")
 }
 
+func TestActorArtifactRepositoryGlobalEndpoint(t *testing.T) {
+	repo := &wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{S3Bucket: wfv1.S3Bucket{Endpoint: "s3.amazonaws.com", Bucket: "my-bucket"}}}
+	h := newArtifactRepoHarness(t, artifactSteps, repo)
+	h.reconcile()
+	wf := h.stored()
+	assert.Equal(t, wfv1.WorkflowError, wf.Status.Phase)
+	assert.Equal(t, `artifact repository "default": actor steps need a regional S3 endpoint, s3.<region>.amazonaws.com, not s3.amazonaws.com`, wf.Status.Message)
+	assert.Empty(t, wf.Status.Actors, "no actor is created")
+}
+
 // TestActorEgressSkipsRepositoryWithoutEndpoint checks that an actor that
 // uses no artifacts runs with an S3 repository without an endpoint, and
 // gets no egress rule for it.
