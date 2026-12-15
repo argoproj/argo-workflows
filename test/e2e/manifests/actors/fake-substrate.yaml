@@ -83,7 +83,8 @@ spec:
       containers:
         - name: fake-substrate
           image: argoproj/fakesubstrate:latest
-          # Tilt imports the image before it deploys this.
+          # Tilt builds the image, imports it into the k3d node and sets
+          # this to the build's ref before it deploys this.
           imagePullPolicy: IfNotPresent
           args:
             - --atespaces=argo-e2e
