@@ -499,6 +499,9 @@ Artifacts:
 
 * S3 only, with access keys in a Secret that the workflow's ServiceAccount can read, apart from raw input artifacts, which need no artifact repository.
   IRSA, workload identity, `useSDKCreds`, `roleARN`, `caSecret`, encryption, `createBucketIfNotPresent`, and `archive: none` (directory) artifacts error the node when argo-agent hands the step out, since a pre-signed URL is one object.
+* An S3 store needs `endpoint`, as for pods: an artifact repository without one errors the workflow at its first reconcile, and an S3 location without one errors the node when argo-agent hands the step out.
+  For AWS, set the regional endpoint `s3.<region>.amazonaws.com`, not the global `s3.amazonaws.com`.
+  argo-agent signs each URL for the bucket's regional host, and the actor's egress rule admits only the endpoint's host, so with the global endpoint the actor cannot reach its URLs.
 * At most 5GB per output artifact.
 * Outputs are signed when the step is handed out, so a step that runs longer than `actors.signedURLLifetime` (default 6h) or its deadline cannot save its outputs.
   Its archived log has 30 more seconds after the deadline and grace period, so the log of a step killed at its deadline is saved.

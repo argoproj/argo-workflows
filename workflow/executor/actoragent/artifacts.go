@@ -274,7 +274,7 @@ func (a *artifactSigner) sign(ctx context.Context, keys secretCache, name string
 }
 
 // s3Location is loc's S3 location, if it is one whose URLs argo-agent can
-// sign: in a bucket, reached with access keys from Secrets.
+// sign: in a bucket at an endpoint, reached with access keys from Secrets.
 func s3Location(loc *wfv1.ArtifactLocation) (*wfv1.S3Artifact, error) {
 	if loc.S3 == nil {
 		kind := loc.Kind()
@@ -293,6 +293,8 @@ func s3Location(loc *wfv1.ArtifactLocation) (*wfv1.S3Artifact, error) {
 		return nil, errors.New("caSecret is not implemented yet for actor steps: the actor verifies the S3 endpoint against its own roots")
 	case s3.EncryptionOptions != nil && (s3.EncryptionOptions.EnableEncryption || s3.EncryptionOptions.KmsKeyId != "" || s3.EncryptionOptions.ServerSideCustomerKeySecret != nil):
 		return nil, errors.New("S3 encryptionOptions are not implemented yet for actor steps")
+	case s3.Endpoint == "":
+		return nil, errors.New(actors.NoS3Endpoint)
 	case s3.Bucket == "":
 		return nil, errors.New("the S3 location has no bucket")
 	}

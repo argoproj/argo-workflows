@@ -809,6 +809,9 @@ func (woc *wfOperationCtx) actorEgress(info actors.AgentInfo, tmpl *wfv1.Templat
 		JWTAudience: woc.actorAudience(info),
 	}}
 	add := func(bucket wfv1.S3Bucket) {
+		if bucket.Endpoint == "" {
+			return
+		}
 		rule := actors.S3EgressRule(bucket)
 		if !slices.ContainsFunc(rules, func(r actors.EgressRule) bool { return r.Host == rule.Host }) {
 			rules = append(rules, rule)
@@ -818,7 +821,7 @@ func (woc *wfOperationCtx) actorEgress(info actors.AgentInfo, tmpl *wfv1.Templat
 		add(repo.S3.S3Bucket)
 	}
 	for _, art := range slices.Concat(tmpl.Inputs.Artifacts, tmpl.Outputs.Artifacts) {
-		if art.S3 != nil && art.S3.Endpoint != "" {
+		if art.S3 != nil {
 			add(art.S3.S3Bucket)
 		}
 	}

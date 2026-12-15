@@ -1,7 +1,6 @@
 package actoragent
 
 import (
-	"cmp"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
@@ -117,24 +117,15 @@ func TestPrepareKeepsRawInputs(t *testing.T) {
 	require.ErrorContains(t, newSigner(s3Keys()).prepare(ctx, &tmpl, time.Hour, time.Hour), `output artifact "out": key unsupported: cannot set key for raw artifact`)
 }
 
-func TestPrepareSecureAndAWSDefaultEndpoint(t *testing.T) {
+func TestPrepareSecureEndpoint(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	for _, tc := range []struct {
-		name, region, host string
-	}{
-		{"region", "eu-west-1", "s3.eu-west-1.amazonaws.com"},
-		{"no region", "", "s3.us-east-1.amazonaws.com"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tmpl := artifactTemplate(s3Bucket("", tc.region, false))
-			require.NoError(t, newSigner(s3Keys()).prepare(ctx, &tmpl, time.Hour, time.Hour))
-			in := parseURL(t, tmpl.Inputs.Artifacts[0])
-			assert.Equal(t, "https", in.Scheme)
-			assert.Equal(t, tc.host, in.Host)
-			assert.Equal(t, "/my-bucket/data/in.tgz", in.Path)
-			assert.Contains(t, in.Query().Get("X-Amz-Credential"), "/"+cmp.Or(tc.region, "us-east-1")+"/s3/")
-		})
-	}
+	tmpl := artifactTemplate(s3Bucket("s3.eu-west-1.amazonaws.com", "eu-west-1", false))
+	require.NoError(t, newSigner(s3Keys()).prepare(ctx, &tmpl, time.Hour, time.Hour))
+	in := parseURL(t, tmpl.Inputs.Artifacts[0])
+	assert.Equal(t, "https", in.Scheme)
+	assert.Equal(t, "s3.eu-west-1.amazonaws.com", in.Host)
+	assert.Equal(t, "/my-bucket/data/in.tgz", in.Path)
+	assert.Contains(t, in.Query().Get("X-Amz-Credential"), "/eu-west-1/s3/")
 }
 
 func TestURLLifetime(t *testing.T) {
@@ -170,6 +161,7 @@ func TestPrepareRefuses(t *testing.T) {
 		{"encryption", func(t *wfv1.Template) {
 			t.ArchiveLocation.S3.EncryptionOptions = &wfv1.S3EncryptionOptions{EnableEncryption: true}
 		}, "encryptionOptions are not implemented yet"},
+		{"no endpoint", func(t *wfv1.Template) { t.ArchiveLocation.S3.Endpoint = "" }, `artifact "in": ` + actors.NoS3Endpoint},
 		{"missing Secret", func(t *wfv1.Template) { t.ArchiveLocation.S3.AccessKeySecret = keyRef("nope") }, `artifact "in": failed to read the S3 access key`},
 		{"createBucketIfNotPresent", func(t *wfv1.Template) {
 			t.ArchiveLocation.S3.CreateBucketIfNotPresent = &wfv1.CreateS3BucketOptions{}

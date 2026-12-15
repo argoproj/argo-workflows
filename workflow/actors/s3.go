@@ -7,17 +7,16 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 )
 
-// awsDefaultRegion is the region of an S3 store that names none, as the S3
-// artifact driver's default.
-const awsDefaultRegion = "us-east-1"
+// NoS3Endpoint is why an actor step refuses an S3 store without an
+// endpoint, as a pod step does.
+const NoS3Endpoint = "actor steps need an S3 endpoint; set endpoint, e.g. s3.<region>.amazonaws.com"
 
 // S3Endpoint is how an actor reaches an S3 store: the controller writes the
 // store's egress rule from it, and argo-agent signs the store's URLs for
 // it, so a signed URL's host is always the host the rule admits.
 type S3Endpoint struct {
 	// Endpoint is what an S3 client connects to, host[:port], without the
-	// bucket: the store's endpoint, or the region's AWS endpoint when it has
-	// none.
+	// bucket.
 	Endpoint string
 	Region   string
 	// Secure is false for a store with insecure: true, reached over plain
@@ -30,19 +29,12 @@ type S3Endpoint struct {
 
 // S3EndpointOf is the endpoint of bucket's store.
 func S3EndpointOf(bucket wfv1.S3Bucket) S3Endpoint {
-	e := S3Endpoint{
+	return S3Endpoint{
 		Endpoint:      bucket.Endpoint,
 		Region:        bucket.Region,
 		Secure:        bucket.Insecure == nil || !*bucket.Insecure,
 		VirtualHosted: bucket.AddressingStyle == "virtual-hosted",
 	}
-	if e.Endpoint == "" {
-		if e.Region == "" {
-			e.Region = awsDefaultRegion
-		}
-		e.Endpoint = "s3." + e.Region + ".amazonaws.com"
-	}
-	return e
 }
 
 // Host is the host and port the URLs of an object in bucket name, which

@@ -69,6 +69,31 @@ func TestActorArtifactRepositoryNotS3(t *testing.T) {
 	assert.Empty(t, wf.Status.Actors, "no actor is created")
 }
 
+func TestActorArtifactRepositoryNoEndpoint(t *testing.T) {
+	repo := &wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{S3Bucket: wfv1.S3Bucket{Bucket: "my-bucket", Region: "eu-west-1"}}}
+	h := newArtifactRepoHarness(t, artifactSteps, repo)
+	h.reconcile()
+	wf := h.stored()
+	assert.Equal(t, wfv1.WorkflowError, wf.Status.Phase)
+	assert.Equal(t, `artifact repository "default" has no endpoint: actor steps need an S3 endpoint; set endpoint, e.g. s3.<region>.amazonaws.com`, wf.Status.Message)
+	assert.Empty(t, wf.Status.Actors, "no actor is created")
+}
+
+// TestActorEgressSkipsRepositoryWithoutEndpoint checks that an actor that
+// uses no artifacts runs with an S3 repository without an endpoint, and
+// gets no egress rule for it.
+func TestActorEgressSkipsRepositoryWithoutEndpoint(t *testing.T) {
+	repo := &wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{S3Bucket: wfv1.S3Bucket{Bucket: "my-bucket"}}}
+	h := newArtifactRepoHarness(t, keyedSteps, repo)
+	h.reconcile()
+	h.reconcile()
+	names := h.rt.Actors("default")
+	require.Len(t, names, 1, h.stored().Status.Message)
+	egress := h.rt.Egress(h.ref(names[0]))
+	require.Len(t, egress, 1, "only argo-agent's rule")
+	assert.Equal(t, actors.AgentPort, egress[0].Port)
+}
+
 // TestActorArtifactRepositoryIsEgressHost checks that a repository on the
 // host and port of an admin egress rule, HTTPS on 443, is refused.
 func TestActorArtifactRepositoryIsEgressHost(t *testing.T) {
