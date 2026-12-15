@@ -4223,7 +4223,11 @@ ActorResources are an actor's CPU and memory.
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
 
 - [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
@@ -6288,7 +6292,11 @@ ResourceRequirements describes the compute resource requirements.
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
 
 - [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
@@ -7177,7 +7185,11 @@ Quantity is a fixed-point representation of a number. It provides convenient mar
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
 
 - [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
@@ -8527,7 +8539,11 @@ VolumeResourceRequirements describes the storage resource requirements for a vol
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
 
 - [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 

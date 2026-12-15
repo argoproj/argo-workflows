@@ -325,6 +325,7 @@ type SubstrateTrustBundle struct {
 // See Config.Actors.
 type ActorLimits struct {
 	// Default is the size of an actor whose template sets none, key by key.
+	// An actor's size is reserved whole on its worker while it runs, unlike a pod's requests and limits, and a suspended actor holds none.
 	// Default is 1 CPU and 1Gi of memory.
 	Default ActorSize `json:"default,omitzero"`
 

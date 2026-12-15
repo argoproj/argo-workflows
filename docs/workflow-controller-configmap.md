@@ -607,11 +607,11 @@ ActorLimits sizes actors. See Config.Actors.
 
 ### Fields
 
-|  Field Name  |                           Field Type                            |                                                Description                                                |
-|--------------|-----------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------|
-| `Default`    | [`ActorSize`](#actorsize)                                       | Default is the size of an actor whose template sets none, key by key. Default is 1 CPU and 1Gi of memory. |
-| `Max`        | [`ActorSize`](#actorsize)                                       | Max is the largest size an actor may ask for. Unset, there is no limit.                                   |
-| `Namespaces` | `Map<string,`[`ActorNamespaceLimits`](#actornamespacelimits)`>` | Namespaces overrides Max, key by key, for the namespaces listed.                                          |
+|  Field Name  |                           Field Type                            |                                                                                                                  Description                                                                                                                   |
+|--------------|-----------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `Default`    | [`ActorSize`](#actorsize)                                       | Default is the size of an actor whose template sets none, key by key. An actor's size is reserved whole on its worker while it runs, unlike a pod's requests and limits, and a suspended actor holds none. Default is 1 CPU and 1Gi of memory. |
+| `Max`        | [`ActorSize`](#actorsize)                                       | Max is the largest size an actor may ask for. Unset, there is no limit.                                                                                                                                                                        |
+| `Namespaces` | `Map<string,`[`ActorNamespaceLimits`](#actornamespacelimits)`>` | Namespaces overrides Max, key by key, for the namespaces listed.                                                                                                                                                                               |
 
 ## ActorSize
 

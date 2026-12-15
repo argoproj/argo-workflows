@@ -637,7 +637,9 @@ data:
             name: llm-token
             key: token
     limits:
-      # The size of an actor whose template sets none.
+      # The size of an actor whose template sets none. Unlike a pod's requests
+      # and limits, an actor's size is reserved whole on its worker while it
+      # runs; a suspended actor holds none.
       default:
         cpu: "1"
         memory: 1Gi

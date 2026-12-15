@@ -25,6 +25,10 @@ spec:
     actor:
       # No key: the actor is deleted when the step ends.
       image: python:3.14-alpine@sha256:fc403c2c50f4565c87acd31ec1c134cd3bbd7819a35f3018307515d7ed1f6c86
+      resources:
+        limits:
+          cpu: 250m
+          memory: 256Mi
       command: [python3]
       source: |
         import json

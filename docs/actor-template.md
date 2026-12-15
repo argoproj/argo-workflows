@@ -54,14 +54,20 @@ Its nodes have the type `Actor`.
 | `key` | No | Run in the workflow's actor of that key. Keys are scoped to one workflow. |
 | `forkFrom` | No | Start this step's actor as a copy of the actor of that key. With `key`, the copy becomes that key's actor, or the key's actor is reused if it exists. Without `key`, the copy is deleted when the step ends. |
 | `image` | When the step has neither `key` nor `forkFrom` | The image the actor is created from, pinned by digest (`name@sha256:<digest>` or `name:tag@sha256:<digest>`). With `key`, the actor is created if it does not exist and reused if it does. Not allowed with `forkFrom`. |
-| `resources` | No | The actor's CPU and memory: limits, else requests, else the namespace's default size. Only `cpu` and `memory`, and only with `image`. |
+| `resources` | No | The CPU and memory reserved for the actor: limits, else requests, else the namespace's default size. Only `cpu` and `memory`, and only with `image`. |
 | `command` | Yes | The command to run. The image's entry point is not used. |
 | `args`, `workingDir` | No | As for a container. |
 | `source` | No | A script, saved to a file whose path is the command's last argument, as for a `script` template. |
 | `env` | No | Literal values only. `valueFrom` is refused. |
 
 The namespace's default size is [`actors.limits.default`](workflow-controller-configmap.md#actorlimits), which is 1 CPU and 1Gi of memory when it is unset.
-Unlike a pod's request, an actor's whole size is reserved on an Agent Substrate worker while the actor runs.
+
+An actor's size is a reservation, not a request or limit in the pod sense.
+A pod's requests are only a scheduling hint and its limits only cap its use, but an actor's whole size is reserved on its Agent Substrate worker for as long as it runs, whether or not the step uses it.
+Agent Substrate does not overcommit workers, so the sizes of the running actors bound how many fit on a worker, and a suspended actor holds none.
+The size also caps the actor: on gVisor it covers the whole sandbox, including gVisor's own processes.
+Allow about 128Mi of memory and little CPU for the executor in the actor, and size the actor as that plus what its step needs: 250m and 256Mi suit a small shell or Python step.
+The executor's share was measured with actors run as pods, where it peaked at about 90Mi, so it leaves out what gVisor's own processes use.
 An actor larger than every worker that its worker selector picks fails its step at once, with a message that names its size, instead of waiting for room.
 
 How a step finds its actor:
