@@ -35,7 +35,7 @@
         "react-chartjs-2": "^2.11.2",
         "react-datepicker": "^4.25.0",
         "react-dom": "^18.3.1",
-        "react-markdown": "^8.0.7",
+        "react-markdown": "^10.1.0",
         "react-monaco-editor": "^0.50.1",
         "react-router": "^4.3.1",
         "react-router-dom": "^4.2.2",
