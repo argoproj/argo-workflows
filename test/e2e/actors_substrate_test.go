@@ -5,9 +5,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -15,11 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/yaml"
 
-	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	"github.com/argoproj/argo-workflows/v4/test/e2e/fixtures"
@@ -28,7 +23,7 @@ import (
 )
 
 // The tests in this file run only on a real Agent Substrate
-// (`make test-actors-substrate`): they need what the fake does not give,
+// (`E2E_SUBSTRATE=true make test-actors`): they need what the fake does not give,
 // process snapshots, workers that can be killed, and the real egress
 // gateway. They port the actor demos (an agent that keeps its memory across
 // an approval, forks of an agent, and a worker that dies under an agent),
@@ -135,17 +130,15 @@ func lastJSON(t *testing.T, n *wfv1.NodeStatus, out any) {
 // requireSubstrate skips a test that needs a real Agent Substrate.
 func (s *ActorsSuite) requireSubstrate() {
 	if !s.substrate {
-		s.T().Skip("needs a real Agent Substrate (make test-actors-substrate)")
+		s.T().Skip("needs a real Agent Substrate (E2E_SUBSTRATE=true)")
 	}
 }
 
 // kate runs Agent Substrate's kubectl plugin, which `make substrate-up`
-// builds next to the configuration it writes, as the installer's bootstrap
-// owner.
+// installs, as the installer's bootstrap owner.
 func (s *ActorsSuite) kate(args ...string) (string, error) {
-	bin := filepath.Join(filepath.Dir(os.Getenv("E2E_SUBSTRATE_CONFIG")), "bin", "kubectl-ate")
 	// Cleanups call it too, after the test's context is canceled.
-	out, err := exec.CommandContext(context.WithoutCancel(s.T().Context()), bin, args...).CombinedOutput()
+	out, err := exec.CommandContext(context.WithoutCancel(s.T().Context()), "kubectl", append([]string{"ate"}, args...)...).CombinedOutput()
 	return string(out), err
 }
 
@@ -492,33 +485,12 @@ spec:
 
 // TestActorEgressCredential checks that the egress gateway puts the
 // credential of an actors.substrate.egress rule in the header a request
-// carries with a placeholder, so the credential never enters the actor. It
-// calls a public echo service, E2E_ACTOR_EGRESS_ECHO_HOST (default
-// postman-echo.com), so the cluster needs internet access; it runs in the
-// nightly real Agent Substrate job.
+// carries with a placeholder, so the credential never enters the actor. The
+// actors-substrate profile has the rule, for the public echo service
+// postman-echo.com, and its Secret, so the cluster needs internet access.
 func (s *ActorsSuite) TestActorEgressCredential() {
 	s.requireSubstrate()
-	t := s.T()
-	host := os.Getenv("E2E_ACTOR_EGRESS_ECHO_HOST")
-	if host == "" {
-		host = "postman-echo.com"
-	}
-	// The cleanups below run after the test's context is canceled.
-	ctx := logging.TestContext(context.WithoutCancel(t.Context()))
-	const secret, credential = "actor-egress-echo", "e2e-credential-7f3a"
-	secrets := s.KubeClient.CoreV1().Secrets(fixtures.Namespace)
-	_ = secrets.Delete(ctx, secret, metav1.DeleteOptions{})
-	_, err := secrets.Create(ctx, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: secret, Labels: map[string]string{fixtures.Label: "true"}},
-		StringData: map[string]string{"token": credential},
-	}, metav1.CreateOptions{})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = secrets.Delete(ctx, secret, metav1.DeleteOptions{}) })
-	s.setEgress([]config.SubstrateEgressRule{{
-		Host:       host,
-		Credential: &config.SubstrateEgressCredential{Prefix: "Bearer ", SecretKeyRef: config.SubstrateSecretKeyRef{Name: secret, Key: "token"}},
-	}})
-	t.Cleanup(func() { s.setEgress(nil) })
+	const host, credential = "postman-echo.com", "e2e-credential-7f3a"
 
 	s.Given().
 		Workflow(`
@@ -565,31 +537,4 @@ spec:
 			lastJSON(t, n, &got)
 			assert.Equal(t, "Bearer "+credential, got.Authorization, "the gateway put the credential in the header")
 		})
-}
-
-// setEgress sets actors.substrate.egress in the workflow controller's
-// ConfigMap and waits for the controller to apply it, which it says only in
-// its log.
-func (s *ActorsSuite) setEgress(rules []config.SubstrateEgressRule) {
-	t := s.T()
-	// The test's cleanup calls it after the test's context is canceled.
-	ctx := logging.TestContext(context.WithoutCancel(t.Context()))
-	configMaps := s.KubeClient.CoreV1().ConfigMaps(fixtures.Namespace)
-	cm, err := configMaps.Get(ctx, common.ConfigMapName, metav1.GetOptions{})
-	require.NoError(t, err)
-	var actors config.ActorsConfig
-	require.NoError(t, yaml.UnmarshalStrict([]byte(cm.Data["actors"]), &actors))
-	require.NotNil(t, actors.Substrate)
-	actors.Substrate.Egress = rules
-	data, err := yaml.Marshal(&actors)
-	require.NoError(t, err)
-	if cm.Data["actors"] == string(data) {
-		return
-	}
-	cm.Data["actors"] = string(data)
-	_, err = configMaps.Update(ctx, cm, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	// The controller says it applied the change only in its log.
-	time.Sleep(15 * time.Second)
-	s.waitForActors()
 }

@@ -40,15 +40,10 @@ else
   # from). See test/e2e/manifests/kubelet-configuration.yaml.
   args+=(--volume "${REPO_ROOT}/test/e2e/manifests/kubelet-configuration.yaml:/etc/rancher/k3s/kubelet.yaml@server:0")
   args+=(--k3s-arg "--kubelet-arg=config=/etc/rancher/k3s/kubelet.yaml@server:0")
-  # Extra `k3d cluster create` arguments, one per line, for opt-in stacks that
-  # need more from the cluster (hack/substrate/up.sh adds feature gates).
-  # Unset by default, so the cluster is unchanged.
-  if [ -n "${K3D_EXTRA_ARGS:-}" ]; then
-    while IFS= read -r arg; do
-      if [ -n "${arg}" ]; then
-        args+=("${arg}")
-      fi
-    done <<< "${K3D_EXTRA_ARGS}"
+  # A k3d config file for opt-in stacks that need more from the cluster
+  # (hack/substrate/k3d.yaml). Unset by default, so the cluster is unchanged.
+  if [ -n "${K3D_CONFIG:-}" ]; then
+    args+=(--config "${K3D_CONFIG}")
   fi
   echo "creating k3d cluster '${CLUSTER_NAME}'"
   k3d cluster create "${CLUSTER_NAME}" "${args[@]}"

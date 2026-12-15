@@ -1,5 +1,5 @@
 # Agent Substrate's control API CA, from the ClusterTrustBundle of its signer,
-# and a token for it, at the paths hack/substrate/up.sh writes as
+# and a token for it, at the paths workflow-controller-configmap.yaml names as
 # actors.substrate.caFile and tokenFile.
 apiVersion: apps/v1
 kind: Deployment

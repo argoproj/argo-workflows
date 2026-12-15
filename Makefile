@@ -868,9 +868,10 @@ k3d-down: ## Delete the k3d cluster used by Tilt
 substrate-up: k3d ## Create a k3d cluster with Agent Substrate installed, for the actor e2e tests (opt-in)
 	./hack/substrate/up.sh
 
-.PHONY: substrate-smoke
-substrate-smoke: ## Run one actor on the Substrate from `make substrate-up`
-	./hack/substrate/smoke.sh
+.PHONY: substrate-executor-image
+substrate-executor-image: ## Push HEAD's argoexec to the registry `make substrate-up` created, and print its reference by digest
+	@$(MAKE) --no-print-directory argoexec-image IMAGE_NAMESPACE=localhost:5000 DOCKER_PUSH=true K3D=false >&2
+	@docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' localhost:5000/argoexec:$(VERSION) | grep '^localhost:5000/argoexec@'
 
 .PHONY: substrate-down
 substrate-down: k3d ## Delete the cluster `make substrate-up` created
@@ -884,6 +885,7 @@ start: tilt k3d-up ## Start the dev stack in-cluster via Tilt
 	tilt up --host=0.0.0.0 -- --profile=$(PROFILE) --auth-mode=$(AUTH_MODE) \
 		--secure=$(SECURE) --api=$(API) --initless=$(INITLESS) --base-href=$(BASE_HREF) \
 		--pod-status-capture-finalizer=$(POD_STATUS_CAPTURE_FINALIZER) \
+		$(if $(ACTOR_EXECUTOR_IMAGE),--actor-executor-image=$(ACTOR_EXECUTOR_IMAGE)) \
 		$(if $(DEBUG),--debug=$(DEBUG))
 
 .PHONY: postgres-cli
@@ -909,21 +911,6 @@ test-cli: ./dist/argo
 
 # The hot workers suite retries a workflow with the CLI.
 test-hotworkers: ./dist/argo
-
-# The actor suite (`//go:build actors`) against the real Substrate that
-# `make substrate-up` installed, rather than the fake one (`make test-actors`
-# with the actors profile). Fails when no test carries the tag, so an empty
-# run cannot pass. Substrate pulls the executor image itself:
-# E2E_ACTOR_EXECUTOR_IMAGE names it, pushed to a registry and pinned by digest.
-E2E_SUBSTRATE_CONFIG ?= dist/substrate/actors-config.yaml
-E2E_ACTOR_EXECUTOR_IMAGE ?=
-.PHONY: test-actors-substrate
-test-actors-substrate: $(TOOL_GOTESTSUM) $(JSON_TEST_OUTPUT) vendor/modules.txt
-	@test -f $(E2E_SUBSTRATE_CONFIG) || { echo "$(E2E_SUBSTRATE_CONFIG) not found: run 'make substrate-up' first" >&2; exit 1; }
-	@test -n "$(E2E_ACTOR_EXECUTOR_IMAGE)" || { echo "E2E_ACTOR_EXECUTOR_IMAGE must name the argoexec image under test, pushed to a registry Substrate can pull from and pinned by digest" >&2; exit 1; }
-	@# not `grep -q`: it would stop reading, and pipefail would then fail the pipeline
-	@go test -tags actors -list '.*' ./test/e2e | grep '^Test' >/dev/null || { echo "no test in ./test/e2e has the 'actors' build tag, so there is nothing to run" >&2; exit 1; }
-	E2E_SUBSTRATE_CONFIG=$(abspath $(E2E_SUBSTRATE_CONFIG)) E2E_ACTOR_EXECUTOR_IMAGE=$(E2E_ACTOR_EXECUTOR_IMAGE) E2E_WAIT_TIMEOUT=$(E2E_WAIT_TIMEOUT) E2E_INITLESS=$(INITLESS) $(call gotest,./test/e2e,$@,-timeout $(E2E_SUITE_TIMEOUT) -count 1 --tags actors)
 
 test-%: $(TOOL_GOTESTSUM) $(JSON_TEST_OUTPUT) vendor/modules.txt
 	E2E_WAIT_TIMEOUT=$(E2E_WAIT_TIMEOUT) E2E_INITLESS=$(INITLESS) $(call gotest,./test/e2e,$@,-timeout $(E2E_SUITE_TIMEOUT) --tags $*)

@@ -214,26 +214,21 @@ This is opt-in: nothing else installs or needs Agent Substrate.
 It works in the dev container, including on macOS with Docker Desktop, and needs about 3 GB of memory and 5 GB of disk on top of the usual stack.
 
 ```bash
-make substrate-up      # create the k3d cluster argo-substrate and install Substrate
-make substrate-smoke   # optional: run one actor to check the installation
-make start PROFILE=actors-substrate K3D_CLUSTER_NAME=argo-substrate
-make test-actors-substrate E2E_ACTOR_EXECUTOR_IMAGE=<registry>/argoexec@sha256:<digest>
-make substrate-down    # delete the cluster
+make substrate-up                                # create the k3d cluster argo-substrate and install Agent Substrate
+make substrate-executor-image                    # push HEAD's argoexec to the cluster's registry and print its reference
+make start PROFILE=actors-substrate K3D_CLUSTER_NAME=argo-substrate ACTOR_EXECUTOR_IMAGE=<the printed reference>
+E2E_SUBSTRATE=true make test-actors
+make substrate-down                              # delete the cluster and its registry
 ```
 
 `make substrate-up` fetches Agent Substrate's source at the release pinned in `hack/substrate/env.sh` and installs it with Agent Substrate's installer and release images, using gVisor sandboxes only.
-It creates a k3d cluster of its own, because Agent Substrate needs Kubernetes features the default cluster does not enable.
-It maps the `argo` namespace to the Agent Substrate `atespace` `argo-e2e`, grants the controller's service account `editor` there, and writes the controller configuration to `dist/substrate/actors-config.yaml`.
+It creates the cluster from `hack/substrate/k3d.yaml`, because Agent Substrate needs Kubernetes features the default cluster does not enable, and a registry that Agent Substrate pulls the executor image from.
+It maps the `argo` namespace to the Agent Substrate `atespace` `argo-e2e`, grants the controller's service account `editor` there, installs `kubectl ate`, and checks that an actor template snapshots.
 Running it again is safe.
 
-The `actors-substrate` profile gives the workflow controller Agent Substrate's CA and a token for it.
-`make test-actors-substrate` runs the tests with the `actors` build tag and passes them the path of that file as `E2E_SUBSTRATE_CONFIG`; the tests write it into the `workflow-controller-configmap`.
-It fails if no test has the tag.
-Agent Substrate pulls the executor image itself, so `E2E_ACTOR_EXECUTOR_IMAGE` must name an `argoexec` image that you push to a registry Agent Substrate can reach, pinned by digest.
-Locally, run a `registry:2` container named `kind-registry` on the cluster's Docker network `k3d-argo-substrate`, and publish its port 5000 on `127.0.0.1`.
-Add `kind-registry`, with its address on that network, to `NodeHosts` in the `kube-system/coredns` ConfigMap.
-Push `argoexec` to `localhost:5000/argoexec`, and pass `localhost:5000/argoexec@sha256:<digest>`: Agent Substrate's local profile rewrites `localhost:5000` to `kind-registry:5000` and pulls from it over plain HTTP.
-The tests that need the fake's controls are skipped.
+The `actors-substrate` profile configures actors for this installation, and gives the workflow controller Agent Substrate's CA and a token for it.
+Agent Substrate pulls the executor image itself, pinned by digest, so `make start` needs the reference `make substrate-executor-image` prints; run both again after you change the executor.
+With `E2E_SUBSTRATE=true`, the tests that need the fake's controls are skipped, and the ones that need a real Agent Substrate run.
 
 The `Actors Substrate E2E` GitHub Actions workflow does the same nightly, and can be started by hand.
 It is not a required check.

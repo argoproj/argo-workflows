@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: workflow-controller-configmap
+data:
+  # Actor templates on the Agent Substrate `make substrate-up` installs. The
+  # Tiltfile replaces ACTOR_EXECUTOR_IMAGE with --actor-executor-image, the
+  # argoexec `make substrate-executor-image` pushed: Agent Substrate pulls it
+  # itself, so it comes from a registry, pinned by digest.
+  actors: |
+    substrate:
+      address: api.ate-system.svc:443
+      caFile: /var/run/ate/trust-bundle.pem
+      tokenFile: /var/run/secrets/ate/token
+      issuer:
+        url: https://idp.ate-system.svc
+        trustBundle:
+          signerName: servicedns.podcert.ate.dev/identity
+      executorImage: ACTOR_EXECUTOR_IMAGE
+      atespaces:
+        argo: argo-e2e
+      # TestActorEgressCredential checks that the egress gateway puts this
+      # Secret's credential in the request.
+      egress:
+        - host: postman-echo.com
+          credential:
+            prefix: "Bearer "
+            secretKeyRef:
+              name: actor-egress-echo
+              key: token

@@ -13,21 +13,17 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/yaml"
 
-	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
-	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	"github.com/argoproj/argo-workflows/v4/test/e2e/fixtures"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
-	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 // ActorsSuite runs actor templates (`make test-actors`) on the fake Agent
 // Substrate of the actors profile, which runs each actor as a pod. With
-// E2E_SUBSTRATE_CONFIG set (`make test-actors-substrate`), it runs them on
-// the real Agent Substrate that `make substrate-up` installed instead, and
-// skips the tests that need the fake's controls.
+// E2E_SUBSTRATE=true, it runs them on the real Agent Substrate of the
+// actors-substrate profile instead, and skips the tests that need the fake's
+// controls.
 type ActorsSuite struct {
 	fixtures.E2ESuite
 	// substrate is true when the suite runs on a real Agent Substrate.
@@ -43,90 +39,7 @@ const actorTimeout = 3 * time.Minute
 
 func (s *ActorsSuite) SetupSuite() {
 	s.E2ESuite.SetupSuite()
-	if path := os.Getenv("E2E_SUBSTRATE_CONFIG"); path != "" {
-		s.substrate = true
-		s.configureSubstrate(path)
-	}
-}
-
-// configureSubstrate sets `actors` in the workflow controller's ConfigMap to
-// the configuration `make substrate-up` wrote to path, with the executor
-// image E2E_ACTOR_EXECUTOR_IMAGE names: Agent Substrate pulls it, so it must
-// be pushed to a registry and pinned by digest.
-func (s *ActorsSuite) configureSubstrate(path string) {
-	t := s.T()
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	var file struct {
-		Actors *config.ActorsConfig `json:"actors"`
-	}
-	require.NoError(t, yaml.UnmarshalStrict(data, &file), path)
-	require.NotNil(t, file.Actors, "%s has no actors key", path)
-	require.NotNil(t, file.Actors.Substrate, "%s has no actors.substrate", path)
-	executor := os.Getenv("E2E_ACTOR_EXECUTOR_IMAGE")
-	require.NotEmpty(t, executor, "E2E_ACTOR_EXECUTOR_IMAGE must name the argoexec image under test, pushed to a registry Agent Substrate can pull from and pinned by digest")
-	file.Actors.Substrate.ExecutorImage = executor
-	require.NoError(t, file.Actors.Validate())
-	actors, err := yaml.Marshal(file.Actors)
-	require.NoError(t, err)
-
-	ctx := logging.TestContext(t.Context())
-	configMaps := s.KubeClient.CoreV1().ConfigMaps(fixtures.Namespace)
-	cm, err := configMaps.Get(ctx, common.ConfigMapName, metav1.GetOptions{})
-	require.NoError(t, err)
-	if cm.Data["actors"] == string(actors) {
-		return
-	}
-	if cm.Data == nil {
-		cm.Data = map[string]string{}
-	}
-	cm.Data["actors"] = string(actors)
-	_, err = configMaps.Update(ctx, cm, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	s.waitForActors()
-}
-
-// waitForActors waits until the controller has applied the `actors` key: it
-// applies a changed key without a restart, and says so only in its log, so
-// it submits a one-step actor workflow until one is not failed for want of
-// an actor runtime.
-func (s *ActorsSuite) waitForActors() {
-	t := s.T()
-	ctx := logging.TestContext(t.Context())
-	client, err := versioned.NewForConfig(s.RestConfig)
-	require.NoError(t, err)
-	workflows := client.ArgoprojV1alpha1().Workflows(fixtures.Namespace)
-	probe := &wfv1.Workflow{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "actor-probe-", Labels: map[string]string{fixtures.Label: "true"}},
-		Spec: wfv1.WorkflowSpec{
-			Entrypoint: "main",
-			Templates: []wfv1.Template{{
-				Name:  "main",
-				Actor: &wfv1.ActorTemplate{Image: actorImage, Command: []string{"true"}},
-			}},
-		},
-	}
-	// Each probe may take up to actorTimeout; a failed probe is not retried
-	// past it.
-	deadline := time.Now().Add(actorTimeout)
-	for {
-		wf, err := workflows.Create(ctx, probe, metav1.CreateOptions{})
-		require.NoError(t, err)
-		var done *wfv1.Workflow
-		for done == nil || !done.Status.Phase.Completed() {
-			require.True(t, time.Now().Before(deadline), "the probe workflow %s did not complete", wf.Name)
-			time.Sleep(time.Second)
-			done, err = workflows.Get(ctx, wf.Name, metav1.GetOptions{})
-			require.NoError(t, err)
-		}
-		if done.Status.Phase == wfv1.WorkflowSucceeded {
-			return
-		}
-		n := done.Status.Nodes.FindByDisplayName(done.Name)
-		require.NotNil(t, n, "the probe workflow %s has no node: %s", done.Name, done.Status.Message)
-		require.Contains(t, n.Message, "actor templates are not available", "the probe workflow %s failed", done.Name)
-		require.True(t, time.Now().Before(deadline), "the workflow controller did not apply the actors configuration")
-	}
+	s.substrate = os.Getenv("E2E_SUBSTRATE") == "true"
 }
 
 // requireFake skips a test that needs the fake Agent Substrate's controls.

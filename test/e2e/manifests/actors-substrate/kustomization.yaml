@@ -1,16 +1,17 @@
-# minimal profile + what the workflow controller needs to reach the real Agent
-# Substrate that `make substrate-up` installs: its CA and a projected token.
-# The `actors` configuration comes from E2E_SUBSTRATE_CONFIG, which the actor
-# suite writes into the ConfigMap. The controller creates the argo-agents
-# Service. Run with
-# `make start PROFILE=actors-substrate K3D_CLUSTER_NAME=argo-substrate`.
+# minimal profile + actor templates on the real Agent Substrate that `make
+# substrate-up` installs: the `actors` configuration, and its CA and a
+# projected token for the controller. The controller creates the argo-agents
+# Service. See "Running The Actor Tests Against Agent Substrate" in
+# docs/running-locally.md.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 resources:
   - ../minimal
+  - actor-egress-echo-secret.yaml
 
 patches:
+  - path: workflow-controller-configmap.yaml
   - path: workflow-controller-deployment.yaml
   - path: artifact-repositories.yaml
 

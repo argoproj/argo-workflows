@@ -1,10 +1,11 @@
 # Runs the actor e2e suite against a real Agent Substrate. Opt-in: it runs
 # nightly and on demand only, is not a required check, and nothing in
-# ci-build.yaml depends on it. It installs
-# Substrate from source at the tag pinned in hack/substrate/env.sh, with
-# Substrate's own installer (`go run ./cmd/ate-setup`), on a k3d cluster of its
-# own. gVisor runs inside Substrate's worker pods (atelet fetches runsc), so the
-# runner needs no runtime installed; microVMs are not used.
+# ci-build.yaml depends on it. It installs Substrate from source at the tag
+# pinned in hack/substrate/env.sh, with Substrate's own installer, on a k3d
+# cluster of its own, and tests HEAD's executor, which it pushes to the
+# cluster's registry. gVisor runs inside Substrate's worker pods (atelet
+# fetches runsc), so the runner needs no runtime installed; microVMs are not
+# used.
 name: Actors Substrate E2E
 
 on:
@@ -42,65 +43,55 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Free up unused disk space
-        # Substrate's images, its PostgreSQL and object store, and Argo's images
-        # need several GB; GitHub-hosted runners are short of disk.
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - name: Set up k3d cluster and E2E tooling
+        uses: ./.github/actions/e2e-cluster-up
+        with:
+          cluster-name: argo-substrate
+          k3d-config: hack/substrate/k3d.yaml
+          tools-artifact: ""
       - name: Install Agent Substrate
         run: make substrate-up
         timeout-minutes: 20
-      - name: Run one actor
-        run: make substrate-smoke
-        timeout-minutes: 5
-      - name: Start Argo on the Substrate cluster
-        # The actors-substrate profile gives the controller Substrate's CA and
-        # a token; the suite writes dist/substrate/actors-config.yaml into its
-        # ConfigMap.
+      - name: Push HEAD's executor to the cluster's registry
         run: |
-          make tilt
+          image=$(make --no-print-directory substrate-executor-image)
+          echo "ACTOR_EXECUTOR_IMAGE=${image}" >> "$GITHUB_ENV"
+        timeout-minutes: 10
+      - name: Build images and start Argo in-cluster
+        run: |
           tilt up --stream -- --mode=ci --profile=actors-substrate --api=false \
+            --actor-executor-image="${ACTOR_EXECUTOR_IMAGE}" \
             --pod-status-capture-finalizer=true > /tmp/tilt.log 2>&1 &
-          until tilt get uiresource workflow-controller >/dev/null 2>&1; do
-            echo "waiting for Tilt to load..."
-            sleep 2
-          done
-          until tilt wait --for=condition=Ready uiresource --all --timeout=15s 2>/dev/null; do
-            echo "waiting for Tilt resources to become ready..."
-            tilt get uiresources 2>/dev/null || true
-            sleep 5
-          done
+          # fails at once on a build error; gives up before the step timeout
+          hack/tilt/wait-ready.sh 840
         timeout-minutes: 15
-      # Substrate pulls the executor image itself, so it must come from a
-      # registry, pinned by digest: the repository variable
-      # ACTORS_E2E_EXECUTOR_IMAGE names it. The suite fails without it.
       - name: Run the actor e2e suite
         env:
-          E2E_ACTOR_EXECUTOR_IMAGE: ${{ vars.ACTORS_E2E_EXECUTOR_IMAGE }}
-        run: make test-actors-substrate STATIC_FILES=false
+          E2E_SUBSTRATE: "true"
+        run: make test-actors STATIC_FILES=false
       - name: Upload test results
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results-actors-substrate
-          path: test/reports/json/test-actors-substrate.json
+          path: test/reports/json/test-actors.json
           if-no-files-found: warn
           retention-days: 10
 
-      - name: Failure debug - pods
+      - name: Failure debug - logs
+        if: ${{ failure() }}
+        uses: ./.github/actions/e2e-failure-debug
+        with:
+          cluster-name: argo-substrate
+      - name: Failure debug - Substrate
         if: ${{ failure() }}
         run: |
-          set -x
-          kubectl get pods -A -o wide
-          kubectl get workerpools -A
-          kubectl describe pods -n ate-system
-          kubectl describe pods -n argo-substrate-workers
-      - name: Failure debug - Substrate logs
-        if: ${{ failure() }}
-        run: |
+          kubectl get pods -A -o wide || true
+          kubectl get workerpools -A || true
           for d in deploy/ate-api-server deploy/ate-controller deploy/atenet-egress ds/atelet; do
             echo "::group::${d}"
             kubectl -n ate-system logs "${d}" --all-containers --prefix --tail=500 || true
             echo "::endgroup::"
           done
-          dist/substrate/bin/kubectl-ate get actors -A || true
-          dist/substrate/bin/kubectl-ate get actor-templates -A || true
+          kubectl ate get actors -A || true
+          kubectl ate get actor-templates -A || true
