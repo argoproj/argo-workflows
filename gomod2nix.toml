@@ -104,8 +104,8 @@ schema = 3
     version = "v3.0.2+incompatible"
     hash = "sha256-tGYo4iifYkG0EOOBix+O/utWhrzzT2Zk+jcnZZ06ZPk="
   [mod."github.com/aliyun/credentials-go"]
-    version = "v1.4.14"
-    hash = "sha256-n+7kR268ah8TwDs/lrxGwWjEkfGd78udIYl+vl6cs8g="
+    version = "v1.4.15"
+    hash = "sha256-fLS31ga/MEgWzm8Y+98yq2MRhqpMaXGPQvtkwkmXqd0="
   [mod."github.com/andybalholm/brotli"]
     version = "v1.3.0"
     hash = "sha256-nOM6tzHZYnMSNxcKOGUa3nspb75OX+OSfGx8szQY6w0="
