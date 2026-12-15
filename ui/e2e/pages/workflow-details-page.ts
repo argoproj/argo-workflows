@@ -1,11 +1,7 @@
 import {expect, Locator, Page} from '@playwright/test';
 
 import {NAMESPACE} from '../fixtures/auth';
-
-/** Escapes `value` for embedding in a RegExp; workflow names contain `.` and `-`. */
-function quote(value: string): string {
-    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+import {graphNode, quote} from './graph';
 
 // Page object for the workflow details page (ui/src/workflows/components/workflow-details):
 // its operation toolbar, the DAG graph and the node-info side panel.
@@ -70,17 +66,9 @@ export class WorkflowDetailsPage {
             .locator('.columns.small-9');
     }
 
-    /**
-     * A node in the DAG. Each node is an SVG group holding a `<title>` of
-     * `"<nodeId> (<label>)"` alongside the clickable inner `g.node`. Anchoring on
-     * the bracketed label keeps this independent of the generated node id and of
-     * the line-wrapping graph-panel applies to the visible label.
-     */
+    /** A node in the DAG; see graphNode. */
     node(label: string): Locator {
-        return this.graph
-            .locator('svg > g > g')
-            .filter({has: this.page.locator('title', {hasText: new RegExp(`\\(${quote(label)}\\)$`)})})
-            .locator('g.node');
+        return graphNode(this.page, label);
     }
 
     async openNode(label: string): Promise<void> {
