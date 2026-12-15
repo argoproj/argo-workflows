@@ -9,9 +9,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8stesting "k8s.io/client-go/testing"
 
+	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
@@ -354,6 +360,60 @@ func TestActorRetryWaitsForLostTask(t *testing.T) {
 	})
 	second = h.dispatch("fix(1)")
 	require.NotNil(t, second.ActorTask, second.Message)
+}
+
+// A retry whose previous attempt's task could not be removed from the task
+// set removes it once it can, though nothing else changes the workflow.
+func TestActorRetryRemovesLostTaskAgain(t *testing.T) {
+	for name, tt := range map[string]struct {
+		patchErr error
+		message  string
+	}{
+		"Transient": {
+			patchErr: apierr.NewServiceUnavailable("try again"),
+			message:  actorTaskOfferedMessage,
+		},
+		"Forbidden": {
+			patchErr: apierr.NewForbidden(schema.GroupResource{Group: workflow.Group, Resource: "workflowtasksets/status"}, "my-wf", errors.New("no patch")),
+			message:  actorTaskOfferedMessage + `: failed patching taskset: workflowtasksets/status.argoproj.io "my-wf" is forbidden: no patch`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newActorHarness(t, retriedJoin("      limit: 1"))
+			h.runStep("create")
+			first := h.dispatch("fix(0)")
+			require.NotNil(t, first.ActorTask, first.Message)
+			h.handOut(first.ID)
+
+			patchErr := tt.patchErr
+			var patches []string
+			h.controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("patch", "workflowtasksets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				patches = append(patches, string(action.(k8stesting.PatchAction).GetPatch()))
+				return patchErr != nil && action.GetSubresource() == "status", nil, patchErr
+			})
+			h.complete(first.ID, wfv1.NodeFailed, "main: Error (exit code 1)")
+			for range 5 {
+				h.reconcile()
+			}
+			assert.Equal(t, tt.message, h.node("fix(1)").Message)
+			require.Contains(t, h.taskSet().Spec.ActorDispatch, first.ID)
+
+			patchErr, patches = nil, nil
+			h.reconcileOnce()
+			require.NotEmpty(t, patches)
+			assert.JSONEq(t, fmt.Sprintf(`{"status": {"nodes": {%q: null}}}`, first.ID), patches[0], "only the task waited for is removed")
+			ts := h.taskSet()
+			require.NotContains(t, ts.Spec.ActorDispatch, first.ID)
+			assert.NotContains(t, ts.Spec.Tasks, first.ID)
+			waitForInformer(h.ctx(), h.controller.wfTaskSetInformer.Informer(), ts, func(obj any) bool {
+				_, ok := obj.(*wfv1.WorkflowTaskSet).Spec.ActorDispatch[first.ID]
+				return !ok
+			})
+			second := h.dispatch("fix(1)")
+			require.NotNil(t, second.ActorTask, second.Message)
+			assert.Equal(t, retryNotice, second.Message)
+		})
+	}
 }
 
 // A creator's final failure deletes its actor and resets the key, so a

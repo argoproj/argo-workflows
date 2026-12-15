@@ -596,8 +596,8 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 		}
 		return woc.waitActorNode(ctx, node, message, actorStartPollInterval), nil
 	}
-	if woc.actorTaskStillOffered(rec.Name, node) {
-		return woc.waitActorNode(ctx, node, "waiting for the previous attempt's task to leave the task set", actorStartPollInterval), nil
+	if offered := woc.offeredActorTasks(rec.Name, node); len(offered) > 0 {
+		return woc.waitActorNode(ctx, node, woc.removeOfferedActorTasks(ctx, node, offered), actorStartPollInterval), nil
 	}
 	woc.takeOverRunningActor(ctx, rec, node)
 	if wait, failure, cpErr := woc.checkpointActor(ctx, rec, node); cpErr != nil {

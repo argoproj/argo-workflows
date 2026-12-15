@@ -258,6 +258,10 @@ After the last failed attempt the actor is left reverted.
 If the step created the key's actor, the actor is deleted instead, and the key reads as never created: a later step on that key without `image` fails, and one with `image` creates the actor again.
 `retryStrategy` decides whether and when there is another attempt, as for pods, including `limit: 0`.
 
+The next attempt starts once the workflow controller has removed the failed attempt's task from the `WorkflowTaskSet`.
+If it can't, the node stays `Pending` with a message that starts `waiting for the previous attempt's task to leave the task set`, and the controller tries again every two seconds.
+The message ends with the error if it needs fixing, such as a controller role of your own without `patch` on `workflowtasksets/status`.
+
 An actor that dies while its step runs, for example out of memory, is a crash: the node errors with `actor crashed: <reason>`.
 The default `retryPolicy`, `OnFailure`, does not retry an error; set `retryPolicy: Always` or `OnError` to retry after a crash.
 

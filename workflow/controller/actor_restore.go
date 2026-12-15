@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	errorsutil "github.com/argoproj/argo-workflows/v4/util/errors"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/actorcalls"
@@ -220,29 +222,54 @@ func (woc *wfOperationCtx) clearActorCheckpoints() {
 	}
 }
 
-// actorTaskStillOffered reports whether the workflow's task set, as cached,
-// still offers the task of an earlier, ended attempt of node's Retry node to
-// the actor actorName: a reverted actor resumes only once a lost attempt's
-// task has left the task set, so argo-agent doesn't hand it out again.
-func (woc *wfOperationCtx) actorTaskStillOffered(actorName string, node *wfv1.NodeStatus) bool {
+// actorTaskOfferedMessage is the message of a retry that waits for its
+// previous attempt's task to leave the task set.
+const actorTaskOfferedMessage = "waiting for the previous attempt's task to leave the task set"
+
+// offeredActorTasks returns the earlier, ended attempts of node's Retry node
+// whose tasks the workflow's task set, as cached, still offers to the actor
+// actorName: a reverted actor resumes only once a lost attempt's task has left
+// the task set, so argo-agent doesn't hand it out again.
+func (woc *wfOperationCtx) offeredActorTasks(actorName string, node *wfv1.NodeStatus) wfv1.Nodes {
 	parent := woc.retryParent(node)
 	if parent == nil || woc.controller.wfTaskSetInformer == nil {
-		return false
+		return nil
 	}
-	obj, exists, err := woc.controller.wfTaskSetInformer.Informer().GetStore().GetByKey(woc.wf.Namespace + "/" + woc.wf.Name)
-	if err != nil || !exists {
-		return false
+	ts, err := woc.getWorkflowTaskSet()
+	if err != nil || ts == nil {
+		return nil
 	}
-	ts, ok := obj.(*wfv1.WorkflowTaskSet)
-	if !ok {
-		return false
-	}
+	offered := wfv1.Nodes{}
 	for id, task := range ts.Spec.ActorDispatch {
 		if id != node.ID && task.ActorName == actorName && slices.Contains(parent.Children, id) {
 			if n, err := woc.wf.Status.Nodes.Get(id); err == nil && n.Fulfilled() {
-				return true
+				offered[id] = *n
 			}
 		}
 	}
-	return false
+	return offered
+}
+
+// removeOfferedActorTasks removes the tasks of offered, the earlier attempts
+// node waits for, from the task set, and returns the message node waits with.
+//
+// persistUpdates removes ended tasks too, but only when the operation changed
+// the workflow, which a waiting node does not: if that patch failed, nothing
+// else would try it again. So this patches only once node already waits. By
+// then the attempts' results are persisted, as the wait was persisted with or
+// after them, and a lagging cache has had an operation to catch up.
+func (woc *wfOperationCtx) removeOfferedActorTasks(ctx context.Context, node *wfv1.NodeStatus, offered wfv1.Nodes) string {
+	if !strings.HasPrefix(node.Message, actorTaskOfferedMessage) {
+		return actorTaskOfferedMessage
+	}
+	err := woc.removeCompletedTaskSetStatus(ctx, offered)
+	if err == nil {
+		return actorTaskOfferedMessage
+	}
+	woc.log.WithField("nodeID", node.ID).WithError(err).Warn(ctx, "Failed to remove the previous attempt's task from the task set; trying again later")
+	if errorsutil.IsTransientErrQuiet(ctx, err) {
+		return actorTaskOfferedMessage
+	}
+	// Only someone can fix this one, such as a missing permission.
+	return actorTaskOfferedMessage + ": " + err.Error()
 }
