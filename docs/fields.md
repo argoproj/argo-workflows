@@ -3299,7 +3299,7 @@ ActorTemplate runs a command in an Agent Substrate actor instead of a pod. An ac
 |`forkFrom`|`string`|ForkFrom starts this step's actor as a copy of the actor of that key. With Key, the copy becomes that key's actor, or that key's actor is reused if it exists. Without Key, the copy is a one-off actor.|
 |`image`|`string`|Image is the image the actor is created from. It is required when the step has neither Key nor ForkFrom, and can't be set with ForkFrom.|
 |`key`|`string`|Key names the workflow's actor this step runs in. Keys are scoped to one io.argoproj.workflow.v1alpha1. With Image or ForkFrom, the step creates the actor if it does not exist and reuses it if it does. Without them, the step reuses the actor, and fails if no step has created it. Without Key, the step runs in a one-off actor, deleted when the step finishes.|
-|`resources`|[`ResourceRequirements`](#resourcerequirements)|Resources are the actor's CPU and memory, used when the actor is created from Image. Only cpu and memory are allowed.|
+|`resources`|[`ResourceRequirements`](#resourcerequirements)|Resources are the actor's CPU and memory, used when the actor is created from Image. The whole size is reserved for the actor for as long as it runs, whether or not the step uses it. Only cpu and memory are allowed.|
 |`source`|`string`|Source is a script, saved to a file whose path is the command's last argument, as for a script template.|
 |`workingDir`|`string`|WorkingDir is the command's working directory, as for a container.|
 

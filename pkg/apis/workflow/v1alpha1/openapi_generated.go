@@ -568,7 +568,7 @@ func schema_pkg_apis_workflow_v1alpha1_ActorTemplate(ref common.ReferenceCallbac
 					},
 					"resources": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Resources are the actor's CPU and memory, used when the actor is created from Image. Only cpu and memory are allowed.",
+							Description: "Resources are the actor's CPU and memory, used when the actor is created from Image. The whole size is reserved for the actor for as long as it runs, whether or not the step uses it. Only cpu and memory are allowed.",
 							Default:     map[string]interface{}{},
 							Ref:         ref("k8s.io/api/core/v1.ResourceRequirements"),
 						},

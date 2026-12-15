@@ -4182,7 +4182,7 @@
         },
         "resources": {
           "$ref": "#/definitions/io.k8s.api.core.v1.ResourceRequirements",
-          "description": "Resources are the actor's CPU and memory, used when the actor is created from Image. Only cpu and memory are allowed."
+          "description": "Resources are the actor's CPU and memory, used when the actor is created from Image. The whole size is reserved for the actor for as long as it runs, whether or not the step uses it. Only cpu and memory are allowed."
         },
         "source": {
           "description": "Source is a script, saved to a file whose path is the command's last argument, as for a script template.",

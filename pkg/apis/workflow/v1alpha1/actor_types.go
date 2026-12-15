@@ -62,7 +62,9 @@ type ActorTemplate struct {
 	Env []apiv1.EnvVar `json:"env,omitempty" patchStrategy:"merge" patchMergeKey:"name" protobuf:"bytes,8,rep,name=env"`
 
 	// Resources are the actor's CPU and memory, used when the actor is
-	// created from Image. Only cpu and memory are allowed.
+	// created from Image. The whole size is reserved for the actor for as
+	// long as it runs, whether or not the step uses it. Only cpu and memory
+	// are allowed.
 	// +optional
 	Resources apiv1.ResourceRequirements `json:"resources,omitempty" protobuf:"bytes,9,opt,name=resources"`
 }
