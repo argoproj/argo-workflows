@@ -18,7 +18,7 @@ Keep work that does not need shared state on ordinary pods.
 
 ## Requirements
 
-Actor templates need an Agent Substrate v1.0.0 installation that your cluster administrator configures for the workflow controller.
+Actor templates need an installation of Agent Substrate v1.1.0 or later that your cluster administrator configures for the workflow controller.
 Without `actors.substrate` in the `workflow-controller-configmap`, the workflow controller fails every workflow with an actor template, about a second after it is submitted:
 
 ```text
@@ -62,6 +62,7 @@ Its nodes have the type `Actor`.
 
 The namespace's default size is [`actors.limits.default`](workflow-controller-configmap.md#actorlimits), which is 1 CPU and 1Gi of memory when it is unset.
 Unlike a pod's request, an actor's whole size is reserved on an Agent Substrate worker while the actor runs.
+An actor larger than every worker that its worker selector picks fails its step at once, with a message that names its size, instead of waiting for room.
 
 How a step finds its actor:
 
@@ -308,31 +309,60 @@ A new actor is created, or forked, while argo-agent starts, so Agent Substrate's
 `argoexec`, from `actors.substrate.executorImage` or else the workflow controller's executor image, runs in every actor and pulls the actor's steps from argo-agent through Agent Substrate's egress gateway, which attaches a signed actor identity to each request.
 argo-agent hands a step only to the actor it was meant for, in the atespace recorded for it, and keeps only the outputs the template declares.
 Actors reach argo-agent through the namespace's headless Service `argo-agents`, which the workflow controller creates the first time an actor step runs in the namespace, and never changes or deletes.
-The hop from the gateway to argo-agent is plain HTTP inside the cluster; the optional NetworkPolicy in the per-namespace manifest admits only the egress gateway pods to it, if your CNI enforces NetworkPolicy.
 argo-agent keeps running while the workflow waits, for example at an approval, and until the workflow's actors are deleted.
+
+### Security of the actor port
+
+argo-agent accepts on its actor port only actor tokens, which are short-lived, scoped to one workflow, and checked against the atespace recorded for the step.
+From Agent Substrate v1.1.0, workers can send traffic only to the egress gateway and to DNS, so actors reach argo-agent only through the gateway.
+The hop from the gateway to argo-agent is plain HTTP inside the cluster.
+If you want more, and your CNI enforces NetworkPolicy, admit only your egress gateway to argo-agent's actor port, 8080, in each namespace mapped to an atespace.
+For example, this NetworkPolicy admits Agent Substrate's default egress gateway; its namespace and pod labels depend on the gateway you install:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: argo-agents
+spec:
+  podSelector:
+    matchLabels:
+      workflows.argoproj.io/actor-agent: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ate-system
+          podSelector:
+            matchLabels:
+              app: atenet-egress
+      ports:
+        - port: 8080
+          protocol: TCP
+```
 
 ## Configuring Agent Substrate
 
 These steps are for the cluster administrator.
 Every key is described in the [`workflow-controller-configmap` reference](workflow-controller-configmap.md#actorsconfig).
 
-1. Use a Kubernetes version that Agent Substrate v1.0.0 supports and that serves the `ClusterTrustBundle` API at `certificates.k8s.io/v1`: 1.37 or later, or an earlier version with the `ClusterTrustBundle` and `ClusterTrustBundleProjection` feature gates.
+1. Use a Kubernetes version that Agent Substrate v1.1.0 supports and that serves the `ClusterTrustBundle` API at `certificates.k8s.io/v1`: 1.37 or later, or an earlier version with the `ClusterTrustBundle` and `ClusterTrustBundleProjection` feature gates.
    Agent Substrate's pod identities also need the `PodCertificateRequest` API: on a version that does not serve it, enable the `PodCertificateRequest` feature gate and the `certificates.k8s.io/v1beta1` API (`--runtime-config=certificates.k8s.io/v1beta1=true` on the API server).
-2. Install Agent Substrate v1.0.0 with its egress gateway and identity provider.
+2. Install Agent Substrate v1.1.0 or later with its egress gateway and identity provider.
    Create an atespace for each namespace whose workflows may run actor steps, and make the workflow controller's ServiceAccount an `editor` of it in the atespace's access policy.
    By default each namespace's actors live in the atespace of the same name; see [Atespaces](#atespaces) to map them otherwise.
    Don't share an atespace with another user of the same Agent Substrate: Agent Substrate does not isolate the actors of one atespace from each other.
    Never reuse the name of a deleted atespace.
+   The namespaces need no manifest of their own: the workflow controller creates the headless Service `argo-agents` in each namespace itself, with `create` on Services from its install manifest; without that permission, actor steps fail and say so.
 3. Label the workflow controller's namespace `ate.dev/api-access=true`, so that Agent Substrate admits the controller to its control API.
 4. Give the workflow controller Deployment a projected ServiceAccount token with audience `api.ate-system.svc`, and the trust bundle of Agent Substrate's control API, as a projected `ClusterTrustBundle` of signer `servicedns.podcert.ate.dev/identity` with the label `podcert.ate.dev/canarying: live`.
    The workflow controller also gives argo-agent pods the issuer's trust bundle this way.
 5. Push the `argoexec` image to a registry Agent Substrate can pull from, and pin it by digest in `actors.substrate.executorImage`.
    Without `executorImage`, actors use the workflow controller's executor image (`--executor-image`), which must then be pinned by digest; otherwise actor templates are unavailable, and the node's message says why.
    The image is used as given: tags are not resolved to digests.
-6. Optionally, and recommended if your CNI enforces NetworkPolicy, apply the [per-namespace manifest](https://github.com/argoproj/argo-workflows/blob/main/manifests/actors) to each namespace mapped to an atespace, for example `kubectl apply -n argo -k manifests/actors`.
-   Its NetworkPolicy admits only the egress gateway to argo-agent; it names the gateway's namespace and pod labels, `ate-system` and `app: atenet-egress`.
-   The workflow controller creates the headless Service `argo-agents` in each namespace itself, with `create` on Services from its install manifest; without that permission, actor steps fail and say so.
-7. Set `actors` in the `workflow-controller-configmap`:
+6. Set `actors` in the `workflow-controller-configmap`:
 
     ```yaml
     apiVersion: v1
@@ -355,6 +385,14 @@ Every key is described in the [`workflow-controller-configmap` reference](workfl
     The workflow controller applies a changed `actors` key without a restart.
     A changed key that parses but cannot be used is not applied: the controller keeps the last good one, logs an error, and records a Warning event on its ConfigMap.
     A changed key that does not parse, for example with an unknown key, stops the workflow controller, as for any other key.
+
+### Upgrading Agent Substrate
+
+Upgrade Agent Substrate to v1.1.0 or later before you turn actor templates on, or, if they are on, before you upgrade Argo Workflows: the workflow controller sends requests that Agent Substrate v1.0 refuses.
+Follow Agent Substrate's [upgrade guide](https://github.com/agent-substrate/substrate/blob/v1.1.0/docs/guides/upgrade.md).
+While Agent Substrate's control plane rolls from v1.0 to v1.1, actor steps can fail.
+An actor suspended before an in-place upgrade of Agent Substrate can resume with its files but without its memory and running processes, and Argo Workflows cannot detect it.
+Let workflows with actor steps finish, or stop them, before you upgrade Agent Substrate in place.
 
 ### Atespaces
 

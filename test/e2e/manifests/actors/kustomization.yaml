@@ -2,8 +2,7 @@
 # the test-actors matrix entry. Deploys the fake (test/e2e/fakesubstrate),
 # which Tilt builds for this profile, sets `actors` in the workflow
 # controller ConfigMap, gives the controller the fake's CA and a projected
-# token. The controller creates the argo-agents Service; manifests/actors, the
-# NetworkPolicy, is left out, as the fake is the gateway. Tilt applies
+# token. The controller creates the argo-agents Service. Tilt applies
 # cluster-trust-bundle.yaml, the issuer's CA for argo-agent, on its own:
 # kustomize would give it a namespace.
 apiVersion: kustomize.config.k8s.io/v1beta1
