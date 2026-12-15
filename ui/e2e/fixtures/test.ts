@@ -1,8 +1,11 @@
 import {test as base} from '@playwright/test';
 
+import {ApiDocsPage} from '../pages/api-docs-page';
 import {ConfirmDialog} from '../pages/confirm-dialog';
 import {CronWorkflowPage} from '../pages/cron-workflow-page';
 import {LoginPage} from '../pages/login-page';
+import {UserInfoPage} from '../pages/user-info-page';
+import {StatusBadgeWidget, WorkflowGraphWidget} from '../pages/widgets';
 import {WorkflowDetailsPage} from '../pages/workflow-details-page';
 import {WorkflowListPage} from '../pages/workflow-list-page';
 import {WorkflowLogsPanel} from '../pages/workflow-logs-panel';
@@ -11,10 +14,14 @@ import {ApiClient} from './api';
 
 interface Fixtures {
     api: ApiClient;
+    apiDocsPage: ApiDocsPage;
     confirmDialog: ConfirmDialog;
     cronWorkflowPage: CronWorkflowPage;
     loginPage: LoginPage;
+    statusBadgeWidget: StatusBadgeWidget;
+    userInfoPage: UserInfoPage;
     workflowDetailsPage: WorkflowDetailsPage;
+    workflowGraphWidget: WorkflowGraphWidget;
     workflowListPage: WorkflowListPage;
     workflowLogsPanel: WorkflowLogsPanel;
     workflowTemplatePage: WorkflowTemplatePage;
@@ -40,6 +47,9 @@ export const test = base.extend<Fixtures>({
         await use(api);
         await api.cleanup();
     },
+    apiDocsPage: async ({page}, use) => {
+        await use(new ApiDocsPage(page));
+    },
     confirmDialog: async ({page}, use) => {
         await use(new ConfirmDialog(page));
     },
@@ -49,8 +59,17 @@ export const test = base.extend<Fixtures>({
     loginPage: async ({page}, use) => {
         await use(new LoginPage(page));
     },
+    statusBadgeWidget: async ({page}, use) => {
+        await use(new StatusBadgeWidget(page));
+    },
+    userInfoPage: async ({page}, use) => {
+        await use(new UserInfoPage(page));
+    },
     workflowDetailsPage: async ({page}, use) => {
         await use(new WorkflowDetailsPage(page));
+    },
+    workflowGraphWidget: async ({page}, use) => {
+        await use(new WorkflowGraphWidget(page));
     },
     workflowListPage: async ({page}, use) => {
         await use(new WorkflowListPage(page));
