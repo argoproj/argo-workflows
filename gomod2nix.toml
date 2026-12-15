@@ -365,11 +365,11 @@ schema = 3
     version = "v1.3.0"
     hash = "sha256-tF8t3VcV71jQ4jbPL91BwR59AKDpUAFV1waIKzkXJu8="
   [mod."github.com/go-openapi/jsonpointer"]
-    version = "v1.0.3"
-    hash = "sha256-S23gBcFTcp8qz/6eRBtIakY6wOivCNcEyISp3EwdJm8="
+    version = "v1.0.4"
+    hash = "sha256-mSKJpSJsBTxu1GkSumiE9D5t2rlBSpKx3LGn6keKVGo="
   [mod."github.com/go-openapi/jsonreference"]
-    version = "v1.0.3"
-    hash = "sha256-50z6EJ4vivQBJtJYj/PX2+947WQL6CSyUYWqjQHRgio="
+    version = "v1.0.4"
+    hash = "sha256-TWOmVwGOLlowbQxLoVcbAfoen4uCMCjpksyNKoKKfM0="
   [mod."github.com/go-openapi/swag"]
     version = "v0.29.2"
     hash = "sha256-irSMBMl09cLihVKo7RvQYuKWaL3Y1CLEGXemLiRonrs="
