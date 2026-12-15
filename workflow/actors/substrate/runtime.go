@@ -21,6 +21,9 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/labels"
 
 	"github.com/argoproj/argo-workflows/v4/config"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
@@ -365,8 +368,16 @@ func (r *Runtime) run(ctx context.Context, namespace string, ref objectRef, a *a
 		res.Message = fmt.Sprintf("waiting for the actor to finish %s", stateVerb(state))
 		return res, nil
 	}
-	resp, err := r.client.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: ref.proto()})
+	resp, err := r.client.ResumeActor(ctx, &ateapi.ResumeActorRequest{
+		Actor:   ref.proto(),
+		Options: &ateapi.ResumeActorRequest_Options{Uid: a.GetMetadata().GetUid(), Version: a.GetMetadata().GetVersion()},
+	})
 	if err != nil {
+		if isCode(err, codes.FailedPrecondition) {
+			if now, getErr := r.getActor(ctx, ref); getErr == nil && now.GetStatus().GetState() == ateapi.ActorState_ACTOR_STATE_SUSPENDED {
+				return res, r.unplaceable(ctx, ref, now, err)
+			}
+		}
 		return res, r.explain(ctx, ref, fmt.Errorf("resume actor %s: %w", ref, err))
 	}
 	if resp.GetActor().GetStatus().GetState() != ateapi.ActorState_ACTOR_STATE_RUNNING {
@@ -375,6 +386,26 @@ func (r *Runtime) run(ctx context.Context, namespace string, ref objectRef, a *a
 	}
 	res.Ready = true
 	return res, nil
+}
+
+// unplaceable returns the error for an actor that Agent Substrate refused to
+// resume with FailedPrecondition and left suspended, as when it is larger
+// than every worker its worker selector picks. The error is not transient,
+// and names the actor's size and worker selector, from its actor template.
+func (r *Runtime) unplaceable(ctx context.Context, ref objectRef, a *ateapi.Actor, refusal error) error {
+	reason := status.Convert(refusal).Message()
+	t, err := r.client.GetActorTemplate(ctx, &ateapi.GetActorTemplateRequest{ActorTemplate: a.GetActorTemplate()})
+	if err != nil {
+		return fmt.Errorf("actor %s cannot be resumed: %s", ref, reason)
+	}
+	limits := t.GetResources().GetLimits()
+	cpu := resource.NewMilliQuantity(limits.GetCpuMillicores(), resource.DecimalSI)
+	memory := resource.NewQuantity(limits.GetMemoryBytes(), resource.BinarySI)
+	workers := "any worker"
+	if selector := t.GetWorkerSelector().GetMatchLabels(); len(selector) > 0 {
+		workers = "workers labelled " + labels.Set(selector).String()
+	}
+	return fmt.Errorf("actor %s, of %s CPU and %s memory, cannot be resumed on %s: %s", ref, cpu, memory, workers, reason)
 }
 
 func stateVerb(state ateapi.ActorState) string {
@@ -443,6 +474,11 @@ func (r *Runtime) ensureEgressPolicy(ctx context.Context, namespace string, ref 
 // checkpoint or fork of the idle actor finds it stored. An asynchronous
 // suspend would leave the snapshot on its node until atelet's upload delay
 // (5 minutes by default) has passed, and both would wait for that.
+//
+// It reads the actor first and suspends it only if it still has the uid and
+// version read, so an actor deleted and created again under the same name,
+// or changed by another call, is not suspended: Agent Substrate answers
+// Aborted, which is retried.
 func (r *Runtime) Suspend(ctx context.Context, actor actors.ActorRef) error {
 	_, err := r.suspend(ctx, actor)
 	return err
@@ -453,7 +489,15 @@ func (r *Runtime) suspend(ctx context.Context, actor actors.ActorRef) (*ateapi.A
 	if err != nil {
 		return nil, err
 	}
-	resp, err := r.client.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref.proto(), Options: &ateapi.SuspendOptions{Mode: ateapi.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS}})
+	a, err := r.getActor(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.client.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref.proto(), Options: &ateapi.SuspendOptions{
+		Mode:    ateapi.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS,
+		Uid:     a.GetMetadata().GetUid(),
+		Version: a.GetMetadata().GetVersion(),
+	}})
 	if err != nil {
 		return nil, r.explain(ctx, ref, fmt.Errorf("suspend actor %s: %w", ref, err))
 	}
@@ -479,7 +523,9 @@ func (r *Runtime) Checkpoint(ctx context.Context, actor actors.ActorRef) (int64,
 
 // Revert implements actors.Runtime. Substrate reverts to the actor's latest
 // stored snapshot and takes no generation, so Revert first checks that the
-// latest snapshot is the checkpoint and is stored.
+// latest snapshot is the checkpoint and is stored, and reverts only if the
+// actor still has the uid and version it checked: if another call changed it
+// in between, Agent Substrate answers Aborted, and the retry checks again.
 func (r *Runtime) Revert(ctx context.Context, req actors.RevertRequest) error {
 	ref, err := r.ref(req.Actor)
 	if err != nil {
@@ -504,7 +550,10 @@ func (r *Runtime) Revert(ctx context.Context, req actors.RevertRequest) error {
 			return nil
 		}
 	}
-	_, err = r.client.RevertActor(ctx, &ateapi.RevertActorRequest{Actor: ref.proto()})
+	_, err = r.client.RevertActor(ctx, &ateapi.RevertActorRequest{
+		Actor:   ref.proto(),
+		Options: &ateapi.RevertActorRequest_Options{Uid: a.GetMetadata().GetUid(), Version: a.GetMetadata().GetVersion()},
+	})
 	if err != nil {
 		return r.explain(ctx, ref, fmt.Errorf("revert actor %s: %w", ref, err))
 	}

@@ -17,9 +17,12 @@ var unavailableCodes = []codes.Code{codes.Unavailable, codes.DeadlineExceeded}
 // transientCodes are the gRPC codes worth retrying with backoff:
 //   - ResourceExhausted: no worker has room for the actor (ResumeActor),
 //     which Agent Substrate returns at once instead of queueing the call.
+//     An actor larger than every worker its worker selector picks gets
+//     FailedPrecondition instead, which is not retried.
 //   - Unavailable: the control API, or a worker it needs, cannot be reached.
-//   - Aborted: a concurrent update won, or the worker went away; Agent
-//     Substrate says to retry.
+//   - Aborted: a concurrent update won, the worker went away, or the actor
+//     no longer has the uid or version a call was guarded with; Agent
+//     Substrate says to read the actor again and retry.
 //   - DeadlineExceeded: the call took longer than its context allowed.
 var transientCodes = []codes.Code{codes.ResourceExhausted, codes.Unavailable, codes.Aborted, codes.DeadlineExceeded}
 

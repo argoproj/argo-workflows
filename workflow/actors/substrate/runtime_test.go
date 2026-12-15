@@ -1,6 +1,7 @@
 package substrate
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -847,4 +849,160 @@ func TestStartPrepare(t *testing.T) {
 	require.NotNil(t, fork)
 	assert.Equal(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED, fork.GetStatus().GetState())
 	assert.Equal(t, "abc-fork-fork", fork.GetSourceTag().GetName())
+}
+
+// hooks runs a function before the next call of a method, as if another
+// caller changed the actor between the driver's read and its call.
+type hooks struct {
+	mu     sync.Mutex
+	before map[string]func()
+}
+
+func (h *hooks) set(method string, fn func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.before == nil {
+		h.before = map[string]func(){}
+	}
+	h.before[method] = fn
+}
+
+func (h *hooks) option() grpc.DialOption {
+	return grpc.WithChainUnaryInterceptor(func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		name := method[strings.LastIndex(method, "/")+1:]
+		h.mu.Lock()
+		fn := h.before[name]
+		delete(h.before, name)
+		h.mu.Unlock()
+		if fn != nil {
+			fn()
+		}
+		return invoker(ctx, method, req, reply, cc, opts...)
+	})
+}
+
+// TestGuardMismatchIsRetried checks that Suspend, Start and Revert guard
+// their call with the uid and version of the actor they read, and that a
+// call refused because another call changed the actor in between is
+// transient, and goes through when retried.
+func TestGuardMismatchIsRetried(t *testing.T) {
+	syncSuspend := &ateapi.SuspendOptions{Mode: ateapi.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS}
+	actorRef := &ateapi.ObjectRef{Atespace: atespace, Name: "abc-1"}
+	a := ref("abc-1")
+
+	t.Run("suspend", func(t *testing.T) {
+		h := &hooks{}
+		r, srv := newTestRuntime(t, testConfig(), h.option())
+		start(t, r, actors.StartRequest{Actor: a, Image: image})
+		h.set("SuspendActor", func() { require.NoError(t, srv.SetState(atespace, "abc-1", ateapi.ActorState_ACTOR_STATE_RUNNING)) })
+		err := r.Suspend(t.Context(), a)
+		require.ErrorContains(t, err, "is not at version")
+		assert.True(t, actors.IsTransient(err))
+		assert.Equal(t, ateapi.ActorState_ACTOR_STATE_RUNNING, srv.Actor(atespace, "abc-1").GetStatus().GetState())
+		require.NoError(t, r.Suspend(t.Context(), a))
+		assert.Equal(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED, srv.Actor(atespace, "abc-1").GetStatus().GetState())
+	})
+
+	t.Run("resume", func(t *testing.T) {
+		h := &hooks{}
+		r, srv := newTestRuntime(t, testConfig(), h.option())
+		h.set("ResumeActor", func() { require.NoError(t, srv.SetState(atespace, "abc-1", ateapi.ActorState_ACTOR_STATE_SUSPENDED)) })
+		_, err := r.Start(t.Context(), actors.StartRequest{Actor: a, Image: image})
+		require.ErrorContains(t, err, "is not at version")
+		assert.True(t, actors.IsTransient(err))
+		assert.Equal(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED, srv.Actor(atespace, "abc-1").GetStatus().GetState())
+		start(t, r, actors.StartRequest{Actor: a, Image: image})
+	})
+
+	t.Run("resume of an actor created again", func(t *testing.T) {
+		h := &hooks{}
+		r, srv := newTestRuntime(t, testConfig(), h.option())
+		start(t, r, actors.StartRequest{Actor: a, Image: image})
+		require.NoError(t, r.Suspend(t.Context(), a))
+		old := srv.Actor(atespace, "abc-1")
+		h.set("ResumeActor", func() {
+			_, err := srv.DeleteActor(t.Context(), &ateapi.DeleteActorRequest{Actor: actorRef})
+			require.NoError(t, err)
+			_, err = srv.CreateActor(t.Context(), &ateapi.CreateActorRequest{Actor: &ateapi.Actor{
+				Metadata:      &ateapi.ResourceMetadata{Atespace: atespace, Name: "abc-1"},
+				ActorTemplate: old.GetActorTemplate(),
+			}})
+			require.NoError(t, err)
+		})
+		_, err := r.Start(t.Context(), actors.StartRequest{Actor: a})
+		require.ErrorContains(t, err, "does not have uid "+old.GetMetadata().GetUid())
+		assert.True(t, actors.IsTransient(err))
+		assert.Equal(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED, srv.Actor(atespace, "abc-1").GetStatus().GetState(), "the new actor is not resumed")
+	})
+
+	t.Run("revert", func(t *testing.T) {
+		h := &hooks{}
+		r, srv := newTestRuntime(t, testConfig(), h.option())
+		ctx := t.Context()
+		start(t, r, actors.StartRequest{Actor: a, Image: image})
+		gen, stored, err := r.Checkpoint(ctx, a)
+		require.NoError(t, err)
+		require.True(t, stored)
+		start(t, r, actors.StartRequest{Actor: a})
+		// A suspend lands between Revert's check of the checkpoint and its
+		// call: unguarded, the call would revert to that suspend's snapshot.
+		h.set("RevertActor", func() {
+			_, suspendErr := srv.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: actorRef, Options: syncSuspend})
+			require.NoError(t, suspendErr)
+		})
+		err = r.Revert(ctx, actors.RevertRequest{Actor: a, Generation: gen})
+		require.ErrorContains(t, err, "is not at version")
+		assert.True(t, actors.IsTransient(err))
+		assert.Equal(t, int32(gen+1), latestSnapshot(srv.Actor(atespace, "abc-1")).GetGeneration(), "not reverted")
+		err = r.Revert(ctx, actors.RevertRequest{Actor: a, Generation: gen})
+		require.ErrorIs(t, err, actors.ErrGenerationMismatch)
+	})
+}
+
+func TestStartActorLargerThanWorkers(t *testing.T) {
+	cfg := testConfig()
+	cfg.Substrate.WorkerSelector = map[string]string{"workload": "argo"}
+	r, srv := newTestRuntime(t, cfg)
+	a := ref("abc-1")
+	req := actors.StartRequest{Actor: a, Image: image, Resources: actors.Resources{CPU: resource.MustParse("2"), Memory: resource.MustParse("4Gi")}}
+	srv.SetActorTooLarge(true)
+	_, err := r.Start(t.Context(), req)
+	require.EqualError(t, err, "actor team-a/abc-1, of 2 CPU and 4Gi memory, cannot be resumed on workers labelled workload=argo: the actor is larger than every eligible worker")
+	assert.False(t, actors.IsTransient(err), "the step fails at once")
+	assert.Equal(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED, srv.Actor(atespace, "abc-1").GetStatus().GetState())
+
+	srv.SetActorTooLarge(false)
+	start(t, r, req)
+
+	// A refusal because another call is changing the actor is retried.
+	h := &hooks{}
+	r, srv = newTestRuntime(t, cfg, h.option())
+	h.set("ResumeActor", func() { require.NoError(t, srv.SetState(atespace, "abc-1", ateapi.ActorState_ACTOR_STATE_REVERTING)) })
+	srv.FailNext("ResumeActor", status.Error(codes.FailedPrecondition, "AssignWorker prerequisite not met"))
+	_, err = r.Start(t.Context(), req)
+	require.Error(t, err)
+	assert.True(t, actors.IsTransient(err))
+	assert.NotContains(t, err.Error(), "cannot be resumed")
+}
+
+// TestAdminEgressCredentialURIOfLongestNames checks that the credential URI
+// of the longest namespace, Secret name and key that Kubernetes allows,
+// with dots in the key, is one Agent Substrate accepts.
+func TestAdminEgressCredentialURIOfLongestNames(t *testing.T) {
+	ns := strings.Repeat("n", 63)
+	label := strings.Repeat("s", 63)
+	name := label + "." + label + "." + label + "." + strings.Repeat("s", 61)
+	key := ".dockerconfigjson" + strings.Repeat("a..b", 59)
+	require.Len(t, name, 253)
+	require.Len(t, key, 253)
+	cfg := testConfig()
+	cfg.Substrate.Atespaces[ns] = atespace
+	cfg.Substrate.Egress = []config.SubstrateEgressRule{{Host: "llm.example.com", Credential: &config.SubstrateEgressCredential{
+		SecretKeyRef: config.SubstrateSecretKeyRef{Name: name, Key: key},
+	}}}
+	r, srv := newTestRuntime(t, cfg)
+	start(t, r, actors.StartRequest{Actor: actors.ActorRef{Namespace: ns, Name: "abc-1"}, Image: image})
+	rules := srv.EgressPolicy(atespace, "abc-1").GetRules()
+	require.Len(t, rules, 1)
+	assert.Equal(t, "ate-secret://k8s.io/default/"+ns+"/"+name+"/"+key, rules[0].GetHttps().GetEffects().GetReplaceHeaders()[0].GetCredentialUri())
 }
