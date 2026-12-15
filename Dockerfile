@@ -3,7 +3,7 @@ ARG GIT_COMMIT=unknown
 ARG GIT_TAG=unknown
 ARG GIT_TREE_STATE=unknown
 
-FROM golang:1.27.4-alpine3.23 AS builder
+FROM golang:1.27.5-alpine3.25 AS builder
 
 # libc-dev to build openapi-gen
 RUN apk update && apk add --no-cache \
@@ -37,9 +37,11 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 ####################################################################################################
 
-FROM node:20-alpine AS argo-ui
+FROM node:26-alpine AS argo-ui
 
-RUN apk update && apk add --no-cache git
+# Node.js 26 images no longer bundle yarn classic, which the UI uses.
+RUN apk update && apk add --no-cache git \
+  && npm install -g yarn@1.22.22
 
 COPY ui/package.json ui/yarn.lock ui/
 COPY hack/retry-download.sh /usr/local/bin/retry-download.sh
@@ -145,7 +147,7 @@ ENTRYPOINT [ "argo" ]
 
 ####################################################################################################
 
-FROM registry.k8s.io/kubectl:v1.36.3@sha256:6e4fce3c83651edb91b74bc67701c5cd263dd8aa3cd4254b1798d6425a5ab789 AS argo-workflows-crdinstaller
+FROM registry.k8s.io/kubectl:v1.37.4@sha256:ffa73f706fa1bd37dee6b5300670334b0275a8754ac263f7623b1ff51e219c21 AS argo-workflows-crdinstaller
 
 USER 8737
 
@@ -163,7 +165,7 @@ CMD [ "apply", "--server-side", "--force-conflicts", "-v=6", "-f", "/crds/full/"
 # the build context, so each binary is built exactly once. On change Tilt
 # rebuilds these (trivial COPY) and recreates the pod.
 
-FROM alpine:3.24 AS workflow-controller-dev
+FROM alpine:3.25 AS workflow-controller-dev
 RUN apk add --no-cache ca-certificates
 COPY hack/ssh_known_hosts /etc/ssh/
 COPY hack/nsswitch.conf /etc/
@@ -176,7 +178,7 @@ ENTRYPOINT [ "workflow-controller" ]
 
 ####################################################################################################
 
-FROM alpine:3.24 AS argocli-dev
+FROM alpine:3.25 AS argocli-dev
 RUN apk add --no-cache ca-certificates
 WORKDIR /home/argo
 COPY hack/ssh_known_hosts /etc/ssh/
@@ -189,7 +191,7 @@ ENTRYPOINT [ "argo" ]
 
 ####################################################################################################
 
-FROM alpine:3.24 AS argoexec-dev
+FROM alpine:3.25 AS argoexec-dev
 RUN apk add --no-cache ca-certificates mailcap
 COPY hack/ssh_known_hosts /etc/ssh/
 COPY hack/nsswitch.conf /etc/

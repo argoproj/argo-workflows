@@ -137,6 +137,7 @@ nav:
           - dag-and-steps-execution.md
           - node-field-selector.md
           - pod-restarts.md
+          - hot-workers.md
       - Status:
           - resource-duration.md
           - estimated-duration.md
@@ -309,6 +310,7 @@ nav:
       - artifact-plugin.md
       - static-code-analysis.md
       - stress-testing.md
+      - backporting-fixes.md
       - releasing.md
       - survey-data-privacy.md
   - Roadmap: roadmap.md

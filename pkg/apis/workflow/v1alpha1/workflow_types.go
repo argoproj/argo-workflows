@@ -877,6 +877,13 @@ type Template struct {
 	// +listType=atomic
 	// +optional
 	ResourceClaims []apiv1.PodResourceClaim `json:"resourceClaims,omitempty" protobuf:"bytes,47,rep,name=resourceClaims"`
+
+	// Pool runs this template's tasks on a pool of long-lived worker pods
+	// instead of a pod per task. Only container and script templates can be pooled.
+	// Experimental: it needs hotWorkers.enabled in the workflow controller configmap when the controller starts, and without it the template's nodes fail.
+	// See https://argo-workflows.readthedocs.io/en/latest/hot-workers/
+	// +optional
+	Pool *Pool `json:"pool,omitempty" protobuf:"bytes,48,opt,name=pool"`
 }
 
 // SetType will set the template object based on template type.
@@ -2664,6 +2671,11 @@ type NodeStatus struct {
 	// This prevents duplicate restart attempts when the controller processes the same failed pod multiple times.
 	// Cleared when the replacement pod starts running.
 	RestartingPodUID string `json:"restartingPodUID,omitempty" protobuf:"bytes,30,opt,name=restartingPodUID"`
+
+	// PooledTask records the task of a node whose template has a pool, which
+	// runs on a pool's worker pod instead of its own pod. Nil for other nodes.
+	// +optional
+	PooledTask *PooledTaskStatus `json:"pooledTask,omitempty" protobuf:"bytes,31,opt,name=pooledTask"`
 }
 
 // Completed is used to determine if this node can proceed
@@ -2910,6 +2922,17 @@ type S3Bucket struct {
 	//
 	// +kubebuilder:validation:Enum="";path;virtual-hosted
 	AddressingStyle string `json:"addressingStyle,omitempty" protobuf:"bytes,13,opt,name=addressingStyle"`
+
+	// TokenExpirationSeconds specifies the expiration time, in seconds, for the token
+	// obtained via AWS STS. It only applies to STS assumed-role credentials (when RoleARN is
+	// set) and STS web-identity credentials (when UseSDKCreds is set and web-identity
+	// environment variables are configured, e.g. EKS IRSA); it is forwarded as the STS
+	// DurationSeconds and must be between 900 and 43200 seconds, matching the AWS STS allowed
+	// range, otherwise the request is rejected. It has no effect on static credentials or
+	// other SDK-resolved credential providers.
+	// +kubebuilder:validation:Minimum=900
+	// +kubebuilder:validation:Maximum=43200
+	TokenExpirationSeconds *int32 `json:"tokenExpirationSeconds,omitempty" protobuf:"varint,14,opt,name=tokenExpirationSeconds"`
 }
 
 // S3EncryptionOptions used to determine encryption options during s3 operations
@@ -4282,6 +4305,8 @@ type MemoizationStatus struct {
 	Key string `json:"key" protobuf:"bytes,2,opt,name=key"`
 	// Cache is the name of the cache that was used
 	CacheName string `json:"cacheName" protobuf:"bytes,3,opt,name=cacheName"`
+	// MaxAge is the resolved maximum age used when saving this node's cache entry.
+	MaxAge string `json:"maxAge,omitempty" protobuf:"bytes,4,opt,name=maxAge"`
 }
 
 // Cache is the configuration for the type of cache to be used
@@ -4335,11 +4360,31 @@ func (ss *SemaphoreStatus) LockWaiting(holderKey, lockKey string, currentHolders
 	i, semaphoreWaiting := ss.GetWaiting(lockKey)
 	if i < 0 {
 		ss.Waiting = append(ss.Waiting, SemaphoreHolding{Semaphore: lockKey, Holders: currentHolders})
-	} else {
-		semaphoreWaiting.Holders = currentHolders
-		ss.Waiting[i] = semaphoreWaiting
+		return true
 	}
+	// Holders is a set of workflow keys. Lock backends do not return holders in a
+	// stable order; only a change in membership should be treated as a
+	// synchronization status change, or the controller persists and requeues the
+	// workflow while it keeps waiting.
+	if sameHolders(semaphoreWaiting.Holders, currentHolders) {
+		return false
+	}
+	semaphoreWaiting.Holders = currentHolders
+	ss.Waiting[i] = semaphoreWaiting
 	return true
+}
+
+// sameHolders reports whether a and b contain the same holder keys.
+// Order does not matter. A nil slice and an empty slice are the same.
+func sameHolders(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	left := slices.Clone(a)
+	right := slices.Clone(b)
+	slices.Sort(left)
+	slices.Sort(right)
+	return slices.Equal(left, right)
 }
 
 func (ss *SemaphoreStatus) LockAcquired(holderKey, lockKey string, currentHolders []string) bool {

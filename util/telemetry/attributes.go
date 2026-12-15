@@ -41,11 +41,15 @@ const (
 	AttribPodPhase                 string = `phase`
 	AttribPodRestartCondition      string = `condition`
 	AttribPodRestartReason         string = `reason`
+	AttribPoolHash                 string = `pool_hash`
+	AttribPoolName                 string = `pool_name`
+	AttribPoolNamespace            string = `namespace`
 	AttribQueueName                string = `queue_name`
 	AttribRecentlyStarted          string = `recently_started`
 	AttribRequestCode              string = `status_code`
 	AttribRequestKind              string = `kind`
 	AttribRequestVerb              string = `verb`
+	AttribRequeueTrigger           string = `trigger`
 	AttribTaskResultCompleted      string = `completed`
 	AttribTaskResultMarksCompleted string = `marks_completed`
 	AttribTaskResultName           string = `name`
