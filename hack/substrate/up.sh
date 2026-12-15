@@ -15,8 +15,10 @@
 #  5. writes the `actors:` workflow-controller config to
 #     dist/substrate/actors-config.yaml and prints it.
 #
-# Re-running it is safe. Needs docker, k3d, kubectl and Go. Tear down with
-# `make substrate-down`.
+# Re-running it at the same release is safe. It installs, and does not follow
+# Substrate's upgrade guide, so after a change of the pinned release, delete a
+# cluster it made before with `make substrate-down` first. Needs docker, k3d,
+# kubectl and Go. Tear down with `make substrate-down`.
 set -eu -o pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

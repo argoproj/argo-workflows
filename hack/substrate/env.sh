@@ -8,8 +8,8 @@
 # The Substrate release to install. The commit is the one the tag pointed at
 # when it was pinned; up.sh refuses a checkout whose HEAD differs, so a moved
 # tag is caught. Bump both together.
-SUBSTRATE_VERSION="${SUBSTRATE_VERSION:-v1.0.0}"
-SUBSTRATE_COMMIT="${SUBSTRATE_COMMIT:-b34fbee742906494b5eb4f1f36987176bf8770a4}"
+SUBSTRATE_VERSION="${SUBSTRATE_VERSION:-v1.1.0}"
+SUBSTRATE_COMMIT="${SUBSTRATE_COMMIT:-16a64bfcacc70d0c151d3a4be810fe87632f34a5}"
 SUBSTRATE_GIT_URL="${SUBSTRATE_GIT_URL:-https://github.com/agent-substrate/substrate.git}"
 # Release images, all tagged SUBSTRATE_VERSION. ate-setup pins each by digest.
 SUBSTRATE_IMAGE_REPO="${SUBSTRATE_IMAGE_REPO:-ghcr.io/agent-substrate/substrate}"
