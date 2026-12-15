@@ -139,6 +139,7 @@ nav:
           - pod-restarts.md
           - hot-workers.md
           - actor-template.md
+          - actor-template-getting-started.md
       - Status:
           - resource-duration.md
           - estimated-duration.md

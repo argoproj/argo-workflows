@@ -7,6 +7,8 @@ Workflow is the definition of a workflow resource
 <details markdown>
 <summary>Examples (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
@@ -518,6 +520,8 @@ WorkflowSpec is the specification of a Workflow.
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
@@ -1019,6 +1023,8 @@ CronWorkflowSpec is the specification of a CronWorkflow
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
@@ -1514,6 +1520,8 @@ Arguments to a template
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
 
 - [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
@@ -1956,6 +1964,8 @@ Template is a reusable and composable unit of execution in a workflow
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
@@ -2490,7 +2500,13 @@ ActorStatus records an actor the workflow is responsible for.
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 </details>
 
 ### Fields
@@ -2591,6 +2607,8 @@ Outputs hold parameters, artifacts, and results from a step
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
 
@@ -2891,6 +2909,8 @@ Parameter indicate a passed string parameter to a service template with an optio
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
 
@@ -3259,6 +3279,8 @@ ActorTemplate runs a command in an Agent Substrate actor instead of a pod. An ac
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
@@ -3560,6 +3582,8 @@ Inputs are the mechanism for passing parameters, artifacts, volumes from one tem
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
@@ -3953,6 +3977,8 @@ WorkflowStep is a reference to a template to execute in a series of step Note: C
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
 
 - [`artifact-disable-archive.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/artifact-disable-archive.yaml)
@@ -4167,6 +4193,8 @@ SuspendTemplate is a template subtype to suspend a workflow at a predetermined p
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
 
 - [`cron-workflow-multiple-schedules.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/cron-workflow-multiple-schedules.yaml)
@@ -4222,6 +4250,8 @@ ActorResources are an actor's CPU and memory.
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
@@ -4670,6 +4700,8 @@ ValueFrom describes a location in which to obtain the value to a parameter
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
 
 - [`arguments-parameters-from-configmap.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/arguments-parameters-from-configmap.yaml)
@@ -5069,6 +5101,8 @@ DataSource sources external data into a data template
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
@@ -5586,6 +5620,8 @@ SuppliedValueFrom is a placeholder for a value to be filled in directly, either 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`intermediate-parameters.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/intermediate-parameters.yaml)
 
 - [`suspend-template-outputs.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/suspend-template-outputs.yaml)
@@ -5644,6 +5680,8 @@ _No description available_
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
 
@@ -5775,6 +5813,8 @@ ObjectMeta is metadata that all persisted resources must have, which includes al
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
@@ -6291,6 +6331,8 @@ ResourceRequirements describes the compute resource requirements.
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
@@ -6973,6 +7015,8 @@ EnvVar represents an environment variable present in a Container.
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`buildkit-template.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/buildkit-template.yaml)
 
 - [`colored-logs.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/colored-logs.yaml)
@@ -7185,6 +7229,8 @@ Quantity is a fixed-point representation of a number. It provides convenient mar
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
@@ -7242,6 +7288,8 @@ SecretKeySelector selects a key of a Secret.
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`artifact-passing-explicit-plugin.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/artifact-passing-explicit-plugin.yaml)
 
@@ -7686,6 +7734,8 @@ ImageVolumeSource represents a image volume resource.
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
@@ -8262,6 +8312,8 @@ EnvVarSource represents a source for the value of an EnvVar.
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
+
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
 
 - [`arguments-parameters-from-configmap.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/arguments-parameters-from-configmap.yaml)
@@ -8538,6 +8590,8 @@ VolumeResourceRequirements describes the storage resource requirements for a vol
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 

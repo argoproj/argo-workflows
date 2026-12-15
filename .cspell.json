@@ -73,6 +73,7 @@
     "GOPATH",
     "goroutines",
     "govaluate",
+    "Groq",
     "grpcurl",
     "HEALTHZ",
     "heartbeated",

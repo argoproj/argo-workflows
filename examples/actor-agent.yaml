@@ -1,0 +1,152 @@
+# An agent that drafts, waits for a person's feedback, then revises, in one
+# Agent Substrate actor of key "agent". Its conversation with the model stays
+# in the actor while the workflow waits at "review", where the actor is
+# suspended and uses no compute. The answers come from a model, so they differ
+# from run to run.
+#
+# The agent calls an OpenAI-compatible chat completions endpoint. The API key
+# never enters the actor: the agent sends a placeholder, and Agent Substrate's
+# egress gateway replaces it with the key from a Secret, as the workflow
+# controller's ConfigMap says:
+#
+#   actors: |
+#     substrate:
+#       egress:
+#       - host: openrouter.ai              # the endpoint's host, over HTTPS
+#         credential:
+#           prefix: "Bearer "
+#           secretKeyRef:
+#             name: inference-api-key      # in the workflow's namespace
+#             key: token
+#
+# Agent Substrate's credential provider must be allowed to read that Secret.
+#
+# Then submit with the endpoint's host, path and a current model, e.g.:
+#
+#   argo submit actor-agent.yaml -p host=openrouter.ai \
+#     -p path=/api/v1/chat/completions -p model=<model>
+#
+# Other providers (host, path):
+#   Google Gemini   generativelanguage.googleapis.com, /v1beta/openai/chat/completions
+#   Groq            api.groq.com, /openai/v1/chat/completions
+#   OpenAI          api.openai.com, /v1/chat/completions
+#   Anthropic       api.anthropic.com, /v1/chat/completions
+#   Mistral         api.mistral.ai, /v1/chat/completions
+#
+# When the workflow waits at "review", read the draft in the UI, or with
+# `argo get @latest -o json`. Then give your feedback and resume:
+#
+#   argo node set @latest --node-field-selector displayName=review \
+#     -p feedback="Shorter, and in plain words."
+#   argo resume @latest
+#
+# Needs Agent Substrate: see
+# https://argo-workflows.readthedocs.io/en/latest/actor-template/
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: agent-
+  labels:
+    workflows.argoproj.io/no-test: "environment"
+  annotations:
+    workflows.argoproj.io/description: |
+      Drafts with a model in an actor, waits for feedback, then revises in the same conversation.
+spec:
+  entrypoint: main
+  arguments:
+    parameters:
+    - name: host
+      value: llm-gateway.example
+    - name: path
+      value: /v1/chat/completions
+    - name: model
+      value: your-model
+    - name: task
+      value: Write a three-line release note for a feature that runs workflow steps in long-lived sandboxes.
+  templates:
+  - name: main
+    steps:
+    - - name: draft
+        template: chat
+        arguments:
+          parameters:
+          - name: message
+            value: "{{workflow.parameters.task}}"
+    - - name: review
+        template: review
+    - - name: revise
+        template: chat
+        arguments:
+          parameters:
+          - name: message
+            value: "{{steps.review.outputs.parameters.feedback}}"
+  - name: chat
+    inputs:
+      parameters:
+      - name: message
+    actor:
+      # The first step creates the actor of key "agent"; the second finds it,
+      # with the conversation the first left in /work.
+      key: agent
+      image: python:3.14-alpine@sha256:fc403c2c50f4565c87acd31ec1c134cd3bbd7819a35f3018307515d7ed1f6c86
+      resources:
+        limits:
+          cpu: 250m
+          memory: 256Mi
+      # Through env, so quotes in the message or the feedback can't break the
+      # script.
+      env:
+      - name: MESSAGE
+        value: "{{inputs.parameters.message}}"
+      - name: ENDPOINT
+        value: "https://{{workflow.parameters.host}}{{workflow.parameters.path}}"
+      - name: MODEL
+        value: "{{workflow.parameters.model}}"
+      command: [python3]
+      source: |
+        import json, os, sys, urllib.error, urllib.request
+
+        os.makedirs("/work", exist_ok=True)
+        history = "/work/conversation.json"
+        messages = [{"role": "system", "content": "You are a concise technical writer."}]
+        if os.path.exists(history):
+            with open(history) as f:
+                messages = json.load(f)
+        messages.append({"role": "user", "content": os.environ["MESSAGE"]})
+
+        request = urllib.request.Request(
+            os.environ["ENDPOINT"],
+            data=json.dumps({"model": os.environ["MODEL"], "messages": messages}).encode(),
+            # The egress gateway replaces the placeholder with the real key.
+            headers={
+                "Authorization": "Bearer placeholder",
+                "Content-Type": "application/json",
+                "User-Agent": "argo-actor-agent",  # some providers block urllib's own
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                reply = json.load(response)["choices"][0]["message"]["content"]
+        except urllib.error.HTTPError as e:
+            sys.exit(f"{e}: {e.read().decode()}")
+
+        messages.append({"role": "assistant", "content": reply})
+        with open(history, "w") as f:
+            json.dump(messages, f)
+        with open("/tmp/reply.txt", "w") as f:
+            f.write(reply)
+        print(reply)
+    outputs:
+      parameters:
+      - name: reply
+        valueFrom:
+          path: /tmp/reply.txt
+  - name: review
+    suspend: {}
+    outputs:
+      parameters:
+      # `argo node set` or the UI supplies it; without one, the default is used.
+      - name: feedback
+        valueFrom:
+          default: Make it shorter.
+          supplied: {}

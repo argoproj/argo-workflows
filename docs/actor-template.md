@@ -16,6 +16,8 @@ The workflow's argo-agent pod keeps running during the wait (see [How actor step
 When the next step on a key is ready as the previous one ends, the actor runs it without being suspended in between.
 Keep work that does not need shared state on ordinary pods.
 
+To run actor templates on your own machine first, see [Try Actor Templates Locally](actor-template-getting-started.md).
+
 ## Requirements
 
 Actor templates need an installation of Agent Substrate v1.1.0 or later that your cluster administrator configures for the workflow controller.
@@ -67,7 +69,7 @@ A pod's requests are only a scheduling hint and its limits only cap its use, but
 Agent Substrate does not overcommit workers, so the sizes of the running actors bound how many fit on a worker, and a suspended actor holds none.
 The size also caps the actor: on gVisor it covers the whole sandbox, including gVisor's own processes.
 Allow about 128Mi of memory and little CPU for the executor in the actor, and size the actor as that plus what its step needs: 250m and 256Mi suit a small shell or Python step.
-The executor's share was measured with actors run as pods, where it peaked at about 90Mi, so it leaves out what gVisor's own processes use.
+On gVisor, a Python step in an actor of 256Mi was killed once it had allocated about 200Mi.
 An actor larger than every worker that its worker selector picks fails its step at once, with a message that names its size, instead of waiting for room.
 
 How a step finds its actor:
@@ -209,6 +211,9 @@ The other examples are runnable too:
 * [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml) builds a Go repository once, then tests its packages in parallel forks of the warm actor.
 * [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml) fails a first attempt after it has changed the actor's files, and the retry finds them reverted.
 * [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml) runs code in an actor that can reach only a host that [`actors.substrate.egress`](#configuring-agent-substrate) allows.
+* [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml) asks a model for a draft, waits for a person's feedback, then revises in the same conversation, with the API key kept out of the actor.
+
+Actors reach no host outside the cluster unless `actors.substrate.egress` allows it, so each example that needs some lists them at its top.
 
 With an agent in the image, the same patterns run an agent instead of a script.
 In these snippets `my-org/...` stands for your own images.
@@ -495,6 +500,10 @@ actors: |
 The gateway replaces the header only in a request that already carries it; it never adds one.
 Code in the actor must therefore send the header with a placeholder value, for example `Authorization: Bearer placeholder`, or `x-api-key: placeholder` for the rule above.
 A request without the header goes out with no credential.
+
+The gateway intercepts the TLS connections that egress rules allow, so programs in the actor must trust its certificate authority.
+`SSL_CERT_FILE` points at a bundle that holds it and the public ones, which Go, Python's standard library and OpenSSL's defaults read.
+Programs that don't read it need their own setting, for example `GIT_SSL_CAINFO="$SSL_CERT_FILE"` for git, `REQUESTS_CA_BUNDLE` for Python's `requests`, or `NODE_EXTRA_CA_CERTS` for Node.js.
 
 An actor step learns it has finished from its WorkflowTaskResult.
 Set the [`COMPLETED_REQUEUE_TIME_MS`](environment-variables.md#completed_requeue_time_ms) environment variable on the workflow controller, so the workflow moves on soon after a step finishes instead of at its next requeue, up to `DEFAULT_REQUEUE_TIME` (10 seconds) later.
