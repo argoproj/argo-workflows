@@ -625,19 +625,19 @@ func (s *s3client) getCheckedPartSize(path string, configuredPartSizeMiB int64) 
 	}
 	fileSize := fileStat.Size()
 	configuredPartSizeBytes := configuredPartSizeMiB * 1024 * 1024
-	if _, partSize, _, err := minio.OptimalPartInfo(fileSize, uint64(configuredPartSizeBytes)); err == nil {
+	_, partSize, _, partSizeErr := minio.OptimalPartInfo(fileSize, uint64(configuredPartSizeBytes))
+	if partSizeErr == nil {
 		return partSize, nil
-	} else {
-		logging.RequireLoggerFromContext(s.ctx).WithFields(logging.Fields{
-			"configuredPartSizeMiB": configuredPartSizeMiB,
-			"fileSize":              fileSize,
-		}).WithError(err).Warn(s.ctx, "Ignoring configured part size from env var because it cannot be used to upload this file.")
 	}
-	_, partSize, _, err := minio.OptimalPartInfo(fileSize, 0)
-	if err != nil {
-		return -1, nil
+	logging.RequireLoggerFromContext(s.ctx).WithFields(logging.Fields{
+		"configuredPartSizeMiB": configuredPartSizeMiB,
+		"fileSize":              fileSize,
+	}).WithError(partSizeErr).Warn(s.ctx, "Ignoring configured part size from env var because it cannot be used to upload this file.")
+	_, defaultPartSize, _, defaultPartErr := minio.OptimalPartInfo(fileSize, 0)
+	if defaultPartErr == nil {
+		return defaultPartSize, nil
 	}
-	return partSize, nil
+	return -1, nil
 }
 
 // PutFile puts a single file to a bucket at the specified key
