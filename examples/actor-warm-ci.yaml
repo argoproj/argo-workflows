@@ -2,8 +2,18 @@
 # clones a repository, downloads its modules and builds it in the actor of
 # key "toolchain", and each "test" step runs in a fork of that actor, with the
 # source, the module cache and the build cache already in place. The forks run
-# at the same time, and each is deleted when its step ends. Needs Agent
-# Substrate: see https://argo-workflows.readthedocs.io/en/latest/actor-template/
+# at the same time, and each is deleted when its step ends. The actors reach
+# only these hosts, which the workflow controller's ConfigMap allows with:
+#
+#   actors: |
+#     substrate:
+#       egress:
+#       - host: github.com
+#       - host: proxy.golang.org
+#       - host: sum.golang.org
+#
+# Needs Agent Substrate: see
+# https://argo-workflows.readthedocs.io/en/latest/actor-template/
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow
 metadata:
@@ -46,6 +56,8 @@ spec:
       command: [sh]
       source: |
         set -e
+        # git does not read SSL_CERT_FILE, which holds the egress gateway's CA.
+        export GIT_SSL_CAINFO="$SSL_CERT_FILE"
         git -c advice.detachedHead=false clone --depth 1 --branch v1.9.3 https://github.com/sirupsen/logrus /work/src
         cd /work/src
         go mod download

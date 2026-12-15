@@ -111,7 +111,7 @@ spec:
   sandboxClasses:
   - name: gvisor
   template:
-    # One actor per worker; these size the worker pod and cap each actor.
+    # These size the worker pod, and the actors on it share them.
     # The worker keeps some memory for itself, so it has more than the
     # default actor size of actors.limits (1 CPU, 1Gi): with exactly 1Gi no
     # worker has room for an actor.
