@@ -1,6 +1,7 @@
 package fakesubstrate
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -225,4 +226,132 @@ func TestLifecycle(t *testing.T) {
 	s.SetNoCapacity(true)
 	_, err = c.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: ref("a")})
 	assert.Equal(t, codes.ResourceExhausted, status.Code(err))
+}
+
+func TestGuards(t *testing.T) {
+	c, s := newClient(t)
+	ctx := t.Context()
+	get := func() *ateapi.Actor {
+		a, err := c.GetActor(ctx, &ateapi.GetActorRequest{Actor: ref("a")})
+		require.NoError(t, err)
+		return a
+	}
+	a := get()
+	uid, version := a.GetMetadata().GetUid(), a.GetMetadata().GetVersion()
+
+	// Without guards, as Substrate v1.0 calls are, nothing is checked.
+	resp, err := c.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref("a")})
+	require.NoError(t, err)
+	assert.Greater(t, resp.GetActor().GetMetadata().GetVersion(), version, "a change bumps the version")
+	_, err = c.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: ref("a")})
+	require.NoError(t, err)
+
+	// A stale version or another uid is refused with Aborted, before
+	// anything changes, also for a call that would change nothing.
+	a = get()
+	for name, call := range map[string]func(uid string, version int64) error{
+		"suspend": func(uid string, version int64) error {
+			_, callErr := c.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref("a"), Options: &ateapi.SuspendOptions{Uid: uid, Version: version}})
+			return callErr
+		},
+		"resume": func(uid string, version int64) error {
+			_, callErr := c.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: ref("a"), Options: &ateapi.ResumeActorRequest_Options{Uid: uid, Version: version}})
+			return callErr
+		},
+		"revert": func(uid string, version int64) error {
+			_, callErr := c.RevertActor(ctx, &ateapi.RevertActorRequest{Actor: ref("a"), Options: &ateapi.RevertActorRequest_Options{Uid: uid, Version: version}})
+			return callErr
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := get()
+			assert.Equal(t, codes.Aborted, status.Code(call("", before.GetMetadata().GetVersion()-1)), "stale version")
+			assert.Equal(t, codes.Aborted, status.Code(call("00000000-0000-0000-0000-999999999999", 0)), "another uid")
+			assert.Equal(t, before.GetMetadata().GetVersion(), get().GetMetadata().GetVersion(), "a refused call changes nothing")
+		})
+	}
+	assert.Equal(t, uid, a.GetMetadata().GetUid())
+
+	// Matching guards go through.
+	resp, err = c.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref("a"), Options: &ateapi.SuspendOptions{Uid: uid, Version: a.GetMetadata().GetVersion()}})
+	require.NoError(t, err)
+	a = resp.GetActor()
+	_, err = c.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: ref("a"), Options: &ateapi.ResumeActorRequest_Options{Uid: uid, Version: a.GetMetadata().GetVersion()}})
+	require.NoError(t, err)
+	a = get()
+	_, err = c.RevertActor(ctx, &ateapi.RevertActorRequest{Actor: ref("a"), Options: &ateapi.RevertActorRequest_Options{Uid: uid, Version: a.GetMetadata().GetVersion()}})
+	require.NoError(t, err)
+
+	// Every change to the actor bumps its version.
+	for name, change := range map[string]func(){
+		"crash":     func() { require.NoError(t, s.Crash("ns", "a", "boom")) },
+		"set state": func() { require.NoError(t, s.SetState("ns", "a", ateapi.ActorState_ACTOR_STATE_SUSPENDED)) },
+	} {
+		before := get().GetMetadata().GetVersion()
+		change()
+		assert.Greater(t, get().GetMetadata().GetVersion(), before, name)
+	}
+}
+
+func TestActorTooLarge(t *testing.T) {
+	c, s := newClient(t)
+	ctx := t.Context()
+	_, err := c.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref("a")})
+	require.NoError(t, err)
+	s.SetActorTooLarge(true)
+	_, err = c.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: ref("a")})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Equal(t, "the actor is larger than every eligible worker", status.Convert(err).Message())
+	assert.Equal(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED, s.Actor("ns", "a").GetStatus().GetState(), "the actor stays suspended")
+	s.SetActorTooLarge(false)
+	_, err = c.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: ref("a")})
+	require.NoError(t, err)
+}
+
+func TestCredentialURI(t *testing.T) {
+	c, _ := newClient(t)
+	ctx := t.Context()
+	long := "ate-secret://k8s.io/default/ns/" + strings.Repeat("a", 1024-len("ate-secret://k8s.io/default/ns/")+1)
+	for uri, valid := range map[string]bool{
+		"ate-secret://k8s.io/default/ns/name/key":               true,
+		"ate-secret://k8s.io/default/ns/name/.dockerconfigjson": true,
+		"ate-secret://k8s.io/default/ns/name/a..b":              true,
+		"ate-secret://k8s.io/a":                                 false,
+		"ATE-SECRET://k8s.io/default/ns/name/key":               false,
+		"https://k8s.io/default/ns/name/key":                    false,
+		"ate-secret://k8s.io/default/ns/name/key?":              false,
+		"ate-secret://k8s.io/default/ns/name/key#x":             false,
+		"ate-secret://k8s.io/default/ns/./key":                  false,
+		"ate-secret://k8s.io/default/ns/../key":                 false,
+		"ate-secret://k8s.io/default/ns/name/key/":              false,
+		"ate-secret://k8s.io/default//name/key":                 false,
+		"ate-secret://k8s.io/default/ns/na%2Fme/key":            false,
+		"ate-secret://K8S_IO/default/ns/name/key":               false,
+		"ate-secret://user@k8s.io/default/ns/name/key":          false,
+		"ate-secret://k8s.io:443/default/ns/name/key":           false,
+		long:        false,
+		long[:1024]: true,
+	} {
+		t.Run(uri[:min(len(uri), 64)], func(t *testing.T) {
+			_, err := c.CreateActorEgressPolicy(ctx, &ateapi.CreateActorEgressPolicyRequest{Actor: ref("a"), EgressPolicy: &ateapi.EgressPolicy{
+				Metadata: &ateapi.ResourceMetadata{Atespace: "ns", Name: "default"},
+				Rules: []*ateapi.EgressRule{{Https: &ateapi.HttpsRule{Hostnames: []string{"a.example.com"}, Effects: &ateapi.HttpRuleEffects{
+					ReplaceHeaders: []*ateapi.CredentialHeader{{Header: "Authorization", CredentialUri: uri}},
+				}}}},
+			}})
+			if valid {
+				// The policy exists after the first valid one.
+				assert.Contains(t, []codes.Code{codes.OK, codes.AlreadyExists}, status.Code(err))
+			} else {
+				assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			}
+		})
+	}
+	_, err := c.CreateActorEgressPolicy(ctx, &ateapi.CreateActorEgressPolicyRequest{Actor: ref("a"), EgressPolicy: &ateapi.EgressPolicy{
+		Metadata: &ateapi.ResourceMetadata{Atespace: "ns", Name: "default"},
+		Rules: []*ateapi.EgressRule{{Https: &ateapi.HttpsRule{Hostnames: []string{"a.example.com"}, Effects: &ateapi.HttpRuleEffects{
+			ReplaceHeaders: []*ateapi.CredentialHeader{{Header: "Authorization"}},
+		}}}},
+	}})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err), "no credential source")
 }

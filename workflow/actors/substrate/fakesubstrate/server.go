@@ -3,15 +3,19 @@
 //
 // It keeps actors, actor templates, tags, egress policies and atespaces, and
 // moves actors and their snapshots through Substrate's states. It refuses
-// what Substrate v1.0.0 refuses, with the same gRPC codes: each refusal names
+// what Substrate v1.1.0 refuses, with the same gRPC codes: each refusal names
 // the file of Substrate's source (under cmd/ateapi/internal/ or internal/)
-// that it copies. It implements only the calls the driver makes.
+// that it copies. It implements only the calls the driver makes. Every
+// change to an actor bumps its metadata.version, as Substrate's store does,
+// so the uid and version guards of SuspendActor, ResumeActor and RevertActor
+// work as on Substrate.
 package fakesubstrate
 
 import (
 	"context"
 	"fmt"
 	"net"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -52,6 +56,7 @@ type Server struct {
 	goldenError string
 	async       bool
 	noCapacity  bool
+	tooLarge    bool
 	token       string
 	errs        map[string][]error
 	calls       []string
@@ -160,8 +165,15 @@ func (s *Server) CompleteUploads() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.actors {
+		changed := false
 		for _, snap := range a.GetStatus().GetSnapshots() {
-			snap.DurableSnapshot.State = ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED
+			if snap.GetDurableSnapshot().GetState() != ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED {
+				snap.DurableSnapshot.State = ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED
+				changed = true
+			}
+		}
+		if changed {
+			changedActor(a)
 		}
 	}
 }
@@ -171,6 +183,14 @@ func (s *Server) SetNoCapacity(full bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.noCapacity = full
+}
+
+// SetActorTooLarge sets whether every actor is larger than every eligible
+// worker, so that ResumeActor refuses it and leaves it suspended.
+func (s *Server) SetActorTooLarge(tooLarge bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tooLarge = tooLarge
 }
 
 // RequireToken makes every call need this bearer token.
@@ -207,6 +227,7 @@ func (s *Server) Crash(atespace, actor, message string) error {
 	a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 	a.Status.Crash = &ateapi.ActorCrash{Message: message}
 	a.Status.WorkerAssignment = nil
+	changedActor(a)
 	return nil
 }
 
@@ -219,6 +240,7 @@ func (s *Server) SetState(atespace, actor string, state ateapi.ActorState) error
 		return fmt.Errorf("actor %s/%s not found", atespace, actor)
 	}
 	a.Status.State = state
+	changedActor(a)
 	return nil
 }
 
@@ -270,6 +292,33 @@ func names[V any](m map[key]V, atespace string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// changedActor records a change to a, as Substrate's store does on every
+// write.
+func changedActor(a *ateapi.Actor) {
+	a.Metadata.Version++
+}
+
+// guards is what preconditionOptions in controlapi/preconditions.go reads
+// from a call's options.
+type guards interface {
+	GetUid() string
+	GetVersion() int64
+}
+
+// checkGuards refuses a call whose uid or version guard does not match the
+// actor (controlapi/preconditions.go, checkActorPreconditions). An empty uid
+// and a zero version skip their check.
+func checkGuards(a *ateapi.Actor, g guards) error {
+	md := a.GetMetadata()
+	if uid := g.GetUid(); uid != "" && uid != md.GetUid() {
+		return status.Errorf(codes.Aborted, "Actor %s/%s does not have uid %s", md.GetAtespace(), md.GetName(), uid)
+	}
+	if v := g.GetVersion(); v != 0 && v != md.GetVersion() {
+		return status.Errorf(codes.Aborted, "Actor %s/%s is not at version %d, please retry", md.GetAtespace(), md.GetName(), v)
+	}
+	return nil
 }
 
 func (s *Server) uid() string {
@@ -580,7 +629,11 @@ func (s *Server) ResumeActor(_ context.Context, req *ateapi.ResumeActorRequest) 
 	if err != nil {
 		return nil, err
 	}
-	// controlapi/workflow_resume.go
+	// controlapi/workflow_resume.go: the guards are checked first, also for
+	// a running actor.
+	if err := checkGuards(a, req.GetOptions()); err != nil {
+		return nil, err
+	}
 	switch a.GetStatus().GetState() {
 	case ateapi.ActorState_ACTOR_STATE_RUNNING:
 		return &ateapi.ResumeActorResponse{Actor: proto.CloneOf(a)}, nil
@@ -588,6 +641,11 @@ func (s *Server) ResumeActor(_ context.Context, req *ateapi.ResumeActorRequest) 
 	default:
 		return nil, failedPrecondition("AssignWorker prerequisite not met for Actor: %s (got: %v, want %s)",
 			a.GetMetadata().GetName(), a.GetStatus().GetState(), ateapi.ActorState_ACTOR_STATE_SUSPENDED)
+	}
+	if s.tooLarge {
+		// controlapi/workflow_resume.go, assignWorkerAttempt: the actor
+		// stays suspended.
+		return nil, failedPrecondition("the actor is larger than every eligible worker")
 	}
 	if s.noCapacity {
 		return nil, status.Error(codes.ResourceExhausted, "no worker has room for the actor")
@@ -599,6 +657,7 @@ func (s *Server) ResumeActor(_ context.Context, req *ateapi.ResumeActorRequest) 
 		// A resume keeps the snapshot's files on the node.
 		snap.Locality = Node
 	}
+	changedActor(a)
 	return &ateapi.ResumeActorResponse{Actor: proto.CloneOf(a), Resumed: true}, nil
 }
 
@@ -609,7 +668,11 @@ func (s *Server) SuspendActor(_ context.Context, req *ateapi.SuspendActorRequest
 	if err != nil {
 		return nil, err
 	}
-	// controlapi/workflow_suspend.go
+	// controlapi/workflow_suspend.go: the guards are checked before an
+	// actor that is already suspended is returned as it is.
+	if err := checkGuards(a, req.GetOptions()); err != nil {
+		return nil, err
+	}
 	switch a.GetStatus().GetState() {
 	case ateapi.ActorState_ACTOR_STATE_SUSPENDED:
 		return &ateapi.SuspendActorResponse{Actor: proto.CloneOf(a)}, nil
@@ -627,6 +690,7 @@ func (s *Server) SuspendActor(_ context.Context, req *ateapi.SuspendActorRequest
 	prune(st, snap)
 	st.State = ateapi.ActorState_ACTOR_STATE_SUSPENDED
 	st.WorkerAssignment = nil
+	changedActor(a)
 	return &ateapi.SuspendActorResponse{Actor: proto.CloneOf(a)}, nil
 }
 
@@ -635,6 +699,10 @@ func (s *Server) RevertActor(_ context.Context, req *ateapi.RevertActorRequest) 
 	defer s.mu.Unlock()
 	a, err := s.actor(req.GetActor())
 	if err != nil {
+		return nil, err
+	}
+	// controlapi/workflow_revert.go, loadActorForRevert
+	if err := checkGuards(a, req.GetOptions()); err != nil {
 		return nil, err
 	}
 	st := a.GetStatus()
@@ -655,6 +723,7 @@ func (s *Server) RevertActor(_ context.Context, req *ateapi.RevertActorRequest) 
 	st.WorkerAssignment = nil
 	st.AssignedNode = ""
 	st.Crash = nil
+	changedActor(a)
 	return &ateapi.RevertActorResponse{Actor: proto.CloneOf(a)}, nil
 }
 
@@ -755,7 +824,10 @@ func (s *Server) CreateTag(_ context.Context, req *ateapi.CreateTagRequest) (*at
 		return nil, failedPrecondition("Actor %s holds no external snapshot to tag", a.GetMetadata().GetName())
 	}
 	// The snapshot is uploaded first if it is not yet stored.
-	snap.DurableSnapshot.State = ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED
+	if snap.GetDurableSnapshot().GetState() != ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED {
+		snap.DurableSnapshot.State = ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED
+		changedActor(a)
+	}
 	tagSnap := proto.CloneOf(snap)
 	tagSnap.Owner = ateapi.SnapshotOwner_SNAPSHOT_OWNER_TAG
 	tagSnap.Locality = ""
@@ -948,11 +1020,22 @@ func checkEffects(i int, effects *ateapi.HttpRuleEffects) error {
 			return invalid("egress_policy.rules[%d].effects.replace_headers.header: duplicate %q", i, h.GetHeader())
 		}
 		headers[name] = true
-		if (h.GetCredentialUri() != "") == (h.GetActorJwt() != nil) {
-			return invalid("egress_policy.rules[%d].effects.replace_headers: exactly one of credential_uri and actor_jwt must be set", i)
+		sources := 0
+		for _, set := range []bool{h.GetCredentialUri() != "", h.GetActorJwt() != nil, h.GetTokenExchange() != nil} {
+			if set {
+				sources++
+			}
 		}
-		if uri := h.GetCredentialUri(); uri != "" && !strings.HasPrefix(uri, "ate-secret://") {
-			return invalid("egress_policy.rules[%d].effects.replace_headers.credential_uri: %q must be ate-secret://<provider-class>/<provider-name>/<provider-specific-tail>", i, uri)
+		if sources != 1 {
+			return invalid("egress_policy.rules[%d].effects.replace_headers: exactly one of credential_uri, actor_jwt and token_exchange must be set", i)
+		}
+		if uri := h.GetCredentialUri(); uri != "" {
+			if len(uri) > maxCredentialURILength {
+				return invalid("egress_policy.rules[%d].effects.replace_headers.credential_uri: must have at most %d bytes", i, maxCredentialURILength)
+			}
+			if !validCredentialURI(uri) {
+				return invalid("egress_policy.rules[%d].effects.replace_headers.credential_uri: %q must be ate-secret://<provider-class>/<provider-name>/<provider-specific-tail>", i, uri)
+			}
 		}
 		if jwt := h.GetActorJwt(); jwt != nil {
 			if n := len(jwt.GetAudiences()); n < 1 || n > 16 {
@@ -964,6 +1047,37 @@ func checkEffects(i int, effects *ateapi.HttpRuleEffects) error {
 		}
 	}
 	return nil
+}
+
+// maxCredentialURILength is credential_uri's maxLength in ateapi.proto.
+const maxCredentialURILength = 1024
+
+// validCredentialURI accepts what apivalidation/egress_policy.go
+// (validCredentialURI) accepts: ate-secret:// in lowercase, a DNS subdomain
+// as host, and at least two path segments, none of them empty, "." or "..",
+// with no percent-encoding, query or fragment.
+func validCredentialURI(raw string) bool {
+	if !strings.HasPrefix(raw, "ate-secret://") || strings.ContainsAny(raw, "?#") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "ate-secret" || u.Host == "" || u.Host != u.Hostname() || u.User != nil || len(validation.IsDNS1123Subdomain(u.Host)) != 0 {
+		return false
+	}
+	p := u.EscapedPath()
+	if p != u.Path || !strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // validHostnamePattern accepts a lowercase DNS name, one with "*" as its
