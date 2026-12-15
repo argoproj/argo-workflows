@@ -928,6 +928,83 @@ func TestDeleteWorkflow(t *testing.T) {
 	})
 }
 
+func TestForceDeleteWorkflowPreconditions(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		mismatch           bool
+		replaceBeforePatch bool
+	}{
+		{name: "mismatched UID", mismatch: true},
+		{name: "replacement between lookup and patch", replaceBeforePatch: true},
+		{name: "matching preconditions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, ctx := getWorkflowServer(t)
+			client := auth.GetWfClient(ctx).(*v1alpha.Clientset)
+			const name = "hello-world-9tql2-test"
+			const namespace = "test"
+			wfClient := client.ArgoprojV1alpha1().Workflows(namespace)
+			wf, err := wfClient.Get(ctx, name, metav1.GetOptions{})
+			require.NoError(t, err)
+			uid, resourceVersion := wf.UID, wf.ResourceVersion
+			if tc.mismatch {
+				uid = "different-uid"
+			}
+			client.ClearActions()
+			client.PrependReactor("patch", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+				patch := action.(ktesting.PatchAction)
+				assert.Equal(t, ktypes.JSONPatchType, patch.GetPatchType())
+				assert.JSONEq(t, fmt.Sprintf(`[{"op":"test","path":"/metadata/uid","value":%q},{"op":"test","path":"/metadata/resourceVersion","value":%q},{"op":"add","path":"/metadata/finalizers","value":null}]`, uid, resourceVersion), string(patch.GetPatch()))
+				if tc.replaceBeforePatch {
+					replacement := wf.DeepCopy()
+					replacement.UID = "replacement-uid"
+					replacement.Finalizers = []string{"test/finalizer"}
+					require.NoError(t, client.Tracker().Update(action.GetResource(), replacement, namespace))
+					return false, nil, nil // Let the fake apply the JSON patch to the replacement.
+				}
+				patched := wf.DeepCopy()
+				patched.ResourceVersion = "new-resource-version"
+				patched.Finalizers = nil
+				return true, patched, nil
+			})
+			client.PrependReactor("delete", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+				opts := action.(ktesting.DeleteAction).GetDeleteOptions()
+				require.NotNil(t, opts.Preconditions)
+				require.NotNil(t, opts.Preconditions.UID)
+				require.NotNil(t, opts.Preconditions.ResourceVersion)
+				assert.Equal(t, uid, *opts.Preconditions.UID)
+				assert.Equal(t, "new-resource-version", *opts.Preconditions.ResourceVersion)
+				return true, nil, nil
+			})
+			preconditions := &metav1.Preconditions{UID: &uid, ResourceVersion: &resourceVersion}
+			_, err = server.DeleteWorkflow(ctx, &workflowpkg.WorkflowDeleteRequest{
+				Name: name, Namespace: namespace, Force: true,
+				DeleteOptions: k8sproto.DeleteOptionsFrom(&metav1.DeleteOptions{Preconditions: preconditions}),
+			})
+			assert.Equal(t, wf.ResourceVersion, *preconditions.ResourceVersion, "request options must not be mutated")
+			if tc.mismatch {
+				assert.Equal(t, codes.AlreadyExists, status.Code(err))
+				for _, action := range client.Actions() {
+					assert.False(t, action.Matches("patch", "workflows"))
+					assert.False(t, action.Matches("delete", "workflows"))
+				}
+			} else if tc.replaceBeforePatch {
+				require.Error(t, err)
+				for _, action := range client.Actions() {
+					assert.False(t, action.Matches("delete", "workflows"))
+				}
+				replacement, err := wfClient.Get(ctx, name, metav1.GetOptions{})
+				require.NoError(t, err)
+				assert.Equal(t, ktypes.UID("replacement-uid"), replacement.UID)
+				assert.Equal(t, []string{"test/finalizer"}, replacement.Finalizers)
+			} else {
+				require.NoError(t, err)
+				assert.True(t, client.Actions()[len(client.Actions())-1].Matches("delete", "workflows"))
+			}
+		})
+	}
+}
+
 func TestRetryWorkflow(t *testing.T) {
 	server, ctx := getWorkflowServer(t)
 	t.Run("Labelled", func(t *testing.T) {
