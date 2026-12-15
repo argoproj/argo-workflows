@@ -147,15 +147,38 @@ func (h *ArtifactDriver) Save(ctx context.Context, path string, outputArtifact *
 	if err != nil {
 		return err
 	}
-	req, url, err := h.buildPutRequest(ctx, f, outputArtifact)
-	if err != nil {
-		// The request never gets sent, so nothing else will close f.
+	// http.Client.Do closes the request body once the request is sent; this
+	// closes f where it never is, or where the body is http.NoBody. A second
+	// Close is harmless.
+	defer func() {
 		_ = f.Close()
+	}()
+	info, err := f.Stat()
+	if err != nil {
 		return err
 	}
-	// we set the GetBody func of the request in order to enable following 307 POST/PUT redirects, needed e.g. for webHDFS
-	req.GetBody = func() (io.ReadCloser, error) {
-		return os.Open(cleanPath)
+	size := info.Size()
+	// An empty file must use http.NoBody, since a zero ContentLength with a
+	// non-nil Body means unknown.
+	var body io.Reader = http.NoBody
+	if size > 0 {
+		body = f
+	}
+	req, url, err := h.buildPutRequest(ctx, body, outputArtifact)
+	if err != nil {
+		return err
+	}
+	if size > 0 {
+		// http.NewRequest only infers the length of in-memory bodies, so without
+		// this the file is sent chunked, which some servers (e.g. S3 pre-signed
+		// URLs) reject. The length comes from Stat, as in the S3 driver, so a
+		// pseudo-file whose Stat size is wrong (procfs, sysfs) won't upload
+		// correctly.
+		req.ContentLength = size
+		// we set the GetBody func of the request in order to enable following 307 POST/PUT redirects, needed e.g. for webHDFS
+		req.GetBody = func() (io.ReadCloser, error) {
+			return os.Open(cleanPath)
+		}
 	}
 	return h.doPutRequest(req, url, fmt.Sprintf("saving file %s", path))
 }
