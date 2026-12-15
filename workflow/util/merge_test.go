@@ -159,9 +159,7 @@ var blockedUserOverrideFields = map[string]bool{
 	"PodResources":                 true,
 	"ExecutorPlugins":              true,
 	"ResourceClaims":               true,
-	// Retain leaves actors that nothing deletes or counts: the template's
-	// author decides.
-	"ActorGC": true,
+	"ActorGC":                      true,
 }
 
 func TestValidateUserOverrides_AllowedFields(t *testing.T) {

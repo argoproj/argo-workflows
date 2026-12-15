@@ -16,9 +16,10 @@
 // Every request comes through Substrate's egress gateway, which replaces
 // its Authorization header with a token naming the actor
 // (actor/<atespace>/<name>). argo-agent verifies the token against the
-// issuer's keys, for its own per-workflow audience, hands a task only to
-// the actor in the scope the controller recorded for it, and drops it from the request: argo-agent's own calls to the
-// Kubernetes API carry only argo-agent's credentials.
+// issuer's keys, for its own per-workflow audience, and drops it from the
+// request: argo-agent's own calls to the Kubernetes API carry only
+// argo-agent's credentials. It hands a task only to the actor in the scope
+// the controller recorded for it.
 package actoragent
 
 import (
@@ -327,9 +328,8 @@ func (s *Server) nextTask(ctx context.Context, caller identity) (*actor.Task, er
 // returns the task, or nil if its result is already complete. The task
 // carries the absolute deadline the controller set when it dispatched it, so
 // a task offered again after a restart keeps its deadline. Its S3 artifacts
-// are given by
-// URLs signed now; a task whose artifacts can't be is failed with why, and
-// never reaches its actor.
+// are given by URLs signed now; a task whose artifacts can't be is failed
+// with why, and never reaches its actor.
 func (s *Server) handOut(ctx context.Context, nodeID string, at wfv1.ActorTask, tmpl wfv1.Template) (*actor.Task, error) {
 	result, err := s.store.createResult(ctx, common.NewTaskResult(s.cfg.Namespace, nodeID, s.cfg.WorkflowName, s.cfg.WorkflowUID, s.cfg.InstanceID))
 	if err != nil {

@@ -29,9 +29,9 @@ func TestUpdateConfigRejectsInvalidHotWorkers(t *testing.T) {
 	require.EqualError(t, controller.updateConfig(ctx), "hotWorkers.releaseReserveSeconds (30) must be less than hotWorkers.terminationGracePeriodSeconds (30)")
 }
 
-// TestUpdateConfigActors checks that the actors configuration no longer stops
-// the controller: an invalid one leaves actor templates unavailable with the
-// reason, and a valid one configures them.
+// TestUpdateConfigActors checks that an invalid actors configuration does not
+// stop the controller but leaves actor templates unavailable with the reason,
+// and that a valid one configures them.
 func TestUpdateConfigActors(t *testing.T) {
 	stubActorRuntime(t, func(*config.ActorsConfig) (actors.Runtime, error) { return fake.New(), nil })
 	ctx := logging.TestContext(t.Context())

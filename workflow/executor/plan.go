@@ -64,10 +64,9 @@ func (l Layout) String() string {
 // what other tasks left, then hands the task to main and waits for it. An
 // actor's executor clears the task's output paths of what an earlier step
 // left, refuses a task with an artifact it cannot load or save, prepares
-// it in its own directories, loads its
-// artifacts through the pre-signed URLs argo-agent gave it, runs its command
-// itself, and saves its output artifacts and its archived log through
-// their URLs. The template decides how outputs are collected.
+// it in its own directories, loads its artifacts through the pre-signed URLs
+// argo-agent gave it, runs its command itself, and saves its output
+// artifacts and its archived log through their URLs. The template decides how outputs are collected.
 func planFor(tmpl *wfv1.Template, layout Layout, inputPlugins []wfv1.ArtifactPluginName) Plan {
 	plan := Plan{
 		Prepare: []Stage{installArgoexec, stageFiles, loadArtifacts},

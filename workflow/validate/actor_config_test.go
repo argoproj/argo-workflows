@@ -71,7 +71,7 @@ func TestActorRuntimeFromConfigChecks(t *testing.T) {
 	}
 	const where = "templates.main.steps[0].create "
 	require.EqualError(t, submit(nil), where+errNoActorRuntime)
-	require.EqualError(t, submit(&config.ActorsConfig{}), where+errNoActorRuntime+": actors.substrate is required", "E1 carries the reason")
+	require.EqualError(t, submit(&config.ActorsConfig{}), where+errNoActorRuntime+": actors.substrate is required", "the error carries the reason")
 	require.NoError(t, submit(substrateConfig()))
 	unmapped := substrateConfig()
 	unmapped.Substrate.Atespaces = map[string]string{"team-x": "argo-team-x"}

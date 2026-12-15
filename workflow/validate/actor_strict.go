@@ -10,12 +10,12 @@ import (
 
 // StrictActorTemplates decodes each actor template of wf, a Workflow,
 // WorkflowTemplate or ClusterWorkflowTemplate as the API server stored it,
-// strictly, and refuses an unknown field. The
-// minimal CRDs keep unknown fields, so a field a later version adds to actor
-// templates or their retryStrategy would otherwise be stored, ignored, and
-// change meaning after an upgrade. argo submit and argo lint already decode
-// strictly; this covers kubectl create and kubectl apply. spec.actorGC is
-// decoded strictly too. Other templates are not checked.
+// strictly, and refuses an unknown field. The minimal CRDs keep unknown
+// fields, so a field a later version adds to actor templates or their
+// retryStrategy would otherwise be stored, ignored, and change meaning after
+// an upgrade. This covers kubectl create and kubectl apply; argo submit and
+// argo lint decode strictly themselves. spec.actorGC is decoded strictly too.
+// Other templates are not checked.
 func StrictActorTemplates(wf map[string]any) error {
 	spec, _ := wf["spec"].(map[string]any)
 	if gc, ok := spec["actorGC"]; ok && gc != nil {

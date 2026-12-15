@@ -1106,7 +1106,7 @@ func TestActorBackToBackStepWithRetryStrategyCheckpoints(t *testing.T) {
 }
 
 // A step that ends with no step running next in its actor suspends it in
-// the same operation, as before.
+// the same operation.
 func TestActorSuspendedWithoutNextStep(t *testing.T) {
 	h := newActorHarness(t, actorWorkflow(`
   - name: main

@@ -20,8 +20,8 @@ SUBSTRATE_CLUSTER="${SUBSTRATE_CLUSTER:-argo-substrate}"
 SUBSTRATE_CONTEXT="k3d-${SUBSTRATE_CLUSTER}"
 
 # The workflow namespace the e2e tests use, the atespace it maps to, and the
-# controller's ServiceAccount, which Substrate sees as one principal (design
-# §10.2) and which is granted `editor` in that atespace only.
+# controller's ServiceAccount, which Substrate sees as one principal and which
+# is granted `editor` in that atespace only.
 SUBSTRATE_E2E_NAMESPACE="${SUBSTRATE_E2E_NAMESPACE:-argo}"
 SUBSTRATE_ATESPACE="${SUBSTRATE_ATESPACE:-argo-e2e}"
 SUBSTRATE_CONTROLLER_SA="${SUBSTRATE_CONTROLLER_SA:-argo}"

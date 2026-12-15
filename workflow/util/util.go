@@ -881,12 +881,12 @@ func FormulateResubmitWorkflow(ctx context.Context, wf *wfv1.Workflow, memoized 
 		node.StartedAt = now
 		node.FinishedAt = now
 		if node.Type == wfv1.NodeTypePod || node.Type == wfv1.NodeTypeActor {
-			// A completed pod or actor step is memoized: it keeps its phase and outputs but
-			// becomes a placeholder that points at the node of the original
-			// workflow rather than expecting a pod or actor here. A failed
-			// step is only still here because the workflow carried on past
-			// it, through continueOn or a later attempt that succeeded, so it
-			// keeps its failure and its message.
+			// A completed pod or actor step is memoized: it keeps its phase
+			// and outputs but becomes a placeholder that points at the node
+			// of the original workflow rather than expecting a pod or actor
+			// here. A failed step is only still here because the workflow
+			// carried on past it, through continueOn or a later attempt that
+			// succeeded, so it keeps its failure and its message.
 			original := "original pod"
 			if node.Type == wfv1.NodeTypeActor {
 				original = "original actor step"

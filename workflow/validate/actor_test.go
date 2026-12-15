@@ -248,21 +248,21 @@ func TestActorStepResult(t *testing.T) {
 // actorPolicyCases.
 func TestActorTemplateChecks(t *testing.T) {
 	for name, c := range map[string]actorCase{
-		"E3 command": {
+		"command": {
 			func(wf *wfv1.Workflow) { tmplNamed(wf, "agent").Actor.Command = nil },
 			"templates.agent.actor.command is required",
 		},
-		"E4 image": {
+		"image": {
 			func(wf *wfv1.Workflow) { tmplNamed(wf, "agent").Actor.Key = "" },
 			"templates.agent.actor.image is required when the step has neither actor.key nor actor.forkFrom",
 		},
-		"E5 resources without image": {
+		"resources without image": {
 			func(wf *wfv1.Workflow) {
 				tmplNamed(wf, "agent").Actor.Resources.Limits = apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("1")}
 			},
 			"templates.agent.actor.resources can only be set with actor.image: the size is fixed when the actor is created",
 		},
-		"E5 resources on a fork": {
+		"resources on a fork": {
 			func(wf *wfv1.Workflow) {
 				a := tmplNamed(wf, "agent").Actor
 				a.Key, a.ForkFrom = "", "repo"
@@ -270,60 +270,60 @@ func TestActorTemplateChecks(t *testing.T) {
 			},
 			"templates.agent.actor.resources can only be set with actor.image",
 		},
-		"E6 forkFrom with image": {
+		"forkFrom with image": {
 			func(wf *wfv1.Workflow) {
 				a := tmplNamed(wf, "agent").Actor
 				a.Key, a.ForkFrom, a.Image = "copy", "repo", actorImage
 			},
 			"templates.agent.actor.image cannot be used with actor.forkFrom: a fork copies its source's image",
 		},
-		"E7 forkFrom equal to key": {
+		"forkFrom equal to key": {
 			func(wf *wfv1.Workflow) { tmplNamed(wf, "agent").Actor.ForkFrom = "repo" },
 			"templates.agent.actor.forkFrom must differ from actor.key",
 		},
-		"E8 image without digest": {
+		"image without digest": {
 			func(wf *wfv1.Workflow) { tmplNamed(wf, "create").Actor.Image = "alpine:3.24" },
 			`templates.create.actor.image "alpine:3.24" must be pinned by digest, for example alpine:3.24@sha256:<digest>`,
 		},
-		"E8 image with a short digest": {
+		"image with a short digest": {
 			func(wf *wfv1.Workflow) { tmplNamed(wf, "create").Actor.Image = "alpine@sha256:abc" },
 			`templates.create.actor.image "alpine@sha256:abc" must be pinned by digest, for example alpine@sha256:<digest>`,
 		},
-		"E11 automountServiceAccountToken": {
+		"automountServiceAccountToken": {
 			func(wf *wfv1.Workflow) { tmplNamed(wf, "agent").AutomountServiceAccountToken = new(true) },
 			"templates.agent.automountServiceAccountToken: true is not supported for actor templates: no token enters the sandbox",
 		},
-		"E12 claims": {
+		"claims": {
 			func(wf *wfv1.Workflow) {
 				tmplNamed(wf, "create").Actor.Resources.Claims = []apiv1.ResourceClaim{{Name: "c"}}
 			},
 			"templates.create.actor.resources: only cpu and memory are supported for actor templates, found claims",
 		},
-		"E15 output artifact": {
+		"output artifact": {
 			func(wf *wfv1.Workflow) {
 				tmplNamed(wf, "agent").Outputs.Artifacts = []wfv1.Artifact{{Name: "report", Path: "/tmp/r", ArtifactLocation: wfv1.ArtifactLocation{GCS: &wfv1.GCSArtifact{Key: "r"}}}}
 			},
 			"templates.agent.outputs.artifacts.report: gcs artifacts are not implemented yet for actor templates; only s3, and raw for inputs, are supported",
 		},
-		"E15 input artifact": {
+		"input artifact": {
 			func(wf *wfv1.Workflow) {
 				tmplNamed(wf, "agent").Inputs.Artifacts = []wfv1.Artifact{{Name: "src", Path: "/src", ArtifactLocation: wfv1.ArtifactLocation{Git: &wfv1.GitArtifact{Repo: "https://example.com/r.git"}}}}
 			},
 			"templates.agent.inputs.artifacts.src: git artifacts are not implemented yet for actor templates; only s3, and raw for inputs, are supported",
 		},
-		"E15 archiveLocation": {
+		"archiveLocation": {
 			func(wf *wfv1.Workflow) {
 				tmplNamed(wf, "agent").ArchiveLocation = &wfv1.ArtifactLocation{Azure: &wfv1.AzureArtifact{Blob: "b"}}
 			},
 			"templates.agent.archiveLocation: azure artifacts are not implemented yet for actor templates; only s3, and raw for inputs, are supported",
 		},
-		"E15 raw output artifact": {
+		"raw output artifact": {
 			func(wf *wfv1.Workflow) {
 				tmplNamed(wf, "agent").Outputs.Artifacts = []wfv1.Artifact{{Name: "report", Path: "/tmp/r", ArtifactLocation: wfv1.ArtifactLocation{Raw: &wfv1.RawArtifact{Data: "x"}}}}
 			},
 			"templates.agent.outputs.artifacts.report: raw artifacts are not implemented yet for actor templates",
 		},
-		"E15 http input artifact": {
+		"http input artifact": {
 			func(wf *wfv1.Workflow) {
 				tmplNamed(wf, "agent").Inputs.Artifacts = []wfv1.Artifact{{Name: "src", Path: "/src", ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: "http://example.com/x"}}}}
 			},
@@ -513,32 +513,32 @@ func TestActorRuntimeChecks(t *testing.T) {
 		assert.NoError(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil))
 	})
 
-	t.Run("E1 actor template not reachable from the entrypoint", func(t *testing.T) {
+	t.Run("actor template not reachable from the entrypoint", func(t *testing.T) {
 		wf := actorWorkflow()
 		tmplNamed(wf, "main").Steps = nil
 		tmplNamed(wf, "main").Container = &apiv1.Container{Image: "alpine"}
 		assert.ErrorContains(t, validateActor(t, wf, nil, Opts{ActorRuntime: unconfigured}), errNoActorRuntime)
 	})
 
-	t.Run("E2 namespace not mapped", func(t *testing.T) {
+	t.Run("namespace not mapped", func(t *testing.T) {
 		wf := actorWorkflow()
 		wf.Namespace = "team-x"
 		assert.ErrorContains(t, validateActor(t, wf, nil, submitOpts()), `actor templates are not available in namespace "team-x": it is not mapped to an atespace in actors.substrate.atespaces`)
 	})
 
-	t.Run("E13 cpu limit", func(t *testing.T) {
+	t.Run("cpu limit", func(t *testing.T) {
 		wf := actorWorkflow()
 		tmplNamed(wf, "create").Actor.Resources.Limits = apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("8")}
 		assert.ErrorContains(t, validateActor(t, wf, nil, submitOpts()), `templates.create.actor.resources.limits.cpu 8 exceeds the maximum actor size for namespace "team-a" (max cpu: 4)`)
 	})
 
-	t.Run("E13 memory request", func(t *testing.T) {
+	t.Run("memory request", func(t *testing.T) {
 		wf := actorWorkflow()
 		tmplNamed(wf, "create").Actor.Resources.Requests = apiv1.ResourceList{apiv1.ResourceMemory: resource.MustParse("16Gi")}
 		assert.ErrorContains(t, validateActor(t, wf, nil, submitOpts()), `templates.create.actor.resources.requests.memory 16Gi exceeds the maximum actor size for namespace "team-a" (max memory: 8Gi)`)
 	})
 
-	t.Run("E13 no cap", func(t *testing.T) {
+	t.Run("no cap", func(t *testing.T) {
 		wf := actorWorkflow()
 		tmplNamed(wf, "create").Actor.Resources.Limits = apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("64")}
 		rt := actorRuntime()

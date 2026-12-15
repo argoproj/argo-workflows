@@ -110,7 +110,6 @@ func TestActorsConfigIsParsedStrictly(t *testing.T) {
 		"{host: a.example.com, namespaces: [team-a]}",
 		"{host: a.example.com, credential: {credentialUri: ate-secret://k8s.io/default/a/b/c}}",
 		"{host: a.example.com, credential: {actorJwt: {audience: a.example.com}}}",
-		// The shape before the credential block.
 		"{host: a.example.com, header: {name: Authorization, secretKeyRef: {name: a, key: b}}}",
 	} {
 		_, err := parseActors(t, "substrate:\n  egress:\n  - "+rule+"\n")

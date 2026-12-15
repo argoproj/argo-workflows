@@ -165,9 +165,8 @@ func (woc *wfOperationCtx) restoreActor(ctx context.Context, rec *wfv1.ActorStat
 		woc.updated = true
 		log.WithField("generation", gen).Info(ctx, "Reverted the actor to its checkpoint")
 	case errors.As(err, &mismatch):
-		// Something else snapshotted the actor since the checkpoint: the
-		// step fails without further attempts, and the actor is left as the
-		// failure left it.
+		// Something else snapshotted the actor since the checkpoint: leave
+		// it as the failure left it.
 		message := fmt.Sprintf("cannot revert actor for key %q: its snapshot moved past the checkpoint taken before this step (expected generation %d, found %d)", rec.Key, gen, mismatch.Found)
 		log.Warn(ctx, message)
 		if parent != nil && !parent.Fulfilled() {

@@ -438,8 +438,8 @@ func (woc *wfOperationCtx) executeActor(ctx context.Context, nodeName string, te
 	if isNew && (tmpl.Actor.Key != "" || tmpl.Actor.ForkFrom != "") {
 		// The caller links a new node into the node graph only once it
 		// exists, and the check that steps sharing an actor are ordered
-		// (checkActorUse) walks that graph, so the node
-		// starts using its actor later in this operation, once linked.
+		// (checkActorUse) walks that graph, so the node starts using its
+		// actor later in this operation, once linked.
 		woc.deferredActorSteps = append(woc.deferredActorSteps, deferredActorStep{nodeName: nodeName, tmpl: tmpl, opts: opts})
 		return node, nil
 	}
@@ -713,7 +713,6 @@ func (woc *wfOperationCtx) actorStartFailed(ctx context.Context, node *wfv1.Node
 		started, requeueErr := woc.requeueIfTransientErr(ctx, err, node.Name)
 		return true, started, requeueErr
 	case errors.Is(err, actors.ErrAtespaceNotFound):
-		// The namespace is mapped, but its atespace does not exist.
 		return true, woc.errorActorNode(ctx, node, fmt.Sprintf("atespace %q for namespace %q does not exist", rec.Scope, woc.wf.Namespace)), nil
 	case errors.Is(err, actors.ErrNotFound) && req.RequireExisting:
 		rec.State = wfv1.ActorDeleted

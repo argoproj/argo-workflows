@@ -17,8 +17,8 @@ import (
 
 // A workflow with actors carries the workflows.argoproj.io/actors finalizer
 // until every actor it is responsible for is deleted, or released under
-// actorGC Retain: an actor is not a
-// Kubernetes object, so owner references cannot collect it. A completed
+// actorGC Retain: an actor is not a Kubernetes object, so owner references
+// cannot collect it. A completed
 // workflow is normally not reconciled again, so the workflow informer
 // treats one that still carries the finalizer as needing reconciliation
 // (controller.go), and operate deletes its actors right after it resolves
@@ -31,7 +31,7 @@ import (
 // period is over, and argo-agent is kept until then, so the interrupt
 // reaches the executor. An actor the controller cannot delete keeps the
 // finalizer: the runtime is gone or unreachable, or the actor's namespace
-// is now mapped to another atespace than the one recorded for it, where the
+// is mapped to another atespace than the one recorded for it, where the
 // controller makes no call. A Warning event on the workflow names the way
 // out: the workflows.argoproj.io/actors-abandon annotation, which releases
 // the finalizer and leaves the actors in the runtime.

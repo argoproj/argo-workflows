@@ -85,7 +85,6 @@ const ActorRuntimeNotConfiguredMessage = "actor templates are not available: the
 
 // ActorImageNotPinnedMessage refuses the actor image of template, which is
 // not pinned by digest.
-// Its example is the image cut at its "@".
 func ActorImageNotPinnedMessage(template, image string) string {
 	name, _, _ := strings.Cut(image, "@")
 	return fmt.Sprintf("templates.%s.actor.image %q must be pinned by digest, for example %s@sha256:<digest>", template, image, name)
@@ -278,10 +277,11 @@ func checkActorArtifactKind(path string, l *wfv1.ArtifactLocation) error {
 
 // checkActorRuntime runs the checks that depend on the controller's actor
 // runtime: that one is configured, that the namespace is mapped to an
-// atespace, and that the actor's size and worker pool are allowed. They are skipped when the runtime is unknown, as in
-// offline lint, and for WorkflowTemplates and ClusterWorkflowTemplates, which
-// may be stored before the runtime is set up. The namespace checks are
-// skipped when the namespace isn't known yet.
+// atespace, and that the actor's size and worker pool are allowed. They are
+// skipped when the runtime is unknown, as in offline lint, and for
+// WorkflowTemplates and ClusterWorkflowTemplates, which may be stored before
+// the runtime is set up. The namespace checks are skipped when the namespace
+// isn't known yet.
 func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error {
 	rt := tctx.ActorRuntime
 	if rt == nil || tctx.WorkflowTemplateValidation {
@@ -326,12 +326,12 @@ func (tctx *templateValidationCtx) checkActorPool(tmpl *wfv1.Template, namespace
 }
 
 // validateActorSteps runs the checks that need every template the workflow
-// runs, once they have all been validated, on a workflow with an actor
-// template only, so pod-only workflows are never refused for them:
-// spec.templateDefaults.actor. submitted
-// are the workflow specs the user wrote: the workflow's own and its
-// workflowTemplateRef's. workflowDefaults.spec.templateDefaults.actor is
-// dropped at config load instead.
+// runs, once they have all been validated. spec.templateDefaults.actor is
+// refused only on a workflow with an actor template, so pod-only workflows
+// are never refused for it. submitted are the workflow specs the user
+// wrote: the workflow's own and its workflowTemplateRef's.
+// workflowDefaults.spec.templateDefaults.actor is dropped at config load
+// instead.
 func (tctx *templateValidationCtx) validateActorSteps(submitted []*wfv1.WorkflowSpec) error {
 	for _, spec := range submitted {
 		if err := checkActorGC(spec.ActorGC); err != nil {

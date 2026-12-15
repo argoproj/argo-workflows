@@ -38,9 +38,10 @@ type Runtime interface {
 	// worker. Suspending a suspended actor does nothing.
 	Suspend(ctx context.Context, ref ActorRef) error
 	// Checkpoint suspends the actor, as Suspend does, and returns the
-	// generation of its snapshot, which is at least 1, and whether that snapshot is stored yet. An
-	// actor suspended outside Argo may hold a snapshot that is still being
-	// uploaded: call it again until stored is true. Revert later restores
+	// generation of its snapshot, which is at least 1, and whether that
+	// snapshot is stored yet. An actor suspended outside Argo may hold a
+	// snapshot that is still being uploaded: call it again until stored is
+	// true. Revert later restores
 	// that snapshot. Checkpointing an actor that is suspended and stored
 	// costs nothing.
 	Checkpoint(ctx context.Context, ref ActorRef) (generation int64, stored bool, err error)

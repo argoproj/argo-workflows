@@ -389,7 +389,7 @@ func TestActorsConfigReload(t *testing.T) {
 	rt, _ = controller.actorRuntime.get()
 	assert.Same(t, made[1], rt, "back to the configuration in use: nothing changes")
 
-	// The actors key goes: actor templates are no longer available.
+	// The actors key goes: actor templates are unavailable.
 	controller.Config.Actors = nil
 	require.NoError(t, controller.updateConfig(ctx))
 	rt, _ = controller.actorRuntime.get()

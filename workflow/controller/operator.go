@@ -446,11 +446,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			// Pooled nodes have no pods of their own either; their tasks are shut down through their pools.
 			woc.endPooledTasksOnShutdownOrDeadline(reconcileCtx)
 			woc.failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(reconcileCtx)
-			// Actor nodes have no pods either: their actors are polled, and the
-			// actors of the steps that finished are deleted or restored. A
-			// keyed actor is suspended at the end of the operation, unless a
-			// step that runs next has taken it over, including when the
-			// operation returns early.
+			// Actor nodes have no pods either: their actors are polled, and
+			// the actors of ended steps are settled at the end of the
+			// operation, including when it returns early.
 			defer woc.endActorStepsOnce(reconcileCtx)
 			woc.reconcileActors(reconcileCtx)
 			// Merge the results the agent reported in the WorkflowTaskSet for

@@ -104,7 +104,7 @@ const (
 	ActorCrashed   ActorState = "Crashed"
 	ActorDeleted   ActorState = "Deleted"
 	// ActorReleased is a keyed actor left suspended when its workflow
-	// completed, under actorGC Retain. Argo no longer tracks it.
+	// completed, under actorGC Retain. Argo does not track it.
 	ActorReleased ActorState = "Released"
 )
 

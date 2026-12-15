@@ -120,7 +120,7 @@ func TestActorAgentPodWithoutTrustBundle(t *testing.T) {
 	assert.False(t, slices.ContainsFunc(main.Env, func(e apiv1.EnvVar) bool { return e.Name == common.EnvVarInstanceID }), "no instance ID, no env var")
 }
 
-// A workflow without actor steps gets argo-agent as before: no actor flags,
+// A workflow without actor steps gets the usual argo-agent: no actor flags,
 // port, volume, label, hostname or subdomain.
 func TestAgentPodWithoutActorSteps(t *testing.T) {
 	wf := wfv1.MustUnmarshalWorkflow(httpwf)

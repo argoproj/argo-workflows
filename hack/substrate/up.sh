@@ -178,7 +178,7 @@ if ! grep -q "atespace: ${SUBSTRATE_ATESPACE}\$" <<< "${ns_policy}"; then
   kubectl -n ate-system rollout status deployment k8s-credential-provider --timeout=120s
 fi
 
-# 5. The controller config. Keys follow design §13 and config/actors.go; the
+# 5. The controller config. Keys follow config/actors.go; the
 # paths are where the controller Deployment must project the token and trust
 # bundle (see the comment block). The issuer is the one Substrate installed.
 issuer=$(kubectl -n ate-system get deployment ate-idp-server \

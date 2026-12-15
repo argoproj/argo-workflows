@@ -3,10 +3,9 @@
 //
 // Each actor is a Substrate actor in the atespace actors.substrate.atespaces
 // maps the workflow's namespace to, by default the namespace's own name,
-// created from an actor template the driver
-// derives from the image, the size and the namespace's settings, and named by
-// their hash, so actors that can share a template do. Every snapshot keeps
-// memory, processes and files.
+// created from an actor template the driver derives from the image, the size
+// and the namespace's settings, and named by their hash, so actors that can
+// share a template do. Every snapshot keeps memory, processes and files.
 //
 // The workflow controller makes its actor runtime with New when
 // `actors.substrate` is set.
@@ -471,9 +470,7 @@ func (r *Runtime) ensureEgressPolicy(ctx context.Context, namespace string, ref 
 
 // Suspend implements actors.Runtime. It suspends with synchronous
 // durability: the call returns once the snapshot is stored, so a later
-// checkpoint or fork of the idle actor finds it stored. An asynchronous
-// suspend would leave the snapshot on its node until atelet's upload delay
-// (5 minutes by default) has passed, and both would wait for that.
+// checkpoint or fork of the idle actor finds it stored.
 //
 // It reads the actor first and suspends it only if it still has the uid and
 // version read, so an actor deleted and created again under the same name,
