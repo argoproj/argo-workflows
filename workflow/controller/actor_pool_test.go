@@ -319,9 +319,10 @@ func TestActorPoolOneCallPerActor(t *testing.T) {
 }
 
 // A call returning queues the workflow at once, not after the workflow
-// queue's rate limit.
+// queue's rate limit. That limit is an hour here, so the requeues it delays,
+// such as the informer's on each status write, cannot arrive mid-test.
 func TestActorPoolQueuesWorkflow(t *testing.T) {
-	h := newActorHarness(t, ownSteps(1), pollHourly)
+	h := newActorHarness(t, ownSteps(1), pollHourly, &fixedItemIntervalRateLimiter{requeueTime: time.Hour})
 	h.readyForStarts()
 	for h.controller.wfQueue.Len() > 0 {
 		key, _ := h.controller.wfQueue.Get()

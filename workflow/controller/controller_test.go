@@ -183,7 +183,15 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 	{
 		wfc.metrics, testExporter, _ = metrics.CreateDefaultTestMetrics(ctx)
 		wfc.entrypoint = entrypoint.New(kube, wfc.Config.Images)
-		wfc.wfQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+		// A workqueue.TypedRateLimiter[string] option replaces the
+		// workflow queue's rate limiter.
+		var limiter = workqueue.DefaultTypedControllerRateLimiter[string]()
+		for _, opt := range options {
+			if v, ok := opt.(workqueue.TypedRateLimiter[string]); ok {
+				limiter = v
+			}
+		}
+		wfc.wfQueue = workqueue.NewTypedRateLimitingQueue(limiter)
 		wfc.wfArchiveQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.throttler = wfc.newThrottler()
 		wfc.rateLimiter = wfc.newRateLimiter()
