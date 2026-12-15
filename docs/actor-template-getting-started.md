@@ -182,7 +182,7 @@ You need an API key and the name of a model for an OpenAI-compatible chat comple
 | Anthropic | `api.anthropic.com` | `/v1/chat/completions` |
 | Mistral | `api.mistral.ai` | `/v1/chat/completions` |
 
-The provider's account usually needs credit: without it, OpenRouter answers `402` for every model whose name does not end in `:free`, and the free models are often rate limited (`429`).
+The provider's account may need credit: without it, OpenRouter answers `402` for paid models, and its free ones, whose names end in `:free`, can be rate limited (`429`).
 
 The key never enters the actor: Agent Substrate's egress gateway puts it in the request on its way out.
 Save the key in a Secret.
