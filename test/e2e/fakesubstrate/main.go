@@ -12,6 +12,10 @@
 //   - test controls, on :8081, which the tests reach through the API
 //     server's service proxy.
 //
+// Its TLS certificate, and the CA that signed it, are generated at start-up
+// and kept in a Secret, whose CA the workflow controller trusts; the CA is
+// also put in a ClusterTrustBundle, which argo-agent trusts (tls.go).
+//
 // It is a test double, not Agent Substrate: an actor's pod keeps running
 // while the actor is suspended, and a pod's death is reported as a crash.
 // Of an actor's state, only /work is kept across a revert or a fork: it is
@@ -83,8 +87,10 @@ func main() {
 	flag.StringVar(&o.issuer, "issuer", "https://fake-substrate.argo.svc:8443", "the actor token issuer's URL")
 	flag.StringVar(&o.gatewayURL, "gateway-url", "http://fake-substrate.argo.svc:3128", "the egress gateway URL actor pods use as their HTTP proxy")
 	flag.StringVar(&o.executorImage, "executor-image", "", "the image actor pods mount argoexec from, in place of the actor template's (empty keeps it)")
-	flag.StringVar(&o.certFile, "tls-cert", "/etc/fake-substrate/tls.crt", "the TLS certificate of the control API and the issuer")
-	flag.StringVar(&o.keyFile, "tls-key", "/etc/fake-substrate/tls.key", "the TLS key of the control API and the issuer")
+	flag.StringVar(&o.service, "service", "fake-substrate", "the Service whose DNS names the TLS certificate of the control API and the issuer is for")
+	flag.StringVar(&o.tlsSecret, "tls-secret", "fake-substrate-tls", "the Secret the TLS certificate and its CA are kept in, whose ca.crt the workflow controller trusts")
+	flag.StringVar(&o.trustBundle, "trust-bundle", "fake.ate.dev:issuer:e2e", "the ClusterTrustBundle of the CA, which argo-agent trusts the issuer with")
+	flag.StringVar(&o.trustBundleSigner, "trust-bundle-signer", "fake.ate.dev/issuer", "the ClusterTrustBundle's signer name")
 	flag.Parse()
 	if err := run(o); err != nil {
 		log.Fatal(err)
@@ -92,7 +98,8 @@ func main() {
 }
 
 type options struct {
-	namespace, atespaces, issuer, gatewayURL, executorImage, certFile, keyFile string
+	namespace, atespaces, issuer, gatewayURL, executorImage string
+	service, tlsSecret, trustBundle, trustBundleSigner      string
 }
 
 func run(o options) error {
@@ -109,7 +116,7 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
-	cert, err := tls.LoadX509KeyPair(o.certFile, o.keyFile)
+	cert, err := serverCertificate(ctx, kube, o, time.Now())
 	if err != nil {
 		return err
 	}

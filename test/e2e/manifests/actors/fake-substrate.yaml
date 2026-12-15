@@ -1,7 +1,11 @@
 # The fake Agent Substrate (test/e2e/fakesubstrate): control API, actor token
 # issuer, egress gateway and test controls in one pod, which runs each actor
 # as a pod in this namespace. The pod is the egress gateway, which reaches
-# argo-agent through the namespace's argo-agents Service.
+# argo-agent through the namespace's argo-agents Service. It generates its
+# TLS certificate at start-up: it keeps it, and its CA, in the Secret
+# fake-substrate-tls, whose CA the workflow controller trusts, and puts the
+# CA in the ClusterTrustBundle fake.ate.dev:issuer:e2e, which argo-agent
+# trusts.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -35,6 +39,21 @@ rules:
     verbs:
       - create
       - deletecollection
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - create
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    resourceNames:
+      - fake-substrate-tls
+    verbs:
+      - get
+      - update
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -44,6 +63,48 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: fake-substrate
+subjects:
+  - kind: ServiceAccount
+    name: fake-substrate
+---
+# Writing a ClusterTrustBundle of a signer needs attest on the signer.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: argo-e2e-fake-substrate
+rules:
+  - apiGroups:
+      - certificates.k8s.io
+    resources:
+      - clustertrustbundles
+    verbs:
+      - create
+  - apiGroups:
+      - certificates.k8s.io
+    resources:
+      - clustertrustbundles
+    resourceNames:
+      - fake.ate.dev:issuer:e2e
+    verbs:
+      - get
+      - update
+  - apiGroups:
+      - certificates.k8s.io
+    resources:
+      - signers
+    resourceNames:
+      - fake.ate.dev/issuer
+    verbs:
+      - attest
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: argo-e2e-fake-substrate
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: argo-e2e-fake-substrate
 subjects:
   - kind: ServiceAccount
     name: fake-substrate
@@ -107,11 +168,3 @@ spec:
             httpGet:
               path: /healthz
               port: 8081
-          volumeMounts:
-            - name: tls
-              mountPath: /etc/fake-substrate
-              readOnly: true
-      volumes:
-        - name: tls
-          secret:
-            secretName: fake-substrate-tls

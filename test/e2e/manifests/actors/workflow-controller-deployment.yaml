@@ -1,6 +1,9 @@
 # The fake Agent Substrate's CA and a projected token, at the paths
 # actors.substrate.caFile and tokenFile name, and COMPLETED_REQUEUE_TIME_MS,
-# so a workflow moves on soon after an actor step's result is written.
+# so a workflow moves on soon after an actor step's result is written. The
+# fake creates the CA's Secret at start-up: the Secret volume is not
+# optional, so the kubelet starts the controller only once the Secret, with
+# its ca.crt, exists.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
