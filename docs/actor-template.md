@@ -156,7 +156,7 @@ The UI's node panel of an actor step shows its actor's name, and its key when th
 ## Examples
 
 Plan, approve and implement in one actor.
-This is an abridged version of [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml), without its parameter, `resources` and outputs:
+This is an abridged version of [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml), without its parameter, `resources` and output:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -177,24 +177,66 @@ spec:
   - name: plan
     actor:
       key: session
-      image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+      image: golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
       command: [sh]
       source: |
-        mkdir -p /work
-        echo "the plan" > /work/plan.md
-        (while true; do date > /work/heartbeat; sleep 5; done) &
+        git clone --depth 1 --branch v1.9.3 https://github.com/sirupsen/logrus /work/src
+        cd /work/src
+        go get github.com/stretchr/testify@v1.9.0 && go mod tidy
+        git diff
   - name: approve
     suspend: {}
   - name: implement
     actor:
       key: session
+      workingDir: /work/src
       command: [sh]
       source: |
-        cat /work/plan.md /work/heartbeat
+        go test ./... && git commit -am "upgrade testify"
 ```
 
-The actor is suspended while the workflow waits at `approve`, and resumed, with the background process still running, for `implement`.
-The examples also include [a fan-out over forks](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-fork-fan-out.yaml) and [retries from a checkpoint](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml).
+The actor is suspended while the workflow waits at `approve`, and resumed for `implement`, which finds the uncommitted change and the module cache that `plan` left.
+
+The other examples are runnable too:
+
+* [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml) builds a Go repository once, then tests its packages in parallel forks of the warm actor.
+* [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml) fails a first attempt after it has changed the actor's files, and the retry finds them reverted.
+* [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml) runs code in an actor that can reach only a host that [`actors.substrate.egress`](#configuring-agent-substrate) allows.
+
+With an agent in the image, the same patterns run an agent instead of a script.
+In these snippets `my-org/...` stands for your own images.
+An agent proposes a fix, and applies it in the same actor, with its memory, once a person approves:
+
+```yaml
+- name: propose
+  actor:
+    key: ops
+    image: my-org/ops-agent@sha256:<digest>
+    command: [sh, -c, "agent ask 'Diagnose the failing deployment and propose a fix.'"]
+- name: approve
+  suspend: {}
+- name: apply
+  actor:
+    key: ops
+    command: [sh, -c, "agent ask 'Approved. Apply your fix.'"]
+```
+
+An agent studies a codebase once, then forks into copies that each try a different approach:
+
+```yaml
+- name: study
+  actor:
+    key: repo
+    image: my-org/coding-agent@sha256:<digest>
+    command: [sh, -c, "git clone https://github.com/my-org/app /work/repo && agent ask 'Study /work/repo and its failing test.'"]
+- name: attempt
+  inputs:
+    parameters:
+    - name: approach
+  actor:
+    forkFrom: repo
+    command: [sh, -c, "agent ask 'Fix it. Goal: {{inputs.parameters.approach}}.'"]
+```
 
 ## Retries
 
