@@ -125,8 +125,8 @@ schema = 3
     version = "v2.0.3+incompatible"
     hash = "sha256-NLQtom5/csYWGUq3IMds0OI69S+/VDalAYccExFJ7Qc="
   [mod."github.com/aws/aws-sdk-go-v2"]
-    version = "v1.49.1"
-    hash = "sha256-igNKS+TS6KkaO/xZ2jCNvs6s5hexh1f9LhgsGpS6uls="
+    version = "v1.50.0"
+    hash = "sha256-tpmP716JXicYv5A46+wq83FDNHM3ZsH4ogX5w4EkJgU="
   [mod."github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"]
     version = "v1.7.29"
     hash = "sha256-oKFda/W6XGYwNix+Ux1Be5kolVwoMHs+xY6vrkLBKD4="
@@ -140,8 +140,8 @@ schema = 3
     version = "v1.20.13"
     hash = "sha256-Dk4hX4+OmvNW80ML/R0Vt+Kn6zzZNVl8o3KYxskm8qQ="
   [mod."github.com/aws/aws-sdk-go-v2/feature/rds/auth"]
-    version = "v1.7.16"
-    hash = "sha256-t5a44hs+9a00BhF72CrWLIWKtV/a1b95IjuXHAWFe6w="
+    version = "v1.7.17"
+    hash = "sha256-PPhMwv0N+BtqxbPVmX2nQJv+beUma/keI3Cb8Z54c+w="
   [mod."github.com/aws/aws-sdk-go-v2/internal/configsources"]
     version = "v1.5.16"
     hash = "sha256-tTu3KAcpavcI1pCTU7K/XlORmRUsRFpUekfiFuvkxd8="
@@ -197,8 +197,8 @@ schema = 3
     version = "v1.56.1"
     hash = "sha256-2STLYc/5i3dgtH6XAwW7NIO6T0la9kdOFH1H3Tv7HFA="
   [mod."github.com/aws/smithy-go"]
-    version = "v1.29.0"
-    hash = "sha256-drniufNju12iiRaHv4mg+e7O06kqe3g5dZpl13/mDxw="
+    version = "v1.30.1"
+    hash = "sha256-HpMd1eVbfZEM1LOHJfcYUcJkZ7aYsmackvXmt0RTKi0="
   [mod."github.com/awslabs/amazon-ecr-credential-helper/ecr-login"]
     version = "v0.12.0"
     hash = "sha256-PHoHWGX9RVkAQNQF2fz5Hv4JEaGBvLhcuUwlu5IQjU0="
