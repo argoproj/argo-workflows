@@ -2,11 +2,14 @@ package http
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -59,7 +62,7 @@ func (h *ArtifactDriver) retrieveContent(ctx context.Context, inputArtifact *wfv
 	// `OpenStream()`. On failure we close it here.
 	res, err := h.Client.Do(req)
 	if err != nil {
-		return http.Response{}, err
+		return http.Response{}, redactErr(err)
 	}
 	if res.StatusCode == http.StatusNotFound {
 		_ = res.Body.Close()
@@ -67,7 +70,7 @@ func (h *ArtifactDriver) retrieveContent(ctx context.Context, inputArtifact *wfv
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		_ = res.Body.Close()
-		return http.Response{}, errors.InternalErrorf("loading content from %s failed with reason: %s", url, res.Status)
+		return http.Response{}, errors.InternalErrorf("loading content from %s failed with reason: %s", redact(url), res.Status)
 	}
 	return *res, nil
 }
@@ -137,13 +140,13 @@ func (h *ArtifactDriver) buildPutRequest(ctx context.Context, body io.Reader, ou
 func (h *ArtifactDriver) doPutRequest(req *http.Request, url, what string) (int, error) {
 	res, err := h.Client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, redactErr(err)
 	}
 	defer func() {
 		_ = res.Body.Close()
 	}()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return res.StatusCode, errors.InternalErrorf("%s to %s failed with reason: %s", what, url, res.Status)
+		return res.StatusCode, errors.InternalErrorf("%s to %s failed with reason: %s", what, redact(url), res.Status)
 	}
 	return res.StatusCode, nil
 }
@@ -244,4 +247,33 @@ func (h *ArtifactDriver) ListObjects(ctx context.Context, artifact *wfv1.Artifac
 
 func (h *ArtifactDriver) IsDirectory(ctx context.Context, artifact *wfv1.Artifact) (bool, error) {
 	return false, errors.New(errors.CodeNotImplemented, "IsDirectory currently unimplemented for http")
+}
+
+// signatureParams are the query parameters that make a URL a pre-signed
+// one: S3's, GCS's and Azure's.
+var signatureParams = []string{"X-Amz-Signature", "X-Goog-Signature", "sig"}
+
+// redact drops the query of a pre-signed URL, which grants access to the
+// object until it expires, so it can go in an error message, a log or a
+// node's message. Other URLs are left as they are.
+func redact(rawURL string) string {
+	u, err := neturl.Parse(rawURL)
+	if err != nil || u.RawQuery == "" {
+		return rawURL
+	}
+	q := u.Query()
+	if slices.ContainsFunc(signatureParams, q.Has) {
+		u.RawQuery = ""
+		return u.String()
+	}
+	return rawURL
+}
+
+// redactErr redacts the URL in a request error, which net/http puts in
+// its message.
+func redactErr(err error) error {
+	if urlErr, ok := stderrors.AsType[*neturl.Error](err); ok {
+		urlErr.URL = redact(urlErr.URL)
+	}
+	return err
 }
