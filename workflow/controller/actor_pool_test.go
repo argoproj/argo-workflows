@@ -331,7 +331,10 @@ func TestActorPoolQueuesWorkflow(t *testing.T) {
 	h.reconcileOnce()
 	require.Zero(t, h.controller.wfQueue.Len(), "nothing queued yet")
 	h.runCalls()
-	assert.Equal(t, 1, h.controller.wfQueue.Len(), "queued as the start returned")
+	// The pool records the outcome before it queues the workflow, so the
+	// queue can still be empty for an instant after the pool goes idle.
+	require.Eventually(t, func() bool { return h.controller.wfQueue.Len() > 0 }, 10*time.Second, time.Millisecond, "queued as the start returned")
+	assert.Equal(t, 1, h.controller.wfQueue.Len(), "queued once")
 	key, _ := h.controller.wfQueue.Get()
 	h.controller.wfQueue.Done(key)
 	assert.Equal(t, "default/actors", key)
