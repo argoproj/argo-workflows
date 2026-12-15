@@ -1,7 +1,6 @@
 package http
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -171,8 +170,9 @@ func (h *ArtifactDriver) Save(ctx context.Context, path string, outputArtifact *
 		if err != nil {
 			return true, err
 		}
-		// http.Client.Do closes f once the request is sent; this covers the paths
-		// where it never is. A second Close is harmless.
+		// http.Client.Do closes the request body once the request is sent; this
+		// closes f where it never is, or where the body is http.NoBody. A second
+		// Close is harmless.
 		defer func() {
 			_ = f.Close()
 		}()
@@ -180,37 +180,27 @@ func (h *ArtifactDriver) Save(ctx context.Context, path string, outputArtifact *
 		if err != nil {
 			return true, err
 		}
-		// http.NewRequest only infers the length of in-memory bodies, so without
-		// this the file is sent chunked, which some servers (e.g. S3 pre-signed
-		// URLs) reject.
-		var body io.Reader = f
 		size := info.Size()
-		// Some files report size zero but have content (e.g. procfs), so read one
-		// byte to tell an empty file from one of unknown length, which is sent
-		// chunked. A read error other than EOF is also sent chunked, so the client
-		// reports it when it reads the body.
-		if size == 0 {
-			var first [1]byte
-			if n, readErr := f.Read(first[:]); n > 0 || readErr != io.EOF {
-				body = io.MultiReader(bytes.NewReader(first[:n]), f)
-				size = -1
-			}
+		// An empty file must use http.NoBody, since a zero ContentLength with a
+		// non-nil Body means unknown.
+		var body io.Reader = http.NoBody
+		if size > 0 {
+			body = f
 		}
 		req, url, err := h.buildPutRequest(ctx, body, outputArtifact)
 		if err != nil {
 			return true, err
 		}
-		req.ContentLength = size
-		// we set the GetBody func of the request in order to enable following 307 POST/PUT redirects, needed e.g. for webHDFS
-		req.GetBody = func() (io.ReadCloser, error) {
-			return os.Open(cleanPath)
-		}
-		// An empty file must use http.NoBody, since a zero ContentLength with a
-		// non-nil Body means unknown.
-		if req.ContentLength == 0 {
-			req.Body = http.NoBody
+		if size > 0 {
+			// http.NewRequest only infers the length of in-memory bodies, so without
+			// this the file is sent chunked, which some servers (e.g. S3 pre-signed
+			// URLs) reject. The length comes from Stat, as in the S3 driver, so a
+			// pseudo-file whose Stat size is wrong (procfs, sysfs) won't upload
+			// correctly.
+			req.ContentLength = size
+			// we set the GetBody func of the request in order to enable following 307 POST/PUT redirects, needed e.g. for webHDFS
 			req.GetBody = func() (io.ReadCloser, error) {
-				return http.NoBody, nil
+				return os.Open(cleanPath)
 			}
 		}
 		statusCode, err := h.doPutRequest(req, url, fmt.Sprintf("saving file %s", path))
