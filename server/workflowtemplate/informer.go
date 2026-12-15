@@ -46,13 +46,10 @@ func NewInformer(restConfig *rest.Config, managedNamespace string) (*Informer, e
 func (wti *Informer) Run(ctx context.Context, stopCh <-chan struct{}) {
 	go wti.informer.Informer().Run(stopCh)
 
-	if !cache.WaitForCacheSync(
-		stopCh,
-		wti.informer.Informer().HasSynced,
-	) {
-		logging.RequireLoggerFromContext(ctx).Error(ctx, "Timed out waiting for caches to sync")
-		os.Exit(1)
-	}
+	// Callers close stopCh only after ctx is done, so waiting on ctx also stops
+	// waiting when a shutdown signal arrives before the cache has synced.
+	// The caller checks ctx.Err() to tell that from a synced cache.
+	cache.WaitForCacheSync(ctx.Done(), wti.informer.Informer().HasSynced)
 }
 
 // Getter returns a WorkflowTemplateNamespacedGetter. If namespace is empty, the Lister will use the namespace provided during initialization.

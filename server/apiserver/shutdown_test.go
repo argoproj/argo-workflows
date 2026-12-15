@@ -10,7 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/test/bufconn"
 
+	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
@@ -104,4 +107,61 @@ func TestShutdownHTTPServer(t *testing.T) {
 		assert.Less(t, time.Since(start), 5*time.Second)
 		<-served
 	})
+}
+
+// An HTTP API request that the server accepted before shutdown, but whose gateway
+// call to the gRPC server only starts after the server stopped accepting
+// connections, still succeeds: the gateway doesn't reach the gRPC server through
+// the server's own port.
+func TestShutdownDrainsGatewayRequests(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	gatewayListener := bufconn.Listen(gatewayListenerBufferSize)
+	grpcServer := grpc.NewServer()
+	workflowpkg.RegisterWorkflowServiceServer(grpcServer, &fakeWorkflowServer{})
+	go func() { _ = grpcServer.Serve(gatewayListener) }()
+	gwmux := newGatewayMux()
+	require.NoError(t, workflowpkg.RegisterWorkflowServiceHandlerFromEndpoint(ctx, gwmux, gatewayEndpoint, gatewayDialOptions(gatewayListener, 1024*1024)))
+
+	accepted, release := make(chan struct{}), make(chan struct{})
+	srv, url, served := startServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(accepted)
+		<-release
+		gwmux.ServeHTTP(w, r)
+	}))
+
+	type result struct {
+		status int
+		body   string
+		err    error
+	}
+	resp := make(chan result, 1)
+	go func() {
+		r, err := getWithContext(t.Context(), url+"/api/v1/workflows/argo/my-wf")
+		if err != nil {
+			resp <- result{err: err}
+			return
+		}
+		defer r.Body.Close()
+		b, err := io.ReadAll(r.Body)
+		resp <- result{r.StatusCode, string(b), err}
+	}()
+	<-accepted
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		shutdownHTTPServer(ctx, srv, 10*time.Second)
+		close(shutdownDone)
+	}()
+	<-served // the server no longer accepts connections
+
+	close(release)
+	r := <-resp
+	require.NoError(t, r.err)
+	assert.Equal(t, http.StatusOK, r.status, r.body)
+	assert.Contains(t, r.body, `"name":"my-wf"`)
+	<-shutdownDone
+
+	start := time.Now()
+	stopGRPCServer(ctx, grpcServer, 5*time.Second)
+	assert.Less(t, time.Since(start), 5*time.Second, "no gateway calls should be left")
 }
