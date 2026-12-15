@@ -12,7 +12,8 @@ export interface TestResource {
     spec: unknown;
 }
 
-function base(generateName: string): Pick<TestResource, 'metadata'> {
+/** Metadata for a test resource in the suite's namespace, named by the server from `generateName`. */
+export function base(generateName: string): Pick<TestResource, 'metadata'> {
     return {metadata: {generateName, namespace: NAMESPACE, labels: {[TEST_LABEL]: 'true'}}};
 }
 

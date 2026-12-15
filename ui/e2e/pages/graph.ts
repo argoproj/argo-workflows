@@ -14,9 +14,23 @@ export function quote(value: string): string {
  * visible label.
  */
 export function graphNode(page: Page, label: string): Locator {
+    return nodeWithTitle(page, new RegExp(`\\(${quote(label)}\\)$`));
+}
+
+/**
+ * The node whose graph id is `id`, for graphs whose labels are not unique: the
+ * event-flow page labels an event source's node with just the event's name,
+ * which other event sources can share, and the bindings page labels a
+ * binding's node with its event selector.
+ */
+export function graphNodeWithId(page: Page, id: string): Locator {
+    return nodeWithTitle(page, new RegExp(`^${quote(id)} \\(`));
+}
+
+function nodeWithTitle(page: Page, title: RegExp): Locator {
     return page
         .locator('.graph')
         .locator('svg > g > g')
-        .filter({has: page.locator('title', {hasText: new RegExp(`\\(${quote(label)}\\)$`)})})
+        .filter({has: page.locator('title', {hasText: title})})
         .locator('g.node');
 }
