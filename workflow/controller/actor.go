@@ -519,7 +519,7 @@ func (woc *wfOperationCtx) startActorStep(ctx context.Context, node *wfv1.NodeSt
 	switch {
 	case actors.IsTransient(err):
 		return woc.requeueIfTransientErr(ctx, err, node.Name)
-	case errors.Is(err, actors.ErrAtespaceNotFound):
+	case errors.Is(err, actors.ErrScopeNotFound):
 		// Validation checks this at submit; the namespace map may have
 		// changed since.
 		return woc.errorActorNode(ctx, node, validate.ActorNamespaceNotMappedMessage(woc.wf.Namespace)), nil
@@ -713,7 +713,7 @@ func (woc *wfOperationCtx) actorStartFailed(ctx context.Context, node *wfv1.Node
 		// Including while the call is out: the node says so.
 		started, requeueErr := woc.requeueIfTransientErr(ctx, err, node.Name)
 		return true, started, requeueErr
-	case errors.Is(err, actors.ErrAtespaceNotFound):
+	case errors.Is(err, actors.ErrScopeNotFound):
 		return true, woc.errorActorNode(ctx, node, fmt.Sprintf("atespace %q for namespace %q does not exist", rec.Scope, woc.wf.Namespace)), nil
 	case errors.Is(err, actors.ErrNotFound) && req.RequireExisting:
 		rec.State = wfv1.ActorDeleted

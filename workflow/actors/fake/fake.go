@@ -270,7 +270,7 @@ func (r *Runtime) begin(op Op, ref actors.ActorRef) error {
 
 func (r *Runtime) checkNamespace(namespace string) error {
 	if _, ok := r.namespaces[namespace]; !ok {
-		return fmt.Errorf("namespace %q: %w", namespace, actors.ErrAtespaceNotFound)
+		return fmt.Errorf("namespace %q: %w", namespace, actors.ErrScopeNotFound)
 	}
 	return nil
 }
@@ -282,7 +282,7 @@ func (r *Runtime) checkRef(ref actors.ActorRef) error {
 		return err
 	}
 	if mapped := r.namespaces[ref.Namespace].Scope; ref.Scope != "" && ref.Scope != mapped {
-		return fmt.Errorf("%s: recorded atespace %q, namespace mapped to %q: %w", ref, ref.Scope, mapped, actors.ErrAtespaceChanged)
+		return fmt.Errorf("%s: recorded atespace %q, namespace mapped to %q: %w", ref, ref.Scope, mapped, actors.ErrScopeChanged)
 	}
 	return nil
 }

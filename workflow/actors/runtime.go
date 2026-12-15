@@ -18,8 +18,8 @@ import (
 // Substrate in v1) sits behind it.
 //
 // Every call names the actor's Kubernetes namespace; the runtime maps it to its
-// own tenancy unit (a Substrate atespace). A call that also names the atespace
-// recorded for the actor is refused with ErrAtespaceChanged unless the
+// isolation scope (an atespace on Agent Substrate). A call that also names the
+// scope recorded for the actor is refused with ErrScopeChanged unless the
 // namespace is still mapped to it, so a changed mapping never redirects a
 // call to another tenant's actors. The controller chooses actor names
 // and records them before it calls Start, so every call is keyed by name and
@@ -57,8 +57,8 @@ type Runtime interface {
 	// Status reports the actor's state, for crash polling.
 	Status(ctx context.Context, ref ActorRef) (Status, error)
 	// Agent reports what argo-agent needs to serve the actors of a namespace,
-	// including the atespace the namespace is mapped to. It returns
-	// ErrAtespaceNotFound when the namespace is not mapped.
+	// including the scope the namespace is mapped to. It returns
+	// ErrScopeNotFound when the namespace is not mapped.
 	Agent(ctx context.Context, namespace string) (AgentInfo, error)
 }
 
@@ -68,7 +68,7 @@ type ActorRef struct {
 	Namespace string
 	// Scope, if set, is the runtime's isolation scope recorded for the
 	// actor (status.actors[].scope): an atespace on Agent Substrate. The
-	// call is refused with ErrAtespaceChanged unless Namespace is mapped to
+	// call is refused with ErrScopeChanged unless Namespace is mapped to
 	// it.
 	Scope string
 	// Name is the actor's runtime name, chosen by the controller.
@@ -220,12 +220,12 @@ var (
 	// checkpoint Revert was asked to restore, or is not yet stored. Revert
 	// returns it as a *GenerationMismatchError.
 	ErrGenerationMismatch = errors.New("actor snapshot is not the checkpoint")
-	// ErrAtespaceNotFound means the namespace is not mapped, or its atespace
+	// ErrScopeNotFound means the namespace is not mapped, or its scope
 	// does not exist.
-	ErrAtespaceNotFound = errors.New("no atespace for namespace")
-	// ErrAtespaceChanged means the namespace is no longer mapped to the
-	// atespace recorded for the actor.
-	ErrAtespaceChanged = errors.New("namespace no longer mapped to the actor's atespace")
+	ErrScopeNotFound = errors.New("no atespace for namespace")
+	// ErrScopeChanged means the namespace is no longer mapped to the
+	// scope recorded for the actor.
+	ErrScopeChanged = errors.New("namespace no longer mapped to the actor's atespace")
 	// ErrUnavailable means the runtime could not be reached, or did not
 	// answer in time. Errors that wrap it are transient; see Unavailable.
 	ErrUnavailable = errors.New("actor runtime unavailable")

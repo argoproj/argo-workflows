@@ -563,7 +563,7 @@ func TestActorAtespaceMissing(t *testing.T) {
 	h.reconcile()
 	h.reconcile()
 	h.readyAgent()
-	h.rt.FailNext(fake.OpStart, fmt.Errorf("atespace %q does not exist: %w", "argo-default", actors.ErrAtespaceNotFound))
+	h.rt.FailNext(fake.OpStart, fmt.Errorf("atespace %q does not exist: %w", "argo-default", actors.ErrScopeNotFound))
 	h.reconcile()
 	create := h.node("create")
 	assert.Equal(t, wfv1.NodeError, create.Phase)

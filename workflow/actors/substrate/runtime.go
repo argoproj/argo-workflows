@@ -118,7 +118,7 @@ func (r *Runtime) Close() error {
 func (r *Runtime) atespace(namespace string) (string, error) {
 	atespace, err := r.substrate.AtespaceFor(namespace)
 	if errors.Is(err, config.ErrNamespaceNotMapped) {
-		return "", fmt.Errorf("%w: %w", err, actors.ErrAtespaceNotFound)
+		return "", fmt.Errorf("%w: %w", err, actors.ErrScopeNotFound)
 	}
 	return atespace, err
 }
@@ -131,7 +131,7 @@ func (r *Runtime) ref(actor actors.ActorRef) (objectRef, error) {
 		return objectRef{}, err
 	}
 	if actor.Scope != "" && actor.Scope != atespace {
-		return objectRef{}, fmt.Errorf("actor %s was recorded in atespace %q, but namespace %q is now mapped to %q: %w", actor.Name, actor.Scope, actor.Namespace, atespace, actors.ErrAtespaceChanged)
+		return objectRef{}, fmt.Errorf("actor %s was recorded in atespace %q, but namespace %q is now mapped to %q: %w", actor.Name, actor.Scope, actor.Namespace, atespace, actors.ErrScopeChanged)
 	}
 	return objectRef{atespace, actor.Name}, nil
 }
@@ -139,7 +139,7 @@ func (r *Runtime) ref(actor actors.ActorRef) (objectRef, error) {
 // atespaceMissing returns the error for a create call that Substrate refused
 // because the atespace of ref does not exist.
 func atespaceMissing(ref objectRef, err error) error {
-	return fmt.Errorf("atespace %q does not exist: %w: %w", ref.atespace, actors.ErrAtespaceNotFound, err)
+	return fmt.Errorf("atespace %q does not exist: %w: %w", ref.atespace, actors.ErrScopeNotFound, err)
 }
 
 // getActor returns the actor, or ErrNotFound if it does not exist or is

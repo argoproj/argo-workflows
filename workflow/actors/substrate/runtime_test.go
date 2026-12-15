@@ -265,7 +265,7 @@ func TestStartRecreatesDeletedTemplate(t *testing.T) {
 	_, err = r.Start(ctx, actors.StartRequest{Actor: ref("abc-2"), Image: image})
 	require.ErrorContains(t, err, "actor template not found")
 	assert.True(t, actors.IsTransient(err), "the next try creates the template again")
-	require.NotErrorIs(t, err, actors.ErrAtespaceNotFound, "the atespace exists")
+	require.NotErrorIs(t, err, actors.ErrScopeNotFound, "the atespace exists")
 
 	start(t, r, actors.StartRequest{Actor: ref("abc-2"), Image: image})
 	assert.Len(t, srv.Templates(atespace), 1, "created again")
@@ -280,14 +280,14 @@ func TestStartReportsMissingAtespace(t *testing.T) {
 	ctx := t.Context()
 	unknown := actors.ActorRef{Namespace: "unknown", Name: "abc-1"}
 	_, err := r.Start(ctx, actors.StartRequest{Actor: unknown, Image: image})
-	require.ErrorIs(t, err, actors.ErrAtespaceNotFound)
+	require.ErrorIs(t, err, actors.ErrScopeNotFound)
 	require.ErrorContains(t, err, `atespace "missing" does not exist`)
 
 	// A CreateActor refused NotFound is not taken for a missing atespace.
 	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image})
 	srv.FailNext("CreateActor", status.Error(codes.NotFound, "boom"))
 	_, err = r.Start(ctx, actors.StartRequest{Actor: ref("abc-2"), Image: image})
-	require.NotErrorIs(t, err, actors.ErrAtespaceNotFound)
+	require.NotErrorIs(t, err, actors.ErrScopeNotFound)
 	assert.True(t, actors.IsTransient(err))
 	start(t, r, actors.StartRequest{Actor: ref("abc-2"), Image: image})
 }
@@ -317,7 +317,7 @@ func TestAtespaceOfNamespace(t *testing.T) {
 	long := strings.Repeat("n", 60)
 	_, err := r.Start(t.Context(), actors.StartRequest{Actor: actors.ActorRef{Namespace: long, Name: "abc-3"}, Image: image})
 	require.ErrorContains(t, err, "which is not a valid atespace name")
-	require.NotErrorIs(t, err, actors.ErrAtespaceNotFound)
+	require.NotErrorIs(t, err, actors.ErrScopeNotFound)
 }
 
 func TestStartFailsWhenGoldenSnapshotFails(t *testing.T) {
@@ -356,9 +356,9 @@ func TestStartRefusals(t *testing.T) {
 	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image})
 
 	_, err = r.Start(ctx, actors.StartRequest{Actor: actors.ActorRef{Namespace: "other", Name: "abc-1"}, Image: image})
-	require.ErrorIs(t, err, actors.ErrAtespaceNotFound)
+	require.ErrorIs(t, err, actors.ErrScopeNotFound)
 	_, err = r.Start(ctx, actors.StartRequest{Actor: actors.ActorRef{Namespace: "unknown", Name: "abc-1"}, Image: image})
-	require.ErrorIs(t, err, actors.ErrAtespaceNotFound)
+	require.ErrorIs(t, err, actors.ErrScopeNotFound)
 }
 
 func TestTransientErrors(t *testing.T) {
@@ -687,9 +687,9 @@ func TestRecordedAtespace(t *testing.T) {
 	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image})
 	before := len(srv.Calls())
 	moved := actors.ActorRef{Namespace: namespace, Scope: "old-team-a", Name: "abc-1"}
-	require.ErrorIs(t, r.Delete(ctx, moved), actors.ErrAtespaceChanged)
+	require.ErrorIs(t, r.Delete(ctx, moved), actors.ErrScopeChanged)
 	_, err := r.Status(ctx, moved)
-	require.ErrorIs(t, err, actors.ErrAtespaceChanged)
+	require.ErrorIs(t, err, actors.ErrScopeChanged)
 	assert.Len(t, srv.Calls(), before)
 	assert.Contains(t, srv.Actors(atespace), "abc-1")
 
@@ -713,7 +713,7 @@ func TestAgent(t *testing.T) {
 	assert.Empty(t, srv.Calls(), "the configuration alone answers")
 
 	_, err = r.Agent(ctx, "other")
-	require.ErrorIs(t, err, actors.ErrAtespaceNotFound)
+	require.ErrorIs(t, err, actors.ErrScopeNotFound)
 }
 
 func TestToken(t *testing.T) {
