@@ -39,7 +39,8 @@ service Control {
   }
 
   // Suspend a given actor to a new snapshot. A running actor is checkpointed
-  // on its worker. A SUSPENDED actor is returned as it is.
+  // on its worker. A SUSPENDED actor is returned as it is, unless an
+  // `options.version` or `options.uid` guard does not match.
   rpc SuspendActor(SuspendActorRequest) returns (SuspendActorResponse) {
     option (method).resource = "Actor";
   }
@@ -90,6 +91,20 @@ service Control {
     option (method).resource = "Actor";
   }
 
+  // Create a Substrate-issued SPIFFE client certificate asserting the actor
+  // identity.
+  //
+  // SPIFFE URI: `spiffe://<trust-domain>/actor/<atespace>/<name>`
+  //
+  // * Called by the egress gateway when actor client certificate injection is
+  // configured for outbound requests.
+  rpc MintActorCertificate(MintActorCertificateRequest) returns (MintActorCertificateResponse) {
+    option (method) = {
+      resource : "Actor"
+      preview_gate : {name : "EgressClientCertificates"}
+    };
+  }
+
   // Tag the external snapshot a suspended Actor holds. The tag gets its own
   // copy of that snapshot, so suspending or deleting the Actor afterwards
   // cannot collect it. When the Actor's latest snapshot is not uploaded yet,
@@ -118,6 +133,16 @@ service Control {
   // and become unrecoverable, so do not delete a tag while such Actors exist.
   rpc DeleteTag(DeleteTagRequest) returns (Tag) {
     option (method).resource = "Tag";
+  }
+
+  // Get an ExternalVolume.
+  rpc GetExternalVolume(GetExternalVolumeRequest) returns (ExternalVolume) {
+    option (method).resource = "ExternalVolume";
+  }
+
+  // List ExternalVolumes.
+  rpc ListExternalVolumes(ListExternalVolumesRequest) returns (ListExternalVolumesResponse) {
+    option (method).resource = "ExternalVolume";
   }
 
   // List Workers.
@@ -197,10 +222,70 @@ service Control {
     option (method).resource = "Atespace";
   }
 
-  // Delete an empty Atespace. Rejects (FailedPrecondition) if any Actors or
-  // Tags remain.
+  // Delete an empty Atespace. Rejects with `FAILED_PRECONDITION` if any
+  // Actors, ActorTemplates, Tags or ExternalVolumes remain.
   rpc DeleteAtespace(DeleteAtespaceRequest) returns (Atespace) {
     option (method).resource = "Atespace";
+  }
+
+  // Create a CsiDriver.
+  rpc CreateCsiDriver(CreateCsiDriverRequest) returns (CsiDriver) {
+    option (method) = {
+      resource : "CsiDriver"
+      preview_gate : {name : "ExternalVolumes"}
+    };
+  }
+
+  // Get a CsiDriver by name.
+  rpc GetCsiDriver(GetCsiDriverRequest) returns (CsiDriver) {
+    option (method).resource = "CsiDriver";
+  }
+
+  // List CsiDrivers.
+  rpc ListCsiDrivers(ListCsiDriversRequest) returns (ListCsiDriversResponse) {
+    option (method).resource = "CsiDriver";
+  }
+
+  // Update a CsiDriver.
+  rpc UpdateCsiDriver(UpdateCsiDriverRequest) returns (CsiDriver) {
+    option (method) = {
+      resource : "CsiDriver"
+      preview_gate : {name : "ExternalVolumes"}
+    };
+  }
+
+  // Delete a CsiDriver.
+  rpc DeleteCsiDriver(DeleteCsiDriverRequest) returns (CsiDriver) {
+    option (method).resource = "CsiDriver";
+  }
+
+  // Create an ExternalVolumeClass.
+  rpc CreateExternalVolumeClass(CreateExternalVolumeClassRequest)
+      returns (ExternalVolumeClass) {
+    option (method) = {
+      resource : "ExternalVolumeClass"
+      preview_gate : {name : "ExternalVolumes"}
+    };
+  }
+
+  // Get an ExternalVolumeClass by name.
+  rpc GetExternalVolumeClass(GetExternalVolumeClassRequest)
+      returns (ExternalVolumeClass) {
+    option (method).resource = "ExternalVolumeClass";
+  }
+
+  // List ExternalVolumeClasses.
+  rpc ListExternalVolumeClasses(ListExternalVolumeClassesRequest)
+      returns (ListExternalVolumeClassesResponse) {
+    option (method).resource = "ExternalVolumeClass";
+  }
+
+  // Delete an ExternalVolumeClass. Delete does not check for ActorTemplates
+  // that still reference the class. Volumes from those templates then fail to
+  // provision.
+  rpc DeleteExternalVolumeClass(DeleteExternalVolumeClassRequest)
+      returns (ExternalVolumeClass) {
+    option (method).resource = "ExternalVolumeClass";
   }
 
   rpc CreateActorTemplate(CreateActorTemplateRequest) returns (ActorTemplate) {
@@ -364,6 +449,31 @@ message Snapshot {
   //
   // +k8s:optional
   ActorSandboxRuntime sandbox_runtime = 8;
+
+  // Capabilities required to restore this snapshot.
+  //
+  // +k8s:optional
+  SnapshotCapabilities capabilities = 9;
+}
+
+// SnapshotCapabilities declares opaque internal capability tokens required to
+// restore a snapshot. Callers must not parse or depend on token names as a
+// stable API contract.
+//
+// A worker matches when the `declared_capabilities.supported` field on its
+// WorkerSandboxClass entry for the snapshot's sandbox class contains every
+// token in `required` by exact string equality. The worker may declare
+// additional tokens.
+message SnapshotCapabilities {
+  // Set of opaque capability tokens required by the snapshot's data or format.
+  // When unset or empty, any worker of the snapshot's sandbox class can
+  // restore the snapshot.
+  //
+  // +k8s:optional
+  // +k8s:maxItems=64
+  // +k8s:listType=set
+  // +k8s:eachVal=+k8s:format=k8s-short-name
+  repeated string required = 1;
 }
 
 // SnapshotFidelity orders the state layers a snapshot can hold, lowest to
@@ -445,7 +555,7 @@ message ResourceMetadata {
   // for update operations.
   //
   // +k8s:optional
-  // +k8s:alpha(since: "0.0")=+k8s:monotonic # TODO: get rid of alpha prefix
+  // +k8s:monotonic
   // +k8s:minimum=1
   // +k8s:update=NoUnset
   int64 version = 4;
@@ -476,21 +586,9 @@ message ResourceMetadata {
   google.protobuf.Timestamp delete_time = 7;
 }
 
-// ExternalVolumes is the external volume state recorded on an actor, wrapped
-// so later additions do not reshape ActorStatus.
-message ExternalVolumes {
-  // volumes has one entry per external volume of the template. Each template
-  // volume appears at most once.
-  //
-  // +k8s:optional
-  // +k8s:maxItems=32 # matches the template's volumes bound
-  // +k8s:listType=map
-  // +k8s:listMapKey=name
-  repeated ExternalVolumeStatus volumes = 1;
-}
-
-// ExternalVolumeStatus is one actor's view of an external volume it mounts.
-message ExternalVolumeStatus {
+// ActorExternalVolume names the ExternalVolume that backs one external volume
+// of an actor's template. The volume's CSI handle is on that ExternalVolume.
+message ActorExternalVolume {
   // Name of the volume specified in the actor template. Template volume
   // names are DNS labels.
   //
@@ -500,39 +598,17 @@ message ExternalVolumeStatus {
   // +k8s:update=NoUnset # set-once; immutable would reject the create ratchet's nil->set when the final object is validated as an update
   string name = 1;
 
-  // The globally unique volume_id returned from the storage system.
-  // This will be initially empty during volume creation. Its format is the
-  // storage system's own, so it is only bounded and checked for control
-  // characters (U+0000-U+0008, U+000B, U+000C, U+000E-U+001F, U+007F-U+009F).
-  // The CSI spec caps IDs at 128 bytes but does not require it, so allow
-  // some slack. Set once when provisioning completes, then never changed.
+  // `external_volume` is the ExternalVolume, in the actor's atespace, that
+  // records this volume. Unset until the actor first resumes, then never
+  // changed. Its `status.csi` is unset until the volume is provisioned. An
+  // ExternalVolume that Substrate provisioned for the actor is deleted with
+  // the actor.
   //
   // +k8s:optional
-  // +k8s:maxLength=256
+  // +k8s:subfield(atespace)=+k8s:required
   // +k8s:update=NoModify
   // +k8s:update=NoUnset
-  // +k8s:customValidation # no control characters
-  string storage_volume_id = 2;
-
-  // Internal volume plugin name or CSI driver name, from the StorageClass
-  // provisioner. Must be a DNS subdomain, optionally prefixed with
-  // "substrate.io/" (per the CSI spec's driver-name syntax).
-  //
-  // +k8s:required
-  // +k8s:maxLength=253
-  // +k8s:update=NoModify
-  // +k8s:update=NoUnset # set-once, like name above
-  // +k8s:customValidation
-  string volume_type = 3;
-
-  // volume_context contains metadata returned by the CSI driver during volume
-  // provisioning, needed by the node plugin for mounting (e.g. attachment
-  // info). Keys and values are the driver's own, so the map is only bounded,
-  // not validated.
-  //
-  // +k8s:optional
-  // +k8s:customValidation # at most 40 KiB in total, ten times the CSI limit for map fields
-  map<string, string> volume_context = 4;
+  ObjectRef external_volume = 2;
 }
 
 message Actor {
@@ -598,7 +674,7 @@ message EgressPolicy {
   //
   // +k8s:required
   // +k8s:subfield(atespace)=+k8s:required
-  // +k8s:customValidation # name must be "default"
+  // +k8s:subfield(name)=+k8s:format=ate-singleton-name
   ResourceMetadata metadata = 1;
 
   // Rules are an unordered set of allows. Traffic is denied when no rule
@@ -737,11 +813,90 @@ message HttpsRule {
   // +k8s:optional
   Ports ports = 2;
 
+  // HTTP-related effects to apply to the intercepted request.
   // Effects do not authorize traffic. They are applied only when this is the
   // deciding rule.
   //
   // +k8s:optional
   HttpRuleEffects effects = 3;
+
+  // TLS settings the gateway uses when it originates TLS to the destination.
+  // Like effects, they do not authorize traffic and apply only when this is
+  // the deciding rule.
+  //
+  // +k8s:optional
+  // +k8s:ifDisabled(EgressClientCertificates)=+k8s:forbidden
+  HttpsUpstreamTlsEffects tls_effects = 4
+      [ (field).preview_gate.name = "EgressClientCertificates" ];
+}
+
+// HttpsUpstreamTlsEffects configures upstream TLS for an HTTPS rule.
+message HttpsUpstreamTlsEffects {
+  // Selects the client certificate the gateway presents when it originates TLS
+  // to the request's destination.
+  //
+  // +k8s:required
+  ClientCertificateSource client_certificate = 1;
+}
+
+// ClientCertificateSource selects the client certificate the gateway presents when it originates TLS to the request's destination.
+message ClientCertificateSource {
+  // Dynamically mint a client certificate for the actor.
+  //
+  // +k8s:optional
+  // +k8s:unionMember
+  ActorClientCertificateSource actor_certificate = 1;
+
+  // Resolve the certificate chain and private key from a credential provider.
+  // Use of this field is discouraged as it involves sending private keys over the wire.
+  //
+  // +k8s:optional
+  // +k8s:unionMember
+  ClientCertificateProviderBundle credential_provider_bundle = 2;
+}
+
+// ClientCertificateProviderBundle fetches a client certificate bundle.
+message ClientCertificateProviderBundle {
+  // Reference in the form `ate-secret://<provider-class>/<provider-name>/<provider-specific-tail>`.
+  // The secret must contain a PEM-encoded private key and a PEM-encoded
+  // certificate chain. Put the leaf before any intermediates. For example:
+  //
+  // ```text
+  // -----BEGIN PRIVATE KEY-----  (PKCS#8 or PKCS#1 or SEC1)
+  // xxx
+  // -----END PRIVATE KEY-----
+  //
+  // -----BEGIN CERTIFICATE-----  (leaf)
+  // xxx
+  // -----END CERTIFICATE-----
+  // -----BEGIN CERTIFICATE-----  (intermediates, optional)
+  // xxx
+  // -----END CERTIFICATE-----
+  // ```
+  //
+  // +k8s:required
+  // +k8s:maxLength=1024
+  // +k8s:customValidation # format
+  string credential_uri = 1;
+}
+
+// ActorClientCertificateSource has ateapi sign a gateway-generated CSR.
+message ActorClientCertificateSource {
+  // Key type the gateway generates for the certificate.
+  //
+  // +k8s:required
+  // +k8s:minimum=1
+  // +k8s:maximum=1 # keep this in sync with the ActorCertificateKeyType enum
+  ActorCertificateKeyType key_type = 1;
+}
+
+// ActorCertificateKeyType selects the key type for an actor client certificate.
+enum ActorCertificateKeyType {
+  // Not set and rejected.
+  ACTOR_CERTIFICATE_KEY_TYPE_UNSPECIFIED = 0;
+  // ECDSA on the NIST P-384 curve.
+  ACTOR_CERTIFICATE_KEY_TYPE_ECDSA_P384 = 1;
+  // Keep this in sync with ActorClientCertificateSource.key_type's maximum.
 }
 
 // TlsPassthroughRule allows TLS that the gateway forwards without decryption.
@@ -792,7 +947,7 @@ message AllPorts {}
 
 // HttpRuleEffects contains effects applied by a matching HTTP or HTTPS rule.
 //
-// +k8s:customValidation # for "at least one" and duplicate headers
+// +k8s:customValidation # for "at least one" effect
 message HttpRuleEffects {
   // Replaces placeholder request headers with credentials. A header is
   // replaced only when the request from the Actor carries it; requests
@@ -826,23 +981,24 @@ message CredentialHeader {
   // The case-insensitive HTTP request header to replace when present.
   //
   // +k8s:required
-  // +k8s:customValidation # format
+  // +k8s:format=ate-http-header-name
   string header = 1;
 
   // Prepended verbatim to the credential value. Include any desired separator;
   // for example, use "Bearer " (including the space) for Authorization.
   //
   // +k8s:optional
-  // +k8s:customValidation # format
+  // +k8s:format=ate-http-header-value
   string prefix = 2;
 
   // Source-agnostic reference interpreted by a registered credential provider:
   // `ate-secret://<provider-class>/<provider-name>/<provider-specific-tail>`
   //
-  // Exactly one of credential_uri and actor_jwt must be set.
+  // Exactly one of credential_uri, actor_jwt, and token_exchange must be set.
   //
   // +k8s:optional
   // +k8s:unionMember
+  // +k8s:maxLength=1024
   // +k8s:customValidation # format
   string credential_uri = 3;
 
@@ -852,6 +1008,96 @@ message CredentialHeader {
   // +k8s:optional
   // +k8s:unionMember
   ActorJwtSource actor_jwt = 4;
+
+  // A token obtained by exchanging an actor JWT at an OAuth 2.0 token
+  // exchange endpoint (RFC 8693).
+  //
+  // +k8s:optional
+  // +k8s:unionMember
+  TokenExchangeSource token_exchange = 5;
+}
+
+// TokenExchangeSource has the gateway mint an actor JWT and exchange it at
+// token_url (RFC 8693). The returned token becomes the header value.
+message TokenExchangeSource {
+  // HTTPS URL of the token endpoint, with a DNS hostname and without userinfo,
+  // query, or fragment.
+  //
+  // +k8s:required
+  // +k8s:maxLength=2048
+  // +k8s:customValidation # format
+  string token_url = 1;
+
+  // The actor JWT sent as the RFC 8693 subject_token.
+  //
+  // +k8s:required
+  ActorJwtSource subject_actor_jwt = 2;
+
+  // RFC 8693 resource parameters, each sent as a separate form entry. Each
+  // entry must be an absolute URI without a fragment.
+  //
+  // +k8s:optional
+  // +k8s:maxItems=16
+  // +k8s:listType=set
+  // +k8s:eachVal=+k8s:minLength=1
+  // +k8s:eachVal=+k8s:maxLength=2048
+  // +k8s:customValidation # absolute URI without fragment
+  repeated string resources = 3;
+
+  // RFC 8693 audience parameters, each sent as a separate form entry.
+  //
+  // +k8s:optional
+  // +k8s:maxItems=16
+  // +k8s:listType=set
+  // +k8s:eachVal=+k8s:minLength=1
+  // +k8s:eachVal=+k8s:maxLength=512
+  repeated string audiences = 4;
+
+  // RFC 8693 scope parameter, space-joined.
+  //
+  // +k8s:optional
+  // +k8s:maxItems=16
+  // +k8s:listType=set
+  // +k8s:eachVal=+k8s:minLength=1
+  // +k8s:eachVal=+k8s:maxLength=256
+  // +k8s:customValidation # RFC 6749 scope-token characters
+  repeated string scopes = 5;
+
+  // RFC 8693 requested_token_type parameter (for example,
+  // "urn:ietf:params:oauth:token-type:access_token"). Omitted from the form
+  // post when empty.
+  //
+  // +k8s:optional
+  // +k8s:maxLength=512
+  string requested_token_type = 6;
+
+  // Additional application/x-www-form-urlencoded parameters sent with the
+  // exchange request. Keys may repeat; reserved RFC 8693 parameter names
+  // (grant_type, subject_token, subject_token_type, actor_token,
+  // actor_token_type, resource, audience, scope, requested_token_type) are
+  // rejected. Intended for non-secret configuration (not client credentials).
+  //
+  // +k8s:optional
+  // +k8s:maxItems=16
+  // +k8s:listType=atomic
+  // +k8s:customValidation # reject reserved RFC 8693 parameter names
+  repeated FormEntry additional_parameters = 7;
+}
+
+// FormEntry is a single key-value entry in an application/x-www-form-urlencoded
+// request body.
+message FormEntry {
+  // Parameter name.
+  //
+  // +k8s:required
+  // +k8s:maxLength=128
+  string key = 1;
+
+  // Parameter value.
+  //
+  // +k8s:required
+  // +k8s:maxLength=2048
+  string value = 2;
 }
 
 // ActorJwtSource has the gateway mint a JWT for the Actor that sent the
@@ -905,13 +1151,22 @@ message ActorStatus {
   // +k8s:optional
   WorkerAssignment worker_assignment = 2;
 
-  // external_volumes is the state of the external volumes attached to the
-  // actor. These volumes only live as long as the actor and are deleted with
-  // it.
+  // external_volumes has one entry per external volume of the actor's
+  // template. Each template volume appears at most once. These volumes only
+  // live as long as the actor and are deleted with it.
   //
-  // +ate:preview=ExternalVolumes
   // +k8s:optional
-  ExternalVolumes external_volumes = 3;
+  // +k8s:maxItems=32 # matches the template's volumes bound
+  // +k8s:listType=map
+  // +k8s:listMapKey=name
+  repeated ActorExternalVolume external_volumes = 8 [ (field).preview_gate = {
+    name : "ExternalVolumes"
+    allow_when_disabled : true
+  } ];
+
+  // Release 1.0 stored an actor's external volumes in field 3, in another
+  // shape.
+  reserved 3;
 
   // crash records why and when the Actor entered CRASHED. It is set with the
   // CRASHED state and cleared when a revert returns the Actor to SUSPENDED.
@@ -942,7 +1197,7 @@ message ActorStatus {
   // that have become stale and need to be cleaned up.
   //
   // +k8s:optional
-  // +k8s:alpha(since: "0.0")=+k8s:monotonic # TODO: get rid of alpha prefix
+  // +k8s:monotonic
   // +k8s:minimum=0
   // +k8s:update=NoUnset
   int32 last_assigned_generation = 7;
@@ -981,7 +1236,7 @@ message WorkerAssignment {
   //
   // Workers are global-scoped, so this carries no atespace.
   //
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   // +k8s:required
   // +k8s:update=NoModify
   ObjectRef worker = 6;
@@ -1053,6 +1308,15 @@ message WorkerAssignment {
   // +k8s:customValidation # a SPIFFE ID
   // +k8s:update=NoModify
   string worker_spiffe_id = 10;
+
+  // actor_activation_uid identifies the Actor's current activation on this
+  // Worker. Each Run or Restore call starts an activation with a new UUID. The
+  // field is empty until the Actor becomes RUNNING and for activations started
+  // by an older API server.
+  //
+  // +k8s:optional
+  // +k8s:format=k8s-uuid
+  string actor_activation_uid = 11;
 }
 
 // TagStatus is the server-owned state of a Tag.
@@ -1066,8 +1330,13 @@ message TagStatus {
   // moves between snapshots and is usable only once COMPLETED. Unset until it
   // is recorded; a tag whose creation failed first never gets one.
   //
+  // (-- Custom validation allows an update to record the snapshot once, and then
+  // only to move its durable_snapshot from PENDING to COMPLETED. --)
+  //
   // +k8s:optional
+  // +k8s:update=NoUnset
   // +k8s:subfield(durable_snapshot)=+k8s:required
+  // +k8s:customValidation
   Snapshot snapshot = 1;
 
   // UID of the ActorTemplate the snapshot was taken under. Actors can only be
@@ -1075,6 +1344,7 @@ message TagStatus {
   //
   // +k8s:required
   // +k8s:format=k8s-uuid
+  // +k8s:immutable
   string actor_template_uid = 2;
 }
 
@@ -1097,6 +1367,7 @@ message Tag {
   // status is set by the control plane; it is ignored on write.
   //
   // +k8s:optional
+  // +k8s:update=NoUnset
   TagStatus status = 2;
 
   // scope controls who may create an Actor from this tag.
@@ -1116,6 +1387,147 @@ message Tag {
   ObjectRef source_actor = 4;
 }
 
+// ExternalVolume is an atespace-scoped record of a storage volume. Identity
+// is `metadata.atespace` and `metadata.name`. It is read-only: the server
+// creates and deletes it. An atespace cannot be deleted while it holds an
+// ExternalVolume.
+//
+// Substrate records one for every volume it provisions for an actor from
+// `volumes[].external.template`, named in the actor's
+// `ActorExternalVolume.external_volume`, and deletes it with the actor.
+//
+// (-- Actor templates cannot reference an ExternalVolume yet. The template
+// reference and an import RPC come in later changes. --)
+message ExternalVolume {
+  option (resource) = {
+    scope : SCOPE_ATESPACE
+    plural : "ExternalVolumes"
+  };
+
+  // Common resource metadata: `atespace`, `name`, `uid`, `version`,
+  // timestamps.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:required
+  ResourceMetadata metadata = 1;
+
+  // Server-managed state.
+  //
+  // +k8s:optional
+  // +k8s:update=NoUnset
+  ExternalVolumeStatus status = 2;
+}
+
+// ExternalVolumeStatus is the server-managed state of an ExternalVolume.
+message ExternalVolumeStatus {
+  // `csi` is the CSI volume backing this ExternalVolume. Unset until the
+  // server has provisioned it, then never changed.
+  //
+  // +k8s:optional
+  // +k8s:update=NoModify
+  // +k8s:update=NoUnset
+  CsiVolumeStatus csi = 1;
+
+  // `management_mode` says whether Substrate manages the storage volume. Set
+  // when the ExternalVolume is created, then never changed.
+  //
+  // +k8s:required
+  // +k8s:minimum=1
+  // +k8s:maximum=2 # keep this in sync with the ExternalVolumeManagementMode enum
+  // +k8s:update=NoModify
+  ExternalVolumeManagementMode management_mode = 2;
+
+  // `owner_actor` is the Actor a managed volume was provisioned for. Unset
+  // when the volume is not owned by an actor (e.g. an unmanaged volume).
+  // Set when the ExternalVolume is created, then never changed.
+  //
+  // +k8s:optional
+  // +k8s:subfield(atespace)=+k8s:required
+  // +k8s:update=NoModify
+  // +k8s:update=NoUnset
+  ObjectRef owner_actor = 3;
+
+  // `owner_actor_uid` is the UID of `owner_actor`. It tells that Actor apart
+  // from a later one of the same name.
+  //
+  // +k8s:optional
+  // +k8s:format=k8s-uuid
+  // +k8s:update=NoModify
+  // +k8s:update=NoUnset
+  string owner_actor_uid = 4;
+}
+
+// ExternalVolumeManagementMode says who manages an ExternalVolume's storage
+// volume.
+enum ExternalVolumeManagementMode {
+  EXTERNAL_VOLUME_MANAGEMENT_MODE_UNSPECIFIED = 0;
+  // Substrate provisioned the storage volume and deletes it when the
+  // ExternalVolume is deleted.
+  EXTERNAL_VOLUME_MANAGEMENT_MODE_MANAGED = 1;
+  // The storage volume exists outside Substrate, which never deletes it.
+  EXTERNAL_VOLUME_MANAGEMENT_MODE_UNMANAGED = 2;
+  // Keep this in sync with ExternalVolumeStatus.management_mode's maximum.
+}
+
+// CsiVolumeStatus is the CSI volume backing an ExternalVolume.
+message CsiVolumeStatus {
+  // `volume_id` is the volume's ID in the storage system, in the format the
+  // CSI driver expects. Its format is the storage system's own: at most 256
+  // bytes, with no control characters, tabs or line breaks, and no leading or
+  // trailing whitespace.
+  //
+  // (-- TODO(#2935): "/" stays allowed because CSI IDs such as GCE PD paths
+  // contain it, so atelet must stop joining the raw ID into its staging path
+  // before an ExternalVolume can reach a node. --)
+  //
+  // +k8s:required
+  // +k8s:maxBytes=256
+  // +k8s:update=NoModify
+  // +k8s:update=NoUnset
+  // +k8s:format=ate-volume-storage-id
+  // +k8s:customValidation # no tabs, line breaks or surrounding whitespace
+  string volume_id = 1;
+
+  // `driver_name` is the CSI driver name: a DNS-1123 subdomain of at most 63
+  // characters, as the CSI spec requires.
+  //
+  // +k8s:required
+  // +k8s:maxLength=63
+  // +k8s:update=NoModify
+  // +k8s:update=NoUnset
+  // +k8s:format=k8s-long-name
+  string driver_name = 2;
+
+  // `volume_context` is the driver metadata the node plugin needs to mount
+  // the volume, such as an NFS server and export path. It is passed as the
+  // volume context of the node plugin's stage and publish calls. Keys and
+  // values are the driver's own, so the map is only bounded: at most 16
+  // entries, keys of at most 128 bytes, values of at most 256 bytes, 1 KiB
+  // in total, and no NUL bytes. Attachment metadata is per node and not
+  // recorded here.
+  //
+  // +k8s:optional
+  // +k8s:maxProperties=16
+  // +k8s:eachKey=+k8s:minLength=1
+  // +k8s:eachKey=+k8s:maxBytes=128
+  // +k8s:eachVal=+k8s:maxBytes=256
+  // +k8s:customValidation # at most 1 KiB in total; no NUL bytes
+  map<string, string> volume_context = 3;
+
+  // `mount_options` from the volume's class, passed to the CSI driver as
+  // `VolumeCapability.Mount.MountFlags` on create, attach, and mount: at most
+  // 16 options of 1 to 256 bytes each, 512 bytes in total, with no control
+  // characters or surrounding whitespace.
+  //
+  // +k8s:optional
+  // +k8s:maxItems=16
+  // +k8s:listType=atomic
+  // +k8s:eachVal=+k8s:minLength=1
+  // +k8s:eachVal=+k8s:maxBytes=256
+  // +k8s:customValidation # at most 512 bytes in total; no control characters or surrounding whitespace
+  repeated string mount_options = 4;
+}
+
 // Atespace is the isolation boundary an Actor is created into. Global-scoped:
 // metadata.atespace is always empty; the atespace's identity is metadata.name.
 message Atespace {
@@ -1127,7 +1539,7 @@ message Atespace {
   // Common resource metadata: name, uid, version, timestamps.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ResourceMetadata metadata = 1;
 }
 
@@ -1197,7 +1609,9 @@ message ActorTemplate {
   // micro-VM is booted at that size.
   //
   // +k8s:required
-  // +k8s:customValidation # cpu and memory limits are both set
+  // +k8s:subfield(limits)=+k8s:required
+  // +k8s:subfield(limits)=+k8s:subfield(cpu_millicores)=+k8s:required
+  // +k8s:subfield(limits)=+k8s:subfield(memory_bytes)=+k8s:required
   ResourceRequirements resources = 6;
 
   // Egress policy for the golden Actor during initialization. The template
@@ -1207,10 +1621,10 @@ message ActorTemplate {
   // If absent, no policy is created. When set, at least one rule is required.
   // May not be set when snapshot_config.golden_snapshot_config.mode is DISABLED.
   //
-  // +ate:preview=GoldenEgressPolicy
   // +k8s:ifDisabled(GoldenEgressPolicy)=+k8s:forbidden
   // +k8s:optional
-  EgressPolicyTemplate golden_egress_policy = 9;
+  EgressPolicyTemplate golden_egress_policy = 9
+      [ (field).preview_gate.name = "GoldenEgressPolicy" ];
 
   // +k8s:optional
   ActorTemplateStatus status = 7;
@@ -1275,14 +1689,16 @@ message SnapshotConfig {
   // gate. Each path segment may contain only ASCII letters, digits, '_' and
   // '-'. Each owner's snapshots are stored under
   // <storage_location>/atespaces/..., so no segment may be "atespaces" in any
-  // letter case.
+  // letter case. For a gs:// location, the bucket name and path together may
+  // be at most 338 characters, so each actor's prefix fits a locally minted
+  // snapshot transfer token.
   //
-  // +ate:preview=PerTemplateSnapshotLocation
   // +k8s:ifDisabled(PerTemplateSnapshotLocation)=+k8s:forbidden
   // +k8s:optional
   // +k8s:maxLength=1024
   // +k8s:customValidation # Validate URI
-  string storage_location = 1;
+  string storage_location = 1
+      [ (field).preview_gate.name = "PerTemplateSnapshotLocation" ];
 
   // preferred_fidelity is the highest fidelity the system packages when it
   // snapshots the actor.
@@ -1396,12 +1812,43 @@ message Container {
 }
 
 // SecurityContext holds security settings for a container's process,
-// modeling a subset of the Kubernetes container securityContext.
+// modeled on the Kubernetes securityContext.
 message SecurityContext {
   // capabilities adjusts the Linux capabilities of the container's process.
   //
   // +k8s:optional
   Capabilities capabilities = 1;
+
+  // run_as_user is the uid the container's process runs as. `0` is root. It is
+  // set together with `run_as_group`, and the image's `USER` is then ignored,
+  // including any group it names. A non-zero uid starts with no effective
+  // capabilities.
+  //
+  // +k8s:optional
+  // +k8s:minimum=0
+  // +k8s:dependentRequired(run_as_group)
+  optional int32 run_as_user = 2;
+
+  // run_as_group is the primary gid of the container's process. It is set
+  // together with `run_as_user`.
+  //
+  // +k8s:optional
+  // +k8s:minimum=0
+  // +k8s:dependentRequired(run_as_user)
+  optional int32 run_as_group = 3;
+
+  // supplemental_groups are the supplementary groups of the container's
+  // process.
+  //
+  // Once `run_as_user`, `run_as_group` or `supplemental_groups` is set, the
+  // process has only these supplementary groups: the image's `/etc/group` adds
+  // none, as with the Kubernetes `Strict` supplemental groups policy.
+  //
+  // +k8s:optional
+  // +k8s:maxItems=64
+  // +k8s:listType=set
+  // +k8s:eachVal=+k8s:minimum=0
+  repeated int32 supplemental_groups = 4;
 }
 
 // Capabilities adjusts a container's Linux capabilities relative to the
@@ -1436,7 +1883,7 @@ message EnvVar {
   //
   // +k8s:required
   // +k8s:maxLength=256 # guardrail;
-  // +k8s:customValidation # printable ASCII except '='
+  // +k8s:format=ate-env-var-name
   string name = 1;
 
   // value is the literal value.
@@ -1473,7 +1920,7 @@ message HttpGetAction {
   //
   // +k8s:required
   // +k8s:maxLength=1024
-  // +k8s:customValidation # RFC 3986 path shape; no regex/pattern tag exists
+  // +k8s:format=ate-http-probe-path
   string path = 1;
 
   // port is the container port to connect to.
@@ -1500,11 +1947,11 @@ message Volume {
 
   // external is a CSI volume: provisioned for this actor from a template.
   //
-  // +ate:preview=ExternalVolumes
   // +k8s:ifDisabled(ExternalVolumes)=+k8s:forbidden
   // +k8s:optional
   // +k8s:unionMember
-  ExternalVolumeSource external = 3;
+  ExternalVolumeSource external = 3
+      [ (field).preview_gate.name = "ExternalVolumes" ];
 
   // +k8s:optional
   // +k8s:unionMember
@@ -1553,12 +2000,143 @@ message ExternalVolumeTemplate {
   // +k8s:minimum=1
   int64 capacity_bytes = 1;
 
-  // storage_class_name names the cluster-scoped Kubernetes StorageClass to
-  // create the volume from. Required.
+  // Release 1.0 (preview) stored a Kubernetes StorageClass name in field 2.
+  reserved 2;
+  reserved "storage_class_name";
+
+  // `external_volume_class` names the ExternalVolumeClass to create the volume
+  // from. `atespace` must be empty.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef external_volume_class = 3;
+}
+
+// ExternalVolumeClass names the storage backend that provisions external
+// volumes and its driver-specific provisioning parameters. Global-scoped and
+// immutable: `metadata.atespace` must be empty.
+message ExternalVolumeClass {
+  option (resource) = {
+    scope : SCOPE_GLOBAL
+    plural : "ExternalVolumeClasses"
+  };
+
+  // Common resource metadata: name, uid, version, timestamps.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ResourceMetadata metadata = 1;
+
+  // `csi` configures a CSI driver backend for this class.
+  //
+  // +k8s:optional
+  // +k8s:unionMember
+  CsiExternalVolumeClass csi = 2;
+}
+
+// CsiExternalVolumeClass holds CSI-specific provisioning settings for an
+// ExternalVolumeClass.
+message CsiExternalVolumeClass {
+  // `csi_driver` references the global-scoped CsiDriver that provisions
+  // volumes of this class. `atespace` must be empty.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef csi_driver = 1;
+
+  // `parameters` are passed unchanged to the driver's CSI CreateVolume call.
+  // Keys and values are the driver's own, so the map is only bounded: at most
+  // 16 entries, keys of 1 to 128 bytes, values of at most 256 bytes, 1 KiB in
+  // total, and no NUL bytes.
+  //
+  // +k8s:optional
+  // +k8s:maxProperties=16
+  // +k8s:eachKey=+k8s:minLength=1
+  // +k8s:eachKey=+k8s:maxBytes=128
+  // +k8s:eachVal=+k8s:maxBytes=256
+  // +k8s:customValidation # at most 1 KiB in total; no NUL bytes
+  map<string, string> parameters = 2;
+
+  // `mount_options` are passed to the CSI driver as
+  // `VolumeCapability.Mount.MountFlags` on create, attach, and mount: at most
+  // 16 options of 1 to 256 bytes each, 512 bytes in total, with no control
+  // characters or surrounding whitespace.
+  //
+  // +k8s:optional
+  // +k8s:maxItems=16
+  // +k8s:listType=atomic
+  // +k8s:eachVal=+k8s:minLength=1
+  // +k8s:eachVal=+k8s:maxBytes=256
+  // +k8s:customValidation # at most 512 bytes in total; no control characters or surrounding whitespace
+  repeated string mount_options = 3;
+}
+
+// CsiDriver configures how the control plane connects to a CSI driver's
+// Controller service. Worker nodes connect to the CSI Node service at the
+// standard Substrate socket path. Global-scoped: metadata.atespace must be
+// empty.
+message CsiDriver {
+  option (resource) = {
+    scope : SCOPE_GLOBAL
+    plural : "CsiDrivers"
+  };
+
+  // Common resource metadata: name, uid, version, timestamps.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ResourceMetadata metadata = 1;
+
+  // driver_name is the CSI driver name, e.g. "nfs.csi.k8s.io". It is a DNS
+  // subdomain of at most 63 characters and is unique across all CsiDrivers.
+  //
+  // +k8s:required
+  // +k8s:maxLength=63
+  // +k8s:immutable
+  // +k8s:format=k8s-long-name
+  string driver_name = 2;
+
+  // controller_endpoint is the TCP network address of the CSI Controller
+  // service.
+  //
+  // +k8s:required
+  CsiDriverEndpoint controller_endpoint = 3;
+
+  // tls configures pod-identity mTLS for connections to controller_endpoint.
+  // Omit to connect in plaintext.
+  //
+  // +k8s:optional
+  CsiDriverTlsConfig tls = 4;
+}
+
+// CsiDriverEndpoint identifies the network address of a CSI Controller service.
+message CsiDriverEndpoint {
+  // host is the DNS name or IP address (IPv4 or IPv6 without a zone ID) of the
+  // CSI Controller service, e.g.
+  // "csi-nfs-controller.kube-system.svc.cluster.local" or "127.0.0.1".
+  //
+  // +k8s:required
+  // +k8s:maxLength=253
+  // +k8s:customValidation # DNS-1123 subdomain or IPv4/IPv6 address without zone
+  string host = 1;
+
+  // port is the TCP port number of the CSI Controller service.
+  //
+  // +k8s:required
+  // +k8s:minimum=1
+  // +k8s:maximum=65535
+  int32 port = 2;
+}
+
+// CsiDriverTlsConfig configures pod-identity mTLS for CSI controller gRPC
+// connections. Omit CsiDriver.tls for plaintext.
+message CsiDriverTlsConfig {
+  // server_name is the expected TLS server name on the controller certificate.
   //
   // +k8s:required
   // +k8s:format=k8s-long-name
-  string storage_class_name = 2;
+  // +k8s:maxLength=253
+  string server_name = 1;
 }
 
 // SystemInfoVolumeSource is a read-only volume of substrate-generated
@@ -1689,7 +2267,7 @@ message CreateAtespaceRequest {
 
 message GetAtespaceRequest {
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef atespace = 1;
 }
 
@@ -1710,8 +2288,124 @@ message ListAtespacesResponse {
 
 message DeleteAtespaceRequest {
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef atespace = 1;
+
+  // Optional per-delete preconditions.
+  //
+  // +k8s:optional
+  DeleteOptions options = 2;
+}
+
+// CreateCsiDriverRequest creates a CsiDriver.
+message CreateCsiDriverRequest {
+  // The driver to create. metadata.name is required and metadata.atespace
+  // must be empty.
+  //
+  // +k8s:required
+  CsiDriver csi_driver = 1;
+}
+
+// GetCsiDriverRequest identifies the CsiDriver to get.
+message GetCsiDriverRequest {
+  // The driver to get. atespace must be empty.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef csi_driver = 1;
+}
+
+// ListCsiDriversRequest asks for a page of CsiDrivers.
+message ListCsiDriversRequest {
+  // Pagination controls.
+  //
+  // +k8s:optional
+  ListOptions options = 1;
+}
+
+// ListCsiDriversResponse is one page of CsiDrivers.
+message ListCsiDriversResponse {
+  // The page of drivers. This list may be empty even if there are more results.
+  repeated CsiDriver csi_drivers = 1;
+
+  // Pagination token for the next page. Empty if this is the last page.
+  string next_page_token = 2;
+}
+
+// UpdateCsiDriverRequest updates a CsiDriver.
+message UpdateCsiDriverRequest {
+  // The driver to update. csi_driver.metadata.name identifies which
+  // resource to update, and metadata.atespace must be empty.
+  // csi_driver.metadata.uid and csi_driver.metadata.version are
+  // required preconditions.
+  //
+  // controller_endpoint and tls are replaced with what the request carries,
+  // and any omitted optional field is cleared. driver_name is immutable.
+  //
+  // +k8s:required
+  // +k8s:opaqueType # updates are handled in 2 steps, do not descend
+  // +k8s:customValidation # descend into metadata
+  // +k8s:subfield(metadata)=+k8s:required
+  // +k8s:subfield(metadata)=+k8s:subfield(atespace)=+k8s:forbidden
+  CsiDriver csi_driver = 1;
+}
+
+// DeleteCsiDriverRequest identifies the CsiDriver to delete.
+message DeleteCsiDriverRequest {
+  // The driver to delete. atespace must be empty.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef csi_driver = 1;
+
+  // Optional per-delete preconditions.
+  //
+  // +k8s:optional
+  DeleteOptions options = 2;
+}
+
+// CreateExternalVolumeClassRequest creates an ExternalVolumeClass.
+message CreateExternalVolumeClassRequest {
+  // The class to create. metadata.name is required and metadata.atespace
+  // must be empty.
+  //
+  // +k8s:required
+  ExternalVolumeClass external_volume_class = 1;
+}
+
+// GetExternalVolumeClassRequest identifies the ExternalVolumeClass to get.
+message GetExternalVolumeClassRequest {
+  // The class to get. atespace must be empty.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef external_volume_class = 1;
+}
+
+// ListExternalVolumeClassesRequest asks for a page of ExternalVolumeClasses.
+message ListExternalVolumeClassesRequest {
+  // Pagination controls.
+  //
+  // +k8s:optional
+  ListOptions options = 1;
+}
+
+// ListExternalVolumeClassesResponse is one page of ExternalVolumeClasses.
+message ListExternalVolumeClassesResponse {
+  // The page of classes. This list may be empty even if there are more results.
+  repeated ExternalVolumeClass external_volume_classes = 1;
+
+  // Pagination token for the next page. Empty if this is the last page.
+  string next_page_token = 2;
+}
+
+// DeleteExternalVolumeClassRequest identifies the ExternalVolumeClass to delete.
+message DeleteExternalVolumeClassRequest {
+  // The class to delete. atespace must be empty.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef external_volume_class = 1;
 
   // Optional per-delete preconditions.
   //
@@ -1793,8 +2487,9 @@ message UpdateActorRequest {
   //
   // +k8s:required
   // +k8s:opaqueType # updates are handled in 2 steps, do not descend
+  // +k8s:customValidation # descend into metadata
   // +k8s:subfield(metadata)=+k8s:required
-  // +k8s:customValidation # TODO: when we get nested subfields, require metadata.atespace
+  // +k8s:subfield(metadata)=+k8s:subfield(atespace)=+k8s:required
   Actor actor = 1;
 }
 
@@ -1803,7 +2498,7 @@ message SuspendActorRequest {
   // +k8s:subfield(atespace)=+k8s:required
   ObjectRef actor = 1;
 
-  // options controls how SuspendActor persists the actor's snapshot.
+  // Optional per-suspend controls and precondition guards.
   //
   // +k8s:optional
   SuspendOptions options = 2;
@@ -1813,7 +2508,8 @@ message SuspendActorResponse {
   Actor actor = 1;
 }
 
-// SuspendOptions tunes how SuspendActor persists the actor's snapshot.
+// SuspendOptions are the optional controls a SuspendActor request may carry.
+// A guard that does not match the actor fails the request with `ABORTED`.
 message SuspendOptions {
   // mode selects when SuspendActor returns relative to the snapshot reaching
   // durable storage. If unspecified, defaults to DURABILITY_MODE_ASYNCHRONOUS.
@@ -1822,6 +2518,20 @@ message SuspendOptions {
   // +k8s:minimum=1
   // +k8s:maximum=2 # keep this in sync with the DurabilityMode enum
   DurabilityMode mode = 1;
+
+  // Suspend only if the actor is still at this version. Zero skips the check.
+  // A call can change `version` before it fails, so read the actor again before
+  // a retry.
+  //
+  // +k8s:optional
+  // +k8s:minimum=1
+  int64 version = 2;
+
+  // Suspend only if the actor still has this uid. Empty skips the check.
+  //
+  // +k8s:optional
+  // +k8s:format=k8s-uuid
+  string uid = 3;
 }
 
 // DurabilityMode selects when a suspend is acknowledged relative to its
@@ -1842,9 +2552,32 @@ enum DurabilityMode {
 }
 
 message ResumeActorRequest {
+  // Options are the optional controls a ResumeActor request may carry.
+  // A guard that does not match the actor fails the request with `ABORTED`.
+  message Options {
+    // Resume only if the actor is still at this version. Zero skips the check.
+    // A call can change `version` before it fails, so read the actor again
+    // before a retry.
+    //
+    // +k8s:optional
+    // +k8s:minimum=1
+    int64 version = 1;
+
+    // Resume only if the actor still has this uid. Empty skips the check.
+    //
+    // +k8s:optional
+    // +k8s:format=k8s-uuid
+    string uid = 2;
+  }
+
   // +k8s:required
   // +k8s:subfield(atespace)=+k8s:required
   ObjectRef actor = 1;
+
+  // Optional per-resume controls and precondition guards.
+  //
+  // +k8s:optional
+  Options options = 2;
 }
 
 message ResumeActorResponse {
@@ -1857,10 +2590,33 @@ message ResumeActorResponse {
 
 // RevertActorRequest identifies the Actor to revert.
 message RevertActorRequest {
+  // Options are the optional controls a RevertActor request may carry.
+  // A guard that does not match the actor fails the request with `ABORTED`.
+  message Options {
+    // Revert only if the actor is still at this version. Zero skips the check.
+    // A call can change `version` before it fails, so read the actor again
+    // before a retry.
+    //
+    // +k8s:optional
+    // +k8s:minimum=1
+    int64 version = 1;
+
+    // Revert only if the actor still has this uid. Empty skips the check.
+    //
+    // +k8s:optional
+    // +k8s:format=k8s-uuid
+    string uid = 2;
+  }
+
   // actor to revert.
   // +k8s:required
   // +k8s:subfield(atespace)=+k8s:required
   ObjectRef actor = 1;
+
+  // Optional per-revert controls and precondition guards.
+  //
+  // +k8s:optional
+  Options options = 2;
 }
 
 // RevertActorResponse holds the reverted Actor.
@@ -1892,8 +2648,7 @@ message GetActorEgressPolicyRequest {
   // Name of the singleton egress policy. Must be "default".
   //
   // +k8s:required
-  // +k8s:format=k8s-short-name
-  // +k8s:customValidation # must be "default"
+  // +k8s:format=ate-singleton-name
   string name = 2;
 }
 
@@ -1942,8 +2697,7 @@ message DeleteActorEgressPolicyRequest {
   // Name of the singleton egress policy. Must be "default".
   //
   // +k8s:required
-  // +k8s:format=k8s-short-name
-  // +k8s:customValidation # must be "default"
+  // +k8s:format=ate-singleton-name
   string name = 2;
 
   // Optional per-delete preconditions.
@@ -1982,6 +2736,17 @@ message MintActorJwtRequest {
   // +k8s:minimum=300
   // +k8s:maximum=3600
   int64 expiration_seconds = 3;
+
+  // SHA-256 digest of the DER-encoded upstream leaf client certificate.
+  // When set, the JWT is bound to this certificate through `cnf.x5t#S256`.
+  //
+  // The custom validator enforces exactly 32 bytes when nonempty.
+  //
+  // +k8s:optional
+  // +k8s:customValidation # exact digest length
+  // +k8s:ifDisabled(EgressClientCertificates)=+k8s:forbidden
+  bytes client_certificate_sha256 = 4
+      [ (field).preview_gate.name = "EgressClientCertificates" ];
 }
 
 // Response message for MintActorJwt.
@@ -2000,6 +2765,7 @@ message MintActorJwtResponse {
   // * jti: A random token ID.
   // * `actor.ate.dev`: A JSON object with the actor's `atespace`,
   //   `actorName`, and `actorUID`.
+  // * `cnf.x5t#S256`: The unpadded base64url certificate digest, if requested.
   //
   // The subject and claim name say the token speaks for the actor itself.
   // A token minted for a Substrate component acting on the actor's behalf
@@ -2009,6 +2775,41 @@ message MintActorJwtResponse {
 
   // expire_time is when actor_jwt expires. Equal to its exp claim.
   google.protobuf.Timestamp expire_time = 2;
+}
+
+// Request message for MintActorCertificate.
+message MintActorCertificateRequest {
+  // The actor for which the certificate should be issued.
+  //
+  // Must be a valid actor that currently exists according to the actor store.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:required
+  ObjectRef actor = 1;
+
+  // UID of the actor for this Mint request. The request will fail with
+  // `ABORTED` if this does not match the current Actor referenced by the
+  // `actor` ObjectRef due to Actor name recycling.
+  //
+  // +k8s:required
+  // +k8s:format=k8s-uuid
+  string actor_uid = 2;
+
+  // Request contains DER encoded bytes of an X.509 certificate signing
+  // request. The signer verifies its signature and uses only its public key.
+  //
+  // +k8s:required
+  // +k8s:maxBytes=16384
+  bytes certificate_signing_request = 3;
+}
+
+// Response message for MintActorCertificate.
+message MintActorCertificateResponse {
+  // Response contains DER encoded certificates. The first entry is the leaf,
+  // followed by any intermediates in leaf-to-root order.
+  // The leaf expires one hour after issuance and allows only client authentication.
+  // It carries the URI SAN `spiffe://<trust-domain>/actor/<atespace>/<name>`.
+  repeated bytes actor_certificates = 1;
 }
 
 message ListTagsRequest {
@@ -2062,8 +2863,9 @@ message UpdateTagRequest {
   //
   // +k8s:required
   // +k8s:opaqueType # updates are handled in 2 steps, do not descend
+  // +k8s:customValidation # descend into metadata
   // +k8s:subfield(metadata)=+k8s:required
-  // +k8s:customValidation # TODO: when we get nested subfields, require metadata.atespace
+  // +k8s:subfield(metadata)=+k8s:subfield(atespace)=+k8s:required
   Tag tag = 1;
 }
 
@@ -2076,6 +2878,38 @@ message DeleteTagRequest {
   //
   // +k8s:optional
   DeleteOptions options = 2;
+}
+
+// GetExternalVolumeRequest identifies one ExternalVolume.
+message GetExternalVolumeRequest {
+  // The volume to get.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:required
+  ObjectRef external_volume = 1;
+}
+
+// ListExternalVolumesRequest selects a page of ExternalVolumes.
+message ListExternalVolumesRequest {
+  // The atespace to list from. Empty lists across all atespaces.
+  //
+  // +k8s:optional
+  // +k8s:format=k8s-short-name
+  string atespace = 1;
+
+  // Pagination controls.
+  //
+  // +k8s:optional
+  ListOptions options = 2;
+}
+
+// ListExternalVolumesResponse is one page of ExternalVolumes.
+message ListExternalVolumesResponse {
+  // The volumes in this page.
+  repeated ExternalVolume external_volumes = 1;
+
+  // Pagination token for the next page. Empty on the last page.
+  string next_page_token = 2;
 }
 
 // DeleteOptions are the optional guards a Delete request may carry.
@@ -2120,7 +2954,7 @@ message ListWorkerActorAssignmentsRequest {
   // The Worker under which to list Actors.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef worker = 1;
 
   // Pagination controls.
@@ -2157,7 +2991,7 @@ message GetWorkerRequest {
   // The Worker to fetch. atespace is always empty; Workers are global-scoped.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef worker = 1;
 }
 
@@ -2183,8 +3017,9 @@ message UpdateWorkerRequest {
   //
   // +k8s:required
   // +k8s:opaqueType # updates are handled in 2 steps, do not descend
+  // +k8s:customValidation # descend into metadata
   // +k8s:subfield(metadata)=+k8s:required
-  // +k8s:customValidation # TODO: when we get nested subfields, forbid metadata.atespace
+  // +k8s:subfield(metadata)=+k8s:subfield(atespace)=+k8s:forbidden
   Worker worker = 1;
 }
 
@@ -2192,7 +3027,7 @@ message DeleteWorkerRequest {
   // The Worker to deregister.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef worker = 1;
 
   // Optional per-delete preconditions.
@@ -2205,7 +3040,7 @@ message DrainWorkerRequest {
   // The Worker to mark as terminating.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef worker = 1;
 }
 
@@ -2220,7 +3055,7 @@ message MarkWorkerAvailableRequest {
   // The Worker to mark ACTIVE.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef worker = 1;
 }
 
@@ -2235,7 +3070,7 @@ message MarkWorkerUnavailableRequest {
   // The Worker to mark UNAVAILABLE.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef worker = 1;
 }
 
@@ -2288,7 +3123,7 @@ message Worker {
   // uid and version are echoed back on UpdateWorker as preconditions.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ResourceMetadata metadata = 1;
 
   // Kubernetes coordinates. Immutable, set at creation.
@@ -2457,6 +3292,29 @@ message WorkerSandboxClass {
   // +k8s:maxItems=32
   // +k8s:listType=atomic
   repeated WorkerSandboxRuntime restorable_runtimes = 3;
+
+  // Capabilities this worker declares it can restore for this sandbox class.
+  //
+  // +k8s:optional
+  WorkerCapabilities declared_capabilities = 4;
+}
+
+// WorkerCapabilities declares opaque internal capability tokens supported by
+// a worker's sandbox class. Callers must not parse or depend on token names
+// as a stable API contract.
+//
+// A worker matches a snapshot of this sandbox class when `supported` contains
+// every token in `Snapshot.capabilities.required` by exact string equality.
+// The worker may declare additional tokens.
+message WorkerCapabilities {
+  // Set of opaque capability tokens this worker can restore. When unset or
+  // empty, the worker cannot restore any snapshot that requires capabilities.
+  //
+  // +k8s:optional
+  // +k8s:maxItems=64
+  // +k8s:listType=set
+  // +k8s:eachVal=+k8s:format=k8s-short-name
+  repeated string supported = 1;
 }
 
 // WorkerSandboxRuntime is one runtime a Worker runs for the class of its
@@ -2614,7 +3472,7 @@ message ActorAssignment {
   // that caused an assignment is what addresses it.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ResourceMetadata metadata = 1;
 
   // actor is the Actor that is assigned to the Worker.
@@ -2752,7 +3610,7 @@ message AcquireWorkerEpochRequest {
   // Workers are global-scoped.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef worker = 1;
 }
 
@@ -2766,7 +3624,7 @@ message RegisterWorkerRequest {
   // global-scoped.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef worker = 1;
 
   // The epoch the worker process acquired through AcquireWorkerEpoch.
@@ -2802,7 +3660,7 @@ message SetWorkerSandboxRuntimesRequest {
   // global-scoped.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef worker = 1;
 
   // The epoch the worker process registered with.
@@ -2839,8 +3697,9 @@ message MintWorkerActorCertificateRequest {
   // +k8s:subfield(atespace)=+k8s:required
   ObjectRef actor = 1;
 
-  // The UID of the actor --- used to guard against deletion and recreation of
-  // an actor with the same name.
+  // UID of the actor for this Mint request. The request will fail with
+  // `ABORTED` if this does not match the current Actor referenced by the
+  // `actor` ObjectRef due to Actor name recycling.
   //
   // +k8s:required
   // +k8s:format=k8s-uuid
@@ -2860,7 +3719,7 @@ message MintWorkerActorCertificateRequest {
   // must be the Worker that the actor is assigned to.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef worker = 4;
 }
 
@@ -2932,7 +3791,7 @@ message RequestActorSuspendRequest {
   // names the Worker that certificate proves the request came from.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef worker = 1;
 
   // The Actor to suspend. It must be assigned to worker; a Worker may speak
@@ -2961,7 +3820,7 @@ message ReportActorCrashedRequest {
   // global-scoped. atelet fills this in from its caller's certificate.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef worker = 1;
 
   // The Actor whose sandbox died. It must be assigned to worker.
@@ -2982,6 +3841,14 @@ message ReportActorCrashedRequest {
   // +k8s:required
   // +k8s:maxLength=4096
   string message = 4;
+
+  // activation_uid identifies the runtime that exited.
+  // Accepted for protocol compatibility; crash handling uses the Actor and
+  // Worker identities.
+  //
+  // +k8s:optional
+  // +k8s:format=k8s-uuid
+  string activation_uid = 5;
 }
 
 message ReportActorCrashedResponse {
@@ -3095,7 +3962,8 @@ message AccessPolicy {
   // create_time, and update_time are server-managed.
   //
   // +k8s:required
-  // +k8s:customValidation # name must be "default"
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  // +k8s:subfield(name)=+k8s:format=ate-singleton-name
   ResourceMetadata metadata = 1;
 
   // Role bindings granting permissions on the parent resource.
@@ -3132,8 +4000,7 @@ message GetGlobalAccessPolicyRequest {
   // Name of the singleton access policy. Must be "default".
   //
   // +k8s:required
-  // +k8s:format=k8s-short-name
-  // +k8s:customValidation # must be "default"
+  // +k8s:format=ate-singleton-name
   string name = 1;
 }
 
@@ -3160,14 +4027,13 @@ message GetAtespaceAccessPolicyRequest {
   // The parent Atespace of the access policy resource to retrieve.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef atespace = 1;
 
   // Name of the singleton access policy. Must be "default".
   //
   // +k8s:required
-  // +k8s:format=k8s-short-name
-  // +k8s:customValidation # must be "default"
+  // +k8s:format=ate-singleton-name
   string name = 2;
 }
 
@@ -3176,7 +4042,7 @@ message CreateAtespaceAccessPolicyRequest {
   // Parent Atespace under which to create the policy resource.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef atespace = 1;
 
   // The policy to create. metadata.name must be "default" and
@@ -3191,7 +4057,7 @@ message UpdateAtespaceAccessPolicyRequest {
   // Parent Atespace under which to update the policy resource.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef atespace = 1;
 
   // Full replacement. Metadata UID and version are required preconditions;
@@ -3206,14 +4072,13 @@ message DeleteAtespaceAccessPolicyRequest {
   // The parent Atespace of the access policy resource to delete.
   //
   // +k8s:required
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef atespace = 1;
 
   // Name of the singleton access policy. Must be "default".
   //
   // +k8s:required
-  // +k8s:format=k8s-short-name
-  // +k8s:customValidation # must be "default"
+  // +k8s:format=ate-singleton-name
   string name = 2;
 
   // Optional per-delete preconditions.
@@ -3240,6 +4105,8 @@ message ResourceAnnotation {
   // The resource's plural name, as List methods and their response fields
   // use it. For example, "AccessPolicies" for AccessPolicy.
   string plural = 4;
+
+  // TODO: add a preview gate to gate a whole resource.
 }
 
 // Scope is whether a top-level resource belongs to an atespace.
@@ -3257,6 +4124,35 @@ message MethodAnnotation {
   // The message name of the resource the method operates on. For example,
   // "Actor" for SuspendActor, or "EgressPolicy" for GetActorEgressPolicy.
   string resource = 1;
+
+  // The preview gate that must be enabled to call the method. Unset if the
+  // method is generally available.
+  MethodPreviewGate preview_gate = 2;
+}
+
+// MethodPreviewGate names the preview feature a method is part of.
+message MethodPreviewGate {
+  // The gate name.
+  string name = 1;
+
+  // TODO: add allow_when_disabled, as FieldPreviewGate has, when a method
+  // must stay callable while its gate is disabled.
+}
+
+// FieldAnnotation describes a field of the API.
+message FieldAnnotation {
+  // The preview feature the field is part of. Unset if the field is
+  // generally available.
+  FieldPreviewGate preview_gate = 1;
+}
+
+// FieldPreviewGate names the preview feature a field is part of.
+message FieldPreviewGate {
+  // The gate name.
+  string name = 1;
+
+  // allow_when_disabled allows setting the field while the gate is disabled.
+  bool allow_when_disabled = 2;
 }
 
 extend google.protobuf.MessageOptions {
@@ -3265,4 +4161,8 @@ extend google.protobuf.MessageOptions {
 
 extend google.protobuf.MethodOptions {
   MethodAnnotation method = 50000;
+}
+
+extend google.protobuf.FieldOptions {
+  FieldAnnotation field = 50000;
 }

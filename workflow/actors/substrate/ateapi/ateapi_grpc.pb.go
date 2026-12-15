@@ -45,11 +45,14 @@ const (
 	Control_UpdateActorEgressPolicy_FullMethodName    = "/substrate.ateapi.v1.Control/UpdateActorEgressPolicy"
 	Control_DeleteActorEgressPolicy_FullMethodName    = "/substrate.ateapi.v1.Control/DeleteActorEgressPolicy"
 	Control_MintActorJwt_FullMethodName               = "/substrate.ateapi.v1.Control/MintActorJwt"
+	Control_MintActorCertificate_FullMethodName       = "/substrate.ateapi.v1.Control/MintActorCertificate"
 	Control_CreateTag_FullMethodName                  = "/substrate.ateapi.v1.Control/CreateTag"
 	Control_GetTag_FullMethodName                     = "/substrate.ateapi.v1.Control/GetTag"
 	Control_ListTags_FullMethodName                   = "/substrate.ateapi.v1.Control/ListTags"
 	Control_UpdateTag_FullMethodName                  = "/substrate.ateapi.v1.Control/UpdateTag"
 	Control_DeleteTag_FullMethodName                  = "/substrate.ateapi.v1.Control/DeleteTag"
+	Control_GetExternalVolume_FullMethodName          = "/substrate.ateapi.v1.Control/GetExternalVolume"
+	Control_ListExternalVolumes_FullMethodName        = "/substrate.ateapi.v1.Control/ListExternalVolumes"
 	Control_ListWorkers_FullMethodName                = "/substrate.ateapi.v1.Control/ListWorkers"
 	Control_GetWorker_FullMethodName                  = "/substrate.ateapi.v1.Control/GetWorker"
 	Control_CreateWorker_FullMethodName               = "/substrate.ateapi.v1.Control/CreateWorker"
@@ -64,6 +67,15 @@ const (
 	Control_GetAtespace_FullMethodName                = "/substrate.ateapi.v1.Control/GetAtespace"
 	Control_ListAtespaces_FullMethodName              = "/substrate.ateapi.v1.Control/ListAtespaces"
 	Control_DeleteAtespace_FullMethodName             = "/substrate.ateapi.v1.Control/DeleteAtespace"
+	Control_CreateCsiDriver_FullMethodName            = "/substrate.ateapi.v1.Control/CreateCsiDriver"
+	Control_GetCsiDriver_FullMethodName               = "/substrate.ateapi.v1.Control/GetCsiDriver"
+	Control_ListCsiDrivers_FullMethodName             = "/substrate.ateapi.v1.Control/ListCsiDrivers"
+	Control_UpdateCsiDriver_FullMethodName            = "/substrate.ateapi.v1.Control/UpdateCsiDriver"
+	Control_DeleteCsiDriver_FullMethodName            = "/substrate.ateapi.v1.Control/DeleteCsiDriver"
+	Control_CreateExternalVolumeClass_FullMethodName  = "/substrate.ateapi.v1.Control/CreateExternalVolumeClass"
+	Control_GetExternalVolumeClass_FullMethodName     = "/substrate.ateapi.v1.Control/GetExternalVolumeClass"
+	Control_ListExternalVolumeClasses_FullMethodName  = "/substrate.ateapi.v1.Control/ListExternalVolumeClasses"
+	Control_DeleteExternalVolumeClass_FullMethodName  = "/substrate.ateapi.v1.Control/DeleteExternalVolumeClass"
 	Control_CreateActorTemplate_FullMethodName        = "/substrate.ateapi.v1.Control/CreateActorTemplate"
 	Control_GetActorTemplate_FullMethodName           = "/substrate.ateapi.v1.Control/GetActorTemplate"
 	Control_ListActorTemplates_FullMethodName         = "/substrate.ateapi.v1.Control/ListActorTemplates"
@@ -90,7 +102,8 @@ type ControlClient interface {
 	// Update mutable fields on an existing Actor.
 	UpdateActor(ctx context.Context, in *UpdateActorRequest, opts ...grpc.CallOption) (*Actor, error)
 	// Suspend a given actor to a new snapshot. A running actor is checkpointed
-	// on its worker. A SUSPENDED actor is returned as it is.
+	// on its worker. A SUSPENDED actor is returned as it is, unless an
+	// `options.version` or `options.uid` guard does not match.
 	SuspendActor(ctx context.Context, in *SuspendActorRequest, opts ...grpc.CallOption) (*SuspendActorResponse, error)
 	// Resume an actor from its latest snapshot.
 	ResumeActor(ctx context.Context, in *ResumeActorRequest, opts ...grpc.CallOption) (*ResumeActorResponse, error)
@@ -114,6 +127,14 @@ type ControlClient interface {
 	//
 	// * Called by the egress gateway when actor JWT injection is configured for outbound requests.
 	MintActorJwt(ctx context.Context, in *MintActorJwtRequest, opts ...grpc.CallOption) (*MintActorJwtResponse, error)
+	// Create a Substrate-issued SPIFFE client certificate asserting the actor
+	// identity.
+	//
+	// SPIFFE URI: `spiffe://<trust-domain>/actor/<atespace>/<name>`
+	//
+	// * Called by the egress gateway when actor client certificate injection is
+	// configured for outbound requests.
+	MintActorCertificate(ctx context.Context, in *MintActorCertificateRequest, opts ...grpc.CallOption) (*MintActorCertificateResponse, error)
 	// Tag the external snapshot a suspended Actor holds. The tag gets its own
 	// copy of that snapshot, so suspending or deleting the Actor afterwards
 	// cannot collect it. When the Actor's latest snapshot is not uploaded yet,
@@ -129,6 +150,10 @@ type ControlClient interface {
 	// tag that have not yet been suspended still point at that external snapshot
 	// and become unrecoverable, so do not delete a tag while such Actors exist.
 	DeleteTag(ctx context.Context, in *DeleteTagRequest, opts ...grpc.CallOption) (*Tag, error)
+	// Get an ExternalVolume.
+	GetExternalVolume(ctx context.Context, in *GetExternalVolumeRequest, opts ...grpc.CallOption) (*ExternalVolume, error)
+	// List ExternalVolumes.
+	ListExternalVolumes(ctx context.Context, in *ListExternalVolumesRequest, opts ...grpc.CallOption) (*ListExternalVolumesResponse, error)
 	// List Workers.
 	ListWorkers(ctx context.Context, in *ListWorkersRequest, opts ...grpc.CallOption) (*ListWorkersResponse, error)
 	// Get a Worker.
@@ -167,9 +192,29 @@ type ControlClient interface {
 	GetAtespace(ctx context.Context, in *GetAtespaceRequest, opts ...grpc.CallOption) (*Atespace, error)
 	// List Atespaces.
 	ListAtespaces(ctx context.Context, in *ListAtespacesRequest, opts ...grpc.CallOption) (*ListAtespacesResponse, error)
-	// Delete an empty Atespace. Rejects (FailedPrecondition) if any Actors or
-	// Tags remain.
+	// Delete an empty Atespace. Rejects with `FAILED_PRECONDITION` if any
+	// Actors, ActorTemplates, Tags or ExternalVolumes remain.
 	DeleteAtespace(ctx context.Context, in *DeleteAtespaceRequest, opts ...grpc.CallOption) (*Atespace, error)
+	// Create a CsiDriver.
+	CreateCsiDriver(ctx context.Context, in *CreateCsiDriverRequest, opts ...grpc.CallOption) (*CsiDriver, error)
+	// Get a CsiDriver by name.
+	GetCsiDriver(ctx context.Context, in *GetCsiDriverRequest, opts ...grpc.CallOption) (*CsiDriver, error)
+	// List CsiDrivers.
+	ListCsiDrivers(ctx context.Context, in *ListCsiDriversRequest, opts ...grpc.CallOption) (*ListCsiDriversResponse, error)
+	// Update a CsiDriver.
+	UpdateCsiDriver(ctx context.Context, in *UpdateCsiDriverRequest, opts ...grpc.CallOption) (*CsiDriver, error)
+	// Delete a CsiDriver.
+	DeleteCsiDriver(ctx context.Context, in *DeleteCsiDriverRequest, opts ...grpc.CallOption) (*CsiDriver, error)
+	// Create an ExternalVolumeClass.
+	CreateExternalVolumeClass(ctx context.Context, in *CreateExternalVolumeClassRequest, opts ...grpc.CallOption) (*ExternalVolumeClass, error)
+	// Get an ExternalVolumeClass by name.
+	GetExternalVolumeClass(ctx context.Context, in *GetExternalVolumeClassRequest, opts ...grpc.CallOption) (*ExternalVolumeClass, error)
+	// List ExternalVolumeClasses.
+	ListExternalVolumeClasses(ctx context.Context, in *ListExternalVolumeClassesRequest, opts ...grpc.CallOption) (*ListExternalVolumeClassesResponse, error)
+	// Delete an ExternalVolumeClass. Delete does not check for ActorTemplates
+	// that still reference the class. Volumes from those templates then fail to
+	// provision.
+	DeleteExternalVolumeClass(ctx context.Context, in *DeleteExternalVolumeClassRequest, opts ...grpc.CallOption) (*ExternalVolumeClass, error)
 	CreateActorTemplate(ctx context.Context, in *CreateActorTemplateRequest, opts ...grpc.CallOption) (*ActorTemplate, error)
 	GetActorTemplate(ctx context.Context, in *GetActorTemplateRequest, opts ...grpc.CallOption) (*ActorTemplate, error)
 	ListActorTemplates(ctx context.Context, in *ListActorTemplatesRequest, opts ...grpc.CallOption) (*ListActorTemplatesResponse, error)
@@ -325,6 +370,16 @@ func (c *controlClient) MintActorJwt(ctx context.Context, in *MintActorJwtReques
 	return out, nil
 }
 
+func (c *controlClient) MintActorCertificate(ctx context.Context, in *MintActorCertificateRequest, opts ...grpc.CallOption) (*MintActorCertificateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MintActorCertificateResponse)
+	err := c.cc.Invoke(ctx, Control_MintActorCertificate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *controlClient) CreateTag(ctx context.Context, in *CreateTagRequest, opts ...grpc.CallOption) (*Tag, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Tag)
@@ -369,6 +424,26 @@ func (c *controlClient) DeleteTag(ctx context.Context, in *DeleteTagRequest, opt
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Tag)
 	err := c.cc.Invoke(ctx, Control_DeleteTag_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) GetExternalVolume(ctx context.Context, in *GetExternalVolumeRequest, opts ...grpc.CallOption) (*ExternalVolume, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExternalVolume)
+	err := c.cc.Invoke(ctx, Control_GetExternalVolume_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) ListExternalVolumes(ctx context.Context, in *ListExternalVolumesRequest, opts ...grpc.CallOption) (*ListExternalVolumesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListExternalVolumesResponse)
+	err := c.cc.Invoke(ctx, Control_ListExternalVolumes_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -515,6 +590,96 @@ func (c *controlClient) DeleteAtespace(ctx context.Context, in *DeleteAtespaceRe
 	return out, nil
 }
 
+func (c *controlClient) CreateCsiDriver(ctx context.Context, in *CreateCsiDriverRequest, opts ...grpc.CallOption) (*CsiDriver, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CsiDriver)
+	err := c.cc.Invoke(ctx, Control_CreateCsiDriver_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) GetCsiDriver(ctx context.Context, in *GetCsiDriverRequest, opts ...grpc.CallOption) (*CsiDriver, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CsiDriver)
+	err := c.cc.Invoke(ctx, Control_GetCsiDriver_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) ListCsiDrivers(ctx context.Context, in *ListCsiDriversRequest, opts ...grpc.CallOption) (*ListCsiDriversResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListCsiDriversResponse)
+	err := c.cc.Invoke(ctx, Control_ListCsiDrivers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) UpdateCsiDriver(ctx context.Context, in *UpdateCsiDriverRequest, opts ...grpc.CallOption) (*CsiDriver, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CsiDriver)
+	err := c.cc.Invoke(ctx, Control_UpdateCsiDriver_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) DeleteCsiDriver(ctx context.Context, in *DeleteCsiDriverRequest, opts ...grpc.CallOption) (*CsiDriver, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CsiDriver)
+	err := c.cc.Invoke(ctx, Control_DeleteCsiDriver_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) CreateExternalVolumeClass(ctx context.Context, in *CreateExternalVolumeClassRequest, opts ...grpc.CallOption) (*ExternalVolumeClass, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExternalVolumeClass)
+	err := c.cc.Invoke(ctx, Control_CreateExternalVolumeClass_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) GetExternalVolumeClass(ctx context.Context, in *GetExternalVolumeClassRequest, opts ...grpc.CallOption) (*ExternalVolumeClass, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExternalVolumeClass)
+	err := c.cc.Invoke(ctx, Control_GetExternalVolumeClass_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) ListExternalVolumeClasses(ctx context.Context, in *ListExternalVolumeClassesRequest, opts ...grpc.CallOption) (*ListExternalVolumeClassesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListExternalVolumeClassesResponse)
+	err := c.cc.Invoke(ctx, Control_ListExternalVolumeClasses_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) DeleteExternalVolumeClass(ctx context.Context, in *DeleteExternalVolumeClassRequest, opts ...grpc.CallOption) (*ExternalVolumeClass, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExternalVolumeClass)
+	err := c.cc.Invoke(ctx, Control_DeleteExternalVolumeClass_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *controlClient) CreateActorTemplate(ctx context.Context, in *CreateActorTemplateRequest, opts ...grpc.CallOption) (*ActorTemplate, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ActorTemplate)
@@ -638,7 +803,8 @@ type ControlServer interface {
 	// Update mutable fields on an existing Actor.
 	UpdateActor(context.Context, *UpdateActorRequest) (*Actor, error)
 	// Suspend a given actor to a new snapshot. A running actor is checkpointed
-	// on its worker. A SUSPENDED actor is returned as it is.
+	// on its worker. A SUSPENDED actor is returned as it is, unless an
+	// `options.version` or `options.uid` guard does not match.
 	SuspendActor(context.Context, *SuspendActorRequest) (*SuspendActorResponse, error)
 	// Resume an actor from its latest snapshot.
 	ResumeActor(context.Context, *ResumeActorRequest) (*ResumeActorResponse, error)
@@ -662,6 +828,14 @@ type ControlServer interface {
 	//
 	// * Called by the egress gateway when actor JWT injection is configured for outbound requests.
 	MintActorJwt(context.Context, *MintActorJwtRequest) (*MintActorJwtResponse, error)
+	// Create a Substrate-issued SPIFFE client certificate asserting the actor
+	// identity.
+	//
+	// SPIFFE URI: `spiffe://<trust-domain>/actor/<atespace>/<name>`
+	//
+	// * Called by the egress gateway when actor client certificate injection is
+	// configured for outbound requests.
+	MintActorCertificate(context.Context, *MintActorCertificateRequest) (*MintActorCertificateResponse, error)
 	// Tag the external snapshot a suspended Actor holds. The tag gets its own
 	// copy of that snapshot, so suspending or deleting the Actor afterwards
 	// cannot collect it. When the Actor's latest snapshot is not uploaded yet,
@@ -677,6 +851,10 @@ type ControlServer interface {
 	// tag that have not yet been suspended still point at that external snapshot
 	// and become unrecoverable, so do not delete a tag while such Actors exist.
 	DeleteTag(context.Context, *DeleteTagRequest) (*Tag, error)
+	// Get an ExternalVolume.
+	GetExternalVolume(context.Context, *GetExternalVolumeRequest) (*ExternalVolume, error)
+	// List ExternalVolumes.
+	ListExternalVolumes(context.Context, *ListExternalVolumesRequest) (*ListExternalVolumesResponse, error)
 	// List Workers.
 	ListWorkers(context.Context, *ListWorkersRequest) (*ListWorkersResponse, error)
 	// Get a Worker.
@@ -715,9 +893,29 @@ type ControlServer interface {
 	GetAtespace(context.Context, *GetAtespaceRequest) (*Atespace, error)
 	// List Atespaces.
 	ListAtespaces(context.Context, *ListAtespacesRequest) (*ListAtespacesResponse, error)
-	// Delete an empty Atespace. Rejects (FailedPrecondition) if any Actors or
-	// Tags remain.
+	// Delete an empty Atespace. Rejects with `FAILED_PRECONDITION` if any
+	// Actors, ActorTemplates, Tags or ExternalVolumes remain.
 	DeleteAtespace(context.Context, *DeleteAtespaceRequest) (*Atespace, error)
+	// Create a CsiDriver.
+	CreateCsiDriver(context.Context, *CreateCsiDriverRequest) (*CsiDriver, error)
+	// Get a CsiDriver by name.
+	GetCsiDriver(context.Context, *GetCsiDriverRequest) (*CsiDriver, error)
+	// List CsiDrivers.
+	ListCsiDrivers(context.Context, *ListCsiDriversRequest) (*ListCsiDriversResponse, error)
+	// Update a CsiDriver.
+	UpdateCsiDriver(context.Context, *UpdateCsiDriverRequest) (*CsiDriver, error)
+	// Delete a CsiDriver.
+	DeleteCsiDriver(context.Context, *DeleteCsiDriverRequest) (*CsiDriver, error)
+	// Create an ExternalVolumeClass.
+	CreateExternalVolumeClass(context.Context, *CreateExternalVolumeClassRequest) (*ExternalVolumeClass, error)
+	// Get an ExternalVolumeClass by name.
+	GetExternalVolumeClass(context.Context, *GetExternalVolumeClassRequest) (*ExternalVolumeClass, error)
+	// List ExternalVolumeClasses.
+	ListExternalVolumeClasses(context.Context, *ListExternalVolumeClassesRequest) (*ListExternalVolumeClassesResponse, error)
+	// Delete an ExternalVolumeClass. Delete does not check for ActorTemplates
+	// that still reference the class. Volumes from those templates then fail to
+	// provision.
+	DeleteExternalVolumeClass(context.Context, *DeleteExternalVolumeClassRequest) (*ExternalVolumeClass, error)
 	CreateActorTemplate(context.Context, *CreateActorTemplateRequest) (*ActorTemplate, error)
 	GetActorTemplate(context.Context, *GetActorTemplateRequest) (*ActorTemplate, error)
 	ListActorTemplates(context.Context, *ListActorTemplatesRequest) (*ListActorTemplatesResponse, error)
@@ -789,6 +987,9 @@ func (UnimplementedControlServer) DeleteActorEgressPolicy(context.Context, *Dele
 func (UnimplementedControlServer) MintActorJwt(context.Context, *MintActorJwtRequest) (*MintActorJwtResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method MintActorJwt not implemented")
 }
+func (UnimplementedControlServer) MintActorCertificate(context.Context, *MintActorCertificateRequest) (*MintActorCertificateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method MintActorCertificate not implemented")
+}
 func (UnimplementedControlServer) CreateTag(context.Context, *CreateTagRequest) (*Tag, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateTag not implemented")
 }
@@ -803,6 +1004,12 @@ func (UnimplementedControlServer) UpdateTag(context.Context, *UpdateTagRequest) 
 }
 func (UnimplementedControlServer) DeleteTag(context.Context, *DeleteTagRequest) (*Tag, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteTag not implemented")
+}
+func (UnimplementedControlServer) GetExternalVolume(context.Context, *GetExternalVolumeRequest) (*ExternalVolume, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetExternalVolume not implemented")
+}
+func (UnimplementedControlServer) ListExternalVolumes(context.Context, *ListExternalVolumesRequest) (*ListExternalVolumesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListExternalVolumes not implemented")
 }
 func (UnimplementedControlServer) ListWorkers(context.Context, *ListWorkersRequest) (*ListWorkersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListWorkers not implemented")
@@ -845,6 +1052,33 @@ func (UnimplementedControlServer) ListAtespaces(context.Context, *ListAtespacesR
 }
 func (UnimplementedControlServer) DeleteAtespace(context.Context, *DeleteAtespaceRequest) (*Atespace, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteAtespace not implemented")
+}
+func (UnimplementedControlServer) CreateCsiDriver(context.Context, *CreateCsiDriverRequest) (*CsiDriver, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateCsiDriver not implemented")
+}
+func (UnimplementedControlServer) GetCsiDriver(context.Context, *GetCsiDriverRequest) (*CsiDriver, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetCsiDriver not implemented")
+}
+func (UnimplementedControlServer) ListCsiDrivers(context.Context, *ListCsiDriversRequest) (*ListCsiDriversResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListCsiDrivers not implemented")
+}
+func (UnimplementedControlServer) UpdateCsiDriver(context.Context, *UpdateCsiDriverRequest) (*CsiDriver, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateCsiDriver not implemented")
+}
+func (UnimplementedControlServer) DeleteCsiDriver(context.Context, *DeleteCsiDriverRequest) (*CsiDriver, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteCsiDriver not implemented")
+}
+func (UnimplementedControlServer) CreateExternalVolumeClass(context.Context, *CreateExternalVolumeClassRequest) (*ExternalVolumeClass, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateExternalVolumeClass not implemented")
+}
+func (UnimplementedControlServer) GetExternalVolumeClass(context.Context, *GetExternalVolumeClassRequest) (*ExternalVolumeClass, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetExternalVolumeClass not implemented")
+}
+func (UnimplementedControlServer) ListExternalVolumeClasses(context.Context, *ListExternalVolumeClassesRequest) (*ListExternalVolumeClassesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListExternalVolumeClasses not implemented")
+}
+func (UnimplementedControlServer) DeleteExternalVolumeClass(context.Context, *DeleteExternalVolumeClassRequest) (*ExternalVolumeClass, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteExternalVolumeClass not implemented")
 }
 func (UnimplementedControlServer) CreateActorTemplate(context.Context, *CreateActorTemplateRequest) (*ActorTemplate, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateActorTemplate not implemented")
@@ -1116,6 +1350,24 @@ func _Control_MintActorJwt_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Control_MintActorCertificate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MintActorCertificateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).MintActorCertificate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_MintActorCertificate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).MintActorCertificate(ctx, req.(*MintActorCertificateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Control_CreateTag_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CreateTagRequest)
 	if err := dec(in); err != nil {
@@ -1202,6 +1454,42 @@ func _Control_DeleteTag_Handler(srv interface{}, ctx context.Context, dec func(i
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ControlServer).DeleteTag(ctx, req.(*DeleteTagRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_GetExternalVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetExternalVolumeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).GetExternalVolume(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_GetExternalVolume_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).GetExternalVolume(ctx, req.(*GetExternalVolumeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_ListExternalVolumes_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListExternalVolumesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).ListExternalVolumes(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_ListExternalVolumes_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).ListExternalVolumes(ctx, req.(*ListExternalVolumesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1454,6 +1742,168 @@ func _Control_DeleteAtespace_Handler(srv interface{}, ctx context.Context, dec f
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ControlServer).DeleteAtespace(ctx, req.(*DeleteAtespaceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_CreateCsiDriver_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateCsiDriverRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).CreateCsiDriver(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_CreateCsiDriver_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).CreateCsiDriver(ctx, req.(*CreateCsiDriverRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_GetCsiDriver_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetCsiDriverRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).GetCsiDriver(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_GetCsiDriver_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).GetCsiDriver(ctx, req.(*GetCsiDriverRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_ListCsiDrivers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListCsiDriversRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).ListCsiDrivers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_ListCsiDrivers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).ListCsiDrivers(ctx, req.(*ListCsiDriversRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_UpdateCsiDriver_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateCsiDriverRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).UpdateCsiDriver(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_UpdateCsiDriver_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).UpdateCsiDriver(ctx, req.(*UpdateCsiDriverRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_DeleteCsiDriver_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteCsiDriverRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).DeleteCsiDriver(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_DeleteCsiDriver_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).DeleteCsiDriver(ctx, req.(*DeleteCsiDriverRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_CreateExternalVolumeClass_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateExternalVolumeClassRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).CreateExternalVolumeClass(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_CreateExternalVolumeClass_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).CreateExternalVolumeClass(ctx, req.(*CreateExternalVolumeClassRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_GetExternalVolumeClass_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetExternalVolumeClassRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).GetExternalVolumeClass(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_GetExternalVolumeClass_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).GetExternalVolumeClass(ctx, req.(*GetExternalVolumeClassRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_ListExternalVolumeClasses_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListExternalVolumeClassesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).ListExternalVolumeClasses(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_ListExternalVolumeClasses_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).ListExternalVolumeClasses(ctx, req.(*ListExternalVolumeClassesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_DeleteExternalVolumeClass_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteExternalVolumeClassRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).DeleteExternalVolumeClass(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_DeleteExternalVolumeClass_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).DeleteExternalVolumeClass(ctx, req.(*DeleteExternalVolumeClassRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1712,6 +2162,10 @@ var Control_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Control_MintActorJwt_Handler,
 		},
 		{
+			MethodName: "MintActorCertificate",
+			Handler:    _Control_MintActorCertificate_Handler,
+		},
+		{
 			MethodName: "CreateTag",
 			Handler:    _Control_CreateTag_Handler,
 		},
@@ -1730,6 +2184,14 @@ var Control_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteTag",
 			Handler:    _Control_DeleteTag_Handler,
+		},
+		{
+			MethodName: "GetExternalVolume",
+			Handler:    _Control_GetExternalVolume_Handler,
+		},
+		{
+			MethodName: "ListExternalVolumes",
+			Handler:    _Control_ListExternalVolumes_Handler,
 		},
 		{
 			MethodName: "ListWorkers",
@@ -1786,6 +2248,42 @@ var Control_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteAtespace",
 			Handler:    _Control_DeleteAtespace_Handler,
+		},
+		{
+			MethodName: "CreateCsiDriver",
+			Handler:    _Control_CreateCsiDriver_Handler,
+		},
+		{
+			MethodName: "GetCsiDriver",
+			Handler:    _Control_GetCsiDriver_Handler,
+		},
+		{
+			MethodName: "ListCsiDrivers",
+			Handler:    _Control_ListCsiDrivers_Handler,
+		},
+		{
+			MethodName: "UpdateCsiDriver",
+			Handler:    _Control_UpdateCsiDriver_Handler,
+		},
+		{
+			MethodName: "DeleteCsiDriver",
+			Handler:    _Control_DeleteCsiDriver_Handler,
+		},
+		{
+			MethodName: "CreateExternalVolumeClass",
+			Handler:    _Control_CreateExternalVolumeClass_Handler,
+		},
+		{
+			MethodName: "GetExternalVolumeClass",
+			Handler:    _Control_GetExternalVolumeClass_Handler,
+		},
+		{
+			MethodName: "ListExternalVolumeClasses",
+			Handler:    _Control_ListExternalVolumeClasses_Handler,
+		},
+		{
+			MethodName: "DeleteExternalVolumeClass",
+			Handler:    _Control_DeleteExternalVolumeClass_Handler,
 		},
 		{
 			MethodName: "CreateActorTemplate",
