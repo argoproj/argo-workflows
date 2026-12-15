@@ -1,7 +1,9 @@
-# Plan, approve and implement in one Agent Substrate actor: the steps that
-# share the key "session" find the files and the background process the
-# earlier ones left. The actor is suspended, and uses no compute, while the
-# workflow waits for approval. Needs Agent Substrate: see
+# Plan, approve and implement in one Agent Substrate actor: "plan" clones a
+# repository into the actor of key "session", upgrades a dependency, and
+# outputs the diff for a person to review. The actor is suspended, and uses no
+# compute, while the workflow waits at "approve". "implement" finds the
+# uncommitted change and the module cache that "plan" left, tests the change
+# and commits it. Needs Agent Substrate: see
 # https://argo-workflows.readthedocs.io/en/latest/actor-template/
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow
@@ -11,13 +13,13 @@ metadata:
     workflows.argoproj.io/no-test: "environment"
   annotations:
     workflows.argoproj.io/description: |
-      Runs three steps in one actor, with an approval between them.
+      Proposes a change in an actor, waits for approval, then commits it in the same actor.
 spec:
   entrypoint: main
   arguments:
     parameters:
-    - name: task
-      value: add a health check endpoint
+    - name: upgrade
+      value: github.com/stretchr/testify@v1.9.0
   templates:
   - name: main
     steps:
@@ -32,30 +34,35 @@ spec:
       # With an image, the step creates the actor of key "session", or
       # reuses it if it exists.
       key: session
-      image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+      image: golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
       resources:
         limits:
           cpu: "1"
           memory: 1Gi
       command: [sh]
       source: |
-        mkdir -p /work
-        echo "plan for: {{workflow.parameters.task}}" > /work/plan.md
-        # a background process that later steps find still running
-        (while true; do date > /work/heartbeat; sleep 5; done) &
+        set -e
+        git -c advice.detachedHead=false clone --depth 1 --branch v1.9.3 https://github.com/sirupsen/logrus /work/src
+        cd /work/src
+        go get {{workflow.parameters.upgrade}}
+        go mod tidy
+        git diff > /tmp/plan.diff
     outputs:
       parameters:
-      - name: plan
+      # Read the diff in the UI or with `argo get` before you resume the workflow.
+      - name: diff
         valueFrom:
-          path: /work/plan.md
+          path: /tmp/plan.diff
   - name: approve
     suspend: {}
   - name: implement
     actor:
       # Without an image, the step reuses the actor of key "session".
       key: session
+      workingDir: /work/src
       command: [sh]
       source: |
-        cat /work/plan.md
-        cat /work/heartbeat
-        echo done > /work/implemented
+        set -e
+        go test ./...
+        git -c user.name=argo -c user.email=argo@example.com commit -q -am "upgrade {{workflow.parameters.upgrade}}"
+        git show --stat

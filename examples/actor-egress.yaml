@@ -1,0 +1,34 @@
+# Runs untrusted code in an actor whose only way out is the hosts the cluster
+# administrator allows. The code reads a package's metadata from pypi.org,
+# which the workflow controller's ConfigMap allows with:
+#
+#   actors: |
+#     substrate:
+#       egress:
+#       - host: pypi.org
+#
+# No other host is reachable, and no credential is inside the actor. Needs
+# Agent Substrate: see https://argo-workflows.readthedocs.io/en/latest/actor-template/
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: egress-
+  labels:
+    workflows.argoproj.io/no-test: "environment"
+  annotations:
+    workflows.argoproj.io/description: |
+      Runs code in a one-off actor that can reach only allowed hosts.
+spec:
+  entrypoint: run
+  templates:
+  - name: run
+    actor:
+      # No key: the actor is deleted when the step ends.
+      image: python:3.14-alpine@sha256:fc403c2c50f4565c87acd31ec1c134cd3bbd7819a35f3018307515d7ed1f6c86
+      command: [python3]
+      source: |
+        import json
+        import urllib.request
+
+        with urllib.request.urlopen("https://pypi.org/pypi/pip/json", timeout=30) as r:
+            print("latest pip:", json.load(r)["info"]["version"])
