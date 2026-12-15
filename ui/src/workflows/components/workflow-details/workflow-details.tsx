@@ -207,9 +207,7 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                                     if (!yes) return;
 
                                     const allPromises = [];
-                                    if (isWorkflowInCluster(workflow)) {
-                                        allPromises.push(services.workflows.delete(workflow.metadata.name, workflow.metadata.namespace).catch(setError));
-                                    }
+                                    allPromises.push(services.workflows.deleteLive(workflow).catch(setError));
                                     if (isArchivedWorkflow(workflow) && (globalDeleteArchived || !isWorkflowInCluster(workflow))) {
                                         allPromises.push(services.workflows.deleteArchived(workflow.metadata.uid, workflow.metadata.namespace).catch(setError));
                                     }

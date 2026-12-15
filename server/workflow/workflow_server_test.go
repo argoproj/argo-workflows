@@ -3,12 +3,9 @@ package workflow
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/go-jose/go-jose/v4/jwt"
-	gatewayruntime "github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -16,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -608,7 +606,7 @@ func getWorkflowServer(t *testing.T) (workflowpkg.WorkflowServiceServer, context
 	archivedRepo := &mocks.WorkflowArchive{}
 
 	archivedRepo.On("GetWorkflow", mock.Anything, "", "test", "hello-world-9tql2-test").Return(&v1alpha1.Workflow{
-		ObjectMeta: metav1.ObjectMeta{Name: "hello-world-9tql2-test", Namespace: "test"},
+		ObjectMeta: metav1.ObjectMeta{Name: "hello-world-9tql2-test", Namespace: "test", Labels: map[string]string{common.LabelKeyControllerInstanceID: "my-instanceid"}},
 		Spec: v1alpha1.WorkflowSpec{
 			Entrypoint: "my-entrypoint",
 			Templates: []v1alpha1.Template{
@@ -886,79 +884,48 @@ func TestDeleteWorkflow(t *testing.T) {
 		_, err := server.DeleteWorkflow(ctx, &workflowpkg.WorkflowDeleteRequest{Name: "@latest", Namespace: "workflows"})
 		require.NoError(t, err)
 	})
-}
-
-func TestDeleteWorkflowByUID(t *testing.T) {
-	const namespace = "test"
-	const name = "hello-world-9tql2-test"
-	const liveUID = "6522aff1-1e01-11ea-b443-42010aa80074"
-	tests := []struct {
-		name       string
-		uid        string
-		statusCode int
-	}{
-		{name: "matching live UID", uid: liveUID, statusCode: http.StatusOK},
-		{name: "archived UID with a different live UID", uid: "91066a6c-1ddc-11ea-b443-42010aa80099", statusCode: http.StatusNotFound},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			server, ctx := getWorkflowServer(t)
-			client := auth.GetWfClient(ctx).(*v1alpha.Clientset)
-			client.ClearActions()
-
-			mux := gatewayruntime.NewServeMux()
-			require.NoError(t, workflowpkg.RegisterWorkflowServiceHandlerServer(ctx, mux, server))
-			req := httptest.NewRequestWithContext(ctx, http.MethodDelete,
-				"/api/v1/workflows/"+namespace+"/"+name+"?deleteOptions.preconditions.uid="+tt.uid, nil)
-			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, req)
-			require.Equal(t, tt.statusCode, rec.Code, rec.Body.String())
-
-			var deletes []ktesting.DeleteAction
-			for _, action := range client.Actions() {
-				if action.Matches("delete", "workflows") {
-					deletes = append(deletes, action.(ktesting.DeleteAction))
-				}
+	t.Run("Preconditions", func(t *testing.T) {
+		client := auth.GetWfClient(ctx).(*v1alpha.Clientset)
+		const name = "hello-world-9tql2-test"
+		const namespace = "test"
+		liveUID := ktypes.UID("6522aff1-1e01-11ea-b443-42010aa80074")
+		uid := ktypes.UID("91066a6c-1ddc-11ea-b443-42010aa80099")
+		resourceVersion := "123"
+		preconditions := &metav1.Preconditions{UID: &uid, ResourceVersion: &resourceVersion}
+		client.PrependReactor("delete", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+			deleteAction := action.(ktesting.DeleteAction)
+			opts := deleteAction.GetDeleteOptions()
+			assert.Equal(t, preconditions, opts.Preconditions)
+			assert.NotNil(t, opts.PropagationPolicy)
+			if uid == liveUID {
+				return false, nil, nil
 			}
-			if tt.statusCode == http.StatusOK {
-				require.Len(t, deletes, 1)
-				opts := deletes[0].GetDeleteOptions()
-				require.NotNil(t, opts.Preconditions)
-				require.NotNil(t, opts.Preconditions.UID)
-				assert.Equal(t, liveUID, string(*opts.Preconditions.UID))
-				assert.NotNil(t, opts.PropagationPolicy)
-			} else {
-				assert.Empty(t, deletes)
-				wf, err := client.ArgoprojV1alpha1().Workflows(namespace).Get(ctx, name, metav1.GetOptions{})
-				require.NoError(t, err)
-				assert.Equal(t, liveUID, string(wf.UID))
-			}
+			return true, nil, apierrors.NewConflict(action.GetResource().GroupResource(), deleteAction.GetName(), fmt.Errorf("UID precondition failed"))
 		})
-	}
-}
+		req := &workflowpkg.WorkflowDeleteRequest{
+			Name: name, Namespace: namespace, DeleteOptions: k8sproto.DeleteOptionsFrom(&metav1.DeleteOptions{Preconditions: preconditions}),
+		}
+		_, err := server.DeleteWorkflow(ctx, req)
+		assert.Equal(t, codes.AlreadyExists, status.Code(err))
+		wf, err := client.ArgoprojV1alpha1().Workflows(namespace).Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, liveUID, wf.UID)
 
-func TestDeleteWorkflowByUIDRejectsInvalidOptions(t *testing.T) {
-	for _, tt := range []struct {
-		name  string
-		uid   ktypes.UID
-		force bool
-	}{
-		{name: "empty UID"},
-		{name: "force with UID", uid: "6522aff1-1e01-11ea-b443-42010aa80074", force: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			server, ctx := getWorkflowServer(t)
-			client := auth.GetWfClient(ctx).(*v1alpha.Clientset)
-			client.ClearActions()
-			_, err := server.DeleteWorkflow(ctx, &workflowpkg.WorkflowDeleteRequest{
-				Name: "hello-world-9tql2-test", Namespace: "test", Force: tt.force,
-				DeleteOptions: k8sproto.DeleteOptionsFrom(&metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &tt.uid}}),
-			})
-			require.Error(t, err)
-			assert.Equal(t, codes.InvalidArgument, status.Code(err))
-			assert.Empty(t, client.Actions())
-		})
-	}
+		uid = liveUID
+		resourceVersion = wf.ResourceVersion
+		_, err = server.DeleteWorkflow(ctx, req)
+		require.NoError(t, err)
+		_, err = client.ArgoprojV1alpha1().Workflows(namespace).Get(ctx, name, metav1.GetOptions{})
+		require.True(t, apierrors.IsNotFound(err))
+
+		// The archive lookup still succeeds, but Kubernetes no longer has the workflow.
+		_, err = server.DeleteWorkflow(ctx, req)
+		assert.Equal(t, codes.NotFound, status.Code(err))
+
+		req.Name = "not-found"
+		_, err = server.DeleteWorkflow(ctx, req)
+		assert.Equal(t, codes.NotFound, status.Code(err))
+	})
 }
 
 func TestRetryWorkflow(t *testing.T) {

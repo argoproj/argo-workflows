@@ -96,6 +96,9 @@ func (s *fakeWorkflowServer) ListWorkflows(_ context.Context, req *workflowpkg.W
 // (the response has no fields), so the tests can verify population.
 func (s *fakeWorkflowServer) DeleteWorkflow(_ context.Context, req *workflowpkg.WorkflowDeleteRequest) (*workflowpkg.WorkflowDeleteResponse, error) {
 	o := req.GetDeleteOptions().K8s()
+	if o != nil && o.Preconditions != nil && o.Preconditions.UID != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "uid=%s", *o.Preconditions.UID)
+	}
 	if o == nil || o.PropagationPolicy == nil {
 		return nil, status.Errorf(codes.InvalidArgument, "delete options not populated: %v", o)
 	}
@@ -289,6 +292,13 @@ func TestGatewayRoundtrip_QueryParamsPopulateK8sOptions(t *testing.T) {
 			path:       "/api/v1/workflows/argo/my-wf?deleteOptions.propagationPolicy=Foreground&deleteOptions.gracePeriodSeconds=0",
 			wantStatus: http.StatusBadRequest,
 			wantBody:   "propagationPolicy=Foreground gracePeriodSeconds=0",
+		},
+		{
+			name:       "delete UID precondition",
+			method:     http.MethodDelete,
+			path:       "/api/v1/workflows/argo/my-wf?deleteOptions.preconditions.uid=selected-uid",
+			wantStatus: http.StatusBadRequest,
+			wantBody:   "uid=selected-uid",
 		},
 	}
 	for _, tt := range tests {

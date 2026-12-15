@@ -52,15 +52,13 @@ export function WorkflowsToolbar(props: WorkflowsToolbarProps) {
                         }
                     }
 
-                    const succeeded = await performActionOnSelectedWorkflows(action.title, action.action, deleteArchived);
+                    await performActionOnSelectedWorkflows(action.title, action.action, deleteArchived);
 
                     props.clearSelection();
-                    if (succeeded) {
-                        notifications.show({
-                            content: `Performed '${action.title}' on selected workflows.`,
-                            type: NotificationType.Success
-                        });
-                    }
+                    notifications.show({
+                        content: `Performed '${action.title}' on selected workflows.`,
+                        type: NotificationType.Success
+                    });
                     props.loadWorkflows();
                 },
                 disabled: () => false
@@ -68,55 +66,43 @@ export function WorkflowsToolbar(props: WorkflowsToolbarProps) {
         });
     }, [props.selectedWorkflows]);
 
-    async function deleteWorkflow(wf: Workflow, deleteArchived: boolean): Promise<boolean> {
-        const {name, namespace, uid} = wf.metadata;
-        try {
-            if (!uid) {
-                throw new Error('Workflow UID is missing');
+    async function performActionOnSelectedWorkflows(title: string, action: WorkflowOperationAction, deleteArchived: boolean): Promise<any> {
+        const promises: Promise<any>[] = [];
+        props.selectedWorkflows.forEach((wf: Workflow) => {
+            if (title === 'DELETE') {
+                // A persisted workflow can still have a live copy.
+                promises.push(
+                    services.workflows.deleteLive(wf).catch(reason =>
+                        notifications.show({
+                            content: `Unable to delete workflow ${wf.metadata.name} in the cluster: ${reason.toString()}`,
+                            type: NotificationType.Error
+                        })
+                    )
+                );
+                if (deleteArchived && isArchivedWorkflow(wf)) {
+                    promises.push(
+                        services.workflows.deleteArchived(wf.metadata.uid, wf.metadata.namespace).catch(reason =>
+                            notifications.show({
+                                content: `Unable to delete workflow ${wf.metadata.name} in database: ${reason.toString()}`,
+                                type: NotificationType.Error
+                            })
+                        )
+                    );
+                }
+            } else {
+                promises.push(
+                    action(wf).catch(reason => {
+                        notifications.show({
+                            content: `Unable to ${title} workflow: ${reason.content.toString()}`,
+                            type: NotificationType.Error
+                        });
+                    })
+                );
             }
-            // Persisted rows can still represent live workflows; identify the exact workflow by UID.
-            await services.workflows.delete(name, namespace, uid);
-        } catch (reason) {
-            if (reason?.status !== 404) {
-                notifications.show({
-                    content: `Unable to delete workflow ${name} in the cluster: ${reason}`,
-                    type: NotificationType.Error
-                });
-                return false;
-            }
-        }
-        if (deleteArchived && isArchivedWorkflow(wf)) {
-            try {
-                await services.workflows.deleteArchived(uid, namespace);
-            } catch (reason) {
-                notifications.show({
-                    content: `Unable to delete workflow ${name} in database: ${reason}`,
-                    type: NotificationType.Error
-                });
-                return false;
-            }
-        }
-        return true;
+        });
+        return Promise.all(promises);
     }
 
-    async function performActionOnSelectedWorkflows(title: string, action: WorkflowOperationAction, deleteArchived: boolean): Promise<boolean> {
-        const selected = Array.from(props.selectedWorkflows.values());
-        if (title === 'DELETE') {
-            const results = await Promise.all(selected.map(wf => deleteWorkflow(wf, deleteArchived)));
-            return results.every(Boolean);
-        }
-        await Promise.all(
-            selected.map(wf =>
-                action(wf).catch(reason => {
-                    notifications.show({
-                        content: `Unable to ${title} workflow: ${reason.content.toString()}`,
-                        type: NotificationType.Error
-                    });
-                })
-            )
-        );
-        return true;
-    }
     return (
         <div className={`workflows-toolbar ${numberSelected === 0 ? 'hidden' : ''}`}>
             <div className='workflows-toolbar__count'>

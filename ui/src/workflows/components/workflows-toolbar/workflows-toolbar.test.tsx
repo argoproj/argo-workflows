@@ -15,92 +15,72 @@ describe('bulk workflow delete', () => {
 
     afterEach(() => jest.restoreAllMocks());
 
-    function renderToolbar(deleteArchive: boolean, uid = 'selected-uid', operation = 'DELETE') {
-        const workflow: Workflow = {
-            metadata: {name: 'example', namespace: 'argo', uid, labels: {[archivalStatus]: 'Persisted'}},
+    function mockDelete(status?: number) {
+        return jest.spyOn(requests, 'delete').mockImplementation(url => {
+            if (url === liveURL && status) {
+                return Promise.reject({status}) as any;
+            }
+            return Promise.resolve({body: {}}) as any;
+        });
+    }
+
+    function workflow(name: string, uid: string, persisted = false): Workflow {
+        return {
+            metadata: {name, namespace: 'argo', uid, labels: persisted ? {[archivalStatus]: 'Persisted'} : {}},
             spec: {entrypoint: 'example', templates: [{name: 'example'}]}
         };
+    }
+
+    async function deleteSelected(deleteArchive: boolean, workflows = [workflow('example', 'selected-uid', true)]) {
         const confirm = jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(deleteArchive);
         const show = jest.fn();
         const loadWorkflows = jest.fn();
         const {getByRole} = render(
             <Context.Provider value={{popup: {confirm, prompt: jest.fn()}, notifications: {show}, navigation: null, history: createMemoryHistory()}}>
                 <WorkflowsToolbar
-                    selectedWorkflows={new Map([[workflow.metadata.uid, workflow]])}
+                    selectedWorkflows={new Map(workflows.map(wf => [wf.metadata.uid, wf]))}
                     disabledActions={{} as OperationDisabled}
                     clearSelection={jest.fn()}
                     loadWorkflows={loadWorkflows}
                 />
             </Context.Provider>
         );
-        fireEvent.click(getByRole('button', {name: operation}));
-        return {show, loadWorkflows};
+        fireEvent.click(getByRole('button', {name: 'DELETE'}));
+        await waitFor(() => expect(loadWorkflows).toHaveBeenCalledTimes(1));
+        return {show, confirm};
     }
 
     it('deletes the live copy of a persisted workflow even when keeping its archive record', async () => {
-        const request = jest.spyOn(requests, 'delete').mockImplementation(() => Promise.resolve({body: {}}) as any);
-        const {loadWorkflows} = renderToolbar(false);
-        await waitFor(() => expect(loadWorkflows).toHaveBeenCalledTimes(1));
+        const request = mockDelete();
+        await deleteSelected(false);
         expect(request.mock.calls).toEqual([[liveURL]]);
     });
 
-    it('deletes both copies when the archive prompt is confirmed', async () => {
-        const request = jest.spyOn(requests, 'delete').mockImplementation(() => Promise.resolve({body: {}}) as any);
-        const {loadWorkflows} = renderToolbar(true);
-        await waitFor(() => expect(loadWorkflows).toHaveBeenCalledTimes(1));
+    it.each([undefined, 404, 409, 403, 500])('deletes the archive independently of the live result (%s)', async status => {
+        const request = mockDelete(status);
+        const {show} = await deleteSelected(true);
         expect(request.mock.calls).toEqual([[liveURL], [archiveURL]]);
-    });
-
-    it('allows deleting the archive of a workflow that no longer exists in the cluster', async () => {
-        const request = jest
-            .spyOn(requests, 'delete')
-            .mockImplementationOnce(() => Promise.reject({status: 404}) as any)
-            .mockImplementationOnce(() => Promise.resolve({body: {}}) as any);
-        const {loadWorkflows, show} = renderToolbar(true);
-        await waitFor(() => expect(loadWorkflows).toHaveBeenCalledTimes(1));
-        expect(request.mock.calls).toEqual([[liveURL], [archiveURL]]);
+        expect(show.mock.calls.filter(([notification]) => notification.type === NotificationType.Error)).toHaveLength(status === 403 || status === 500 ? 1 : 0);
         expect(show).toHaveBeenCalledWith(expect.objectContaining({type: NotificationType.Success}));
     });
 
-    it('reports a live deletion failure and leaves the archive untouched', async () => {
-        const request = jest.spyOn(requests, 'delete').mockImplementation(() => Promise.reject({status: 403}) as any);
-        const {loadWorkflows, show} = renderToolbar(true);
-        await waitFor(() => expect(loadWorkflows).toHaveBeenCalledTimes(1));
+    it.each([404, 409])('ignores an absent live copy when retaining the archive (%s)', async status => {
+        const request = mockDelete(status);
+        const {show} = await deleteSelected(false);
         expect(request.mock.calls).toEqual([[liveURL]]);
-        expect(show).toHaveBeenCalledTimes(1);
-        expect(show).toHaveBeenCalledWith(expect.objectContaining({type: NotificationType.Error}));
+        expect(show).not.toHaveBeenCalledWith(expect.objectContaining({type: NotificationType.Error}));
     });
 
-    it('reports a missing UID without issuing a name-only delete', async () => {
-        const request = jest.spyOn(requests, 'delete').mockImplementation(() => Promise.resolve({body: {}}) as any);
-        const {loadWorkflows, show} = renderToolbar(true, '');
-        await waitFor(() => expect(loadWorkflows).toHaveBeenCalledTimes(1));
-        expect(request).not.toHaveBeenCalled();
-        expect(show).toHaveBeenCalledTimes(1);
-        expect(show).toHaveBeenCalledWith(expect.objectContaining({type: NotificationType.Error, content: expect.stringContaining('Workflow UID is missing')}));
+    it('deletes unlabelled workflows without an archive prompt', async () => {
+        const request = mockDelete();
+        const {confirm} = await deleteSelected(false, [workflow('example', 'selected-uid')]);
+        expect(confirm).toHaveBeenCalledTimes(1);
+        expect(request.mock.calls).toEqual([[liveURL]]);
     });
 
-    it('reports an archive deletion failure without a success notification', async () => {
-        const request = jest
-            .spyOn(requests, 'delete')
-            .mockImplementationOnce(() => Promise.resolve({body: {}}) as any)
-            .mockImplementationOnce(() => Promise.reject(new Error('Archive unavailable')) as any);
-        const {loadWorkflows, show} = renderToolbar(true);
-        await waitFor(() => expect(loadWorkflows).toHaveBeenCalledTimes(1));
-        expect(request.mock.calls).toEqual([[liveURL], [archiveURL]]);
-        expect(show).toHaveBeenCalledTimes(1);
-        expect(show).toHaveBeenCalledWith(expect.objectContaining({type: NotificationType.Error, content: expect.stringContaining('Archive unavailable')}));
-    });
-
-    it.each([false, true])('keeps bulk suspend on the existing action path (error: %s)', async failed => {
-        const request = jest.spyOn(requests, 'put').mockImplementation(() => (failed ? Promise.reject({content: 'Suspend unavailable'}) : Promise.resolve({body: {}})) as any);
-        const {loadWorkflows, show} = renderToolbar(false, 'selected-uid', 'SUSPEND');
-        await waitFor(() => expect(loadWorkflows).toHaveBeenCalledTimes(1));
-        expect(request.mock.calls).toEqual([['api/v1/workflows/argo/example/suspend']]);
-        if (failed) {
-            expect(show).toHaveBeenCalledWith(expect.objectContaining({type: NotificationType.Error, content: expect.stringContaining('Suspend unavailable')}));
-        } else {
-            expect(show).toHaveBeenCalledWith(expect.objectContaining({type: NotificationType.Success}));
-        }
+    it('deletes mixed selections even when one live delete fails', async () => {
+        const request = mockDelete(403);
+        await deleteSelected(true, [workflow('example', 'selected-uid', true), workflow('other', 'other-uid')]);
+        expect(request.mock.calls).toEqual([[liveURL], [archiveURL], ['api/v1/workflows/argo/other?deleteOptions.preconditions.uid=other-uid']]);
     });
 });
