@@ -94,7 +94,7 @@ func TestDelayedPodGCProtectsReplacementPod(t *testing.T) {
 				pods := client.CoreV1().Pods(pod.Namespace)
 				queue := workqueue.NewTypedRateLimitingQueue(workqueue.NewTypedItemExponentialFailureRateLimiter[string](time.Second, time.Minute))
 				defer queue.ShutDown()
-				informer := newInformer(client, new(""), &pod.Namespace)
+				informer := newInformer(ctx, client, new(""), &pod.Namespace)
 				require.NoError(t, informer.GetStore().Add(pod))
 				c := &Controller{config: &config.Config{}, kubeclientset: client, podInformer: informer, workqueue: queue, log: logging.RequireLoggerFromContext(ctx)}
 
