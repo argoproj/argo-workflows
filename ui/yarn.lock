@@ -2271,9 +2271,9 @@
     "@types/react" "*"
 
 "@types/react@*", "@types/react@^16", "@types/react@^16.8.5":
-  version "16.14.71"
-  resolved "https://registry.yarnpkg.com/@types/react/-/react-16.14.71.tgz#180c9a8fb5e3ecb9424b08e33e47740deebedac2"
-  integrity sha512-tpYq35PvQDrmJGPZf27F3W15lRWU13STwgy8Px+j5BNNymOY3svuqK8wsYnLW3d66NfRMk79pO3WeoNuWAxJxg==
+  version "16.14.72"
+  resolved "https://registry.yarnpkg.com/@types/react/-/react-16.14.72.tgz#afec1ec5e05e1f8b3511be928989bd4a7f02d824"
+  integrity sha512-YnzoKX3nMK5jClGyyM9yMmMTeDLf1Kbl11Ib6hH73WjPmjo8KQRINQK9DIeEJ2Sn0008l+4dskX9fqwJSgNTsw==
   dependencies:
     "@types/prop-types" "*"
     "@types/scheduler" "^0.16"
