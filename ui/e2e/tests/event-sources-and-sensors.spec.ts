@@ -15,12 +15,12 @@ for (const {kind, fixture, generateName} of KINDS) {
         // Creating from the UI, rather than seeding over the API, also checks
         // that the example the create panel offers is one the server accepts.
         await resourcePage.gotoList();
-        await resourcePage.createExample(generateName);
-
-        // The panel redirects to the new resource's details page, whose name the server generated.
-        const name = await resourcePage.currentName();
+        const name = await resourcePage.createExample(generateName);
         api.track(name, fixture);
         expect(name).toMatch(new RegExp(`^${generateName}`));
+
+        // The panel redirects to the new resource's details page.
+        expect(await resourcePage.currentName()).toBe(name);
 
         await expect(page.locator('.top-bar__breadcrumbs-last-item')).toHaveText(name);
         // The MetaData tab renders from the fetched resource, not the URL, so

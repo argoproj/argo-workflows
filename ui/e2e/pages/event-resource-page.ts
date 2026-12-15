@@ -70,13 +70,21 @@ export class EventResourcePage {
      * page's create panel, swapping its fixed name for `generateName` in the
      * MetaData tab: the editor is Monaco, so tests must not type into it, and
      * a fixed name would collide between tests running in parallel.
+     *
+     * Returns the name the server generated, read from the create response
+     * rather than the redirect that follows, so a test can register the
+     * resource for teardown even if the redirect never happens.
      */
-    async createExample(generateName: string): Promise<void> {
+    async createExample(generateName: string): Promise<string> {
         await this.operation(KINDS[this.kind].create).click();
         await this.openTab('MetaData', this.panel);
         await this.metadataField('Name', this.panel).locator('input').fill('');
         await this.metadataField('Generate Name', this.panel).locator('input').fill(generateName);
+        const created = this.page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith(`/api/v1/${this.listPath}`));
         await this.panel.getByRole('button', {name: 'Create'}).click();
+        const res = await created;
+        expect(res.ok(), `create ${this.kind} failed: ${res.status()}`).toBeTruthy();
+        return (await res.json()).metadata.name;
     }
 
     /** The name of the resource whose details are shown, which the server generated. */
