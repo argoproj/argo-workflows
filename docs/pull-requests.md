@@ -42,7 +42,7 @@ Add tests at the level that fits the change:
 * UI E2E tests (Playwright) in `ui/e2e/tests/`, for behavior that needs a real browser against a running stack ([how to run them](running-locally.md#running-ui-e2e-tests-locally)).
 
 UI changes that alter what users see or do should include a Playwright test.
-The Playwright suite is how we upgrade the UI's dependencies (React, React Router, `argo-ui` and the rest) safely.
+The Playwright suite is what makes upgrades to the UI's dependencies (React, React Router, `argo-ui` and the rest) safe.
 Upgrades can break the UI in ways that Jest tests, which render components outside a real browser, don't catch.
 Add Jest tests as well for logic that's easier to test in isolation.
 

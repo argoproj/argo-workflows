@@ -88,10 +88,11 @@ contention.
   `@playwright/test`. It provides the `api` client and the page objects, and
   fails the test on any uncaught exception in the page.
 - Seed backend state with the `api` fixture (shared manifests are in
-  `e2e/fixtures/workflows.ts`), and wait for it to settle (`waitForPhase`)
-  before asserting on the page.
+  `e2e/fixtures/workflows.ts`). Wait for a workflow to settle
+  (`api.waitForPhase`) before asserting on the page.
 - Pass the name of anything the browser creates to `api.track()` so teardown
-  deletes it.
+  deletes it. Pass the kind too when it isn't a workflow, for example
+  `api.track(name, 'cronWorkflow')`.
 - Put selectors in a page object under `e2e/pages/`, extending an existing one
   where it fits.
 - Navigate with paths relative to the base URL (no leading `/`), so the spec
