@@ -335,10 +335,7 @@ func (we *WorkflowExecutor) runActorMain(ctx context.Context) error {
 func (we *WorkflowExecutor) actorCommand(ctx context.Context) (command, env []string, err error) {
 	// Validation requires an actor template to have a command: an actor's
 	// image has no entrypoint the executor could read.
-	spec, err := we.mainTaskSpec("an actor", nil)
-	if err != nil {
-		return nil, nil, err
-	}
+	spec := we.mainTaskSpec(nil)
 	if len(spec.Command) == 0 && len(spec.ImageCommand) == 0 {
 		return nil, nil, errors.New("the task has no command to run")
 	}

@@ -194,17 +194,20 @@ func (we *WorkflowExecutor) createPoolTask() error {
 // pod's main container would have been given for it, beyond what the pool
 // pod's main container has for every task.
 func (we *WorkflowExecutor) poolTaskSpec() (poolpod.TaskSpec, error) {
-	return we.mainTaskSpec("a pool", we.poolTask.imageCommand)
+	if mainContainer(&we.Template) == nil {
+		return poolpod.TaskSpec{}, fmt.Errorf("a pool runs only container and script templates, not a %s template", strings.ToLower(string(we.Template.GetType())))
+	}
+	return we.mainTaskSpec(we.poolTask.imageCommand), nil
 }
 
 // mainTaskSpec is the command and env a pod's main container would have
 // been given for the task, beyond what the process running it has for
-// every task, with imageCommand run when the template has no command.
-// runner names what runs it, for the error about a template it can't run.
-func (we *WorkflowExecutor) mainTaskSpec(runner string, imageCommand []string) (poolpod.TaskSpec, error) {
+// every task, with imageCommand run when the template has no command. It is
+// empty for a template with no main container.
+func (we *WorkflowExecutor) mainTaskSpec(imageCommand []string) poolpod.TaskSpec {
 	c := mainContainer(&we.Template)
 	if c == nil {
-		return poolpod.TaskSpec{}, fmt.Errorf("%s runs only container and script templates, not a %s template", runner, strings.ToLower(string(we.Template.GetType())))
+		return poolpod.TaskSpec{}
 	}
 	spec := poolpod.TaskSpec{
 		NodeID:              we.nodeID,
@@ -229,7 +232,7 @@ func (we *WorkflowExecutor) mainTaskSpec(runner string, imageCommand []string) (
 		name, value, _ := strings.Cut(kv, "=")
 		spec.Env = append(spec.Env, poolpod.EnvVar{Name: name, Value: value})
 	}
-	return spec, nil
+	return spec
 }
 
 // writePoolTask writes the task file main runs the task from.
