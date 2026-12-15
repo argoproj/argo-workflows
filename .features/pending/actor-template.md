@@ -14,4 +14,7 @@ A retried actor step restarts from a checkpoint of its actor, every actor is del
 By default each namespace's actors live in the Agent Substrate atespace of the same name; `actors.substrate.atespaces` maps namespaces to other atespaces, with `"*"` and `{{namespace}}`, or lists the only namespaces that may run actor steps.
 An administrator picks the Agent Substrate worker pools actors run on with a worker selector, by default and per namespace, and names pools that a workflow or an actor template may pick with the `workflows.argoproj.io/actor-pool` annotation.
 S3 artifacts reach an actor by pre-signed URL, so no credential enters it, and raw input artifacts reach it as they are.
+`archiveLogs` applies to actor steps, which have no live logs: `argo logs` says how to fetch the archived logs with `argo cp`, and the UI shows them.
+`argo get` and the UI's workflow summary list a workflow's actors, and the UI's node panel of an actor step shows its actor.
+When Agent Substrate is unreachable or `actors` was removed from the configuration, the `workflows.argoproj.io/actors-abandon: "true"` annotation lets a workflow be deleted without deleting its actors, which a Warning event names.
 See the actor templates page of the docs for how they work, how to configure Agent Substrate, and their limitations.
