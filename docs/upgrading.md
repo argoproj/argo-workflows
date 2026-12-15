@@ -305,6 +305,12 @@ Roles that use a resource wildcard in the `argoproj.io` group silently gain the 
 The four endpoints now wait up to 30 seconds for the controller to apply the action and return `DeadlineExceeded` if it has not; the action stays recorded, the controller may still apply it, and its `status` shows the outcome.
 Setting `spec.shutdown` or `spec.suspend` on a running Workflow directly is deprecated.
 
+### Java SDK versions no longer have a `v` prefix
+
+Argo Workflows now publishes the Java SDK without the `v` prefix, so depend on `4.2.0` rather than `v4.2.0`.
+Earlier versions on GitHub Packages, before the 4.2.0 release candidates, keep the prefix, for example `v4.1.7`.
+If your build derives the SDK version from the Argo Workflows release tag, remove the leading `v` from the 4.2.0 release candidates onwards, for example `4.2.0-rc1`.
+
 ## Upgrading to v4.1.2
 
 ### SSO users are logged out once on upgrade

@@ -26,7 +26,7 @@ func (c *Controller) EnactAnyPodCleanup(
 	case noAction:
 		// ignore
 	case deletePod:
-		c.queuePodForCleanupAfter(ctx, pod.Namespace, pod.Name, action, delay)
+		c.queuePodForCleanupByUIDAfter(ctx, pod.Namespace, pod.Name, string(pod.UID), delay)
 	default:
 		c.queuePodForCleanup(ctx, pod.Namespace, pod.Name, action)
 	}

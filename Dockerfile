@@ -37,9 +37,11 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 ####################################################################################################
 
-FROM node:20-alpine AS argo-ui
+FROM node:26-alpine AS argo-ui
 
-RUN apk update && apk add --no-cache git
+# Node.js 26 images no longer bundle yarn classic, which the UI uses.
+RUN apk update && apk add --no-cache git \
+  && npm install -g yarn@1.22.22
 
 COPY ui/package.json ui/yarn.lock ui/
 COPY hack/retry-download.sh /usr/local/bin/retry-download.sh

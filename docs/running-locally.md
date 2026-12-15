@@ -35,7 +35,7 @@ To build on your own machine without using the Dev Container you will need:
 * [Yarn](https://classic.yarnpkg.com/en/docs/install/#mac-stable)
 * [Docker](https://docs.docker.com/get-docker/)
 * [`protoc`](http://google.github.io/proto-lens/installing-protoc.html)
-* [`node`](https://nodejs.org/download/release/latest-v16.x/) for running the UI
+* [`node`](https://nodejs.org/download/release/latest-v26.x/) for running the UI
 * [`k3d`](https://k3d.io/) to run a local Kubernetes cluster
 * [Tilt](https://tilt.dev/) to build images and run Argo in that cluster
 * The following entries in your `/etc/hosts` file:
