@@ -135,7 +135,7 @@ type SubstrateNamespace struct {
 //
 // See Config.Actors.
 type SubstrateEgressRule struct {
-	// Host is the host's DNS name, in lowercase, for example `llm-gateway.example.com`.
+	// Host is the host's DNS name, in lowercase, for example `llm-gateway.example`.
 	// Required.
 	Host string `json:"host,omitempty"`
 

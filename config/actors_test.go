@@ -31,7 +31,7 @@ substrate:
   atespaces:
     team-a: team-a-2026
   egress:
-  - host: llm-gateway.example.com
+  - host: llm-gateway.example
     credential:
       prefix: "Bearer "
       secretKeyRef:
@@ -74,7 +74,7 @@ func TestActorsConfig(t *testing.T) {
 	assert.Equal(t, map[string]string{"team-a": "team-a-2026"}, s.Atespaces)
 	assert.Equal(t, 2*time.Hour, c.GetSignedURLLifetime())
 	assert.Equal(t, []SubstrateEgressRule{
-		{Host: "llm-gateway.example.com", Credential: &SubstrateEgressCredential{Prefix: "Bearer ", SecretKeyRef: SubstrateSecretKeyRef{Name: "llm-token", Key: "token"}}},
+		{Host: "llm-gateway.example", Credential: &SubstrateEgressCredential{Prefix: "Bearer ", SecretKeyRef: SubstrateSecretKeyRef{Name: "llm-token", Key: "token"}}},
 		{Host: "registry.example.com"},
 		{Host: "api.anthropic.com", Credential: &SubstrateEgressCredential{Header: "x-api-key", SecretKeyRef: SubstrateSecretKeyRef{Name: "anthropic", Key: "api-key"}}},
 	}, s.Egress)
@@ -192,7 +192,7 @@ func TestActorsConfigValidate(t *testing.T) {
 		}, "actors.limits: the default memory (1Gi) must not exceed the max memory (512Mi)"},
 		{"egress without host", func(c *ActorsConfig) { c.Substrate.Egress = []SubstrateEgressRule{{}} }, "actors.substrate.egress[0].host is required"},
 		{"egress host not lowercase", func(c *ActorsConfig) { c.Substrate.Egress[1].Host = "Registry.example.com" }, `actors.substrate.egress[1].host: "Registry.example.com" must be a lowercase DNS name`},
-		{"egress host twice", func(c *ActorsConfig) { c.Substrate.Egress[1].Host = c.Substrate.Egress[0].Host }, `actors.substrate.egress[1].host: "llm-gateway.example.com" is listed twice`},
+		{"egress host twice", func(c *ActorsConfig) { c.Substrate.Egress[1].Host = c.Substrate.Egress[0].Host }, `actors.substrate.egress[1].host: "llm-gateway.example" is listed twice`},
 		{"egress credential without secret", func(c *ActorsConfig) { c.Substrate.Egress[0].Credential.SecretKeyRef = SubstrateSecretKeyRef{} }, "actors.substrate.egress[0].credential.secretKeyRef.name and key are required"},
 		{"egress credential optional", func(c *ActorsConfig) { c.Substrate.Egress[2].Credential.SecretKeyRef.Optional = new(true) }, "actors.substrate.egress[2].credential.secretKeyRef.optional: true is not supported"},
 		{"short URL lifetime", func(c *ActorsConfig) { c.SignedURLLifetime.Duration = time.Second }, "actors.signedURLLifetime must be between 1m0s and 168h0m0s, got 1s"},

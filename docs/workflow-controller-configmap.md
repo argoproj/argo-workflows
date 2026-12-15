@@ -574,7 +574,7 @@ SubstrateEgressRule lets actors reach one host over HTTPS on port 443. See Confi
 
 |  Field Name  |                        Field Type                         |                                                                                                      Description                                                                                                      |
 |--------------|-----------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `Host`       | `string`                                                  | Host is the host's DNS name, in lowercase, for example `llm-gateway.example.com`. Required.                                                                                                                           |
+| `Host`       | `string`                                                  | Host is the host's DNS name, in lowercase, for example `llm-gateway.example`. Required.                                                                                                                               |
 | `Credential` | [`SubstrateEgressCredential`](#substrateegresscredential) | Credential, if set, replaces the value of a header in each request to the host that carries that header. The gateway never adds the header: a request must carry it, with a placeholder value, to get the credential. |
 
 ## SubstrateEgressCredential

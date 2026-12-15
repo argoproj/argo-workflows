@@ -628,7 +628,7 @@ data:
             workload: team-a
       # Hosts every actor may reach over HTTPS, optionally with a credential from a Secret in a request header.
       egress:
-      - host: llm-gateway.example.com
+      - host: llm-gateway.example
         credential:
           # The header the credential goes in. Default: Authorization.
           header: Authorization
