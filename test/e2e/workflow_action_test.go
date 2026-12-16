@@ -95,6 +95,39 @@ func (s *WorkflowActionSuite) TestSuspendResumeViaAction() {
 		})
 }
 
+func (s *WorkflowActionSuite) TestSetViaAction() {
+	s.Given().
+		Workflow(actionSuspendNodeWf).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeRunning).
+		// a Set without a phase leaves the node suspended
+		CreateWorkflowAction(wfv1.WorkflowActionSpec{
+			Action: wfv1.ActionTypeSet,
+			Set:    &wfv1.SetAction{NodeFieldSelector: "displayName=approve", Message: "set by action"},
+		}).
+		WaitForWorkflowAction(30*time.Second, actionSucceeded).
+		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
+			approve := wf.Status.Nodes.FindByDisplayName("approve")
+			return approve != nil && approve.Message == "set by action" && approve.Phase == wfv1.NodeRunning,
+				"approve has the message and is still suspended"
+		})).
+		CreateWorkflowAction(wfv1.WorkflowActionSpec{
+			Action: wfv1.ActionTypeSet,
+			Set:    &wfv1.SetAction{NodeFieldSelector: "displayName=approve", Phase: wfv1.NodeSucceeded},
+		}).
+		WaitForWorkflowAction(30*time.Second, actionSucceeded).
+		WaitForWorkflow(fixtures.ToBeSucceeded).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			approve := status.Nodes.FindByDisplayName("approve")
+			if assert.NotNil(t, approve) {
+				assert.Equal(t, wfv1.NodeSucceeded, approve.Phase)
+				assert.Equal(t, "set by action", approve.Message)
+			}
+		})
+}
+
 func (s *WorkflowActionSuite) TestShutdownViaAction() {
 	for _, tt := range []struct {
 		action   wfv1.WorkflowActionType
