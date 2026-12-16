@@ -3,7 +3,8 @@
 # outputs the diff for a person to review. The actor is suspended, and uses no
 # compute, while the workflow waits at "approve". "implement" finds the
 # uncommitted change and the module cache that "plan" left, tests the change
-# and commits it. The actor reaches only these hosts, which the workflow
+# and commits it. Outside the cluster, the actor reaches only the endpoint of
+# the workflow's artifact repository and these hosts, which the workflow
 # controller's ConfigMap allows with:
 #
 #   actors: |

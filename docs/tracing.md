@@ -320,6 +320,7 @@ Run the wait container of a workload.
 
 Run one task's whole flow in a worker process.
 The executor emits this span once for each task, in a hot worker pool's worker or in an Agent Substrate actor.
+The controller configures no OTLP exporter in an actor, so spans from actors are not exported.
 
 |  attribute  |              explanation              |
 |-------------|---------------------------------------|

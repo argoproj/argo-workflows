@@ -16,7 +16,7 @@ Name | Type | Description | Notes
 **resources** | [**IoArgoprojWorkflowV1alpha1ActorResources**](IoArgoprojWorkflowV1alpha1ActorResources.md) |  |  [optional]
 **scope** | **String** | Scope is the runtime&#39;s isolation scope the actor runs in: an atespace on Agent Substrate. | 
 **state** | **String** | State is the actor&#39;s lifecycle state: Creating, Running, Suspended, Crashed, Deleted, or Released when actorGC Retain left the actor at the workflow&#39;s completion. | 
-**stepCount** | **Integer** | StepCount is how many steps have run in the actor so far. |  [optional]
+**stepCount** | **Integer** | StepCount is how many steps have run in the actor so far. It goes back to 0 when the step that created the actor has a retryStrategy and fails, because the actor is then deleted and its key reads as never created. |  [optional]
 
 
 

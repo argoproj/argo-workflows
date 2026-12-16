@@ -21,8 +21,8 @@ import (
 // ActorsConfig configures actor templates: steps that run in long-lived Agent Substrate actors, which keep their memory, processes and files between steps, instead of in pods.
 // Actor templates are available only while `actors.substrate` is set; without it, the workflow controller refuses every workflow with an actor template.
 // The key is parsed strictly: an unknown key or a value of the wrong type stops the workflow controller, as for any other key.
-// A setting that parses but cannot be used leaves actor templates unavailable: the workflow controller logs the error and keeps running.
-// The workflow controller applies a changed `actors` key without a restart.
+// A setting that parses but cannot be used does not stop it: the workflow controller logs the error and keeps running, with actor templates unavailable.
+// The workflow controller applies a changed `actors` key without a restart, but keeps the last good one if the changed one cannot be used.
 // See [Actor Templates](https://argo-workflows.readthedocs.io/en/latest/actor-template/) for more details.
 //
 // BETA: off by default, and may change in incompatible ways in future minor releases.
@@ -35,7 +35,7 @@ type ActorsConfig struct {
 	Limits ActorLimits `json:"limits,omitzero"`
 
 	// SignedURLLifetime is the longest an actor step's pre-signed S3 artifact URLs stay valid.
-	// A step's URLs expire sooner when its deadline, plus its grace period, comes first.
+	// A step's URLs expire sooner, shortly after its deadline plus its grace period, when that comes first.
 	// A step with artifacts must finish within it.
 	// It must be between 1m and 168h, the longest S3 allows.
 	// Default is 6h.
@@ -59,8 +59,10 @@ type SubstrateConfig struct {
 	// Required.
 	TokenFile string `json:"tokenFile,omitempty"`
 
-	// CallTimeout is the longest the workflow controller waits for an answer to a call to the control API: a call that an Agent Substrate that cannot be reached, or does not answer, leaves unanswered then fails, and the actor step stays Pending and is retried with backoff.
-	// A call that resumes an actor may take up to 40s, or CallTimeout if longer, and one that waits for a snapshot to be stored, to suspend, checkpoint or fork an actor, up to 10m.
+	// CallTimeout is the longest the workflow controller waits for an answer to a call to the control API.
+	// If Agent Substrate cannot be reached or does not answer in time, the call fails, and the actor step stays Pending and is retried with backoff.
+	// A call that resumes an actor may take up to 40s, or CallTimeout if longer.
+	// A call that waits for a snapshot to be stored, to suspend, checkpoint or fork an actor, may take up to 10m.
 	// It must be more than 0 and at most 1m.
 	// Default is 10s.
 	CallTimeout *metav1.Duration `json:"callTimeout,omitempty"`
@@ -420,7 +422,7 @@ func (l ActorLimits) For(namespace string) ActorLimit {
 }
 
 // Size returns the size of an actor in namespace that asks for cpu and
-// memory: each one, or the namespace's default where it is zero.
+// memory: each one, or the default where it is zero.
 func (l ActorLimits) Size(namespace string, cpu, memory resource.Quantity) (resource.Quantity, resource.Quantity) {
 	defaults := l.For(namespace).Default
 	if cpu.IsZero() {

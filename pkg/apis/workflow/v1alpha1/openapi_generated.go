@@ -223,7 +223,7 @@ func schema_pkg_apis_workflow_v1alpha1_ActorGC(ref common.ReferenceCallback) com
 				Properties: map[string]spec.Schema{
 					"strategy": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Strategy is OnWorkflowCompletion, the default: the keyed actors are deleted when the workflow completes. Or Retain: they are suspended and released, so they use storage only, and Argo stops tracking them; they are recorded as Released in status.actors. Nothing deletes a released actor, and no other workflow can reuse one.",
+							Description: "Strategy is OnWorkflowCompletion, the default, or Retain. With OnWorkflowCompletion, the keyed actors are deleted when the workflow completes. With Retain, they are suspended and released, so they use storage only, and Argo stops tracking them; they are recorded as Released in status.actors. Nothing deletes a released actor, and no other workflow can reuse one.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -302,7 +302,7 @@ func schema_pkg_apis_workflow_v1alpha1_ActorStatus(ref common.ReferenceCallback)
 					},
 					"stepCount": {
 						SchemaProps: spec.SchemaProps{
-							Description: "StepCount is how many steps have run in the actor so far.",
+							Description: "StepCount is how many steps have run in the actor so far. It goes back to 0 when the step that created the actor has a retryStrategy and fails, because the actor is then deleted and its key reads as never created.",
 							Type:        []string{"integer"},
 							Format:      "int32",
 						},
@@ -472,7 +472,7 @@ func schema_pkg_apis_workflow_v1alpha1_ActorTemplate(ref common.ReferenceCallbac
 				Properties: map[string]spec.Schema{
 					"key": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Key names the workflow's actor this step runs in. Keys are scoped to one workflow. With Image or ForkFrom, the step creates the actor if it does not exist and reuses it if it does. Without them, the step reuses the actor, and fails if no step has created it. Without Key, the step runs in a one-off actor, deleted when the step finishes.",
+							Description: "Key names the workflow's actor this step runs in. Each workflow has its own keys. With Image or ForkFrom, the step creates the actor if it does not exist and reuses it if it does. Without them, the step reuses the actor, and fails if no step has created it. Without Key, the step runs in a one-off actor, deleted when the step finishes.",
 							Type:        []string{"string"},
 							Format:      "",
 						},

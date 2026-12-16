@@ -503,8 +503,8 @@ type WorkflowSpec struct {
 	// +optional
 	ResourceClaims []apiv1.PodResourceClaim `json:"resourceClaims,omitempty" protobuf:"bytes,47,rep,name=resourceClaims"`
 
-	// ActorGC says what happens to the workflow's keyed actors when it
-	// completes. Defaults to deleting them.
+	// ActorGC says what happens to the workflow's keyed actors when it completes.
+	// Defaults to deleting them.
 	// +optional
 	ActorGC *ActorGC `json:"actorGC,omitempty" protobuf:"bytes,48,opt,name=actorGC"`
 }
@@ -2327,8 +2327,8 @@ type WorkflowStatus struct {
 	// TaskResultsCompletionStatus tracks task result completion status (mapped by node ID). Used to prevent premature archiving and garbage collection.
 	TaskResultsCompletionStatus map[string]bool `json:"taskResultsCompletionStatus,omitempty" protobuf:"bytes,20,opt,name=taskResultsCompletionStatus"`
 
-	// Actors records every actor the workflow is responsible for. Each is
-	// recorded before it starts.
+	// Actors records every actor the workflow is responsible for.
+	// Each is recorded before it starts.
 	// +listType=map
 	// +listMapKey=name
 	// +optional
@@ -2742,8 +2742,8 @@ type NodeStatus struct {
 	// +optional
 	PooledTask *PooledTaskStatus `json:"pooledTask,omitempty" protobuf:"bytes,31,opt,name=pooledTask"`
 
-	// ActorTask records the task of a node whose template is an actor
-	// template, which runs in an actor instead of a pod. Nil for other nodes.
+	// ActorTask records the task of a node whose template is an actor template, which runs in an actor instead of a pod.
+	// Nil for other nodes.
 	// +optional
 	ActorTask *ActorTaskStatus `json:"actorTask,omitempty" protobuf:"bytes,32,opt,name=actorTask"`
 }

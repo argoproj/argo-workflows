@@ -43,11 +43,9 @@ definitions:
     ActorTemplate:
         description: |-
             An actor keeps its memory, files and processes from one step to the next.
-            Actor templates are available only when the workflow controller is
-            configured with Agent Substrate (`actors.substrate` in
-            workflow-controller-configmap); otherwise a workflow with one is refused.
-            Beta: may change in incompatible ways in future minor releases. See
-            https://argo-workflows.readthedocs.io/en/latest/actor-template/
+            Actor templates are available only when the workflow controller is configured with Agent Substrate (`actors.substrate` in workflow-controller-configmap); otherwise a workflow with one is refused.
+            Beta: may change in incompatible ways in future minor releases.
+            See https://argo-workflows.readthedocs.io/en/latest/actor-template/
         properties:
             args:
                 description: |-
@@ -59,15 +57,16 @@ definitions:
                 type: array
             command:
                 description: |-
-                    Command is the command to run. Nothing looks up an image's entrypoint.
+                    Command is the command to run.
+                    Nothing looks up an image's entrypoint.
                     +listType=atomic
                 items:
                     type: string
                 type: array
             env:
                 description: |-
-                    Env are the environment variables of the command. Only literal values
-                    are allowed.
+                    Env are the environment variables of the command.
+                    Only literal values are allowed.
                     +patchMergeKey=name
                     +patchStrategy=merge
                     +listType=map
@@ -79,31 +78,30 @@ definitions:
             forkFrom:
                 description: |-
                     ForkFrom starts this step's actor as a copy of the actor of that key.
-                    With Key, the copy becomes that key's actor, or that key's actor is
-                    reused if it exists. Without Key, the copy is a one-off actor.
+                    With Key, the copy becomes that key's actor, or that key's actor is reused if it exists.
+                    Without Key, the copy is a one-off actor.
                     +optional
                 type: string
             image:
                 description: |-
-                    Image is the image the actor is created from. It is required when the
-                    step has neither Key nor ForkFrom, and can't be set with ForkFrom.
+                    Image is the image the actor is created from.
+                    It is required when the step has neither Key nor ForkFrom, and can't be set with ForkFrom.
                     +optional
                 type: string
             key:
                 description: |-
-                    Key names the workflow's actor this step runs in. Keys are scoped to
-                    one workflow. With Image or ForkFrom, the step creates the actor if it
-                    does not exist and reuses it if it does. Without them, the step reuses
-                    the actor, and fails if no step has created it. Without Key, the step
-                    runs in a one-off actor, deleted when the step finishes.
+                    Key names the workflow's actor this step runs in.
+                    Each workflow has its own keys.
+                    With Image or ForkFrom, the step creates the actor if it does not exist and reuses it if it does.
+                    Without them, the step reuses the actor, and fails if no step has created it.
+                    Without Key, the step runs in a one-off actor, deleted when the step finishes.
                     +optional
                 type: string
             resources:
                 $ref: '#/definitions/ResourceRequirements'
             source:
                 description: |-
-                    Source is a script, saved to a file whose path is the command's last
-                    argument, as for a script template.
+                    Source is a script, saved to a file whose path is the command's last argument, as for a script template.
                     +optional
                 type: string
             workingDir:

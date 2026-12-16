@@ -21,10 +21,8 @@ message ActorCheckpoint {
   // NodeID is the ID of the node the checkpoint was taken for.
   optional string nodeID = 1;
 
-  // Generation is the runtime's generation of the actor snapshot that is
-  // the checkpoint, which a failed attempt's actor is reverted to.
-  // It is 0 when the actor had run no step before the first attempt:
-  // a failed attempt's actor is then deleted and created again.
+  // Generation is the runtime's generation of the actor snapshot that is the checkpoint, which a failed attempt's actor is reverted to.
+  // It is 0 when the actor had run no step before the first attempt: a failed attempt's actor is then deleted and created again.
   // +optional
   optional int64 generation = 2;
 }
@@ -32,11 +30,10 @@ message ActorCheckpoint {
 // ActorGC says what happens to a workflow's keyed actors when it completes.
 // An actor without a key is always deleted when its step finishes.
 message ActorGC {
-  // Strategy is OnWorkflowCompletion, the default: the keyed actors are
-  // deleted when the workflow completes. Or Retain: they are suspended and
-  // released, so they use storage only, and Argo stops tracking them; they
-  // are recorded as Released in status.actors. Nothing deletes a released
-  // actor, and no other workflow can reuse one.
+  // Strategy is OnWorkflowCompletion, the default, or Retain.
+  // With OnWorkflowCompletion, the keyed actors are deleted when the workflow completes.
+  // With Retain, they are suspended and released, so they use storage only, and Argo stops tracking them; they are recorded as Released in status.actors.
+  // Nothing deletes a released actor, and no other workflow can reuse one.
   // +kubebuilder:validation:Enum="";OnWorkflowCompletion;Retain
   // +optional
   optional string strategy = 1;
@@ -53,23 +50,22 @@ message ActorResources {
 
 // ActorStatus records an actor the workflow is responsible for.
 message ActorStatus {
-  // Name is the actor's runtime name. Each re-creation gets a new name.
+  // Name is the actor's runtime name.
+  // Each re-creation gets a new name.
   optional string name = 1;
 
   // Key is the actor's key, empty for an actor without a key.
   // +optional
   optional string key = 2;
 
-  // Scope is the runtime's isolation scope the actor runs in: an
-  // atespace on Agent Substrate.
+  // Scope is the runtime's isolation scope the actor runs in: an atespace on Agent Substrate.
   optional string scope = 3;
 
-  // State is the actor's lifecycle state: Creating, Running, Suspended,
-  // Crashed, Deleted, or Released when actorGC Retain left the actor at
-  // the workflow's completion.
+  // State is the actor's lifecycle state: Creating, Running, Suspended, Crashed, Deleted, or Released when actorGC Retain left the actor at the workflow's completion.
   optional string state = 4;
 
   // StepCount is how many steps have run in the actor so far.
+  // It goes back to 0 when the step that created the actor has a retryStrategy and fails, because the actor is then deleted and its key reads as never created.
   // +optional
   optional int32 stepCount = 5;
 
@@ -81,13 +77,13 @@ message ActorStatus {
   // +optional
   optional ActorCheckpoint checkpoint = 7;
 
-  // Resources are the actor's CPU and memory, recorded when it is
-  // created. resourcesDuration counts them for the steps run in the actor.
+  // Resources are the actor's CPU and memory, recorded when it is created.
+  // resourcesDuration counts them for the steps run in the actor.
   // +optional
   optional ActorResources resources = 8;
 
-  // Image is the image the actor was created from, recorded when it is
-  // created. An actor's image never changes.
+  // Image is the image the actor was created from, recorded when it is created.
+  // An actor's image never changes.
   // +optional
   optional string image = 9;
 }
@@ -98,24 +94,19 @@ message ActorTask {
   // ActorName is the runtime name of the actor that runs the task.
   optional string actorName = 1;
 
-  // Scope is the runtime's isolation scope the actor runs in, copied from
-  // its record in status.actors: an atespace on Agent Substrate. argo-agent
-  // hands the task only to an actor whose token names this scope.
+  // Scope is the runtime's isolation scope the actor runs in, copied from its record in status.actors: an atespace on Agent Substrate.
+  // argo-agent hands the task only to an actor whose token names this scope.
   optional string scope = 8;
 
   // IncludeScriptOutput captures the task's stdout as its result.
   // +optional
   optional bool includeScriptOutput = 2;
 
-  // Deadline is the task's absolute deadline: the earliest of the workflow
-  // deadline (except for exit handler tasks), the retry strategy's
-  // maxDuration, the node's start plus the template's timeout, and the
-  // time the task was offered plus the template's activeDeadlineSeconds.
+  // Deadline is the task's absolute deadline: the earliest of the workflow deadline (except for exit handler tasks), the retry strategy's maxDuration, the node's start plus the template's timeout, and the time the task was offered plus the template's activeDeadlineSeconds.
   // +optional
   optional .k8s.io.apimachinery.pkg.apis.meta.v1.Time deadline = 3;
 
-  // GracePeriod is how long the task has to stop once interrupted, before
-  // it is killed.
+  // GracePeriod is how long the task has to stop once interrupted, before it is killed.
   // +optional
   optional .k8s.io.apimachinery.pkg.apis.meta.v1.Duration gracePeriod = 4;
 
@@ -133,14 +124,13 @@ message ActorTask {
   optional .k8s.io.apimachinery.pkg.apis.meta.v1.Duration progressFileTickDuration = 7;
 }
 
-// ActorTaskStatus records the task of a node whose template is an actor
-// template.
+// ActorTaskStatus records the task of a node whose template is an actor template.
 message ActorTaskStatus {
   // ActorName is the runtime name of the actor the task was handed to.
   optional string actorName = 1;
 
-  // TaskResultUID is the UID of the WorkflowTaskResult created when the
-  // task was handed out. Only results that carry it are applied to the node.
+  // TaskResultUID is the UID of the WorkflowTaskResult created when the task was handed out.
+  // Only results that carry it are applied to the node.
   // +optional
   optional string taskResultUID = 2;
 
@@ -154,32 +144,31 @@ message ActorTaskStatus {
 
 // ActorTemplate runs a command in an Agent Substrate actor instead of a pod.
 // An actor keeps its memory, files and processes from one step to the next.
-// Actor templates are available only when the workflow controller is
-// configured with Agent Substrate (`actors.substrate` in
-// workflow-controller-configmap); otherwise a workflow with one is refused.
-// Beta: may change in incompatible ways in future minor releases. See
-// https://argo-workflows.readthedocs.io/en/latest/actor-template/
+// Actor templates are available only when the workflow controller is configured with Agent Substrate (`actors.substrate` in workflow-controller-configmap); otherwise a workflow with one is refused.
+// Beta: may change in incompatible ways in future minor releases.
+// See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 message ActorTemplate {
-  // Key names the workflow's actor this step runs in. Keys are scoped to
-  // one workflow. With Image or ForkFrom, the step creates the actor if it
-  // does not exist and reuses it if it does. Without them, the step reuses
-  // the actor, and fails if no step has created it. Without Key, the step
-  // runs in a one-off actor, deleted when the step finishes.
+  // Key names the workflow's actor this step runs in.
+  // Each workflow has its own keys.
+  // With Image or ForkFrom, the step creates the actor if it does not exist and reuses it if it does.
+  // Without them, the step reuses the actor, and fails if no step has created it.
+  // Without Key, the step runs in a one-off actor, deleted when the step finishes.
   // +optional
   optional string key = 1;
 
   // ForkFrom starts this step's actor as a copy of the actor of that key.
-  // With Key, the copy becomes that key's actor, or that key's actor is
-  // reused if it exists. Without Key, the copy is a one-off actor.
+  // With Key, the copy becomes that key's actor, or that key's actor is reused if it exists.
+  // Without Key, the copy is a one-off actor.
   // +optional
   optional string forkFrom = 2;
 
-  // Image is the image the actor is created from. It is required when the
-  // step has neither Key nor ForkFrom, and can't be set with ForkFrom.
+  // Image is the image the actor is created from.
+  // It is required when the step has neither Key nor ForkFrom, and can't be set with ForkFrom.
   // +optional
   optional string image = 3;
 
-  // Command is the command to run. Nothing looks up an image's entrypoint.
+  // Command is the command to run.
+  // Nothing looks up an image's entrypoint.
   // +listType=atomic
   repeated string command = 4;
 
@@ -192,13 +181,12 @@ message ActorTemplate {
   // +optional
   optional string workingDir = 6;
 
-  // Source is a script, saved to a file whose path is the command's last
-  // argument, as for a script template.
+  // Source is a script, saved to a file whose path is the command's last argument, as for a script template.
   // +optional
   optional string source = 7;
 
-  // Env are the environment variables of the command. Only literal values
-  // are allowed.
+  // Env are the environment variables of the command.
+  // Only literal values are allowed.
   // +patchMergeKey=name
   // +patchStrategy=merge
   // +listType=map
@@ -206,10 +194,9 @@ message ActorTemplate {
   // +optional
   repeated .k8s.io.api.core.v1.EnvVar env = 8;
 
-  // Resources are the actor's CPU and memory, used when the actor is
-  // created from Image. The whole size is reserved for the actor for as
-  // long as it runs, whether or not the step uses it. Only cpu and memory
-  // are allowed.
+  // Resources are the actor's CPU and memory, used when the actor is created from Image.
+  // The whole size is reserved for the actor for as long as it runs, whether or not the step uses it.
+  // Only cpu and memory are allowed.
   // +optional
   optional .k8s.io.api.core.v1.ResourceRequirements resources = 9;
 }
@@ -1419,8 +1406,8 @@ message NodeStatus {
   // +optional
   optional PooledTaskStatus pooledTask = 31;
 
-  // ActorTask records the task of a node whose template is an actor
-  // template, which runs in an actor instead of a pod. Nil for other nodes.
+  // ActorTask records the task of a node whose template is an actor template, which runs in an actor instead of a pod.
+  // Nil for other nodes.
   // +optional
   optional ActorTaskStatus actorTask = 32;
 }
@@ -2823,8 +2810,8 @@ message WorkflowSpec {
   // +optional
   repeated .k8s.io.api.core.v1.PodResourceClaim resourceClaims = 47;
 
-  // ActorGC says what happens to the workflow's keyed actors when it
-  // completes. Defaults to deleting them.
+  // ActorGC says what happens to the workflow's keyed actors when it completes.
+  // Defaults to deleting them.
   // +optional
   optional ActorGC actorGC = 48;
 }
@@ -2892,8 +2879,8 @@ message WorkflowStatus {
   // TaskResultsCompletionStatus tracks task result completion status (mapped by node ID). Used to prevent premature archiving and garbage collection.
   map<string, bool> taskResultsCompletionStatus = 20;
 
-  // Actors records every actor the workflow is responsible for. Each is
-  // recorded before it starts.
+  // Actors records every actor the workflow is responsible for.
+  // Each is recorded before it starts.
   // +listType=map
   // +listMapKey=name
   // +optional
@@ -3010,8 +2997,7 @@ message WorkflowTaskSetSpec {
   // +optional
   optional TaskDispatch dispatch = 3;
 
-  // ActorDispatch holds, for each actor step handed out to argo-agent and
-  // keyed by its node ID, what argo-agent needs to hand it to its actor.
+  // ActorDispatch holds, for each actor step handed out to argo-agent and keyed by its node ID, what argo-agent needs to hand it to its actor.
   // +optional
   map<string, ActorTask> actorDispatch = 4;
 }

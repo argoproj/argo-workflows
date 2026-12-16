@@ -836,6 +836,7 @@ export interface ActorStatus {
     state: ActorState;
     /**
      * StepCount is how many steps have run in the actor so far.
+     * It goes back to 0 when the step that created the actor has a retryStrategy and fails, because the actor is then deleted and its key reads as never created.
      */
     stepCount?: number;
     /**

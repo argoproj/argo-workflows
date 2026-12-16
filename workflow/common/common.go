@@ -270,7 +270,8 @@ const (
 	FinalizerPodStatus = workflow.WorkflowFullName + "/status"
 
 	// FinalizerActors blocks the deletion of a workflow until every actor it
-	// is responsible for (status.actors) is deleted or released.
+	// is responsible for (status.actors) is deleted, released or, with
+	// AnnotationKeyActorsAbandon, abandoned.
 	FinalizerActors = workflow.WorkflowFullName + "/actors"
 
 	// LabelKeyConfigMapType is the label key for the type of configmap.

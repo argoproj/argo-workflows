@@ -1,6 +1,10 @@
 package keys
 
-import v "github.com/argoproj/argo-workflows/v4/util/variables"
+import (
+	"slices"
+
+	v "github.com/argoproj/argo-workflows/v4/util/variables"
+)
 
 // input declares an inputs.* variable available during template execution.
 func input(template, valueType, description string, applies []v.TemplateKind) *v.Key {
@@ -38,16 +42,22 @@ var podKindsOnExit = []v.TemplateKind{
 	v.TmplExitHandler,
 }
 
+// podOrActorKindsOnExit adds Actor to podKindsOnExit, for the variables an
+// actor template has although it runs no pod: the declared paths, and
+// node.taskName, which the controller sets as it offers the task to
+// argo-agent. pod.name is not one of them: validate.go refuses it there.
+var podOrActorKindsOnExit = append(slices.Clone(podKindsOnExit), v.TmplActor)
+
 // inputs.parameters.*, inputs.artifacts.*
 var (
 	InputsParameterByName    = input("inputs.parameters.<name>", "string", "Resolved input parameter value", anyTmpl)
 	InputsParametersAll      = input("inputs.parameters", "json", "All input parameters as a JSON array", anyTmpl)
 	InputsArtifactByName     = input("inputs.artifacts.<name>", "wfv1.Artifact", "Input artifact object (for fromExpression use)", anyTmpl)
-	InputsArtifactPathByName = input("inputs.artifacts.<name>.path", "string", "Mount path of the input artifact inside the pod", podKindsOnExit)
+	InputsArtifactPathByName = input("inputs.artifacts.<name>.path", "string", "Path of the input artifact inside the pod or actor", podOrActorKindsOnExit)
 )
 
 // outputs.*.path — declared output-side paths (pod-side).
 var (
-	OutputsArtifactPathByName  = output("outputs.artifacts.<name>.path", "string", "Declared output artifact path for the current template (pod side)", podKindsOnExit)
-	OutputsParameterPathByName = output("outputs.parameters.<name>.path", "string", "Declared output parameter path for the current template (pod side)", podKindsOnExit)
+	OutputsArtifactPathByName  = output("outputs.artifacts.<name>.path", "string", "Declared output artifact path for the current template (inside the pod or actor)", podOrActorKindsOnExit)
+	OutputsParameterPathByName = output("outputs.parameters.<name>.path", "string", "Declared output parameter path for the current template (inside the pod or actor)", podOrActorKindsOnExit)
 )

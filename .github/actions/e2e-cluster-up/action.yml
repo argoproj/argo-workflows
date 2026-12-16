@@ -1,9 +1,10 @@
 name: E2E cluster up
 description: >-
-  Shared E2E setup: free disk, install k3d and Tilt from the e2e-tools artifact,
-  create the k3d cluster, and set up /etc/hosts. Used by the e2e-tests and e2e-ui
-  jobs so their setup can't drift. The caller must run actions/checkout and
-  actions/setup-go first (this action references the repo and `go env GOPATH`).
+  Shared E2E setup: free disk, install k3d and Tilt (from the e2e-tools
+  artifact, or built here), create the k3d cluster, and set up /etc/hosts. Used
+  by the e2e-tests and e2e-ui jobs so their setup can't drift. The caller must
+  run actions/checkout and actions/setup-go first (this action references the
+  repo and `go env GOPATH`).
 
 inputs:
   k8s-version:
@@ -83,7 +84,7 @@ runs:
         K3D_CONFIG: ${{ inputs.k3d-config }}
       run: |
         export KUBECONFIG="${INPUT_KUBECONFIG:-$HOME/.kube/config}"
-        # k3d and Tilt come from the e2e-tools artifact (installed above).
+        # k3d and Tilt were installed above, from the e2e-tools artifact or by `make k3d tilt`.
         # k3d runs k3s with its embedded containerd (2.x in these k3s
         # versions), which supports the Kubernetes image volumes the
         # init-less pod layout uses to deliver argoexec.

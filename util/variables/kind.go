@@ -54,6 +54,7 @@ const (
 	TmplSuspend      TemplateKind = "suspend"
 	TmplHTTP         TemplateKind = "http"
 	TmplPlugin       TemplateKind = "plugin"
+	TmplActor        TemplateKind = "actor"
 	TmplExitHandler  TemplateKind = "exit-handler"
 	TmplCronWorkflow TemplateKind = "cron-workflow"
 )
@@ -61,7 +62,7 @@ const (
 var AllTemplateKinds = []TemplateKind{
 	TmplContainer, TmplContainerSet, TmplScript, TmplResource,
 	TmplSteps, TmplDAG, TmplData,
-	TmplSuspend, TmplHTTP, TmplPlugin, TmplExitHandler,
+	TmplSuspend, TmplHTTP, TmplPlugin, TmplActor, TmplExitHandler,
 	TmplCronWorkflow,
 }
 
@@ -88,12 +89,12 @@ func ReachablePhases(k TemplateKind) []LifecyclePhase {
 			PhAfterNodeSucceeded, PhAfterLoop,
 			PhExitHandler, PhMetricEmission,
 		}
-	// Pod-producing leaves (Container/ContainerSet/Script/Resource/Data) and
-	// the agent-driven leaves (HTTP/Plugin) share the same reachable phases:
+	// Pod-producing leaves (Container/ContainerSet/Script/Resource/Data), the
+	// agent-driven leaves (HTTP/Plugin) and Actor share the same reachable phases:
 	// retryStrategy demonstrably fires on all of them and {{retries}} /
 	// {{lastRetry.*}} substitute inside their bodies.
 	case TmplContainer, TmplContainerSet, TmplScript, TmplResource,
-		TmplData, TmplHTTP, TmplPlugin:
+		TmplData, TmplHTTP, TmplPlugin, TmplActor:
 		return []LifecyclePhase{
 			PhWorkflowStart, PhPreDispatch, PhDuringExecute,
 			PhInsideLoop, PhInsideRetry, PhMetricEmission,

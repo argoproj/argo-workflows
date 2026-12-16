@@ -1511,7 +1511,7 @@ ActorGC says what happens to a workflow's keyed actors when it completes. An act
 ### Fields
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
-|`strategy`|`string`|Strategy is OnWorkflowCompletion, the default: the keyed actors are deleted when the workflow completes. Or Retain: they are suspended and released, so they use storage only, and Argo stops tracking them; they are recorded as Released in status.actors. Nothing deletes a released actor, and no other workflow can reuse one.|
+|`strategy`|`string`|Strategy is OnWorkflowCompletion, the default, or Retain. With OnWorkflowCompletion, the keyed actors are deleted when the workflow completes. With Retain, they are suspended and released, so they use storage only, and Argo stops tracking them; they are recorded as Released in status.actors. Nothing deletes a released actor, and no other workflow can reuse one.|
 
 ## Arguments
 
@@ -2518,7 +2518,7 @@ ActorStatus records an actor the workflow is responsible for.
 |`resources`|[`ActorResources`](#actorresources)|Resources are the actor's CPU and memory, recorded when it is created. resourcesDuration counts them for the steps run in the actor.|
 |`scope`|`string`|Scope is the runtime's isolation scope the actor runs in: an atespace on Agent Substrate.|
 |`state`|`string`|State is the actor's lifecycle state: Creating, Running, Suspended, Crashed, Deleted, or Released when actorGC Retain left the actor at the workflow's completion.|
-|`stepCount`|`integer`|StepCount is how many steps have run in the actor so far.|
+|`stepCount`|`integer`|StepCount is how many steps have run in the actor so far. It goes back to 0 when the step that created the actor has a retryStrategy and fails, because the actor is then deleted and its key reads as never created.|
 
 ## ArtGCStatus
 
@@ -3296,7 +3296,7 @@ ActorTemplate runs a command in an Agent Substrate actor instead of a pod. An ac
 |`env`|`Array<`[`EnvVar`](#envvar)`>`|Env are the environment variables of the command. Only literal values are allowed.|
 |`forkFrom`|`string`|ForkFrom starts this step's actor as a copy of the actor of that key. With Key, the copy becomes that key's actor, or that key's actor is reused if it exists. Without Key, the copy is a one-off actor.|
 |`image`|`string`|Image is the image the actor is created from. It is required when the step has neither Key nor ForkFrom, and can't be set with ForkFrom.|
-|`key`|`string`|Key names the workflow's actor this step runs in. Keys are scoped to one io.argoproj.workflow.v1alpha1. With Image or ForkFrom, the step creates the actor if it does not exist and reuses it if it does. Without them, the step reuses the actor, and fails if no step has created it. Without Key, the step runs in a one-off actor, deleted when the step finishes.|
+|`key`|`string`|Key names the workflow's actor this step runs in. Each workflow has its own keys. With Image or ForkFrom, the step creates the actor if it does not exist and reuses it if it does. Without them, the step reuses the actor, and fails if no step has created it. Without Key, the step runs in a one-off actor, deleted when the step finishes.|
 |`resources`|[`ResourceRequirements`](#resourcerequirements)|Resources are the actor's CPU and memory, used when the actor is created from Image. The whole size is reserved for the actor for as long as it runs, whether or not the step uses it. Only cpu and memory are allowed.|
 |`source`|`string`|Source is a script, saved to a file whose path is the command's last argument, as for a script template.|
 |`workingDir`|`string`|WorkingDir is the command's working directory, as for a container.|

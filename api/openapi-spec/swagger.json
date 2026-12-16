@@ -8427,7 +8427,7 @@
       "type": "object",
       "properties": {
         "strategy": {
-          "description": "Strategy is OnWorkflowCompletion, the default: the keyed actors are deleted when the workflow completes. Or Retain: they are suspended and released, so they use storage only, and Argo stops tracking them; they are recorded as Released in status.actors. Nothing deletes a released actor, and no other workflow can reuse one.",
+          "description": "Strategy is OnWorkflowCompletion, the default, or Retain. With OnWorkflowCompletion, the keyed actors are deleted when the workflow completes. With Retain, they are suspended and released, so they use storage only, and Argo stops tracking them; they are recorded as Released in status.actors. Nothing deletes a released actor, and no other workflow can reuse one.",
           "type": "string"
         }
       }
@@ -8492,7 +8492,7 @@
           "type": "string"
         },
         "stepCount": {
-          "description": "StepCount is how many steps have run in the actor so far.",
+          "description": "StepCount is how many steps have run in the actor so far. It goes back to 0 when the step that created the actor has a retryStrategy and fails, because the actor is then deleted and its key reads as never created.",
           "type": "integer"
         }
       }
@@ -8568,7 +8568,7 @@
           "type": "string"
         },
         "key": {
-          "description": "Key names the workflow's actor this step runs in. Keys are scoped to one io.argoproj.workflow.v1alpha1. With Image or ForkFrom, the step creates the actor if it does not exist and reuses it if it does. Without them, the step reuses the actor, and fails if no step has created it. Without Key, the step runs in a one-off actor, deleted when the step finishes.",
+          "description": "Key names the workflow's actor this step runs in. Each workflow has its own keys. With Image or ForkFrom, the step creates the actor if it does not exist and reuses it if it does. Without them, the step reuses the actor, and fails if no step has created it. Without Key, the step runs in a one-off actor, deleted when the step finishes.",
           "type": "string"
         },
         "resources": {

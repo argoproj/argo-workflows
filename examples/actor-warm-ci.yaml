@@ -2,8 +2,10 @@
 # clones a repository, downloads its modules and builds it in the actor of
 # key "toolchain", and each "test" step runs in a fork of that actor, with the
 # source, the module cache and the build cache already in place. The forks run
-# at the same time, and each is deleted when its step ends. The actors reach
-# only these hosts, which the workflow controller's ConfigMap allows with:
+# at the same time, and each is deleted when its step ends. Outside the
+# cluster, the actors reach only the endpoint of the workflow's artifact
+# repository and these hosts, which the workflow controller's ConfigMap allows
+# with:
 #
 #   actors: |
 #     substrate:
