@@ -3217,6 +3217,14 @@ func (woc *wfOperationCtx) updateAsCacheNode(ctx context.Context, node *wfv1.Nod
 
 // Update a node status that has been cached and marked as finished
 func (woc *wfOperationCtx) updateAsCacheHitNode(ctx context.Context, node *wfv1.NodeStatus, outputs *wfv1.Outputs, memStat *wfv1.MemoizationStatus, message ...string) {
+	// A node recorded while back-pressure held its dispatch back carries no
+	// StartedAt (#17511): the node's clock starts when it can actually run, so
+	// start it now, before FinishedAt gives the node a duration and the
+	// completion metrics read it. A node that waited for a lock has one set by
+	// markNodeWaitingForLock.
+	if node.StartedAt.IsZero() {
+		node.StartedAt = metav1.Time{Time: time.Now().UTC()}
+	}
 	node.Phase = wfv1.NodeSucceeded
 	node.Outputs = outputs
 	node.FinishedAt = metav1.Time{Time: time.Now().UTC()}
@@ -3400,6 +3408,15 @@ func (woc *wfOperationCtx) markNodeWaitingForLock(ctx context.Context, nodeName 
 		}
 	} else {
 		node.SynchronizationStatus.Waiting = lockName
+		// A node whose clock has not started yet — one recorded while back-pressure
+		// held its dispatch back (#17511), or a memoized node before its cache
+		// lookup — starts it now: waiting for a lock is past the constraints, so
+		// the node's timeout and pendingTimeout must bound this wait, as they do
+		// for a node that had already started. The parallelism hold stays
+		// excluded, because it never reaches this point.
+		if node.StartedAt.IsZero() {
+			node.StartedAt = metav1.Time{Time: time.Now().UTC()}
+		}
 	}
 
 	if len(message) > 0 {
