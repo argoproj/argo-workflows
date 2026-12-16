@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -250,9 +252,16 @@ func (a *artifactSigner) sign(ctx context.Context, keys secretCache, name string
 		return "", fmt.Errorf("artifact %q: failed to sign its URL: %w", name, err)
 	}
 	// minio-go also signs for us-east-1's host a region missing from its
-	// endpoint table, which no check before signing can know.
-	if host, _ := endpoint.Host(s3.Bucket); u.Hostname() != host {
-		return "", fmt.Errorf("artifact %q: its URL is signed for %s, not the endpoint's host %s, so the actor could not reach it", name, u.Hostname(), host)
+	// endpoint table, which no check before signing can know, and drops the
+	// port of an AWS endpoint.
+	defaultPort := "443"
+	if !endpoint.Secure {
+		defaultPort = "80"
+	}
+	host, port := endpoint.Host(s3.Bucket)
+	signed, admitted := net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), defaultPort)), net.JoinHostPort(host, strconv.Itoa(int(port)))
+	if signed != admitted {
+		return "", fmt.Errorf("artifact %q: its URL is signed for %s, not the endpoint's %s, so the actor could not reach it", name, signed, admitted)
 	}
 	return u.String(), nil
 }
