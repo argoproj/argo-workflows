@@ -223,6 +223,8 @@ make start AUTH_MODE=client BASE_HREF=/argo/
 ARGO_UI_BASE_URL=http://localhost:8080/argo/ make test-ui-e2e
 ```
 
+To add a test, see "Writing a test" in `ui/e2e/README.md`.
+
 Useful extras:
 
 * `yarn --cwd ui e2e:ui` — interactive/headed runner for debugging.
