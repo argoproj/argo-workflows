@@ -299,8 +299,8 @@ schema = 3
     version = "v1.18.1"
     hash = "sha256-hGDKddjLj+5dn2woHtXKUdd49/3xdsqnhx7VEdCu1m4="
   [mod."github.com/envoyproxy/go-control-plane/envoy"]
-    version = "v1.39.1-0.20260819172001-e6e3fd93e4be"
-    hash = "sha256-fWNJbgFgNfX5HMyJxq2VQQyvWIeAZu/5FlMW/qusupI="
+    version = "v1.40.1-0.20261014170222-9c4befd3c419"
+    hash = "sha256-tMdOeSa0hHuZS2Tw3XuCB1NBv2GWdzvGsaf/NLj8Cak="
   [mod."github.com/envoyproxy/protoc-gen-validate"]
     version = "v1.3.3"
     hash = "sha256-NsI6A4CBVTpAq4gsmv66sMx0gvY0J0kF/t9zbtlRLr4="
@@ -779,8 +779,8 @@ schema = 3
     version = "v1.21.0"
     hash = "sha256-A9A8i7HH/ge4j3hw7G++HNj8BjhhpZKvxHhfY+QAxkI="
   [mod."github.com/spiffe/go-spiffe/v2"]
-    version = "v2.8.1"
-    hash = "sha256-9rVvr5oguOnMBZYFv06cg/DuOUNxKAD+qO/Y85AXf0g="
+    version = "v2.8.2"
+    hash = "sha256-VhSU6FADEdD+KZNweCSEj+gdC3+7oMfFINheavP1k24="
   [mod."github.com/stretchr/objx"]
     version = "v0.5.3"
     hash = "sha256-4s8d7MdRKq4r7QjkIFCdwjKehc6Hi5mS4xuZ2v2QYR8="
@@ -980,8 +980,8 @@ schema = 3
     version = "v0.0.0-20261208174415-ec42e8b014cb"
     hash = "sha256-qBJJ3Go2HqyEE+jp6FMafhXbMBbA/PIXvbdROnLPAYA="
   [mod."google.golang.org/grpc"]
-    version = "v1.85.1"
-    hash = "sha256-cbKlePRKBLLSvMjJh6jGc+Inm8JElFoRY9NTnPk0mK4="
+    version = "v1.86.0"
+    hash = "sha256-HO2vyiTYgs6TZLMZDzgAtXvvpuWMnZ7POYnV+1A8neo="
   [mod."google.golang.org/protobuf"]
     version = "v1.36.12"
     hash = "sha256-MKd0AdkWEe2A79mGPzOY5I76nMqTsGJKQNPJOKyOwkQ="
