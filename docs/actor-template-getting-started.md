@@ -173,14 +173,14 @@ Every actor is deleted when the workflow completes.
 The answers come from a model, so they differ from run to run.
 You need an API key and the name of a model for an OpenAI-compatible chat completions endpoint, for example:
 
-| Provider | `host` | `path` |
-|---|---|---|
-| OpenRouter | `openrouter.ai` | `/api/v1/chat/completions` |
-| Google Gemini | `generativelanguage.googleapis.com` | `/v1beta/openai/chat/completions` |
-| Groq | `api.groq.com` | `/openai/v1/chat/completions` |
-| OpenAI | `api.openai.com` | `/v1/chat/completions` |
-| Anthropic | `api.anthropic.com` | `/v1/chat/completions` |
-| Mistral | `api.mistral.ai` | `/v1/chat/completions` |
+| Provider | URL |
+|---|---|
+| OpenRouter | `https://openrouter.ai/api/v1/chat/completions` |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` |
+| Groq | `https://api.groq.com/openai/v1/chat/completions` |
+| OpenAI | `https://api.openai.com/v1/chat/completions` |
+| Anthropic | `https://api.anthropic.com/v1/chat/completions` |
+| Mistral | `https://api.mistral.ai/v1/chat/completions` |
 
 The provider's account may need credit: without it, OpenRouter answers `402` for paid models, and its free ones, whose names end in `:free`, can be rate limited (`429`).
 
@@ -208,7 +208,7 @@ data:
 Let actors reach your provider's host, with the key in their requests' `Authorization` header:
 
 ```bash
-INFERENCE_HOST=openrouter.ai    # your provider's host
+INFERENCE_HOST=openrouter.ai    # the host in your provider's URL
 cat >> actors-patch.yaml <<EOF
       - host: ${INFERENCE_HOST}
         credential:
@@ -220,14 +220,14 @@ EOF
 kubectl -n argo patch configmap workflow-controller-configmap --patch-file actors-patch.yaml
 ```
 
-Submit the workflow with your provider's path and a model it serves:
+Submit the workflow with your provider's URL and a model it serves:
 
 ```bash
-INFERENCE_PATH=/api/v1/chat/completions    # your provider's path
-INFERENCE_MODEL=your-model                 # a model your provider serves
+INFERENCE_URL=https://openrouter.ai/api/v1/chat/completions    # your provider's URL
+INFERENCE_MODEL=your-model                                     # a model your provider serves
 argo submit -n argo \
   "https://raw.githubusercontent.com/argoproj/argo-workflows/${ARGO_WORKFLOWS_VERSION}/examples/actor-agent.yaml" \
-  -p host="$INFERENCE_HOST" -p path="$INFERENCE_PATH" -p model="$INFERENCE_MODEL"
+  -p url="$INFERENCE_URL" -p model="$INFERENCE_MODEL"
 ```
 
 When `argo get -n argo @latest` shows the workflow waiting at `review`, read the draft:
