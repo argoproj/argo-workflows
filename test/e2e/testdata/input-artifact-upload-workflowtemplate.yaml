@@ -1,0 +1,29 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: input-artifact-upload
+spec:
+  entrypoint: main
+  arguments:
+    artifacts:
+      - name: input-artifact
+        s3:
+          endpoint: minio:9000
+          bucket: my-bucket
+          insecure: true
+          key: not-uploaded/input.txt
+          accessKeySecret:
+            name: my-minio-cred
+            key: accesskey
+          secretKeySecret:
+            name: my-minio-cred
+            key: secretkey
+  templates:
+    - name: main
+      inputs:
+        artifacts:
+          - name: input-artifact
+            path: /tmp/input.txt
+      container:
+        image: argoproj/argosay:v2
+        args: [assert_contains, /tmp/input.txt, uploaded-by-the-cli]
