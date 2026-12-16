@@ -1084,6 +1084,20 @@ func TestSubmitWorkflowFromResource(t *testing.T) {
 		assert.Contains(t, wf.Labels, common.LabelKeyCreator)
 		assert.Equal(t, userEmailLabel, wf.Labels[common.LabelKeyCreatorEmail])
 	})
+	t.Run("ServerLabelsOverrideSubmitOptionsLabels", func(t *testing.T) {
+		wf, err := server.SubmitWorkflow(ctx, &workflowpkg.WorkflowSubmitRequest{
+			Namespace:    "workflows",
+			ResourceKind: "cronworkflow",
+			ResourceName: "hello-world",
+			SubmitOptions: &v1alpha1.SubmitOpts{
+				Labels: common.LabelKeyControllerInstanceID + "=other," + common.LabelKeyCreator + "=other," + common.LabelKeyCreatorEmail + "=other",
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "my-instanceid", wf.Labels[common.LabelKeyControllerInstanceID])
+		assert.Equal(t, "my-sub", wf.Labels[common.LabelKeyCreator])
+		assert.Equal(t, userEmailLabel, wf.Labels[common.LabelKeyCreatorEmail])
+	})
 }
 
 // TestSubmitWorkflowWithArtifactOverride tests artifact override functionality during workflow submission
