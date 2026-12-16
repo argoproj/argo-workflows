@@ -1,6 +1,18 @@
 import * as React from 'react';
 
-import {uiUrl} from '../shared/base';
+import {uiUrl, uiUrlWithParams} from '../shared/base';
+
+function widgetUrl(kind: string, namespace: string, name?: string, label?: string): string {
+    const params = new URLSearchParams();
+    if (name) {
+        params.set('name', name);
+    }
+    if (label) {
+        params.set('label', label);
+    }
+    const path = `widgets/${kind}/${namespace}`;
+    return params.toString() ? uiUrlWithParams(path, params) : uiUrl(path);
+}
 
 export const WidgetGallery = ({namespace, name, label}: {namespace: string; name?: string; label?: string}) => (
     <div className='white-box' style={{marginTop: 20}}>
@@ -15,7 +27,7 @@ export const WidgetGallery = ({namespace, name, label}: {namespace: string; name
             {
                 title: 'Status Badge',
                 description: 'An embeddable status badge that automatically updates when the workflow completes.',
-                path: `widgets/workflow-status-badges/${namespace}?${name && 'name=' + name}&${label && 'label=' + label}`,
+                url: widgetUrl('workflow-status-badges', namespace, name, label),
                 parameters: [
                     {
                         name: 'target',
@@ -29,7 +41,7 @@ export const WidgetGallery = ({namespace, name, label}: {namespace: string; name
             {
                 title: 'Graph',
                 description: `A graph of the workflow that automatically updates when nodes change state.`,
-                path: `widgets/workflow-graphs/${namespace}?${name && 'name=' + name}&${label && 'label=' + label}`,
+                url: widgetUrl('workflow-graphs', namespace, name, label),
                 parameters: [
                     {
                         name: 'target',
@@ -42,12 +54,12 @@ export const WidgetGallery = ({namespace, name, label}: {namespace: string; name
                 width: 400,
                 height: 200
             }
-        ].map(({title, description, width, height, path, parameters}) => (
+        ].map(({title, description, width, height, url, parameters}) => (
             <>
                 <h5>{title}</h5>
                 <p>{description}</p>
                 <div style={{margin: '20px'}}>
-                    <iframe frameBorder={0} width={width} height={height} src={uiUrl(path)} />
+                    <iframe frameBorder={0} width={width} height={height} src={url} />
                 </div>
                 <ul>
                     {parameters.map(p => (
@@ -57,7 +69,7 @@ export const WidgetGallery = ({namespace, name, label}: {namespace: string; name
                     ))}
                 </ul>
                 <p>
-                    <a href={uiUrl(path)} target='widget_preview'>
+                    <a href={url} target='widget_preview'>
                         Preview <i className='fas fa-external-link-alt' />
                     </a>
                 </p>
