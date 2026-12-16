@@ -15,6 +15,7 @@ import (
 	wffake "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
 )
 
 type recordingSender struct {
@@ -41,7 +42,7 @@ func TestWorkflowLogsWithoutLogOptions(t *testing.T) {
 	})
 	sender := &recordingSender{}
 
-	err := WorkflowLogs(ctx, wfClient, kubeClient, &workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns"}, sender)
+	err := WorkflowLogs(ctx, wfClient, kubeClient, hydratorfake.Noop, &workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns"}, sender)
 
 	require.NoError(t, err)
 	require.Len(t, sender.entries, 1)
@@ -120,7 +121,7 @@ func TestWorkflowLogsActorNotice(t *testing.T) {
 			kubeClient := kubefake.NewClientset(pod)
 			sender := &recordingSender{}
 			req := &workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns", PodName: tt.podName, Selector: tt.selector}
-			require.NoError(t, WorkflowLogs(ctx, wfClient, kubeClient, req, sender))
+			require.NoError(t, WorkflowLogs(ctx, wfClient, kubeClient, hydratorfake.Noop, req, sender))
 			assert.Equal(t, tt.want, sender.entries)
 		})
 	}

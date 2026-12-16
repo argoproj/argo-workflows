@@ -16,6 +16,7 @@ import (
 	wffake "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
 )
 
 // podlessNodesWorkflow has an HTTP, a plugin and a suspend node, none of
@@ -61,7 +62,7 @@ func TestWorkflowLogsPodlessNodes(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	t.Run("NoPods", func(t *testing.T) {
 		sender := &recordingSender{}
-		err := WorkflowLogs(ctx, wffake.NewSimpleClientset(podlessNodesWorkflow()), kubefake.NewClientset(), &workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns"}, sender)
+		err := WorkflowLogs(ctx, wffake.NewSimpleClientset(podlessNodesWorkflow()), kubefake.NewClientset(), hydratorfake.Noop, &workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns"}, sender)
 		require.NoError(t, err)
 		assert.Empty(t, sender.entries)
 	})
@@ -69,14 +70,14 @@ func TestWorkflowLogsPodlessNodes(t *testing.T) {
 		sender := &recordingSender{}
 		err := WorkflowLogs(ctx, wffake.NewSimpleClientset(podlessNodesWorkflow()),
 			kubefake.NewClientset(workflowPod("wf-pod", map[string]string{"app": "x"}), workflowPod("wf-other", nil)),
-			&workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns", Selector: "app=x"}, sender)
+			hydratorfake.Noop, &workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns", Selector: "app=x"}, sender)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"wf-pod"}, podNames(sender.entries))
 	})
 	t.Run("Grep", func(t *testing.T) {
 		sender := &recordingSender{}
 		err := WorkflowLogs(ctx, wffake.NewSimpleClientset(podlessNodesWorkflow()), kubefake.NewClientset(workflowPod("wf-pod", nil)),
-			&workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns", Grep: "no such line"}, sender)
+			hydratorfake.Noop, &workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns", Grep: "no such line"}, sender)
 		require.NoError(t, err)
 		assert.Empty(t, sender.entries)
 	})
@@ -87,12 +88,12 @@ func TestWorkflowLogsPodlessNodes(t *testing.T) {
 func TestWorkflowLogsErrors(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	t.Run("WorkflowNotFound", func(t *testing.T) {
-		err := WorkflowLogs(ctx, wffake.NewSimpleClientset(), kubefake.NewClientset(), &workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns"}, &recordingSender{})
+		err := WorkflowLogs(ctx, wffake.NewSimpleClientset(), kubefake.NewClientset(), hydratorfake.Noop, &workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns"}, &recordingSender{})
 		require.Error(t, err)
 		assert.True(t, apierr.IsNotFound(err))
 	})
 	t.Run("BadGrep", func(t *testing.T) {
-		err := WorkflowLogs(ctx, wffake.NewSimpleClientset(podlessNodesWorkflow()), kubefake.NewClientset(), &workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns", Grep: "("}, &recordingSender{})
+		err := WorkflowLogs(ctx, wffake.NewSimpleClientset(podlessNodesWorkflow()), kubefake.NewClientset(), hydratorfake.Noop, &workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "ns", Grep: "("}, &recordingSender{})
 		require.ErrorContains(t, err, `failed to compile "("`)
 	})
 }

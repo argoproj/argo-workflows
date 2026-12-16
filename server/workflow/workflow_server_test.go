@@ -1032,6 +1032,39 @@ func TestPodLogs(t *testing.T) {
 	cancel()
 }
 
+type recordingPodLogsServer struct {
+	testServerStream
+	entries []*workflowpkg.LogEntry
+}
+
+func (s *recordingPodLogsServer) Send(entry *workflowpkg.LogEntry) error {
+	s.entries = append(s.entries, entry)
+	return nil
+}
+
+// The log API says that an actor step has no live logs also when the
+// workflow's node status is offloaded.
+func TestPodLogsActorNoticeOffloaded(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := &v1alpha1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "wf", Namespace: "workflows", UID: "my-uid"},
+		Status:     v1alpha1.WorkflowStatus{Phase: v1alpha1.WorkflowRunning, OffloadNodeStatusVersion: "my-version"},
+	}
+	offloadNodeStatusRepo := &mocks.OffloadNodeStatusRepo{}
+	offloadNodeStatusRepo.On("Get", "my-uid", "my-version").Return(v1alpha1.Nodes{
+		"wf-123": {ID: "wf-123", Name: "wf.build", DisplayName: "build", TemplateName: "make", Type: v1alpha1.NodeTypeActor, Phase: v1alpha1.NodeSucceeded},
+	}, nil)
+	wfClientset := v1alpha.NewClientset(wf)
+	ctx = context.WithValue(context.WithValue(ctx, auth.WfKey, wfClientset), auth.KubeKey, fake.NewClientset())
+	server := NewServer(ctx, instanceid.NewService(""), offloadNodeStatusRepo, &mocks.WorkflowArchive{}, wfClientset, nil, nil, nil, nil, nil, nil, nil)
+
+	ws := &recordingPodLogsServer{testServerStream: testServerStream{ctx}}
+	require.NoError(t, server.WorkflowLogs(&workflowpkg.WorkflowLogRequest{Name: "wf", Namespace: "workflows"}, ws))
+	require.Len(t, ws.entries, 1)
+	assert.Equal(t, "wf-make-123", ws.entries[0].PodName)
+	assert.Contains(t, ws.entries[0].Content, `logs of actor step "build" are not available live`)
+}
+
 func TestSubmitWorkflowFromResource(t *testing.T) {
 	server, ctx := getWorkflowServer(t)
 	t.Run("SubmitFromWorkflowTemplate fails if missing parameters", func(t *testing.T) {

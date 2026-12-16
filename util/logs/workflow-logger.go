@@ -23,7 +23,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	"github.com/argoproj/argo-workflows/v4/workflow/packer"
+	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 )
 
 // The goal of this class is to stream the logs of the workflow you want.
@@ -64,7 +64,7 @@ func scanLinesOrGiveLong(data []byte, atEOF bool) (advance int, token []byte, er
 	return maxTokenLength, data[0:maxTokenLength], nil
 }
 
-func WorkflowLogs(ctx context.Context, wfClient versioned.Interface, kubeClient kubernetes.Interface, req request, sender sender) error {
+func WorkflowLogs(ctx context.Context, wfClient versioned.Interface, kubeClient kubernetes.Interface, hydrator hydrator.Interface, req request, sender sender) error {
 	wfInterface := wfClient.ArgoprojV1alpha1().Workflows(req.GetNamespace())
 	wf, err := wfInterface.Get(ctx, req.GetName(), metav1.GetOptions{})
 	if err != nil {
@@ -75,8 +75,8 @@ func WorkflowLogs(ctx context.Context, wfClient versioned.Interface, kubeClient 
 	// of showing an empty stream. A pod selector picks pods by label, which
 	// an actor step has none of.
 	if req.GetSelector() == "" {
-		if decompressErr := packer.DecompressWorkflow(ctx, wf); decompressErr != nil {
-			logging.RequireLoggerFromContext(ctx).WithError(decompressErr).Debug(ctx, "Could not decompress the workflow's nodes for actor log notices")
+		if hydrateErr := hydrator.Hydrate(ctx, wf); hydrateErr != nil {
+			logging.RequireLoggerFromContext(ctx).WithError(hydrateErr).Debug(ctx, "Could not hydrate the workflow's nodes for actor log notices")
 		}
 		notices, actorsOnly := actorLogNotices(wf, req.GetPodName())
 		for _, notice := range notices {

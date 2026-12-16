@@ -754,7 +754,7 @@ func (s *workflowServer) PodLogs(req *workflowpkg.WorkflowLogRequest, ws workflo
 		return sutils.ToStatusError(err, codes.Internal)
 	}
 
-	err = logs.WorkflowLogs(ctx, wfClient, kubeClient, req, ws)
+	err = logs.WorkflowLogs(ctx, wfClient, kubeClient, s.hydrator, req, ws)
 	return sutils.ToStatusError(err, codes.Internal)
 }
 
