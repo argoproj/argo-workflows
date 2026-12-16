@@ -709,10 +709,7 @@ func (s *workflowServer) ResumeWorkflow(ctx context.Context, req *workflowpkg.Wo
 	}
 	spec := wfv1.WorkflowActionSpec{WorkflowRef: actionRef(wf), Action: wfv1.ActionTypeResume}
 	if req.NodeFieldSelector != "" {
-		spec.Resume = &wfv1.ResumeAction{NodeFieldSelector: req.NodeFieldSelector}
-		if len(req.OutputParameters) > 0 {
-			spec.Resume.OutputParameters = req.OutputParameters
-		}
+		spec.Resume = &wfv1.ResumeAction{NodeFieldSelector: req.NodeFieldSelector, OutputParameters: req.OutputParameters}
 	}
 	return s.performAction(ctx, wf, spec, creator.ActionResume)
 }
@@ -750,34 +747,20 @@ func (s *workflowServer) SetWorkflow(ctx context.Context, req *workflowpkg.Workf
 	if err != nil {
 		return nil, err
 	}
-	var outputParams map[string]string
+	set := &wfv1.SetAction{
+		NodeFieldSelector: req.NodeFieldSelector,
+		Phase:             wfv1.NodePhase(req.Phase),
+		Message:           req.Message,
+	}
 	if req.OutputParameters != "" {
-		if err := json.Unmarshal([]byte(req.OutputParameters), &outputParams); err != nil {
+		if err := json.Unmarshal([]byte(req.OutputParameters), &set.OutputParameters); err != nil {
 			return nil, sutils.ToStatusError(fmt.Errorf("unable to parse output parameter set request: %w", err), codes.InvalidArgument)
 		}
 	}
-	if len(outputParams) == 0 {
-		outputParams = nil
-	}
-	values := util.SetOperationValues{
-		Phase:            wfv1.NodePhase(req.Phase),
-		Message:          req.Message,
-		OutputParameters: outputParams,
-	}
-	if err := util.ValidateSetOperation(req.NodeFieldSelector, values); err != nil {
+	if err := util.ValidateSetAction(set); err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
-	spec := wfv1.WorkflowActionSpec{
-		WorkflowRef: actionRef(wf),
-		Action:      wfv1.ActionTypeSet,
-		Set: &wfv1.SetAction{
-			NodeFieldSelector: req.NodeFieldSelector,
-			Phase:             values.Phase,
-			Message:           values.Message,
-			OutputParameters:  values.OutputParameters,
-		},
-	}
-	return s.performAction(ctx, wf, spec, creator.ActionSet)
+	return s.performAction(ctx, wf, wfv1.WorkflowActionSpec{WorkflowRef: actionRef(wf), Action: wfv1.ActionTypeSet, Set: set}, creator.ActionSet)
 }
 
 func (s *workflowServer) LintWorkflow(ctx context.Context, req *workflowpkg.WorkflowLintRequest) (*wfv1.Workflow, error) {

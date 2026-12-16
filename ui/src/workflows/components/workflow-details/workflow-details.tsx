@@ -453,11 +453,7 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
         return <SuspendInputs parameters={parameters} nodeId={nodeId} setParameter={setParameter} />;
     }
 
-    function getOutputParameters(): {[name: string]: string} | undefined {
-        // No need to set outputs on the node if there are no parameters
-        if (parameters.length === 0) {
-            return undefined;
-        }
+    function getOutputParameters(): {[name: string]: string} {
         const outputParameters: {[name: string]: string} = {};
         parameters.forEach(param => {
             outputParameters[param.name] = param.value;

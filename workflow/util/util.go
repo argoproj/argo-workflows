@@ -516,9 +516,15 @@ type SetOperationValues struct {
 	OutputParameters map[string]string
 }
 
-// ValidateSetOperation checks a node set operation before it is applied: it must select nodes,
-// set something, and only set a phase that completes a suspend node.
-func ValidateSetOperation(nodeFieldSelector string, values SetOperationValues) error {
+// SetActionValues returns the node set operation a Set WorkflowAction requests.
+func SetActionValues(set *wfv1.SetAction) SetOperationValues {
+	return SetOperationValues{Phase: set.Phase, Message: set.Message, OutputParameters: set.OutputParameters}
+}
+
+// ValidateSetAction checks a Set WorkflowAction's parameters before they are applied: they must
+// select nodes, set something, and only set a phase that completes a suspend node.
+func ValidateSetAction(set *wfv1.SetAction) error {
+	nodeFieldSelector, values := set.NodeFieldSelector, SetActionValues(set)
 	if nodeFieldSelector == "" {
 		return fmt.Errorf("'set' currently only targets suspend nodes, use a node field selector to target them")
 	}
@@ -613,8 +619,8 @@ func ApplyResume(ctx context.Context, wf *wfv1.Workflow, uiMsg string) (bool, er
 }
 
 // ApplySuspendedNodeSetOperation applies values to the active suspend nodes of a hydrated,
-// in-memory workflow that match nodeFieldSelector. It is shared by the client-side operation
-// wrappers and the controller's WorkflowAction handling, and reports whether any node changed.
+// in-memory workflow that match nodeFieldSelector, and reports whether any node changed. The
+// controller uses it for Set WorkflowActions and for Resume and Stop with a nodeFieldSelector.
 func ApplySuspendedNodeSetOperation(ctx context.Context, wf *wfv1.Workflow, nodeFieldSelector string, values SetOperationValues) (bool, error) {
 	selector, err := fields.ParseSelector(nodeFieldSelector)
 	if err != nil {

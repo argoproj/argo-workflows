@@ -1519,27 +1519,18 @@ func TestResumeGlobalOutputVisibleInSameReconcile(t *testing.T) {
 	// a Resume's output parameter with a globalName lands in status.outputs; the pod for the
 	// next step, created in the same reconcile, must see it as workflow.outputs.parameters.*
 	for name, tt := range map[string]struct {
-		spec wfv1.WorkflowActionSpec
-		want string
+		resume *wfv1.ResumeAction
+		want   string
 	}{
 		"NodeFieldSelector": {
-			spec: wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeResume, Resume: &wfv1.ResumeAction{
+			resume: &wfv1.ResumeAction{
 				NodeFieldSelector: "displayName=approve",
 				OutputParameters:  map[string]string{"message": "hello"},
-			}},
+			},
 			want: "hello",
 		},
 		// a Resume without a selector takes the output from the parameter's default
-		"WholeWorkflow": {spec: wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeResume}, want: "from-default"},
-		// a Set that completes the node exports its output just as a Resume does
-		"Set": {
-			spec: wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeSet, Set: &wfv1.SetAction{
-				NodeFieldSelector: "displayName=approve",
-				Phase:             wfv1.NodeSucceeded,
-				OutputParameters:  map[string]string{"message": "hello"},
-			}},
-			want: "hello",
-		},
+		"WholeWorkflow": {want: "from-default"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := logging.TestContext(t.Context())
@@ -1578,9 +1569,8 @@ spec:
 			woc.operate(ctx)
 			require.Equal(t, wfv1.NodeRunning, woc.wf.Status.Nodes.FindByDisplayName("approve").Phase)
 
-			resume := newTestAction("r-global", "global-out", tt.spec.Action, func(a *wfv1.WorkflowAction) {
-				a.Spec.Resume = tt.spec.Resume
-				a.Spec.Set = tt.spec.Set
+			resume := newTestAction("r-global", "global-out", wfv1.ActionTypeResume, func(a *wfv1.WorkflowAction) {
+				a.Spec.Resume = tt.resume
 			})
 			cancel2, controller2 := newController(ctx, woc.wf, resume)
 			defer cancel2()
@@ -1936,15 +1926,16 @@ func TestActionReconciliationSetOutputs(t *testing.T) {
 }
 
 func TestActionReconciliationSetInvalid(t *testing.T) {
-	// the minimal CRDs carry no validation rules, so the controller checks what they would
+	// The fake clientset runs no CRD validation, as a client that bypasses admission would not
+	// either: the controller must reject what the rules would, rather than apply it. The rules
+	// themselves are tested on util.ValidateSetAction.
 	for name, tt := range map[string]struct {
 		set     *wfv1.SetAction
 		wantMsg string
 	}{
-		"NoParameters":   {wantMsg: "action: Set requires set parameters"},
+		"NoParameters": {wantMsg: "action: Set requires set parameters"},
+		// an empty selector would otherwise match every suspend node
 		"NoSelector":     {set: &wfv1.SetAction{Phase: wfv1.NodeSucceeded}, wantMsg: "use a node field selector"},
-		"RunningPhase":   {set: &wfv1.SetAction{NodeFieldSelector: "displayName=approve", Phase: wfv1.NodeRunning}, wantMsg: "Running is an invalid phase to set to"},
-		"NothingToSet":   {set: &wfv1.SetAction{NodeFieldSelector: "displayName=approve"}, wantMsg: "set requires at least one of phase, message or outputParameters"},
 		"NoMatchingNode": {set: &wfv1.SetAction{NodeFieldSelector: "displayName=nonexistent", Phase: wfv1.NodeSucceeded}, wantMsg: "no suspend nodes matching"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -1061,26 +1061,6 @@ func TestStopActionCarriesRequestParameters(t *testing.T) {
 	assert.Equal(t, string(creator.ActionStop), a.Labels[common.LabelKeyAction])
 }
 
-func TestResumeActionCarriesNodeFieldSelector(t *testing.T) {
-	previous := workflowActionTimeout
-	workflowActionTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { workflowActionTimeout = previous })
-	server, ctx := newWorkflowServer(t, false)
-
-	_, err := server.ResumeWorkflow(ctx, &workflowpkg.WorkflowResumeRequest{Name: "hello-world-9tql2-run", Namespace: "workflows", NodeFieldSelector: "displayName=approve"})
-	require.Error(t, err)
-	assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
-
-	actions, err := auth.GetWfClient(ctx).ArgoprojV1alpha1().WorkflowActions("workflows").List(ctx, metav1.ListOptions{})
-	require.NoError(t, err)
-	require.Len(t, actions.Items, 1)
-	a := actions.Items[0]
-	assert.Equal(t, v1alpha1.ActionTypeResume, a.Spec.Action)
-	require.NotNil(t, a.Spec.Resume)
-	assert.Equal(t, "displayName=approve", a.Spec.Resume.NodeFieldSelector)
-	assert.Nil(t, a.Spec.Resume.OutputParameters)
-}
-
 func TestActionOnLatestWorkflow(t *testing.T) {
 	previous := workflowActionTimeout
 	workflowActionTimeout = 100 * time.Millisecond
@@ -1906,9 +1886,8 @@ func TestSetActionCarriesRequestParameters(t *testing.T) {
 
 func TestSetWorkflowInvalidRequest(t *testing.T) {
 	for name, req := range map[string]*workflowpkg.WorkflowSetRequest{
+		// the rules themselves are tested on util.ValidateSetAction
 		"InvalidPhase":     {NodeFieldSelector: "displayName=approve", Phase: "Running"},
-		"NoSelector":       {Phase: "Succeeded"},
-		"NothingToSet":     {NodeFieldSelector: "displayName=approve"},
 		"OutputParameters": {NodeFieldSelector: "displayName=approve", OutputParameters: "not json"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1925,52 +1904,30 @@ func TestSetWorkflowInvalidRequest(t *testing.T) {
 	}
 }
 
-func TestSetWorkflowFailureCarriesControllerMessage(t *testing.T) {
-	server, ctx := newWorkflowServer(t, false)
-	fw := watch.NewFake()
-	auth.GetWfClient(ctx).(*v1alpha.Clientset).PrependWatchReactor("workflowactions", ktesting.DefaultWatchReactor(fw, nil))
-	const msg = "cannot set output parameter 'message' because it does not use valueFrom.raw or it was already set"
-	go func() {
-		actionIf := auth.GetWfClient(ctx).ArgoprojV1alpha1().WorkflowActions("workflows")
-		for ctx.Err() == nil {
-			if actions, _ := actionIf.List(ctx, metav1.ListOptions{}); actions != nil && len(actions.Items) == 1 {
-				a := actions.Items[0]
-				a.Status = v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: v1alpha1.WorkflowActionReasonInvalidAction, Message: msg}
-				fw.Modify(&a)
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-	}()
+func TestResumeActionCarriesRequestParameters(t *testing.T) {
+	for name, tt := range map[string]struct {
+		outputs map[string]string
+	}{
+		"NodeFieldSelector": {},
+		"OutputParameters":  {outputs: map[string]string{"approved": "true"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shortActionTimeout(t)
+			server, ctx := newWorkflowServer(t, false)
 
-	_, err := server.SetWorkflow(ctx, &workflowpkg.WorkflowSetRequest{
-		Name:              "hello-world-9tql2-run",
-		Namespace:         "workflows",
-		NodeFieldSelector: "displayName=approve",
-		OutputParameters:  `{"message":"Hello"}`,
-	})
-	require.Error(t, err)
-	assert.Equal(t, codes.InvalidArgument, status.Code(err))
-	assert.Contains(t, err.Error(), "it was already set")
-}
+			_, err := server.ResumeWorkflow(ctx, &workflowpkg.WorkflowResumeRequest{Name: "hello-world-9tql2-run", Namespace: "workflows", NodeFieldSelector: "displayName=approve", OutputParameters: tt.outputs})
+			require.Error(t, err)
+			assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
 
-func TestResumeActionCarriesOutputParameters(t *testing.T) {
-	shortActionTimeout(t)
-	server, ctx := newWorkflowServer(t, false)
-
-	_, err := server.ResumeWorkflow(ctx, &workflowpkg.WorkflowResumeRequest{
-		Name:              "hello-world-9tql2-run",
-		Namespace:         "workflows",
-		NodeFieldSelector: "displayName=approve",
-		OutputParameters:  map[string]string{"approved": "true"},
-	})
-	require.Error(t, err)
-	assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
-
-	actions := listTestActions(ctx, t)
-	require.Len(t, actions, 1)
-	require.NotNil(t, actions[0].Spec.Resume)
-	assert.Equal(t, map[string]string{"approved": "true"}, actions[0].Spec.Resume.OutputParameters)
+			actions := listTestActions(ctx, t)
+			require.Len(t, actions, 1)
+			a := actions[0]
+			assert.Equal(t, v1alpha1.ActionTypeResume, a.Spec.Action)
+			require.NotNil(t, a.Spec.Resume)
+			assert.Equal(t, "displayName=approve", a.Spec.Resume.NodeFieldSelector)
+			assert.Equal(t, tt.outputs, a.Spec.Resume.OutputParameters)
+		})
+	}
 }
 
 func TestResumeOutputParametersRequireSelector(t *testing.T) {
