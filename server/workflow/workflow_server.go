@@ -828,9 +828,6 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 		return nil, err
 	}
 
-	s.instanceIDService.Label(wf)
-	creator.LabelCreator(ctx, wf)
-
 	logger := logging.RequireLoggerFromContext(ctx)
 
 	// Validate SubmitOpts.Artifacts syntax up front so a malformed entry surfaces as
@@ -846,6 +843,10 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
+
+	// Applied after ApplySubmitOpts so the server's values win over submitOptions.labels.
+	s.instanceIDService.Label(wf)
+	creator.LabelCreator(ctx, wf)
 
 	// Handle artifact overrides for workflowTemplateRef workflows
 	// When using workflowTemplateRef, wf.Spec.Arguments.Artifacts is empty,
