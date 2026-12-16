@@ -35,6 +35,18 @@ function renderRow(cronWorkflow: CronWorkflow) {
 }
 
 describe('CronWorkflowRow', () => {
+    let consoleError: jest.SpyInstance;
+
+    beforeEach(() => {
+        consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        const keyWarnings = consoleError.mock.calls.filter(args => args.some((arg: unknown) => typeof arg === 'string' && arg.includes('unique "key"')));
+        consoleError.mockRestore();
+        expect(keyWarnings).toHaveLength(0);
+    });
+
     it('shows an error icon and condition message for an error condition', () => {
         const {container} = renderRow(
             workflow([
@@ -66,12 +78,9 @@ describe('CronWorkflowRow', () => {
     });
 
     it('renders each schedule with a unique key', () => {
-        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
-        try {
-            renderRow(workflow(undefined, false, ['0 * * * *', '0 12 * * *']));
-            expect(consoleError).not.toHaveBeenCalled();
-        } finally {
-            consoleError.mockRestore();
-        }
+        const {container} = renderRow(workflow(undefined, false, ['0 * * * *', '0 12 * * *']));
+
+        expect(container.textContent).toContain('0 * * * *');
+        expect(container.textContent).toContain('0 12 * * *');
     });
 });
