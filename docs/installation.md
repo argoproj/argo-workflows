@@ -109,11 +109,12 @@ cosign verify-blob --key argo-workflows-cosign.pub \
 cosign verify --key argo-workflows-cosign.pub "quay.io/argoproj/workflow-controller:${ARGO_WORKFLOWS_VERSION}"
 ```
 
-To verify the older format, which also works for releases before v4.2.0, use these commands.
+To verify a release before v4.2.0, or the older format of a later release, use these commands.
+Replace `v4.1.7` with the release you chose.
 With cosign v2, leave out `--new-bundle-format=false`:
 
 ```bash
-ARGO_WORKFLOWS_VERSION="v4.2.0"
+ARGO_WORKFLOWS_VERSION="v4.1.7"
 RELEASE_URL="https://github.com/argoproj/argo-workflows/releases/download/${ARGO_WORKFLOWS_VERSION}"
 
 curl -fsSLO "${RELEASE_URL}/argo-workflows-cosign.pub"
