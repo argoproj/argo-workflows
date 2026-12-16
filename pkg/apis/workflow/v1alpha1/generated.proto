@@ -1719,6 +1719,18 @@ message ResumeAction {
   map<string, string> outputParameters = 2;
 }
 
+// RetryAction parameterizes a Retry action, which re-runs the failed nodes of a completed Workflow
+message RetryAction {
+  // RestartSuccessful also re-runs the successful nodes selected by nodeFieldSelector
+  optional bool restartSuccessful = 1;
+
+  // NodeFieldSelector selects the nodes to re-run. It has no effect without restartSuccessful.
+  optional string nodeFieldSelector = 2;
+
+  // Parameters overrides the Workflow's arguments, by parameter name
+  map<string, string> parameters = 3;
+}
+
 // RetryAffinity prevents running steps on the same host.
 message RetryAffinity {
   optional RetryNodeAntiAffinity nodeAntiAffinity = 1;
@@ -2416,12 +2428,13 @@ message WorkflowActionRef {
 // +kubebuilder:validation:XValidation:rule="!has(self.stop) || self.action == 'Stop'",message="stop parameters require action: Stop"
 // +kubebuilder:validation:XValidation:rule="!has(self.set) || self.action == 'Set'",message="set parameters require action: Set"
 // +kubebuilder:validation:XValidation:rule="self.action != 'Set' || has(self.set)",message="action: Set requires set parameters"
+// +kubebuilder:validation:XValidation:rule="!has(self.retry) || self.action == 'Retry'",message="retry parameters require action: Retry"
 message WorkflowActionSpec {
   // WorkflowRef is the target Workflow
   optional WorkflowActionRef workflowRef = 1;
 
   // Action to perform on the target
-  // +kubebuilder:validation:Enum=Suspend;Resume;Stop;Terminate;Set
+  // +kubebuilder:validation:Enum=Suspend;Resume;Stop;Terminate;Set;Retry
   optional string action = 2;
 
   // Resume parameters, only for action: Resume
@@ -2432,6 +2445,10 @@ message WorkflowActionSpec {
 
   // Set parameters, required for action: Set
   optional SetAction set = 5;
+
+  // Retry parameters, only for action: Retry. Retrying a Workflow that exists only in the archive
+  // requires workflowRef.uid.
+  optional RetryAction retry = 6;
 }
 
 // WorkflowActionStatus is the observed outcome of the action
@@ -2447,6 +2464,9 @@ message WorkflowActionStatus {
 
   // CompletionTime is when the action reached a terminal phase
   optional .k8s.io.apimachinery.pkg.apis.meta.v1.Time completionTime = 4;
+
+  // ResultingWorkflow is the Workflow a Retry recreated from the archive
+  optional WorkflowActionRef resultingWorkflow = 5;
 }
 
 // WorkflowArtifactGCTask specifies the Artifacts that need to be deleted as well as the status of deletion
