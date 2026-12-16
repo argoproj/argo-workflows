@@ -149,15 +149,16 @@ func (a *ArtifactServer) UploadInputArtifact(w http.ResponseWriter, r *http.Requ
 		kind, templateRef = "ClusterWorkflowTemplate", templateName
 	}
 
-	template, err := a.getUploadTemplate(ctx, clusterScope, namespace, templateName)
+	tmpl, err := sutils.GetWorkflowSpecHolder(ctx, auth.GetWfClient(ctx), a.instanceIDService, clusterScope, namespace, templateName)
 	if err != nil {
-		if errors.Is(err, errUploadTemplateNotManaged) {
+		if errors.Is(err, sutils.ErrTemplateNotManaged) {
 			http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
 			return
 		}
 		http.Error(w, fmt.Sprintf("Failed to get %s %s: %v", kind, templateRef, err), http.StatusNotFound)
 		return
 	}
+	templateSpec := tmpl.GetWorkflowSpec()
 
 	// Enforce a hard cap on the total request body size before buffering any
 	// of it, so a caller cannot exhaust server disk/memory with an oversized upload.
@@ -200,9 +201,9 @@ func (a *ArtifactServer) UploadInputArtifact(w http.ResponseWriter, r *http.Requ
 	}).Info(ctx, "Received file for upload")
 
 	var templateArtifact *wfv1.Artifact
-	for i := range template.artifacts {
-		if template.artifacts[i].Name == artifactName {
-			templateArtifact = &template.artifacts[i]
+	for i := range templateSpec.Arguments.Artifacts {
+		if templateSpec.Arguments.Artifacts[i].Name == artifactName {
+			templateArtifact = &templateSpec.Arguments.Artifacts[i]
 			break
 		}
 	}
@@ -222,7 +223,7 @@ func (a *ArtifactServer) UploadInputArtifact(w http.ResponseWriter, r *http.Requ
 	// 3. workflow-controller-configmap has default artifactRepository
 	// We don't use Relocate() because it requires an existing key, but for uploads we generate a new key anyway.
 	if !artifactCopy.HasLocation() {
-		archiveLocation, resolveErr := sutils.ResolveArtifactLocation(ctx, a.artifactRepositories, template.repoRef, namespace)
+		archiveLocation, resolveErr := sutils.ResolveArtifactLocation(ctx, a.artifactRepositories, templateSpec.ArtifactRepositoryRef, namespace)
 		if resolveErr != nil {
 			a.logger.WithError(resolveErr).Debug(ctx, "Failed to resolve artifact repository, will check if artifact has location anyway")
 		} else if archiveLocation != nil && archiveLocation.HasLocation() {
@@ -300,35 +301,6 @@ func (a *ArtifactServer) UploadInputArtifact(w http.ResponseWriter, r *http.Requ
 	if err := json.NewEncoder(w).Encode(response); err != nil {
 		a.logger.WithError(err).Error(ctx, "Failed to encode response")
 	}
-}
-
-var errUploadTemplateNotManaged = errors.New("template is not managed by the current Argo Server")
-
-type uploadTemplate struct {
-	artifacts []wfv1.Artifact
-	repoRef   *wfv1.ArtifactRepositoryRef
-}
-
-func (a *ArtifactServer) getUploadTemplate(ctx context.Context, clusterScope bool, namespace, name string) (*uploadTemplate, error) {
-	wfClient := auth.GetWfClient(ctx)
-	if clusterScope {
-		cwft, err := wfClient.ArgoprojV1alpha1().ClusterWorkflowTemplates().Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return nil, err
-		}
-		if validateErr := a.instanceIDService.Validate(cwft); validateErr != nil {
-			return nil, errUploadTemplateNotManaged
-		}
-		return &uploadTemplate{artifacts: cwft.Spec.Arguments.Artifacts, repoRef: cwft.Spec.ArtifactRepositoryRef}, nil
-	}
-	wft, err := wfClient.ArgoprojV1alpha1().WorkflowTemplates(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return nil, err
-	}
-	if validateErr := a.instanceIDService.Validate(wft); validateErr != nil {
-		return nil, errUploadTemplateNotManaged
-	}
-	return &uploadTemplate{artifacts: wft.Spec.Arguments.Artifacts, repoRef: wft.Spec.ArtifactRepositoryRef}, nil
 }
 
 // GetArtifactFile is a single endpoint to handle serving directories as well as files, both those that have been archived and those that haven't.
