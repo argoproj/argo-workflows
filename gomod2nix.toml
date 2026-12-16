@@ -140,8 +140,8 @@ schema = 3
     version = "v1.20.15"
     hash = "sha256-rkZcUgqVTWpzXO4uPkPq4NAeIRerqw2jOCzJni6ZVj0="
   [mod."github.com/aws/aws-sdk-go-v2/feature/rds/auth"]
-    version = "v1.7.17"
-    hash = "sha256-PPhMwv0N+BtqxbPVmX2nQJv+beUma/keI3Cb8Z54c+w="
+    version = "v1.7.18"
+    hash = "sha256-o3rD1Mqvu86fcaruqatF9bGDu2zjFsx2YIlg6r4wxp0="
   [mod."github.com/aws/aws-sdk-go-v2/internal/configsources"]
     version = "v1.5.18"
     hash = "sha256-+Wycaygmc3C7pfnyj56qhqyp40yCF5RAYQz1d/3Lw7k="
