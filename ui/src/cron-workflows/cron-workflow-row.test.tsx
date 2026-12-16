@@ -5,14 +5,14 @@ import {MemoryRouter} from 'react-router-dom';
 import {Condition, CronWorkflow} from '../shared/models';
 import {CronWorkflowRow} from './cron-workflow-row';
 
-function workflow(conditions?: Condition[], suspend = false): CronWorkflow {
+function workflow(conditions?: Condition[], suspend = false, schedules = ['0 * * * *']): CronWorkflow {
     return {
         metadata: {
             name: 'my-cron-workflow',
             namespace: 'default'
         },
         spec: {
-            schedules: ['0 * * * *'],
+            schedules,
             suspend,
             workflowSpec: {}
         },
@@ -63,5 +63,15 @@ describe('CronWorkflowRow', () => {
 
         expect(container.querySelector('.fa-pause')).toBeInTheDocument();
         expect(container.querySelector('.status-icon--error')).not.toBeInTheDocument();
+    });
+
+    it('renders each schedule with a unique key', () => {
+        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            renderRow(workflow(undefined, false, ['0 * * * *', '0 12 * * *']));
+            expect(consoleError).not.toHaveBeenCalled();
+        } finally {
+            consoleError.mockRestore();
+        }
     });
 });

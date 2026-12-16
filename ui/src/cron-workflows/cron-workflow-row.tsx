@@ -52,18 +52,18 @@ export function CronWorkflowRow(props: CronWorkflowRowProps) {
                 <div className='columns small-1'>{wf.spec.timezone}</div>
                 <div className='columns small-1'>
                     {wf.spec.schedules.map(schedule => (
-                        <>
+                        <React.Fragment key={schedule}>
                             {schedule}
                             <br />
-                        </>
+                        </React.Fragment>
                     ))}
                 </div>
                 <div className='columns small-1'>
                     {wf.spec.schedules.map(schedule => (
-                        <>
+                        <React.Fragment key={schedule}>
                             <PrettySchedule schedule={schedule} />
                             <br />
-                        </>
+                        </React.Fragment>
                     ))}
                 </div>
                 <div className='columns small-2'>
