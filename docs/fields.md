@@ -927,7 +927,7 @@ WorkflowSpec is the specification of a Workflow.
 |`archiveLogs`|`boolean`|ArchiveLogs indicates if the container logs should be archived|
 |`arguments`|[`Arguments`](#arguments)|Arguments contain the parameters and artifacts sent to the workflow entrypoint Parameters are referencable globally using the 'workflow' variable prefix. e.g. io.argoproj.workflow.v1alpha1.parameters.myparam|
 |`artifactGC`|[`WorkflowLevelArtifactGC`](#workflowlevelartifactgc)|ArtifactGC describes the strategy to use when deleting artifacts from completed or deleted workflows (applies to all output Artifacts unless Artifact.ArtifactGC is specified, which overrides this)|
-|`artifactRepositoryRef`|[`ArtifactRepositoryRef`](#artifactrepositoryref)|ArtifactRepositoryRef specifies the configMap name and key containing the artifact repository config.|
+|`artifactRepositoryRef`|[`ArtifactRepositoryRef`](#artifactrepositoryref)|ArtifactRepositoryRef specifies the artifact repository to use: the name of a WorkflowArtifactRepository, or the deprecated configMap name and key containing the artifact repository config.|
 |`automountServiceAccountToken`|`boolean`|AutomountServiceAccountToken indicates whether a service account token should be automatically mounted in pods. ServiceAccountName of ExecutorConfig must be specified if this value is false.|
 |`dnsConfig`|[`PodDNSConfig`](#poddnsconfig)|PodDNSConfig defines the DNS parameters of a pod in addition to those generated from DNSPolicy.|
 |`dnsPolicy`|`string`|Set DNS policy for workflow pods. Defaults to "ClusterFirst". Valid values are 'ClusterFirstWithHostNet', 'ClusterFirst', 'Default' or 'None'. DNS parameters given in DNSConfig will be merged with the policy selected with DNSPolicy. To have DNS options set along with hostNetwork, you have to specify DNS policy explicitly to 'ClusterFirstWithHostNet'.|
@@ -1713,7 +1713,7 @@ WorkflowLevelArtifactGC describes how to delete artifacts from completed Workflo
 
 ## ArtifactRepositoryRef
 
-ArtifactRepositoryRef is a reference to an artifact repository config map.
+ArtifactRepositoryRef is a reference to an artifact repository.
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
@@ -1724,8 +1724,9 @@ ArtifactRepositoryRef is a reference to an artifact repository config map.
 ### Fields
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
-|`configMap`|`string`|The name of the config map. Defaults to "artifact-repositories".|
-|`key`|`string`|The config map key. Defaults to the value of the "workflows.argoproj.io/default-artifact-repository" annotation.|
+|`configMap`|`string`|The name of the config map. Defaults to "artifact-repositories". The config map is deprecated in v4.2, use name instead.|
+|`key`|`string`|The config map key. Defaults to the value of the "workflows.argoproj.io/default-artifact-repository" annotation. The config map is deprecated in v4.2, use name instead.|
+|`name`|`string`|The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace. If nonempty, configMap and key are ignored.|
 
 ## ExecutorConfig
 
@@ -2458,10 +2459,11 @@ ArtifactRepositoryRefStatus is the resolved artifact repository reference with n
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
 |`artifactRepository`|[`ArtifactRepository`](#artifactrepository)|The repository the workflow will use.|
-|`configMap`|`string`|The name of the config map. Defaults to "artifact-repositories".|
+|`configMap`|`string`|The name of the config map. Defaults to "artifact-repositories". The config map is deprecated in v4.2, use name instead.|
 |`default`|`boolean`|If this ref represents the default artifact repository, rather than a config map.|
-|`key`|`string`|The config map key. Defaults to the value of the "workflows.argoproj.io/default-artifact-repository" annotation.|
-|`namespace`|`string`|The namespace of the config map. Defaults to the workflow's namespace, or the controller's namespace (if found).|
+|`key`|`string`|The config map key. Defaults to the value of the "workflows.argoproj.io/default-artifact-repository" annotation. The config map is deprecated in v4.2, use name instead.|
+|`name`|`string`|The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace. If nonempty, configMap and key are ignored.|
+|`namespace`|`string`|The namespace of the config map or WorkflowArtifactRepository. Defaults to the workflow's namespace, or the controller's namespace (if found).|
 
 ## Condition
 

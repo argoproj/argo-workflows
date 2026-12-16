@@ -53,11 +53,13 @@ API rule violation: names_match,github.com/argoproj/argo-workflows/v4/pkg/apis/w
 API rule violation: streaming_list_type_json_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,ClusterWorkflowTemplateList,ListMeta
 API rule violation: streaming_list_type_json_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,CronWorkflowList,ListMeta
 API rule violation: streaming_list_type_json_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,WorkflowArtifactGCTaskList,ListMeta
+API rule violation: streaming_list_type_json_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,WorkflowArtifactRepositoryList,ListMeta
 API rule violation: streaming_list_type_json_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,WorkflowEventBindingList,ListMeta
 API rule violation: streaming_list_type_json_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,WorkflowList,ListMeta
 API rule violation: streaming_list_type_json_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,WorkflowTaskResultList,ListMeta
 API rule violation: streaming_list_type_json_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,WorkflowTaskSetList,ListMeta
 API rule violation: streaming_list_type_json_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,WorkflowTemplateList,ListMeta
 API rule violation: streaming_list_type_proto_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,WorkflowArtifactGCTaskList,Items
+API rule violation: streaming_list_type_proto_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,WorkflowArtifactRepositoryList,Items
 API rule violation: streaming_list_type_proto_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,WorkflowList,Items
 API rule violation: streaming_list_type_proto_tags,github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1,WorkflowTaskSetList,Items
