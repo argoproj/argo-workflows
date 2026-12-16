@@ -108,6 +108,26 @@ func TestAuthorizeEncryptedToken(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "test-subject", claims.Subject)
 	assert.Equal(t, []string{"test-group"}, claims.Groups)
+
+	// newTestSso builds its own encrypter, so also check the one newSso builds, which HandleCallback uses.
+	t.Run("encrypter from newSso", func(t *testing.T) {
+		fakeClient := fake.NewSimpleClientset(ssoConfigSecret).CoreV1().Secrets(testNamespace)
+		config := Config{
+			Issuer:       "https://test-issuer",
+			ClientID:     getSecretKeySelector("argo-sso-secret", "client-id"),
+			ClientSecret: getSecretKeySelector("argo-sso-secret", "client-secret"),
+			RedirectURL:  "https://dummy",
+		}
+		ssoInterface, err := newSso(logging.TestContext(t.Context()), fakeOidcFactory, config, fakeClient, "/", false)
+		require.NoError(t, err)
+		ssoObject := ssoInterface.(*sso)
+		raw, err := jwt.Encrypted(ssoObject.encrypter).Claims(newTestClaims()).Serialize()
+		require.NoError(t, err)
+
+		claims, err := ssoObject.Authorize(Prefix + raw)
+		require.NoError(t, err)
+		assert.Equal(t, "test-subject", claims.Subject)
+	})
 }
 
 // Tokens from v4.1.x used a nested RS256 JWS inside an RSA-OAEP-256 JWE
