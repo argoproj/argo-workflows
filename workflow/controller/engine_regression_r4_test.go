@@ -6202,7 +6202,7 @@ func TestRegressionR4_C35_RetryAfterRejectedSuspendStep(t *testing.T) {
 		woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
 	}
 	dumpNodes(t, "suspended", woc.wf)
-	// Emulate util.updateSuspendedNode for `argo stop --node-field-selector`.
+	// Emulate util.ApplySuspendedNodeSetOperation for `argo stop --node-field-selector`.
 	found := false
 	for id, n := range woc.wf.Status.Nodes {
 		if n.IsActiveSuspendNode() && n.DisplayName == "approve" {

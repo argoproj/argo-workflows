@@ -21,7 +21,6 @@ import (
 
 	"github.com/spf13/cobra"
 	apiv1 "k8s.io/api/core/v1"
-	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
@@ -51,7 +50,6 @@ import (
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	waitutil "github.com/argoproj/argo-workflows/v4/util/wait"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 	"github.com/argoproj/argo-workflows/v4/workflow/packer"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
 	"github.com/argoproj/argo-workflows/v4/workflow/validate"
@@ -675,42 +673,6 @@ func ApplySuspendedNodeSetOperation(ctx context.Context, wf *wfv1.Workflow, node
 		return false, fmt.Errorf("currently, set only targets suspend nodes: no suspend nodes matching nodeFieldSelector: %s", nodeFieldSelector)
 	}
 	return true, nil
-}
-
-func updateSuspendedNode(ctx context.Context, wfIf v1alpha1.WorkflowInterface, hydrator hydrator.Interface, workflowName string, nodeFieldSelector string, values SetOperationValues) error {
-	err := waitutil.Backoff(retry.DefaultRetry(ctx), func() (bool, error) {
-		wf, getErr := wfIf.Get(ctx, workflowName, metav1.GetOptions{})
-		if getErr != nil {
-			return !errorsutil.IsTransientErr(ctx, getErr), getErr
-		}
-
-		hydrateErr := hydrator.Hydrate(ctx, wf)
-		if hydrateErr != nil {
-			return false, hydrateErr
-		}
-
-		if _, applyErr := ApplySuspendedNodeSetOperation(ctx, wf, nodeFieldSelector, values); applyErr != nil {
-			return true, applyErr
-		}
-
-		// argo node set carries no action type, but the requester is still recorded
-		creator.LabelActor(ctx, wf, creator.ActionNone)
-		err := hydrator.Dehydrate(ctx, wf)
-		if err != nil {
-			return true, fmt.Errorf("unable to compress or offload workflow nodes: %w", err)
-		}
-		_, err = wfIf.Update(ctx, wf, metav1.UpdateOptions{})
-		if err != nil {
-			if apierr.IsConflict(err) {
-				// Try again if we have a conflict
-				return false, nil
-			}
-			return true, err
-		}
-
-		return true, nil
-	})
-	return err
 }
 
 const letters = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -1687,13 +1649,6 @@ func IsWorkflowSuspended(wf *wfv1.Workflow) bool {
 		}
 	}
 	return false
-}
-
-func SetWorkflow(ctx context.Context, wfClient v1alpha1.WorkflowInterface, hydrator hydrator.Interface, name string, nodeFieldSelector string, values SetOperationValues) error {
-	if nodeFieldSelector != "" {
-		return updateSuspendedNode(ctx, wfClient, hydrator, name, nodeFieldSelector, values)
-	}
-	return fmt.Errorf("'set' currently only targets suspend nodes, use a node field selector to target them")
 }
 
 // ReadFromStdin reads from stdin.

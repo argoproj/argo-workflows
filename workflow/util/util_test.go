@@ -25,7 +25,6 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	argofake "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
 )
 
 // TestSubmitDryRun
@@ -670,40 +669,6 @@ func TestAddParamToGlobalScopeValueNil(t *testing.T) {
 		GlobalName: "test",
 	})
 	assert.False(t, p)
-}
-
-func TestUpdateSuspendedNode(t *testing.T) {
-	wfIf := argofake.NewClientset().ArgoprojV1alpha1().Workflows("")
-	origWf := wfv1.MustUnmarshalWorkflow("@testdata/util/sus-workflow.yaml")
-
-	ctx := logging.TestContext(t.Context())
-	_, err := wfIf.Create(ctx, origWf, metav1.CreateOptions{})
-	require.NoError(t, err)
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "does-not-exist", "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
-	require.EqualError(t, err, "workflows.argoproj.io \"does-not-exist\" not found")
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template", "displayName=does-not-exists", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
-	require.EqualError(t, err, "currently, set only targets suspend nodes: no suspend nodes matching nodeFieldSelector: displayName=does-not-exists")
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template", "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"does-not-exist": "Hello World"}})
-	require.EqualError(t, err, "node is not expecting output parameter 'does-not-exist'")
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template", "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
-	require.NoError(t, err)
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template", "name=suspend-template-kgfn7[0].approve", SetOperationValues{OutputParameters: map[string]string{"message2": "Hello World 2"}})
-	require.NoError(t, err)
-
-	// make sure global variable was updated
-	wf, err := wfIf.Get(ctx, "suspend-template", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, "Hello World 2", wf.Status.Outputs.Parameters[0].Value.String())
-
-	noSpaceWf := wfv1.MustUnmarshalWorkflow("@testdata/util/sus-workflow.yaml")
-	noSpaceWf.Name = "suspend-template-no-outputs"
-	node := noSpaceWf.Status.Nodes["suspend-template-kgfn7-2667278707"]
-	node.Outputs = nil
-	noSpaceWf.Status.Nodes["suspend-template-kgfn7-2667278707"] = node
-	_, err = wfIf.Create(ctx, noSpaceWf, metav1.CreateOptions{})
-	require.NoError(t, err)
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template-no-outputs", "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
-	require.EqualError(t, err, "cannot set output parameters because node is not expecting any raw parameters")
 }
 
 func TestSelectorMatchesNode(t *testing.T) {
