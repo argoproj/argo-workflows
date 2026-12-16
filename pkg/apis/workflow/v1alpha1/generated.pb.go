@@ -6507,6 +6507,14 @@ func (m *RetryAction) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	i--
+	if m.Archived {
+		dAtA[i] = 1
+	} else {
+		dAtA[i] = 0
+	}
+	i--
+	dAtA[i] = 0x20
 	if len(m.Parameters) > 0 {
 		keysForParameters := make([]string, 0, len(m.Parameters))
 		for k := range m.Parameters {
@@ -13213,6 +13221,7 @@ func (m *RetryAction) Size() (n int) {
 			n += mapEntrySize + 1 + sovGenerated(uint64(mapEntrySize))
 		}
 	}
+	n += 2
 	return n
 }
 
@@ -16409,6 +16418,7 @@ func (this *RetryAction) String() string {
 		`RestartSuccessful:` + fmt.Sprintf("%v", this.RestartSuccessful) + `,`,
 		`NodeFieldSelector:` + fmt.Sprintf("%v", this.NodeFieldSelector) + `,`,
 		`Parameters:` + mapStringForParameters + `,`,
+		`Archived:` + fmt.Sprintf("%v", this.Archived) + `,`,
 		`}`,
 	}, "")
 	return s
@@ -37131,6 +37141,26 @@ func (m *RetryAction) Unmarshal(dAtA []byte) error {
 			}
 			m.Parameters[mapkey] = mapvalue
 			iNdEx = postIndex
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Archived", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenerated
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Archived = bool(v != 0)
 		default:
 			iNdEx = preIndex
 			skippy, err := skipGenerated(dAtA[iNdEx:])

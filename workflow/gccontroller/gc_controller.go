@@ -38,11 +38,17 @@ type Controller struct {
 	orderedQueueLock sync.Mutex
 	orderedQueue     map[wfv1.WorkflowPhase]Heap
 	retentionPolicy  *config.RetentionPolicy
+	retryPending     func(key string) bool
 	log              logging.Logger
 }
 
-// NewController returns a new workflow ttl controller
-func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInformer cache.SharedIndexInformer, metrics *metrics.Metrics, retentionPolicy *config.RetentionPolicy) *Controller {
+// pendingRetryRecheck is how long to keep a workflow that is due for deletion but has a Retry
+// pending, before looking at it again.
+const pendingRetryRecheck = time.Minute
+
+// NewController returns a new workflow ttl controller. retryPending reports whether the workflow with
+// the given namespace/name is completed only until a pending Retry is applied to it.
+func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInformer cache.SharedIndexInformer, metrics *metrics.Metrics, retentionPolicy *config.RetentionPolicy, retryPending func(key string) bool) *Controller {
 	ctx, log := logging.RequireLoggerFromContext(ctx).WithField("component", "gc_controller").InContext(ctx)
 	orderedQueue := map[wfv1.WorkflowPhase]Heap{
 		wfv1.WorkflowFailed:    NewHeap(),
@@ -58,6 +64,7 @@ func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInf
 		metrics:         metrics,
 		orderedQueue:    orderedQueue,
 		retentionPolicy: retentionPolicy,
+		retryPending:    retryPending,
 		log:             log,
 	}
 
@@ -232,6 +239,12 @@ func (c *Controller) deleteWorkflow(ctx context.Context, key string) error {
 			c.log.WithField("workflow", key).Info(ctx, "Workflow is not completed due to a retry operation, ignore deletion")
 			return nil
 		}
+	}
+
+	if c.retryPending != nil && c.retryPending(key) {
+		c.log.WithField("workflow", key).Info(ctx, "Workflow is about to be retried, delaying its deletion")
+		c.workqueue.AddAfter(key, pendingRetryRecheck)
+		return nil
 	}
 
 	// Any workflow that was queued must need deleting, therefore we do not check the expiry again.

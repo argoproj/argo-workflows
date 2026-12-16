@@ -31,7 +31,8 @@ const (
 	WorkflowActionReasonWorkflowNotFound  = "WorkflowNotFound"
 	WorkflowActionReasonWorkflowCompleted = "WorkflowCompleted"
 	WorkflowActionReasonInvalidAction     = "InvalidAction"
-	// WorkflowActionReasonInternalError means the action was valid but Kubernetes refused a write it needed
+	// WorkflowActionReasonInternalError means the action was valid but could not be carried out, for
+	// example because Kubernetes refused a write it needed
 	WorkflowActionReasonInternalError = "InternalError"
 )
 
@@ -68,6 +69,7 @@ type WorkflowActionRef struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.set) || self.action == 'Set'",message="set parameters require action: Set"
 // +kubebuilder:validation:XValidation:rule="self.action != 'Set' || has(self.set)",message="action: Set requires set parameters"
 // +kubebuilder:validation:XValidation:rule="!has(self.retry) || self.action == 'Retry'",message="retry parameters require action: Retry"
+// +kubebuilder:validation:XValidation:rule="!has(self.retry) || !has(self.retry.archived) || !self.retry.archived || (has(self.workflowRef.uid) && size(self.workflowRef.uid) > 0)",message="retry.archived requires workflowRef.uid"
 type WorkflowActionSpec struct {
 	// WorkflowRef is the target Workflow
 	WorkflowRef WorkflowActionRef `json:"workflowRef" protobuf:"bytes,1,opt,name=workflowRef"`
@@ -80,8 +82,7 @@ type WorkflowActionSpec struct {
 	Stop *StopAction `json:"stop,omitempty" protobuf:"bytes,4,opt,name=stop"`
 	// Set parameters, required for action: Set
 	Set *SetAction `json:"set,omitempty" protobuf:"bytes,5,opt,name=set"`
-	// Retry parameters, only for action: Retry. Retrying a Workflow that exists only in the archive
-	// requires workflowRef.uid.
+	// Retry parameters, only for action: Retry
 	Retry *RetryAction `json:"retry,omitempty" protobuf:"bytes,6,opt,name=retry"`
 }
 
@@ -122,13 +123,17 @@ type SetAction struct {
 }
 
 // RetryAction parameterizes a Retry action, which re-runs the failed nodes of a completed Workflow
+// +kubebuilder:validation:XValidation:rule="(has(self.restartSuccessful) && self.restartSuccessful) == (has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="restartSuccessful and nodeFieldSelector must be set together"
 type RetryAction struct {
-	// RestartSuccessful also re-runs the successful nodes selected by nodeFieldSelector
+	// RestartSuccessful also re-runs the successful nodes selected by nodeFieldSelector, which it requires
 	RestartSuccessful bool `json:"restartSuccessful,omitempty" protobuf:"varint,1,opt,name=restartSuccessful"`
-	// NodeFieldSelector selects the nodes to re-run. It has no effect without restartSuccessful.
+	// NodeFieldSelector selects the successful nodes to re-run. It requires restartSuccessful.
 	NodeFieldSelector string `json:"nodeFieldSelector,omitempty" protobuf:"bytes,2,opt,name=nodeFieldSelector"`
 	// Parameters overrides the Workflow's arguments, by parameter name
 	Parameters map[string]string `json:"parameters,omitempty" protobuf:"bytes,3,rep,name=parameters"`
+	// Archived retries a Workflow that is no longer in the cluster, by recreating it from the archive.
+	// It requires workflowRef.uid, the UID of the archived Workflow.
+	Archived bool `json:"archived,omitempty" protobuf:"varint,4,opt,name=archived"`
 }
 
 // WorkflowActionStatus is the observed outcome of the action
