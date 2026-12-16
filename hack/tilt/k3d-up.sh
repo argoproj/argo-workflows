@@ -41,7 +41,7 @@ else
   args+=(--volume "${REPO_ROOT}/test/e2e/manifests/kubelet-configuration.yaml:/etc/rancher/k3s/kubelet.yaml@server:0")
   args+=(--k3s-arg "--kubelet-arg=config=/etc/rancher/k3s/kubelet.yaml@server:0")
   # A k3d config file for opt-in stacks that need more from the cluster
-  # (hack/substrate/k3d.yaml). Unset by default, so the cluster is unchanged.
+  # (hack/substrate/k3d.yaml). Unset, only the flags above configure the cluster.
   if [ -n "${K3D_CONFIG:-}" ]; then
     args+=(--config "${K3D_CONFIG}")
   fi

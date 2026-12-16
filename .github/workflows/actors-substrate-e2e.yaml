@@ -1,11 +1,11 @@
 # Runs the actor e2e suite against a real Agent Substrate. Opt-in: it runs
 # nightly and on demand only, is not a required check, and nothing in
-# ci-build.yaml depends on it. It installs Substrate from source at the tag
-# pinned in hack/substrate/env.sh, with Substrate's own installer, on a k3d
-# cluster of its own, and tests HEAD's executor, which it pushes to the
-# cluster's registry. gVisor runs inside Substrate's worker pods (atelet
-# fetches runsc), so the runner needs no runtime installed; microVMs are not
-# used.
+# ci-build.yaml depends on it. It installs the Substrate release pinned in
+# hack/substrate/env.sh, from its release images with the installer from its
+# source, on a k3d cluster of its own, and tests HEAD's executor, which it
+# pushes to the cluster's registry. gVisor runs inside Substrate's worker pods
+# (atelet fetches runsc), so the runner needs no runtime installed; microVMs
+# are not used.
 name: Actors Substrate E2E
 
 on:

@@ -5,7 +5,9 @@
 
 # The Substrate release to install. The commit is the one the tag pointed at
 # when it was pinned; up.sh refuses a checkout whose HEAD differs, so a moved
-# tag is caught. Bump both together.
+# tag is caught. Bump both together, and with them the copy of Substrate's
+# control API in workflow/actors/substrate/ateapi, whose doc.go names the same
+# tag and commit.
 SUBSTRATE_VERSION=v1.1.0
 SUBSTRATE_COMMIT=16a64bfcacc70d0c151d3a4be810fe87632f34a5
 SUBSTRATE_GIT_URL=https://github.com/agent-substrate/substrate.git
