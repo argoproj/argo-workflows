@@ -175,4 +175,51 @@ describe('SubmitWorkflowPanel input artifacts', () => {
         expect(screen.getByText('Uploading...')).toBeTruthy();
         expect(screen.queryByText(uploadedText)).toBeNull();
     });
+
+    it('ignores an upload failure that lands after the namespace changed', async () => {
+        const xhr = installMockXHR();
+        const {container, rerender} = render(panel());
+
+        selectFile(container);
+        rerender(panel({namespace: 'other'}));
+        act(() => {
+            xhr.onerror?.();
+        });
+        await flush();
+
+        expect(screen.queryByText(/Network error/)).toBeNull();
+    });
+
+    it('does not end the upload in the new namespace when the previous namespace fails late', async () => {
+        const xhr = installMockXHR();
+        const {container, rerender} = render(panel());
+
+        selectFile(container);
+        const staleOnerror = xhr.onerror;
+        rerender(panel({namespace: 'other'}));
+        selectFile(container);
+        expect(screen.getByText('Uploading...')).toBeTruthy();
+
+        act(() => {
+            staleOnerror?.();
+        });
+        await flush();
+
+        expect(screen.getByText('Uploading...')).toBeTruthy();
+        expect(screen.queryByText(/Network error/)).toBeNull();
+    });
+
+    it('still reports an upload failure in the current namespace', async () => {
+        const xhr = installMockXHR();
+        const {container} = render(panel());
+
+        selectFile(container);
+        act(() => {
+            xhr.onerror?.();
+        });
+        await flush();
+
+        expect(screen.getAllByText(/Network error/).length).toBeGreaterThan(0);
+        expect(screen.getByText('Submit')).toBeTruthy();
+    });
 });

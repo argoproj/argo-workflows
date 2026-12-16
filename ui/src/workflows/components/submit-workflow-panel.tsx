@@ -78,7 +78,11 @@ export function SubmitWorkflowPanel(props: Props) {
         });
     };
 
-    const handleArtifactUploadError = (artifactName: string, err: Error) => {
+    const handleArtifactUploadError = (artifactName: string, uploadNamespace: string, err: Error) => {
+        // A failure can land after the namespace changed and before the unmount abort ran.
+        if (uploadNamespace !== currentNamespace.current) {
+            return;
+        }
         setError(err);
         // Clear the upload-in-progress marker on failure too, otherwise the Submit
         // button stays disabled ("Uploading...") until the page is reloaded.
@@ -193,7 +197,7 @@ export function SubmitWorkflowPanel(props: Props) {
                                     clusterScope={props.kind === 'ClusterWorkflowTemplate'}
                                     onUploadStart={() => handleArtifactUploadStart(artifact.name)}
                                     onUploadComplete={response => handleArtifactUpload(artifact.name, props.namespace, response)}
-                                    onError={err => handleArtifactUploadError(artifact.name, err)}
+                                    onError={err => handleArtifactUploadError(artifact.name, props.namespace, err)}
                                 />
                                 {uploadedArtifacts[artifact.name] && <small style={{color: 'green'}}>✓ Uploaded: {uploadedArtifacts[artifact.name].key}</small>}
                             </div>
