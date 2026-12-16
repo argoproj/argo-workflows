@@ -91208,7 +91208,9 @@ spec:
                 type: object
                 x-kubernetes-validations:
                 - message: set requires at least one of phase, message or outputParameters
-                  rule: has(self.phase) || has(self.message) || has(self.outputParameters)
+                  rule: has(self.phase) || (has(self.message) && size(self.message)
+                    > 0) || (has(self.outputParameters) && size(self.outputParameters)
+                    > 0)
               stop:
                 description: 'Stop parameters, only for action: Stop'
                 properties:
