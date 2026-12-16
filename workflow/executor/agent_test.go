@@ -105,6 +105,23 @@ func TestAgent(t *testing.T) {
 	}
 }
 
+// TestAgentRefusesActorStepWithoutDispatch checks that an actor step whose
+// actorDispatch entry the WorkflowTaskSet's CRD dropped fails with what to
+// do about it: without the entry it looks like a task of the agent's.
+func TestAgentRefusesActorStepWithoutDispatch(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	for name, tmpl := range map[string]v1alpha1.Template{
+		"container": {Container: &apiv1.Container{Image: "my-image"}},
+		"script":    {Script: &v1alpha1.ScriptTemplate{Source: "true"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := (&WorkflowExecutor{}).processTask(ctx, tmpl)
+			require.ErrorContains(t, err, "the WorkflowTaskSet CRD is out of date")
+			assert.ErrorContains(t, err, "spec.actorDispatch")
+		})
+	}
+}
+
 // TestAgentStopsWhenCancelled cancels the agent while it waits for a free
 // task worker: its only worker is busy, and stops taking tasks once the
 // context is cancelled, so the agent must not wait on it.

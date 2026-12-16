@@ -349,6 +349,10 @@ func (we *WorkflowExecutor) processTask(ctx context.Context, tmpl wfv1.Template)
 		executeTemplate = we.executeHTTPTemplate
 	case tmpl.Plugin != nil:
 		executeTemplate = we.executePluginTemplate
+	case tmpl.Container != nil, tmpl.Script != nil:
+		// The controller puts these in the task set only for actor steps,
+		// each with an actorDispatch entry, which an older CRD drops.
+		return nil, 0, fmt.Errorf("agent cannot execute a %s template: it is an actor step stored without its spec.actorDispatch entry, so the WorkflowTaskSet CRD is out of date; install the current CRDs", strings.ToLower(string(tmpl.GetType())))
 	default:
 		return nil, 0, fmt.Errorf("agent cannot execute: unknown task type: %v", tmpl.GetType())
 	}
