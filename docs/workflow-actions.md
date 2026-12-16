@@ -2,13 +2,12 @@
 
 > v4.2 and after
 
-A WorkflowAction requests a lifecycle action on a Workflow: `Suspend`, `Resume`, `Stop` or `Terminate`.
+A WorkflowAction requests an action on a Workflow: `Suspend`, `Resume`, `Stop`, `Terminate` or `Set`.
 Instead of clients modifying the Workflow directly, the workflow controller performs the action inside its reconciliation loop and reports the outcome on the WorkflowAction's `status`.
 This makes actions serialized with reconciliation, observable when they fail, and available to `kubectl`-only users without the Argo Server.
 
-The Argo Server's stop, terminate, suspend and resume endpoints, the `argo stop`, `argo terminate`, `argo suspend` and `argo resume` commands, and the UI's buttons for them all use WorkflowActions automatically.
+The Argo Server's stop, terminate, suspend, resume and set endpoints, the `argo stop`, `argo terminate`, `argo suspend`, `argo resume` and `argo node set` commands, and the UI's buttons for them all use WorkflowActions automatically.
 You only need to create WorkflowActions yourself when working directly against the Kubernetes API.
-`argo node set`, and the UI when it sets the output parameters of a suspended node, still update the Workflow directly.
 
 ## Example
 
@@ -44,7 +43,7 @@ kubectl describe wfa my-wf-resume-abcde  # the outcome is also recorded as an Ev
 A `nodeFieldSelector` on its own is valid, and is what `argo resume --node-field-selector` sends.
 If the controller is configured with an [instance ID](scaling.md#declarative-usage), the action must carry the `workflows.argoproj.io/controller-instanceid` label, like every other resource that controller watches; without it the action is never processed and stays `Pending`.
 
-The `resume` parameter block is only valid with `action: Resume`, and `stop` only with `action: Stop`:
+The `resume` parameter block is only valid with `action: Resume`, `stop` only with `action: Stop`, and `set` only with `action: Set`:
 
 ```yaml
 spec:
@@ -55,6 +54,25 @@ spec:
     message: stopped by the release manager
     nodeFieldSelector: displayName=approve  # optional: fail matching suspended nodes instead of stopping the whole workflow
 ```
+
+`Set` changes the active suspend nodes that match its `nodeFieldSelector`, as `argo node set` does, and requires a `set` parameter block:
+
+```yaml
+spec:
+  workflowRef:
+    name: my-wf
+  action: Set
+  set:
+    nodeFieldSelector: displayName=approve  # required
+    phase: Succeeded                        # optional: Succeeded, Failed or Error
+    message: approved by the release manager  # optional
+    outputParameters:                       # optional: supplied output parameters
+      approved: "true"
+```
+
+It must set at least one of `phase`, `message` and `outputParameters`.
+Without a `phase` the nodes stay suspended, so a `Set` can fill in output parameters or a message ahead of a later Resume.
+Unlike a Resume, it records `message` on the nodes as given.
 
 `Suspend` and `Terminate` take no parameters.
 The spec is immutable after creation.
@@ -101,9 +119,8 @@ The Argo Server creates the action, and then `get`s and `watch`es it to report i
 Which identity that is depends on the [auth mode](argo-server-auth-mode.md): the caller in `client` mode, and the Argo Server's service account in `server` mode.
 In `sso` and `header` modes it is the Argo Server's service account or, with [SSO RBAC](argo-server-sso.md#sso-rbac) or [header RBAC](argo-server-header-auth.md#rbac), the service account the caller maps to.
 The `argo` CLI without an Argo Server creates and watches the action with the credentials it runs with, so they need `create`, `get` and `watch` on `workflowactions` too.
-That includes a workflow step that runs `argo stop`, `argo terminate`, `argo suspend` or `argo resume` under its pod's service account.
-None of these need the `patch` on `workflows` that the old mechanism required.
-`argo node set`, and setting the output parameters of a suspended node in the UI, still need `get` and `update` on `workflows`.
+That includes a workflow step that runs `argo stop`, `argo terminate`, `argo suspend`, `argo resume` or `argo node set` under its pod's service account.
+None of these need the `patch` or `update` on `workflows` that the old mechanism required.
 The bundled aggregate cluster roles grant `workflowactions` access alongside the other Argo resources; hand-written roles must be extended when upgrading to v4.2.
 
 To allow some actions but not others, use a [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) — no webhook or policy engine required.
@@ -147,7 +164,7 @@ To create a Workflow suspended, set `spec.startSuspended: true`.
 Setting `spec.suspend` at creation time still works and is not deprecated.
 `spec.startSuspended` is honored once, before anything has run: retrying the Workflow sets it to `false`, so the retry does not suspend again.
 An Argo Server v4.2 or later requires a workflow controller v4.2 or later to perform actions; against an older controller the action endpoints time out after 30 seconds.
-This applies to the `argo` CLI without an Argo Server too (the Kubernetes API mode): it creates a WorkflowAction and waits for the controller, so the controller must be running, and the WorkflowAction CRD installed, for `argo stop`, `argo terminate`, `argo suspend` and `argo resume` to work.
+This applies to the `argo` CLI without an Argo Server too (the Kubernetes API mode): it creates a WorkflowAction and waits for the controller, so the controller must be running, and the WorkflowAction CRD installed, for `argo stop`, `argo terminate`, `argo suspend`, `argo resume` and `argo node set` to work.
 When the endpoints do time out, the action stays recorded and the controller may still apply it.
 It can also still fail, for example with `WorkflowCompleted` if the Workflow completes first, so check its [outcome](#outcome) with `kubectl get wfa`.
 An older controller never processes the action: it stays `Pending` until you delete it.
