@@ -38,6 +38,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/server/clusterworkflowtemplate"
 	sutils "github.com/argoproj/argo-workflows/v4/server/utils"
 	"github.com/argoproj/argo-workflows/v4/server/workflow/store"
+	"github.com/argoproj/argo-workflows/v4/server/workflowaction"
 	"github.com/argoproj/argo-workflows/v4/server/workflowtemplate"
 	"github.com/argoproj/argo-workflows/v4/util"
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
@@ -1176,22 +1177,6 @@ func TestActionOnLatestWorkflow(t *testing.T) {
 	assert.Equal(t, latest.UID, actions[0].Spec.WorkflowRef.UID)
 }
 
-func TestActionFailureError(t *testing.T) {
-	for reason, code := range map[string]codes.Code{
-		v1alpha1.WorkflowActionReasonWorkflowNotFound:  codes.NotFound,
-		v1alpha1.WorkflowActionReasonWorkflowCompleted: codes.FailedPrecondition,
-		v1alpha1.WorkflowActionReasonInvalidAction:     codes.InvalidArgument,
-		"AReasonFromANewerController":                  codes.InvalidArgument,
-	} {
-		err := actionFailureError(&v1alpha1.WorkflowAction{Status: v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: reason, Message: "the details"}})
-		assert.Equal(t, code, status.Code(err), reason)
-		assert.Contains(t, err.Error(), "the details", reason)
-	}
-	// the reason stands in for a missing message
-	err := actionFailureError(&v1alpha1.WorkflowAction{Status: v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: v1alpha1.WorkflowActionReasonWorkflowCompleted}})
-	assert.Contains(t, err.Error(), v1alpha1.WorkflowActionReasonWorkflowCompleted)
-}
-
 func TestActionWatchOutcomes(t *testing.T) {
 	// suspend calls an action endpoint whose watch on the WorkflowAction reads from the events
 	// that send delivers.
@@ -1260,7 +1245,7 @@ func TestActionCancelledByCaller(t *testing.T) {
 
 func TestActionCallerDeadline(t *testing.T) {
 	server, ctx := newWorkflowServer(t, false)
-	// the caller's own deadline is shorter than workflowActionTimeout
+	// the caller's own deadline is shorter than workflowaction.Timeout
 	ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
 
@@ -1934,9 +1919,9 @@ func getWorkflowServerWithArtifacts(t *testing.T, template runtime.Object, defau
 // shortActionTimeout makes the action endpoints give up quickly when no controller settles the action.
 func shortActionTimeout(t *testing.T) {
 	t.Helper()
-	previous := workflowActionTimeout
-	workflowActionTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { workflowActionTimeout = previous })
+	previous := workflowaction.Timeout
+	workflowaction.Timeout = 100 * time.Millisecond
+	t.Cleanup(func() { workflowaction.Timeout = previous })
 }
 
 func listTestActions(ctx context.Context, t *testing.T) []v1alpha1.WorkflowAction {
