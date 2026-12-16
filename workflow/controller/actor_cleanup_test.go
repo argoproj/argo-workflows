@@ -391,3 +391,22 @@ func TestActorCleanupBacksOffWhileUnavailable(t *testing.T) {
 	assert.GreaterOrEqual(t, slices.Min(delays), actorCleanupUnavailableInterval)
 	assert.Contains(t, h.stored().Finalizers, common.FinalizerActors)
 }
+
+// A completed workflow that is reconciled for its actors only has no
+// artifact GC finalizer to remove, and its log doesn't say it removes one.
+func TestActorCleanupRemovesNoArtifactGCFinalizer(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	h.runStep("create")
+	h.endLastStep("join")
+	require.Equal(t, []string{common.FinalizerActors}, h.stored().Finalizers)
+
+	hook := logging.NewTestHook()
+	ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.JSON, hook))
+	woc := newWorkflowOperationCtx(ctx, h.stored(), h.controller)
+	woc.log = woc.log.WithField("test", "true")
+	woc.operate(ctx)
+	require.NotEmpty(t, hook.AllEntries())
+	for _, e := range hook.AllEntries() {
+		assert.NotContains(t, e.Msg, "removing artifact GC finalizer")
+	}
+}

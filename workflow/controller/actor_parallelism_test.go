@@ -256,6 +256,53 @@ func TestActorParallelismHoldsWorkflowHookBack(t *testing.T) {
 	assert.Equal(t, wfv1.NodeSucceeded, h.node("actors.hooks.running").Phase)
 }
 
+// A workflow hook held back by the limit doesn't hold the other hooks back:
+// the one whose actor has the slot goes on to its end, which frees it.
+func TestActorParallelismHeldHookLetsOthersGoOn(t *testing.T) {
+	hooks := `  hooks:
+    actor:
+      expression: "true"
+      template: own
+`
+	// Hooks run in no fixed order: with many held back, one comes before the
+	// actor's.
+	const held = 8
+	for i := range held {
+		hooks += fmt.Sprintf("    held-%d:\n      expression: workflow.status == \"Succeeded\"\n      template: pod\n", i)
+	}
+	h := newActorHarness(t, strings.Replace(withParallelism(actorWorkflow(`
+  - name: main
+    suspend: {}
+  - name: pod
+    container:
+      image: argoproj/argosay:v2
+  - name: own
+    actor:
+      image: `+actorImage+`
+      command: [true]
+`), 1), "  templates:\n", hooks+"  templates:\n", 1))
+	h.reconcileOnce()
+	require.Equal(t, wfv1.NodePending, h.node("actors.hooks.actor").Phase)
+	h.updateStored(func(wf *wfv1.Workflow) {
+		entry := wf.Status.Nodes.FindByDisplayName("actors")
+		entry.Phase = wfv1.NodeSucceeded
+		wf.Status.Nodes[entry.ID] = *entry
+	})
+	require.NotNil(t, h.dispatch("actors.hooks.actor").ActorTask)
+	for i := range held {
+		assert.Nil(t, h.stored().Status.Nodes.FindByDisplayName(fmt.Sprintf("actors.hooks.held-%d", i)), "waits for the slot")
+	}
+	h.runStep("actors.hooks.actor")
+	h.reconcile()
+	pods := 0
+	for _, n := range h.stored().Status.Nodes {
+		if n.Type == wfv1.NodeTypePod {
+			pods++
+		}
+	}
+	assert.Equal(t, 1, pods, "one of the held hooks has the freed slot")
+}
+
 // An exit handler's actor takes a slot like any other step's.
 func TestActorParallelismExitHandler(t *testing.T) {
 	manifest := strings.Replace(withParallelism(fanOut("    parallelism: 1", "{name: a0, template: own}", "{name: a1, template: own}"), 1), "  entrypoint: main\n", "  entrypoint: main\n  onExit: main\n", 1)
@@ -263,4 +310,95 @@ func TestActorParallelismExitHandler(t *testing.T) {
 	h.runToEnd(1, allActorsSucceed)
 	assert.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
 	assert.Len(t, h.stored().Status.Nodes.Filter(func(n wfv1.NodeStatus) bool { return n.DisplayName == "a0" }), 2)
+}
+
+// A step deeper in a template that a limit holds back does not start, however
+// it is nested, while an actor step there that has claimed its actor still
+// gets its task and runs to its end. Once nothing holds the template back,
+// the nested step starts.
+func TestActorHoldReachesNestedSteps(t *testing.T) {
+	const inner = `
+    dag:
+      tasks:
+      - {name: long, template: own}
+      - {name: short, template: own}
+      - {name: next, depends: short, template: own}
+      - {name: nextpod, depends: short, template: pod}
+`
+	nested := map[string]string{
+		"dag": `
+  - name: top` + inner,
+		"steps in dag": `
+  - name: top
+    dag:
+      tasks:
+      - {name: mid, template: mid}
+  - name: mid
+    steps:
+    - - {name: inner, template: inner}
+  - name: inner` + inner,
+		"retried dag": `
+  - name: top
+    retryStrategy:
+      limit: 2` + inner,
+		"retried steps above a dag": `
+  - name: top
+    retryStrategy:
+      limit: 2
+    steps:
+    - - {name: inner, template: inner}
+  - name: inner` + inner,
+	}
+	// Each hold stops main while the pod hold runs.
+	holds := map[string]struct {
+		dagFields string
+		hold      func(wf *wfv1.Workflow, a0 string)
+		failed    bool
+	}{
+		"failFast": {dagFields: "    failFast: true", failed: true, hold: func(wf *wfv1.Workflow, a0 string) {
+			node := wf.Status.Nodes[a0]
+			node.Phase = wfv1.NodeFailed
+			node.FinishedAt = metav1.Now()
+			wf.Status.Nodes[a0] = node
+		}},
+		"parallelism": {hold: func(wf *wfv1.Workflow, _ string) {
+			wf.Spec.Templates[0].Parallelism = new(int64(2))
+		}},
+	}
+	for nesting, templates := range nested {
+		for hold, tt := range holds {
+			t.Run(nesting+"/"+hold, func(t *testing.T) {
+				h := newActorHarness(t, strings.Replace(
+					fanOut(tt.dagFields, "{name: a0, template: own}", "{name: hold, template: pod}", "{name: top, template: top}"),
+					"\nstatus:", templates+"\nstatus:", 1))
+				h.readyForStarts()
+				require.Nil(t, h.node("long").ActorTask, "claimed, and waiting for argo-agent")
+				h.updateStored(func(wf *wfv1.Workflow) { tt.hold(wf, h.node("a0").ID) })
+				long, short := h.dispatch("long"), h.dispatch("short")
+				require.NotNil(t, long.ActorTask, "a step that has claimed its actor goes on: %s", long.Message)
+				require.NotNil(t, short.ActorTask, short.Message)
+				h.handOut(long.ID)
+				h.handOut(short.ID)
+				h.complete(short.ID, wfv1.NodeSucceeded, "")
+				for range 3 {
+					h.reconcile()
+				}
+				require.Equal(t, wfv1.NodeSucceeded, h.node("short").Phase)
+				require.Equal(t, wfv1.NodeRunning, h.node("long").Phase)
+				assert.Nil(t, h.stored().Status.Nodes.FindByDisplayName("next"), "no new actor beneath a template held back")
+				assert.Nil(t, h.stored().Status.Nodes.FindByDisplayName("nextpod"), "no new pod beneath a template held back")
+				assert.Equal(t, wfv1.NodeRunning, h.node("actors").Phase)
+
+				makePodsPhase(h.ctx(), h.woc, apiv1.PodSucceeded)
+				h.reconcile()
+				if tt.failed {
+					assert.Equal(t, wfv1.NodeFailed, h.node("actors").Phase)
+					assert.Nil(t, h.stored().Status.Nodes.FindByDisplayName("next"))
+					return
+				}
+				h.reconcile()
+				assert.NotNil(t, h.stored().Status.Nodes.FindByDisplayName("next"), "the hold is over")
+			})
+		}
+	}
 }

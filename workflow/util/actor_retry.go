@@ -3,6 +3,7 @@ package util
 import (
 	"cmp"
 	"slices"
+	"strings"
 
 	"github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -14,7 +15,23 @@ import (
 // implemented yet. An actor step without them gets a new actor of its own,
 // as a pod step gets a new pod, so it is always allowed.
 func refuseActorRerun(wf *wfv1.Workflow, plan resetPlan) error {
-	for _, node := range actorNodesToRerun(wf, plan) {
+	return refuseActorNodesRerun(wf, actorNodesToRerun(wf, func(node wfv1.NodeStatus) bool {
+		return plan.toDelete[node.ID] || plan.toReset[node.ID]
+	}))
+}
+
+// refuseActorExitHandlerRerun refuses an argo retry of a workflow whose exit
+// handler ran an actor step with key or forkFrom, for the same reason: the
+// exit handler runs again whatever the plan. A resubmitted workflow has
+// actors of its own, so its exit handler may.
+func refuseActorExitHandlerRerun(wf *wfv1.Workflow) error {
+	return refuseActorNodesRerun(wf, actorNodesToRerun(wf, func(node wfv1.NodeStatus) bool {
+		return strings.HasPrefix(node.Name, wf.Name+".onExit")
+	}))
+}
+
+func refuseActorNodesRerun(wf *wfv1.Workflow, nodes []wfv1.NodeStatus) error {
+	for _, node := range nodes {
 		if usesSharedActor(wf, node) {
 			return errors.Errorf(errors.CodeBadRequest, "re-running actor step %q with actor.key or actor.forkFrom is not implemented yet. Use argo resubmit to run the workflow again", ActorStepName(wf.Status.Nodes, &node))
 		}
@@ -22,12 +39,12 @@ func refuseActorRerun(wf *wfv1.Workflow, plan resetPlan) error {
 	return nil
 }
 
-// actorNodesToRerun returns the Actor nodes plan deletes or resets, so that
-// they run again, sorted by ID so the refusal is the same on every call.
-func actorNodesToRerun(wf *wfv1.Workflow, plan resetPlan) []wfv1.NodeStatus {
+// actorNodesToRerun returns the Actor nodes that rerun says run again, sorted
+// by ID so the refusal is the same on every call.
+func actorNodesToRerun(wf *wfv1.Workflow, rerun func(wfv1.NodeStatus) bool) []wfv1.NodeStatus {
 	var nodes []wfv1.NodeStatus
-	for id, node := range wf.Status.Nodes {
-		if node.Type == wfv1.NodeTypeActor && (plan.toDelete[id] || plan.toReset[id]) {
+	for _, node := range wf.Status.Nodes {
+		if node.Type == wfv1.NodeTypeActor && rerun(node) {
 			nodes = append(nodes, node)
 		}
 	}

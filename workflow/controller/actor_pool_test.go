@@ -430,3 +430,55 @@ func TestActorPoolOnlyWithRuntime(t *testing.T) {
 	assert.Nil(t, calls)
 	assert.Nil(t, controller.actorRuntime.currentPool())
 }
+
+// Replacing the runtime loses the calls queued and in flight, and nothing
+// else would look at a workflow that only waits for one: it is queued again,
+// and asks the new runtime's pool. Stopping the controller queues nothing.
+func TestActorPoolReplacedRuntimeQueuesWaitingWorkflow(t *testing.T) {
+	// waiting is a harness whose failed attempt's actor is being reverted: the
+	// retry, and so the workflow, waits for that call only.
+	waiting := func(t *testing.T) *actorHarness {
+		h := newActorHarness(t, retriedJoin("      limit: 1"), pollHourly)
+		h.runStep("create")
+		fix := h.dispatch("fix(0)")
+		h.handOut(fix.ID)
+		h.complete(fix.ID, wfv1.NodeFailed, "")
+		h.runCalls()
+		h.controller.wfQueue.Forget("default/actors")
+		h.reconcileOnce()
+		// The informers queue the workflow for the test's own writes, after
+		// the queue's back-off, which had reached a third of a second.
+		for quiet := time.Now(); time.Since(quiet) < time.Second; time.Sleep(time.Millisecond) {
+			if h.controller.wfQueue.Len() > 0 {
+				key, _ := h.controller.wfQueue.Get()
+				h.controller.wfQueue.Done(key)
+				quiet = time.Now()
+			}
+		}
+		require.Equal(t, 1, actorPoolOutstanding(h.controller))
+		require.Zero(t, countCalls(h.rt, fake.OpRevert))
+		require.Nil(t, h.stored().Status.Nodes.FindByDisplayName("fix(1)"), "the retry waits for the revert")
+		return h
+	}
+	t.Run("replaced", func(t *testing.T) {
+		h := waiting(t)
+		h.setRuntime(h.rt, h.controller.actorRuntime.settings)
+		require.Equal(t, 1, h.controller.wfQueue.Len(), "queued, once")
+		key, _ := h.controller.wfQueue.Get()
+		h.controller.wfQueue.Done(key)
+		assert.Equal(t, "default/actors", key)
+		h.reconcile()
+		assert.Equal(t, 1, countCalls(h.rt, fake.OpRevert), "the new runtime is asked, once")
+		assert.NotNil(t, h.stored().Status.Nodes.FindByDisplayName("fix(1)"), "and the step is retried")
+	})
+	t.Run("removed", func(t *testing.T) {
+		h := waiting(t)
+		h.setRuntime(nil, ActorSettings{})
+		assert.Equal(t, 1, h.controller.wfQueue.Len(), "queued to fail with the reason")
+	})
+	t.Run("controller stops", func(t *testing.T) {
+		h := waiting(t)
+		h.controller.actorRuntime.stopPool()
+		assert.Zero(t, h.controller.wfQueue.Len())
+	})
+}

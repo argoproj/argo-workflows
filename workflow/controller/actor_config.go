@@ -50,9 +50,9 @@ type actorsConfigState struct {
 //
 // A configuration that cannot be used never stops the controller. At
 // start-up it leaves actor templates unavailable, and validation gives the
-// reason. On a reload it keeps the last good runtime, so running actor
-// steps continue; each such reload logs an Error and records a Warning
-// event on the controller's ConfigMap.
+// reason. On a reload it keeps the last good runtime, and the configuration
+// it was built from, so running actor steps continue; each such reload logs
+// an Error and records a Warning event on the controller's ConfigMap.
 func (wfc *WorkflowController) configureActors(ctx context.Context) *validate.ActorRuntimeInfo {
 	logger := logging.RequireLoggerFromContext(ctx)
 	// Without actors.substrate.executorImage, actors use the controller's
@@ -84,7 +84,9 @@ func (wfc *WorkflowController) configureActors(ctx context.Context) *validate.Ac
 		return state.info
 	}
 	old := wfc.actorRuntime.get()
-	wfc.SetActorRuntime(ctx, rt, actorSettingsFromConfig(cfg))
+	settings := actorSettingsFromConfig(cfg)
+	settings.config = cfg
+	wfc.SetActorRuntime(ctx, rt, settings)
 	closeActorRuntimeLater(ctx, old)
 	state.applied, state.info = string(serialized), info
 

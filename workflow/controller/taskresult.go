@@ -297,5 +297,6 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 	if woc.wf.Labels[common.LabelKeyCompleted] != "true" {
 		woc.checkPooledTasks(ctx)
 		woc.checkEndedPooledTasks(ctx)
+		woc.checkInterruptedActorNodes(ctx)
 	}
 }

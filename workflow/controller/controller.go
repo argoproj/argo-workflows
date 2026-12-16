@@ -1159,6 +1159,9 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 			// It runs once per workflow, the first time that workflow is postponed.
 			woc := newWorkflowOperationCtx(ctx, wf, wfc)
 			ctx = logging.WithLogger(ctx, woc.log)
+			// Here too: the phase tells a workflow argo retry has just reset,
+			// and operate won't see it.
+			woc.disownRetriedActors()
 			ctx = woc.markWorkflowPhase(ctx, wfv1.WorkflowPending, "Workflow processing has been postponed because too many workflows are already running")
 			woc.persistUpdates(ctx)
 		}

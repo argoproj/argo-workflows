@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -252,6 +253,50 @@ spec:
 	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
 	woc.operate(ctx)
 	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase, woc.wf.Status.Message)
+}
+
+// A workflow hook held back after the entry node has finished, here by the
+// operation's deadline, keeps the workflow from completing without it.
+func TestWfHookHeldBackAfterEntryNode(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(`
+metadata:
+  name: hook-held
+  namespace: default
+spec:
+  entrypoint: wait
+  hooks:
+    held:
+      expression: workflow.status == "Succeeded"
+      template: wait
+  templates:
+  - name: wait
+    suspend: {}
+`)
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	finish := func(name string) {
+		node := wf.Status.Nodes.FindByDisplayName(name)
+		require.NotNil(t, node, name)
+		node.Phase = wfv1.NodeSucceeded
+		wf.Status.Nodes[node.ID] = *node
+	}
+	operate := func(deadline time.Duration) {
+		woc := newWorkflowOperationCtx(ctx, wf, controller)
+		woc.deadline = time.Now().UTC().Add(deadline)
+		woc.operate(ctx)
+		wf = woc.wf
+	}
+	operate(time.Minute)
+	finish("hook-held")
+	operate(-time.Second)
+	assert.Nil(t, wf.Status.Nodes.FindByDisplayName("hook-held.hooks.held"))
+	require.Equal(t, wfv1.WorkflowRunning, wf.Status.Phase, "waits for the hook")
+	operate(time.Minute)
+	require.Equal(t, wfv1.WorkflowRunning, wf.Status.Phase)
+	finish("hook-held.hooks.held")
+	operate(time.Minute)
+	assert.Equal(t, wfv1.WorkflowSucceeded, wf.Status.Phase)
 }
 
 func TestWfTemplHookWfWaitForTriggeredHook(t *testing.T) {

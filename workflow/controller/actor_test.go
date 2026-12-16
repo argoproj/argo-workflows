@@ -118,9 +118,18 @@ func newActorHarness(t *testing.T, manifest string, options ...any) *actorHarnes
 	for _, c := range configure {
 		c(rt, &settings)
 	}
+	// As configureActors does with a configuration it applies.
+	settings.config = controller.Config.Actors
 	h := &actorHarness{t: t, controller: controller, rt: rt, wf: wf}
 	h.setRuntime(rt, settings)
-	t.Cleanup(controller.actorRuntime.stopPool)
+	t.Cleanup(func() {
+		controller.actorRuntime.stopPool()
+		for _, c := range rt.Calls() {
+			if c.Op != fake.OpAgent {
+				assert.Equal(t, "argo-default", c.Actor.Scope, "%s of %s names the atespace the actor is recorded in", c.Op, c.Actor.Name)
+			}
+		}
+	})
 	createAgentService(t, controller, wf.Namespace)
 	return h
 }
@@ -345,7 +354,7 @@ func (h *actorHarness) actor(name string) wfv1.ActorStatus {
 }
 
 func (h *actorHarness) ref(name string) actors.ActorRef {
-	return actors.ActorRef{Namespace: h.wf.Namespace, Name: name}
+	return actors.ActorRef{Namespace: h.wf.Namespace, Scope: "argo-default", Name: name}
 }
 
 func TestActorRuntimeNotConfigured(t *testing.T) {

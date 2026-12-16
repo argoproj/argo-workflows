@@ -62,7 +62,9 @@ func (woc *wfOperationCtx) checkActorOrder(node *wfv1.NodeStatus, key string) st
 // actorNodeHappensBefore reports whether u, a node that used an actor, ended
 // before n started, as the node graph orders them.
 func (woc *wfOperationCtx) actorNodeHappensBefore(u, n *wfv1.NodeStatus) bool {
-	if !u.Fulfilled() {
+	// A node that waits for its interrupted task's final result has ended; its
+	// actor stays busy meanwhile (startActorStep).
+	if !u.Phase.Fulfilled(nil) {
 		return false
 	}
 	if woc.inWorkflowOnExit(n) && !woc.inWorkflowOnExit(u) {

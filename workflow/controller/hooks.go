@@ -148,8 +148,8 @@ func (woc *wfOperationCtx) errorHookNode(ctx context.Context, nodeName string, h
 	return err
 }
 
-// reconcileTaskSetFor dispatches the HTTP/plugin nodes at or under node to
-// the agent now, for a hook node driven where operate's own task-set
+// reconcileTaskSetFor dispatches the HTTP, plugin and actor nodes at or under
+// node to the agent now, for a hook node driven where operate's own task-set
 // reconciliation does not reach it.
 func (woc *wfOperationCtx) reconcileTaskSetFor(ctx context.Context, node *wfv1.NodeStatus) {
 	if node != nil && woc.nodeRequiresTaskSetReconciliation(ctx, node.Name) {

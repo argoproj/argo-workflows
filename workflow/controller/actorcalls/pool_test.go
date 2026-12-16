@@ -109,7 +109,7 @@ func newTestActorPool(t *testing.T, rt actors.Runtime, clock *testClock) (*Pool,
 		defer mu.Unlock()
 		queued = append(queued, key)
 	})
-	t.Cleanup(pool.Stop)
+	t.Cleanup(func() { pool.Stop() })
 	return pool, func() []string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -248,4 +248,34 @@ func TestActorPoolDropsOldOutcomes(t *testing.T) {
 	clock.advance(time.Minute)
 	ask()
 	assert.False(t, kept(), "then dropped")
+}
+
+// Stop returns the workflows whose calls it dropped, queued or in flight,
+// each once, and queues none itself; one whose call had returned was queued
+// then. No dropped call reaches the runtime.
+func TestActorPoolStopReturnsDroppedCalls(t *testing.T) {
+	inner := fake.New()
+	inner.AddNamespace("default", "argo-default")
+	gated := newGatedRuntime(inner)
+	pool, queued := newTestActorPool(t, gated, newTestClock())
+	ask := func(wf, actor string) {
+		_, err := NewCaller(pool, "default/"+wf).Status("node", actors.ActorRef{Namespace: "default", Scope: "argo-default", Name: actor})
+		require.True(t, IsPending(err), err)
+	}
+	gated.setOpen(true)
+	ask("returned", "returned")
+	waitPoolIdle(t, pool)
+	gated.setOpen(false)
+	made := len(inner.Calls())
+	for i := range PoolSize {
+		ask(fmt.Sprintf("flight%d", i%2), fmt.Sprintf("flight%d", i))
+	}
+	require.Eventually(t, func() bool { return gated.waiting.Load() == PoolSize+1 }, 10*time.Second, time.Millisecond)
+	ask("flight0", "queued0")
+	ask("queued", "queued1")
+
+	assert.ElementsMatch(t, []string{"default/flight0", "default/flight1", "default/queued"}, pool.Stop())
+	assert.Equal(t, []string{"default/returned"}, queued())
+	assert.Len(t, inner.Calls(), made)
+	assert.Empty(t, pool.Stop(), "stopping again drops nothing")
 }

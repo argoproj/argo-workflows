@@ -18,7 +18,8 @@
 // Calls are repeatable, so what the pool loses when the controller restarts
 // or the runtime is replaced, calls queued or in flight and outcomes not yet
 // taken, is asked for again by the next operation; Agent Substrate carries
-// on where the lost call stopped.
+// on where the lost call stopped. A controller that starts looks at every
+// workflow; one that replaces the runtime queues the workflows Stop returns.
 //
 // The pool calls through the runtime's breaker (Breaker): while it is
 // open, no call is queued, and a queued call is answered with the breaker's
@@ -28,6 +29,7 @@ package actorcalls
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -113,15 +115,25 @@ func (p *Pool) Outstanding() int {
 }
 
 // Stop cancels the calls in flight, drops everything queued, and returns
-// once every goroutine has.
-func (p *Pool) Stop() {
+// once every goroutine has. It returns the keys of the workflows whose calls
+// had not returned, each once: they wait to be queued, which only the caller
+// knows whether to do.
+func (p *Pool) Stop() []string {
 	p.mu.Lock()
 	p.stopped = true
 	p.queue = nil
+	dropped := map[string]bool{}
+	for actor, c := range p.calls {
+		if !c.done {
+			dropped[c.wfKey] = true
+			delete(p.calls, actor)
+		}
+	}
 	p.mu.Unlock()
 	p.cancel()
 	p.cond.Broadcast()
 	p.wg.Wait()
+	return slices.Sorted(maps.Keys(dropped))
 }
 
 // errPending is wrapped by the error do returns while the call is

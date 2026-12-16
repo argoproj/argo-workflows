@@ -446,12 +446,13 @@ func (pb *podBuilder) lookupPoolPluginCommands(ctx context.Context, spec *wfv1.P
 	return nil
 }
 
-// substituteTaskParams substitutes a pooled task's template as
-// substitutePodParams substitutes a pod, with taskName as its task name. A
-// pooled task has no pod of its own, so its template is substituted without
+// substituteTaskParams substitutes the template of a pooled or actor task as
+// substitutePodParams substitutes a pod, with taskName as its task name. Such
+// a task has no pod of its own, so its template is substituted without
 // pod.name, and an expression that needs it fails rather than reaching the
-// worker unresolved. Its archive location, whose key format comes from the
-// artifact repository, resolves pod.name as the task name, as a pod's does.
+// worker or the actor unresolved. Its archive location, whose key format comes
+// from the artifact repository, resolves pod.name as the task name, as a
+// pod's does.
 // The template is the executor's (common.ExecutorTemplate), as a pod's
 // ARGO_TEMPLATE is: its inputs.parameters, already substituted into it, are
 // data, and a value that holds a {{pod...}} tag must not fail the task.
@@ -476,9 +477,9 @@ func substituteTaskParams(ctx context.Context, tmpl *wfv1.Template, globalParams
 	return substituted, nil
 }
 
-// pooledTaskDeadline is a pooled task's absolute deadline: the earlier of
-// the deadline a pod's executor enforces itself (taskDeadline, zero for none)
-// and the template timeout's, which a pod gets through its
+// pooledTaskDeadline is the absolute deadline of a pooled or actor task: the
+// earlier of the deadline a pod's executor enforces itself (taskDeadline, zero
+// for none) and the template timeout's, which a pod gets through its
 // activeDeadlineSeconds. Nil means none.
 func pooledTaskDeadline(executorDeadline time.Time, timeoutDeadline *time.Time) *metav1.Time {
 	var executor *time.Time

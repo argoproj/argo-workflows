@@ -21,6 +21,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/fakesubstrate"
+	armocks "github.com/argoproj/argo-workflows/v4/workflow/artifactrepositories/mocks"
 	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
 
@@ -153,7 +154,7 @@ func TestActorsConfigPresent(t *testing.T) {
 	assert.Equal(t, int32(1), built.Load())
 	rt, settings := controller.actorRuntime.get(), controller.actorRuntime.settings
 	assert.Same(t, made, rt)
-	assert.Equal(t, ActorSettings{SignedURLLifetime: 2 * time.Hour}.withDefaults(), settings)
+	assert.Equal(t, ActorSettings{SignedURLLifetime: 2 * time.Hour, config: cfg}.withDefaults(), settings)
 	info := controller.validateOpts.ActorRuntime
 	require.NotNil(t, info)
 	assert.True(t, info.Configured)
@@ -564,5 +565,73 @@ func TestActorsConfigInvalidWarns(t *testing.T) {
 		assert.Equal(t, "Warning InvalidActorsConfig Actor templates are not available: the actors configuration cannot be used: actors.substrate is required", e)
 	default:
 		t.Fatal("no Warning event")
+	}
+}
+
+// After a reload that cannot be applied, everything the controller decides
+// about actors, their egress, sizes and the artifact repository they may
+// use, comes from the configuration the kept runtime was built from.
+func TestActorsConfigInvalidReloadKeepsDecisions(t *testing.T) {
+	const store = "s3.example.com"
+	s3 := &wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{S3Bucket: wfv1.S3Bucket{Bucket: "my-bucket", Endpoint: store}}}
+	storeRule := actors.S3EgressRule(s3.S3.S3Bucket)
+	gcs := &wfv1.ArtifactRepository{GCS: &wfv1.GCSArtifactRepository{GCSBucket: wfv1.GCSBucket{Bucket: "my-bucket"}}}
+	admitStore := func(c *config.ActorsConfig) {
+		c.Substrate.Egress = []config.SubstrateEgressRule{{Host: store}}
+	}
+	tests := map[string]struct {
+		repo    *wfv1.ArtifactRepository
+		applied func(*config.ActorsConfig)
+		// rejected is an edit of the applied configuration; breaking it is
+		// the test's.
+		rejected func(*config.ActorsConfig)
+		check    func(t *testing.T, h *actorHarness)
+	}{
+		"egress adds the store": {s3, func(*config.ActorsConfig) {}, admitStore, func(t *testing.T, h *actorHarness) {
+			rules := h.rt.Egress(h.ref(h.dispatch("actors").ActorTask.ActorName))
+			require.Len(t, rules, 2, "the runtime in use has no rule for the store")
+			assert.Equal(t, storeRule, rules[1])
+		}},
+		"egress removes the store": {s3, admitStore, func(c *config.ActorsConfig) { c.Substrate.Egress = nil }, func(t *testing.T, h *actorHarness) {
+			assert.Len(t, h.rt.Egress(h.ref(h.dispatch("actors").ActorTask.ActorName)), 1, "the runtime in use has a rule for the store, and would refuse another")
+		}},
+		"limits": {s3,
+			func(c *config.ActorsConfig) { c.Limits.Default.Memory = new(resource.MustParse("2Gi")) },
+			func(c *config.ActorsConfig) { c.Limits.Default.Memory = new(resource.MustParse("3Gi")) },
+			func(t *testing.T, h *actorHarness) {
+				assert.Equal(t, "2Gi", h.actor(h.dispatch("actors").ActorTask.ActorName).Resources.Memory.String())
+			},
+		},
+		"substrate removed": {gcs, func(*config.ActorsConfig) {}, func(c *config.ActorsConfig) { c.Substrate = nil }, func(t *testing.T, h *actorHarness) {
+			h.reconcile()
+			assert.Equal(t, wfv1.WorkflowError, h.stored().Status.Phase)
+			assert.Contains(t, h.stored().Status.Message, `artifact repository "default" is gcs`)
+		}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := newActorHarness(t, artifactSteps)
+			built := stubActorRuntime(t, func(*config.ActorsConfig) (actors.Runtime, error) {
+				h.gate = newGatedRuntime(h.rt)
+				return h.gate, nil
+			})
+			applied := testActorsConfig(t, "api.ate-system.svc:443")
+			tt.applied(applied)
+			h.controller.Config.Actors = applied
+			require.NoError(t, h.controller.updateConfig(h.ctx()))
+			require.Equal(t, int32(1), built.Load(), h.controller.validateOpts.ActorRuntime.Reason)
+
+			rejected := *applied
+			substrate := *applied.Substrate
+			substrate.CAFile = ""
+			rejected.Substrate = &substrate
+			tt.rejected(&rejected)
+			h.controller.Config.Actors = &rejected
+			require.NoError(t, h.controller.updateConfig(h.ctx()))
+			require.Equal(t, int32(1), built.Load(), "the last good runtime is kept")
+			h.controller.artifactRepositories = armocks.DummyArtifactRepositories(tt.repo)
+
+			tt.check(t, h)
+		})
 	}
 }

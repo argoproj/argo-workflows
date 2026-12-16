@@ -82,15 +82,21 @@ func TestActorsAbandon(t *testing.T) {
 }
 
 // With a runtime, the annotation still makes no call: the actors are left
-// as they are.
+// as they are, and what the controller remembers of them is dropped.
 func TestActorsAbandonMakesNoRuntimeCall(t *testing.T) {
 	h := newActorHarness(t, keyedSteps)
 	h.runStep("create")
 	h.endLastStep("join")
 	require.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
+	holder := &h.controller.actorRuntime
+	ref := h.ref(h.stored().Status.Actors[0].Name)
+	require.Contains(t, holder.polledAt, ref.String())
+	holder.setPrepared(ref, true)
 	h.annotateAbandon("true")
 	calls := len(h.rt.Calls())
 	h.reconcile()
+	assert.NotContains(t, holder.polledAt, ref.String())
+	assert.False(t, holder.prepared(ref))
 	assert.NotContains(t, h.stored().Finalizers, common.FinalizerActors)
 	assert.Len(t, h.rt.Calls(), calls)
 	assert.Len(t, h.rt.Actors("default"), 1)

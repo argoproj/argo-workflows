@@ -181,6 +181,25 @@ func TestFormulateRetryWorkflowActor(t *testing.T) {
 		assertBadRequest(t, err, `re-running actor step "prep" with actor.key or actor.forkFrom is not implemented yet. Use argo resubmit to run the workflow again`)
 	})
 
+	// An exit handler always runs again. One with a key would run its node's
+	// task again in an actor that has run it, which the executor never does.
+	for template, refused := range map[string]bool{"own": false, "keyed": true, "fork": true} {
+		t.Run("exit handler "+template, func(t *testing.T) {
+			wf := actorWorkflow(t, wfv1.WorkflowFailed, wfv1.NodeFailed, "own")
+			wf.Spec.OnExit = template
+			wf.Status.Nodes["wf-exit"] = wfv1.NodeStatus{
+				ID: "wf-exit", Name: "wf.onExit", DisplayName: "wf.onExit", Type: wfv1.NodeTypeActor, TemplateName: template, Phase: wfv1.NodeSucceeded,
+				ActorTask: &wfv1.ActorTaskStatus{ActorName: "wf-prep-actor"},
+			}
+			_, _, err := FormulateRetryWorkflow(ctx, wf, false, "", nil)
+			if refused {
+				assertBadRequest(t, err, `re-running actor step "wf.onExit" with actor.key or actor.forkFrom is not implemented yet. Use argo resubmit to run the workflow again`)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+
 	t.Run("restarting a succeeded own actor step is allowed", func(t *testing.T) {
 		wf := actorWorkflow(t, wfv1.WorkflowSucceeded, wfv1.NodeSucceeded, "own")
 		newWf, _, err := FormulateRetryWorkflow(ctx, wf, true, "displayName=build", nil)

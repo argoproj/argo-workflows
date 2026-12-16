@@ -349,13 +349,26 @@ func (woc *wfOperationCtx) handleRetries(ctx context.Context, node *wfv1.NodeSta
 	duration := "0"
 	message := ""
 
-	if lastChildNode != nil {
-		if lastChildNode.Outputs != nil && lastChildNode.Outputs.ExitCode != nil {
-			exitCode = *lastChildNode.Outputs.ExitCode
+	lastRetryNode := lastChildNode
+	if processedTmpl.Actor != nil && node != nil && lastChildNode != nil && node.ID == lastChildNode.ID {
+		// An actor attempt takes several operations to start its actor, and
+		// its task's template is made by the last of them, so the attempt is
+		// often the last child itself: its lastRetry is the attempt before.
+		lastRetryNode = nil
+		if len(childNodeIDs) > 1 {
+			lastRetryNode, err = woc.wf.Status.Nodes.Get(childNodeIDs[len(childNodeIDs)-2])
+			if err != nil {
+				return node, err
+			}
 		}
-		status = string(lastChildNode.Phase)
-		duration = fmt.Sprint(lastChildNode.GetDuration().Seconds())
-		message = lastChildNode.Message
+	}
+	if lastRetryNode != nil {
+		if lastRetryNode.Outputs != nil && lastRetryNode.Outputs.ExitCode != nil {
+			exitCode = *lastRetryNode.Outputs.ExitCode
+		}
+		status = string(lastRetryNode.Phase)
+		duration = fmt.Sprint(lastRetryNode.GetDuration().Seconds())
+		message = lastRetryNode.Message
 	}
 
 	localParams[varkeys.RetriesLastExitCode.Template()] = exitCode

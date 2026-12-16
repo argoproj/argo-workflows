@@ -233,10 +233,7 @@ func TestActorArtifactStoresFromElsewhere(t *testing.T) {
 		wf := h.stored()
 		assert.Empty(t, wf.Status.Actors, "no actor is created")
 		step := wf.Status.Nodes.FindByDisplayName("step")
-		if step == nil {
-			assert.Contains(t, wf.Status.Message, want)
-			return
-		}
+		require.NotNil(t, step, wf.Status.Message)
 		assert.Equal(t, wfv1.NodeError, step.Phase)
 		assert.Equal(t, want, step.Message)
 	})

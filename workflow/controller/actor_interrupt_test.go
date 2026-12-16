@@ -89,9 +89,10 @@ status:
 }
 
 // On stop, an actor step whose task is out fails at once, as a pod step
-// does, and the workflow completes. The task leaves the task set, which is
-// the interrupt. The actor is settled, and argo-agent deleted, only after
-// the grace period, so the interrupt reaches the executor.
+// does, and the workflow waits for its final result. The task leaves the
+// task set, which is the interrupt. The actor is settled, and argo-agent
+// deleted, only after the grace period, so the interrupt reaches the
+// executor, or once the executor has reported.
 func TestActorStopFailsHandedOutTask(t *testing.T) {
 	h := newActorHarness(t, keyedSteps)
 	create := h.dispatch("create")
@@ -105,7 +106,7 @@ func TestActorStopFailsHandedOutTask(t *testing.T) {
 	assert.Equal(t, wfv1.NodeFailed, create.Phase, "failed at once")
 	assert.Equal(t, "Stopped with strategy 'Stop'", create.Message, "as a task set node's")
 	assert.False(t, h.offered(create.ID), "the task left the task set: the interrupt")
-	assert.Equal(t, wfv1.WorkflowFailed, h.stored().Status.Phase, "the workflow completes without waiting for the task")
+	assert.Equal(t, wfv1.WorkflowRunning, h.stored().Status.Phase, "the workflow waits for the task's final result")
 	assert.Contains(t, h.stored().Finalizers, common.FinalizerActors)
 	assert.Equal(t, []string{create.ActorTask.ActorName}, h.rt.Actors("default"), "the actor is not touched during the grace period")
 	status, err := h.rt.Status(h.ctx(), h.ref(create.ActorTask.ActorName))
@@ -113,13 +114,14 @@ func TestActorStopFailsHandedOutTask(t *testing.T) {
 	assert.Equal(t, actors.StateRunning, status.State)
 	assert.True(t, h.agentPodKept(), "argo-agent is kept for the interrupt")
 
-	// A late result is ignored.
+	// A late result gives the node its outputs, not its phase or message.
 	h.complete(create.ID, wfv1.NodeSucceeded, "")
 	h.reconcile()
 	create = h.node("create")
 	assert.Equal(t, wfv1.NodeFailed, create.Phase)
 	assert.Equal(t, "Stopped with strategy 'Stop'", create.Message)
-	assert.Nil(t, create.Outputs)
+	assert.Equal(t, &wfv1.Outputs{ExitCode: new("0")}, create.Outputs)
+	assert.Equal(t, wfv1.WorkflowFailed, h.stored().Status.Phase)
 }
 
 func TestActorStopCleansUpAfterGrace(t *testing.T) {

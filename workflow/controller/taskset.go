@@ -58,11 +58,19 @@ func (woc *wfOperationCtx) mergePatchTaskSet(ctx context.Context, patch any, sub
 	return nil
 }
 
+// taskSetNodeEnded reports whether node is an HTTP, plugin or actor node that
+// has ended, so its task leaves the task set. An interrupted actor node has,
+// though it isn't fulfilled while it waits for its task's final result: its
+// task's leaving is the interrupt.
+func taskSetNodeEnded(node *wfv1.NodeStatus) bool {
+	return node.IsTaskSetNode() && node.Phase.Fulfilled(nil)
+}
+
 func (woc *wfOperationCtx) getDeleteTaskAndNodePatch(nodes wfv1.Nodes) (tasksPatch map[string]any, nodesPatch map[string]any) {
 	deletedNode := make(map[string]any)
 	deletedDispatch := make(map[string]any)
 	for _, node := range nodes {
-		if node.IsTaskSetNode() && node.Fulfilled() {
+		if taskSetNodeEnded(&node) {
 			deletedNode[node.ID] = nil
 			if node.Type == wfv1.NodeTypeActor {
 				deletedDispatch[node.ID] = nil
@@ -87,7 +95,7 @@ func (woc *wfOperationCtx) getDeleteTaskAndNodePatch(nodes wfv1.Nodes) (tasksPat
 
 func (woc *wfOperationCtx) markTaskSetNodesError(ctx context.Context, err error) {
 	for _, node := range woc.wf.Status.Nodes {
-		if node.IsTaskSetNode() && !node.Fulfilled() {
+		if node.IsTaskSetNode() && !taskSetNodeEnded(&node) {
 			woc.markNodeError(ctx, node.Name, err)
 		}
 	}
@@ -131,7 +139,7 @@ func (woc *wfOperationCtx) hasTaskSetNodes() bool {
 func (woc *wfOperationCtx) removeCompletedTaskSetStatus(ctx context.Context, nodes wfv1.Nodes) error {
 	// Avoid sending empty patches when there are no completed taskset nodes to remove.
 	if !nodes.Any(func(node wfv1.NodeStatus) bool {
-		return node.IsTaskSetNode() && node.Fulfilled()
+		return taskSetNodeEnded(&node)
 	}) {
 		return nil
 	}

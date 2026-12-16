@@ -1549,6 +1549,9 @@ func FormulateRetryWorkflow(ctx context.Context, wf *wfv1.Workflow, restartSucce
 	if err = refuseActorRerun(wf, plan); err != nil {
 		return nil, nil, err
 	}
+	if err = refuseActorExitHandlerRerun(wf); err != nil {
+		return nil, nil, err
+	}
 	applyResetPlan(ctx, wf, newWf, plan, nil, nil)
 
 	// The pods of deleted nodes, and of the whole onExit subtree, belong to

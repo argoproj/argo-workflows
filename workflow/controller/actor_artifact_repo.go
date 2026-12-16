@@ -118,9 +118,10 @@ func (woc *wfOperationCtx) actorStoreRefusal(what string, bucket wfv1.S3Bucket) 
 	return fmt.Errorf("%s is at the S3 endpoint %s, which actors may not reach: it must be %s", what, rule.HostPort(), allowed)
 }
 
-// actorSubstrateConfig is actors.substrate, or nil.
+// actorSubstrateConfig is the actors.substrate the operation's runtime was
+// built from, or nil.
 func (woc *wfOperationCtx) actorSubstrateConfig() *config.SubstrateConfig {
-	if cfg := woc.controller.Config.Actors; cfg != nil {
+	if cfg := woc.actorSettings.config; cfg != nil {
 		return cfg.Substrate
 	}
 	return nil

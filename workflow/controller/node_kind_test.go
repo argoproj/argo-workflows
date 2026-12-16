@@ -125,10 +125,10 @@ func TestNodeKindDeleteTaskAndNodePatch(t *testing.T) {
 
 // TestNodeKindShutdownAndDeadline pins which unfinished nodes
 // failNodesWithoutCreatedPodsAfterDeadlineOrShutdown fails: on Stop, every
-// HTTP or plugin node and every running suspend node, but not a pod node,
-// which its pod's reconciliation ends; past the workflow deadline, only
-// Pending nodes and running suspend nodes, so a running HTTP or plugin node
-// is left to its agent.
+// HTTP, plugin or actor node and every running suspend node, but not a pod
+// node, which its pod's reconciliation ends; past the workflow deadline,
+// Pending nodes, running suspend nodes and actor nodes, so a running HTTP or
+// plugin node is left to its agent, but a running actor node is not.
 func TestNodeKindShutdownAndDeadline(t *testing.T) {
 	newWoc := func(t *testing.T, shutdown wfv1.ShutdownStrategy) *wfOperationCtx {
 		ctx := logging.TestContext(t.Context())
@@ -143,6 +143,7 @@ func TestNodeKindShutdownAndDeadline(t *testing.T) {
 			"suspend-running": {Type: wfv1.NodeTypeSuspend, Phase: wfv1.NodeRunning},
 			"pod-running":     {Type: wfv1.NodeTypePod, Phase: wfv1.NodeRunning},
 			"pod-pending":     {Type: wfv1.NodeTypePod, Phase: wfv1.NodePending},
+			"actor-running":   {Type: wfv1.NodeTypeActor, Phase: wfv1.NodeRunning},
 		} {
 			node.Name = name
 			node.ID = wf.NodeID(name)
@@ -169,6 +170,7 @@ func TestNodeKindShutdownAndDeadline(t *testing.T) {
 			"suspend-running": wfv1.NodeFailed,
 			"pod-running":     wfv1.NodeRunning,
 			"pod-pending":     wfv1.NodePending,
+			"actor-running":   wfv1.NodeFailed,
 		}, phases(woc))
 		assert.Equal(t, "Stopped with strategy 'Stop'", woc.wf.Status.Nodes[woc.wf.NodeID("http-running")].Message)
 	})
@@ -184,6 +186,7 @@ func TestNodeKindShutdownAndDeadline(t *testing.T) {
 			"suspend-running": wfv1.NodeFailed,
 			"pod-running":     wfv1.NodeRunning,
 			"pod-pending":     wfv1.NodeFailed,
+			"actor-running":   wfv1.NodeFailed,
 		}, phases(woc))
 		assert.Equal(t, common.DeadlineExceededMessage, woc.wf.Status.Nodes[woc.wf.NodeID("pod-pending")].Message)
 	})

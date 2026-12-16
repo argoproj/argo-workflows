@@ -7,10 +7,12 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 )
 
-// An actor step counts towards spec.parallelism and its template's
-// parallelism from when it claims its actor (claimActor), before the actor
-// is created or started, until it ends. Unlike a pod, which runs on its own
-// once created, such a step needs the operations that follow: to start its
+// An actor step counts towards spec.parallelism from when it claims its actor
+// (claimActor), before the actor is created or started, until it ends. Its
+// template's parallelism holds new steps back by every Pending or Running
+// child, so there it counts from when its node is created, as a pod step
+// does. Unlike a pod, which runs on its own once created, a step that has
+// claimed its actor needs the operations that follow: to start its
 // actor, to offer its task, again if the write that offered it failed, and
 // to keep argo-agent's pod. So a limit that is reached holds back every node
 // but those steps and the nodes above them (checkParallelism).
@@ -34,6 +36,8 @@ func (woc *wfOperationCtx) claimActor(rec *wfv1.ActorStatus, node *wfv1.NodeStat
 	if rec.LastNodeID == node.ID && actorInUse(rec) {
 		return
 	}
+	// A workflow argo retry runs again may use an actor it had released.
+	woc.addActorsFinalizer()
 	rec.LastNodeID = node.ID
 	if rec.State != wfv1.ActorCreating {
 		rec.State = wfv1.ActorRunning
@@ -45,9 +49,9 @@ func (woc *wfOperationCtx) claimActor(rec *wfv1.ActorStatus, node *wfv1.NodeStat
 // checkParallelism returns ErrParallelismReached if a limit holds the
 // template back (checkParallelismLimits). An unended node that uses an
 // actor, or that is above one that does, is not held back: it goes on, but
-// every other node beneath it is.
+// every other node beneath it, at any depth, is.
 func (woc *wfOperationCtx) checkParallelism(ctx context.Context, tmpl *wfv1.Template, node *wfv1.NodeStatus, boundaryID string) error {
-	if woc.actorsOnly[boundaryID] && !woc.leadsToActorInUse(node) {
+	if woc.beneathActorsOnly(boundaryID) && !woc.leadsToActorInUse(node) {
 		return ErrParallelismReached
 	}
 	err := woc.checkParallelismLimits(ctx, tmpl, node, boundaryID)
@@ -59,6 +63,25 @@ func (woc *wfOperationCtx) checkParallelism(ctx context.Context, tmpl *wfv1.Temp
 		return nil
 	}
 	return err
+}
+
+// beneathActorsOnly reports whether the DAG or steps node boundaryID, or a
+// node above it, was let through a limit for its actor steps only. A node
+// between the two has no limit of its own to hold its other steps back.
+func (woc *wfOperationCtx) beneathActorsOnly(boundaryID string) bool {
+	if len(woc.actorsOnly) == 0 {
+		return false
+	}
+	node, err := woc.wf.Status.Nodes.Get(boundaryID)
+	if err != nil {
+		return false
+	}
+	for ; node != nil; node = woc.nodeAbove(node) {
+		if woc.actorsOnly[node.ID] {
+			return true
+		}
+	}
+	return false
 }
 
 // leadsToActorInUse reports whether the node has not ended, and is an actor

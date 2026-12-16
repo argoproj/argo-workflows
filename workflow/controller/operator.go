@@ -290,6 +290,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	// The abandon annotation releases a finished workflow's actors without
 	// its execution spec, so it works even when that cannot be resolved.
 	woc.abandonFinishedWorkflowActors(ctx)
+	woc.disownRetriedActors()
 
 	// Set the Execute workflow spec for execution
 	// ExecWF is a runtime execution spec which merged from Wf, WFT and Wfdefault
@@ -601,9 +602,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	// The new actor steps start using their actors now that they are linked
 	// into the node graph.
 	woc.startDeferredActorSteps(ctx)
-	// Hand the unfinished HTTP/Plugin nodes this operation visited to the
-	// agent, unless shutting down. Their results were merged before
-	// reconcileTemplate.
+	// Hand the unfinished HTTP, plugin and actor nodes this operation visited
+	// to the agent, unless shutting down. HTTP and plugin results were merged
+	// before reconcileTemplate.
 	if !woc.execWf.Spec.Shutdown.Enabled() {
 		woc.taskSetReconciliation(ctx)
 	}
@@ -1632,6 +1633,10 @@ func (woc *wfOperationCtx) failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(ct
 			// actor node's failure interrupts its task
 			if node.IsActiveSuspendNode() || node.IsTaskSetNode() {
 				message := fmt.Sprintf("Stopped with strategy '%s'", woc.GetShutdownStrategy())
+				if node.Type == wfv1.NodeTypeActor {
+					woc.interruptActorNode(ctx, &node, message)
+					continue
+				}
 				woc.markNodePhase(ctx, node.Name, wfv1.NodeFailed, message)
 				continue
 			}
@@ -1656,9 +1661,17 @@ func (woc *wfOperationCtx) failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(ct
 			}
 		}
 
-		// fail pending and suspended nodes that are not part of exit handler when exceeding deadline
+		// past the deadline, fail pending and suspended nodes, and actor nodes
+		// in any unfinished phase, that are not part of the exit handler. A
+		// running actor node isn't left to its executor, which enforces the
+		// deadline too: the node fails at once even when the executor or
+		// argo-agent is gone.
 		deadlineExceeded := woc.workflowDeadlineExceeded()
 		if deadlineExceeded && !node.IsPartOfExitHandler(ctx, nodes) && (node.Phase == wfv1.NodePending || node.IsActiveSuspendNode() || node.Type == wfv1.NodeTypeActor) {
+			if node.Type == wfv1.NodeTypeActor {
+				woc.interruptActorNode(ctx, &node, common.DeadlineExceededMessage)
+				continue
+			}
 			woc.markNodePhase(ctx, node.Name, wfv1.NodeFailed, common.DeadlineExceededMessage)
 			continue
 		}

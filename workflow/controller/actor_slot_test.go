@@ -78,8 +78,32 @@ func TestActorCleanupHoldsNoParallelism(t *testing.T) {
 }
 
 // The operation that completes a workflow with actors frees its place in the
-// controller's parallelism, and the workflow's actors are then deleted though
-// the parallelism is full.
+// controller's parallelism, though its actors are not deleted yet.
+func TestActorCompletionFreesParallelism(t *testing.T) {
+	h := newActorHarness(t, keyedSteps, func(c *WorkflowController) { c.Config.Parallelism = 1 })
+	throttler := h.controller.throttler
+	throttler.Add("default/actors", 0, time.Now())
+	require.True(t, throttler.Admit("default/actors"))
+	throttler.Add("default/waiting", 0, time.Now())
+	h.runStep("create")
+	join := h.dispatch("join")
+	h.handOut(join.ID)
+	h.complete(join.ID, wfv1.NodeSucceeded, "")
+	require.False(t, throttler.Admit("default/waiting"))
+
+	h.gate.setOpen(true)
+	require.Eventually(t, func() bool {
+		// The test's informer follows no writes.
+		require.NoError(t, h.controller.wfInformer.GetIndexer().Update(unstructuredWorkflow(t, h.stored())))
+		h.controller.wfQueue.Add("default/actors")
+		return h.controller.processNextItem(h.ctx()) && h.stored().Status.Fulfilled()
+	}, 10*time.Second, time.Millisecond)
+	assert.True(t, throttler.Admit("default/waiting"), "the completed workflow's place is free")
+	assert.Contains(t, h.stored().Finalizers, common.FinalizerActors, "its actors are yet to be deleted")
+}
+
+// A completed workflow's actors are deleted though the controller's
+// parallelism is full.
 func TestActorCleanupAtFullParallelism(t *testing.T) {
 	h := newActorHarness(t, `
 metadata:
