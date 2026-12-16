@@ -5,6 +5,7 @@ import (
 
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/reference"
 
 	"github.com/stretchr/testify/assert"
@@ -49,11 +50,21 @@ func TestCustomEventAggregatorFuncWithAnnotations(t *testing.T) {
 }
 
 // TestRecorderSchemeResolvesArgoTypes guards that the recorder scheme can build an object
-// reference for an Argo CRD that carries no TypeMeta (as typed-client results do). The default
-// client-go scheme cannot, which silently drops events on such objects.
+// reference for Argo CRDs that carry no TypeMeta, as objects returned by the typed clients do.
+// The default client-go scheme cannot, which silently drops events on such objects.
 func TestRecorderSchemeResolvesArgoTypes(t *testing.T) {
-	wf := &wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{Name: "wf", Namespace: "argo"}}
-	ref, err := reference.GetReference(recorderScheme, wf)
-	require.NoError(t, err)
-	assert.Equal(t, "Workflow", ref.Kind)
+	meta := metav1.ObjectMeta{Name: "x", Namespace: "argo"}
+	for _, tt := range []struct {
+		kind string
+		obj  runtime.Object
+	}{
+		{"Workflow", &wfv1.Workflow{ObjectMeta: meta}},
+		{"WorkflowAction", &wfv1.WorkflowAction{ObjectMeta: meta}},
+	} {
+		t.Run(tt.kind, func(t *testing.T) {
+			ref, err := reference.GetReference(recorderScheme, tt.obj)
+			require.NoError(t, err)
+			assert.Equal(t, tt.kind, ref.Kind)
+		})
+	}
 }
