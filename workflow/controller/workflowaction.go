@@ -125,16 +125,18 @@ func (wfc *WorkflowController) processNextActionItem(ctx context.Context) bool {
 	if !ok {
 		return true
 	}
+	// WAL recovery first: an already-applied action must succeed even if the workflow since
+	// completed, and whatever UID it names: a retry that recreated an archived workflow is recorded
+	// on the new one, and names the old.
+	if applied, _, _ := unstructured.NestedStringSlice(un.Object, "status", "appliedActions"); slices.Contains(applied, string(a.UID)) {
+		wfc.recordActionOutcome(ctx, a, wfv1.WorkflowActionSucceeded, "", "")
+		return true
+	}
 	// A pinned UID that no longer matches means the named workflow was recreated: the intended
 	// target is gone, so fail rather than act on its replacement.
 	if !actionTargets(a, un.GetUID()) {
 		log.Info(ctx, "Failing workflow action: target workflow UID mismatch")
 		wfc.failActionUIDMismatch(ctx, a, un.GetUID())
-		return true
-	}
-	// WAL recovery first: an already-applied action must succeed even if the workflow since completed
-	if applied, _, _ := unstructured.NestedStringSlice(un.Object, "status", "appliedActions"); slices.Contains(applied, string(a.UID)) {
-		wfc.recordActionOutcome(ctx, a, wfv1.WorkflowActionSucceeded, "", "")
 		return true
 	}
 	if common.UnstructuredHasCompletedLabel(un) {
@@ -158,11 +160,11 @@ func (wfc *WorkflowController) settlePendingActions(ctx context.Context, un *uns
 	applied, _, _ := unstructured.NestedStringSlice(un.Object, "status", "appliedActions")
 	replaced := wfc.nameReplaced(un)
 	for _, a := range wfc.pendingActionsFor(un.GetNamespace(), un.GetName()) {
-		if !actionTargets(a, un.GetUID()) || (replaced && a.Spec.WorkflowRef.UID == "") {
-			continue
-		}
 		if slices.Contains(applied, string(a.UID)) {
 			wfc.recordActionOutcome(ctx, a, wfv1.WorkflowActionSucceeded, "", "")
+			continue
+		}
+		if !actionTargets(a, un.GetUID()) || (replaced && a.Spec.WorkflowRef.UID == "") {
 			continue
 		}
 		message := completedWorkflowMessage(a)
@@ -356,14 +358,14 @@ func (woc *wfOperationCtx) actionReconciliation(ctx context.Context) {
 	}
 	woc.pruneAppliedActions(actions)
 	for _, a := range actions {
-		if !actionTargets(a, woc.wf.UID) {
-			// the binder normally fails these first, but this workflow may reconcile before it does
-			woc.controller.failActionUIDMismatch(ctx, a, woc.wf.UID)
-			continue
-		}
 		if slices.Contains(woc.wf.Status.AppliedActions, string(a.UID)) {
 			// crash recovery: the effect is already persisted, only the action status is missing
 			woc.pendingActionResults = append(woc.pendingActionResults, actionResult{action: a, phase: wfv1.WorkflowActionSucceeded})
+			continue
+		}
+		if !actionTargets(a, woc.wf.UID) {
+			// the binder normally fails these first, but this workflow may reconcile before it does
+			woc.controller.failActionUIDMismatch(ctx, a, woc.wf.UID)
 			continue
 		}
 		if woc.wf.Status.Fulfilled() {

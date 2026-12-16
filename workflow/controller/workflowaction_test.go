@@ -1956,3 +1956,39 @@ func TestActionReconciliationSetInvalid(t *testing.T) {
 		})
 	}
 }
+
+// An action recorded in a workflow's appliedActions took effect on that workflow, whatever UID it
+// names: a Retry that recreated an archived workflow names the archived one's UID, not the new one.
+func TestAppliedActionSucceedsDespiteUIDMismatch(t *testing.T) {
+	setup := func(t *testing.T) (context.Context, *WorkflowController, *wfv1.Workflow) {
+		t.Helper()
+		ctx := logging.TestContext(t.Context())
+		wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+		wf.UID = "new-uid"
+		wf.Status.AppliedActions = []string{"uid-x"}
+		cancel, wfc := newController(ctx, wf, newTestAction("x", "suspend", wfv1.ActionTypeTerminate, func(a *wfv1.WorkflowAction) {
+			a.Spec.WorkflowRef.UID = "old-uid"
+		}))
+		t.Cleanup(cancel)
+		return ctx, wfc, wf
+	}
+	t.Run("Binder", func(t *testing.T) {
+		ctx, wfc, _ := setup(t)
+		require.True(t, wfc.processNextActionItem(ctx))
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, wfc, "x").Status.Phase)
+	})
+	t.Run("Drain", func(t *testing.T) {
+		ctx, wfc, wf := setup(t)
+		woc := newWorkflowOperationCtx(ctx, wf, wfc)
+		woc.operate(ctx)
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, wfc, "x").Status.Phase)
+		assert.Empty(t, woc.wf.Status.Shutdown, "the action is not applied again")
+	})
+	t.Run("Settle", func(t *testing.T) {
+		ctx, wfc, wf := setup(t)
+		un, err := util.ToUnstructured(wf)
+		require.NoError(t, err)
+		wfc.settlePendingActions(ctx, un, wfv1.WorkflowActionReasonWorkflowNotFound)
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, wfc, "x").Status.Phase)
+	})
+}
