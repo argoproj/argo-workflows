@@ -3397,12 +3397,12 @@ func (woc *wfOperationCtx) markNodeWaitingForLock(ctx context.Context, nodeName 
 	return node, nil
 }
 
-// failOpenGroups fails every StepGroup and TaskGroup node of the boundary
+// failOpenGroups fails every StepGroup, TaskGroup and Retry node of the boundary
 // that is still open when failFast ends it: they only group other nodes and
 // are never otherwise assessed once the boundary itself is marked Failed.
 func (woc *wfOperationCtx) failOpenGroups(ctx context.Context, boundaryID, message string) {
 	for _, node := range woc.wf.Status.Nodes {
-		if node.BoundaryID == boundaryID && (node.Type == wfv1.NodeTypeStepGroup || node.Type == wfv1.NodeTypeTaskGroup) && !node.Fulfilled() {
+		if node.BoundaryID == boundaryID && (node.Type == wfv1.NodeTypeStepGroup || node.Type == wfv1.NodeTypeTaskGroup || node.Type == wfv1.NodeTypeRetry) && !node.Fulfilled() {
 			woc.markNodePhase(ctx, node.Name, wfv1.NodeFailed, message)
 		}
 	}
