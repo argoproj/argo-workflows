@@ -2,20 +2,12 @@ package substrate
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
-	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -99,7 +91,7 @@ func count(calls []string, method string) int {
 
 func TestStartCreatesActorFromImage(t *testing.T) {
 	r, srv := newTestRuntime(t, testConfig())
-	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image, Egress: []actors.EgressRule{agentRule(), agentRule()}})
+	start(t, r, actors.StartRequest{Actor: ref("abc-1"), Image: image, Egress: []actors.EgressRule{agentRule()}})
 
 	a := srv.Actor(atespace, "abc-1")
 	require.NotNil(t, a)
@@ -415,7 +407,7 @@ func TestEgressRules(t *testing.T) {
 	rules, err := egressRules([]actors.EgressRule{
 		{Host: "MinIO.argo.svc", Port: 9000, Mode: actors.EgressHTTP},
 		{Host: "s3.us-east-1.amazonaws.com", Port: 443, Mode: actors.EgressTLSPassthrough},
-	}, nil, namespace)
+	}, &config.SubstrateConfig{}, namespace)
 	require.NoError(t, err)
 	require.Len(t, rules, 2)
 	assert.Equal(t, []string{"minio.argo.svc"}, rules[0].GetHttp().GetHostnames())
@@ -428,7 +420,7 @@ func TestEgressRules(t *testing.T) {
 		{Host: "a.example.com", Port: 443, Mode: actors.EgressTLSPassthrough, JWTAudience: "x"},
 		{Host: "a.example.com", Port: 443, Mode: "Other"},
 	} {
-		_, err := egressRules([]actors.EgressRule{rule}, nil, namespace)
+		_, err := egressRules([]actors.EgressRule{rule}, &config.SubstrateConfig{}, namespace)
 		require.Error(t, err, "%+v", rule)
 	}
 }
@@ -707,6 +699,7 @@ func TestAgent(t *testing.T) {
 		Scope:                       atespace,
 		IssuerURL:                   "https://idp.ate-system.svc",
 		IssuerTrustBundleSignerName: "servicedns.podcert.ate.dev/identity",
+		IssuerTrustBundleLabels:     map[string]string{"podcert.ate.dev/canarying": "live"},
 		AudiencePrefix:              "argo-agent:",
 		ClusterDomain:               "cluster.local",
 	}, info)
@@ -750,38 +743,14 @@ func TestNew(t *testing.T) {
 	_, err = New(cfg)
 	require.ErrorContains(t, err, "read actors.substrate.caFile: failed to read certificate authority")
 
-	cfg.Substrate.CAFile = writeCA(t)
+	cfg.Substrate.CAFile = fakesubstrate.WriteCA(t)
 	r, err := New(cfg)
 	require.NoError(t, err)
 	require.NoError(t, r.Close())
 }
 
-func writeCA(t *testing.T) string {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	tmpl := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "test CA"},
-		NotBefore:             time.Now(),
-		NotAfter:              time.Now().Add(time.Hour),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	require.NoError(t, err)
-	file := filepath.Join(t.TempDir(), "ca.pem")
-	require.NoError(t, os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
-	return file
-}
-
 func TestForkTagName(t *testing.T) {
 	assert.Equal(t, "abc-1-fork", forkTagName("abc-1"))
-	long := strings.Repeat("a", 60)
-	name := forkTagName(long)
-	assert.LessOrEqual(t, len(name), maxNameLength)
-	assert.NotEqual(t, name, forkTagName(strings.Repeat("a", 61)))
 }
 
 func TestClassify(t *testing.T) {

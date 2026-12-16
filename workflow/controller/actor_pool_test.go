@@ -21,28 +21,32 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors/fake"
+	"github.com/argoproj/argo-workflows/v4/workflow/controller/actorcalls"
 	wfutil "github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
-// actorPoolSubmitted counts the calls the controller's actor pool was asked
-// to make.
-func actorPoolSubmitted(controller *WorkflowController) int {
+// actorPoolOutstanding counts the calls of the controller's actor pool that
+// are queued or in flight.
+func actorPoolOutstanding(controller *WorkflowController) int {
 	pool := controller.actorRuntime.currentPool()
 	if pool == nil {
 		return 0
 	}
-	return pool.Submitted()
+	return pool.Outstanding()
+}
+
+// currentPool is the pool, nil without a runtime.
+func (h *actorRuntimeHolder) currentPool() *actorcalls.Pool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.pool
 }
 
 // waitActorPool waits until every call the controller's actor pool was asked
 // to make has returned.
 func waitActorPool(t *testing.T, controller *WorkflowController) {
 	t.Helper()
-	pool := controller.actorRuntime.currentPool()
-	if pool == nil {
-		return
-	}
-	require.Eventually(t, func() bool { return pool.Outstanding() == 0 }, 10*time.Second, time.Millisecond, "the actor pool's calls return")
+	require.Eventually(t, func() bool { return actorPoolOutstanding(controller) == 0 }, 10*time.Second, time.Millisecond, "the actor pool's calls return")
 }
 
 // gatedRuntime is a runtime whose calls to Agent Substrate, every call but
@@ -294,20 +298,19 @@ spec:
 func TestActorPoolOneCallPerActor(t *testing.T) {
 	h := newActorHarness(t, ownSteps(1), pollHourly)
 	h.readyForStarts()
-	submitted := actorPoolSubmitted(h.controller)
 	h.reconcileOnce()
-	require.Equal(t, submitted+1, actorPoolSubmitted(h.controller))
+	require.Equal(t, 1, actorPoolOutstanding(h.controller))
 	assert.Equal(t, "the actor is starting", h.node("a0").Message)
 	for range 3 {
 		h.reconcileOnce()
-		assert.Equal(t, submitted+1, actorPoolSubmitted(h.controller), "no other call while the start is out")
+		assert.Equal(t, 1, actorPoolOutstanding(h.controller), "no other call while the start is out")
 		assert.Equal(t, "the actor is starting", h.node("a0").Message)
 	}
 
 	// Another call for the actor, here the step being stopped, waits too.
 	h.shutdown(wfv1.ShutdownStrategyStop)
 	h.reconcileOnce()
-	assert.Equal(t, submitted+1, actorPoolSubmitted(h.controller), "the delete waits for the start")
+	assert.Equal(t, 1, actorPoolOutstanding(h.controller), "the delete waits for the start")
 	assert.Zero(t, countStarts(h.rt))
 
 	h.runCalls()
@@ -385,13 +388,13 @@ func TestActorPoolRecordPersistedBeforeStart(t *testing.T) {
 	h.reconcileOnce()
 	failUpdates.Store(false)
 	require.Empty(t, h.stored().Status.Actors, "the record was not persisted")
-	assert.Zero(t, actorPoolSubmitted(h.controller), "so the actor is not started")
+	assert.Zero(t, actorPoolOutstanding(h.controller), "so the actor is not started")
 
 	for range 6 {
 		recorded := len(h.stored().Status.Actors) > 0
-		before := actorPoolSubmitted(h.controller)
+		h.runCalls()
 		h.reconcileOnce()
-		if actorPoolSubmitted(h.controller) > before {
+		if actorPoolOutstanding(h.controller) > 0 {
 			assert.True(t, recorded, "the operation that creates the actor found its record persisted")
 			h.runCalls()
 			h.reconcileOnce()
@@ -421,7 +424,8 @@ func TestActorPoolOnlyWithRuntime(t *testing.T) {
 	require.NotNil(t, pool)
 	controller.SetActorRuntime(ctx, nil, ActorSettings{})
 	assert.Nil(t, controller.actorRuntime.currentPool())
-	assert.True(t, pool.Stopped(), "the replaced runtime's pool is stopped")
+	_, err := actorcalls.NewCaller(pool, "default/wf").Status("node", actors.ActorRef{Namespace: "default", Name: "a"})
+	require.ErrorContains(t, err, "the actor runtime is being replaced", "the replaced runtime's pool is stopped")
 	calls, _ = controller.actorRuntime.forOperation(ctx, "default/wf")
 	assert.Nil(t, calls)
 	assert.Nil(t, controller.actorRuntime.currentPool())

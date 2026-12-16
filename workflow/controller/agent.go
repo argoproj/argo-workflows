@@ -185,7 +185,7 @@ func (woc *wfOperationCtx) createAgentPod(ctx context.Context) (*apiv1.Pod, erro
 		return pod, nil
 	}
 
-	if woc.actorAgent == nil && woc.hasActorTemplates() {
+	if woc.actorAgent == nil && woc.anyTemplate(isActorTemplate) {
 		// The agent pod of a workflow with actor templates serves actors
 		// from creation, as the pod fields that make it reachable cannot
 		// change. Without a runtime, or a mapped namespace, its actor steps
@@ -464,10 +464,6 @@ const (
 	agentActorIssuerVolumeName = "actor-issuer-ca"
 	agentActorIssuerMountPath  = "/var/run/argo-actor-issuer"
 	agentActorIssuerFile       = "ca.pem"
-	// substrateTrustBundleLabel, set to substrateTrustBundleLive, selects
-	// the ClusterTrustBundles of an Agent Substrate signer that are in use.
-	substrateTrustBundleLabel = "podcert.ate.dev/canarying"
-	substrateTrustBundleLive  = "live"
 )
 
 // agentServesActors reports whether the agent pod was made to serve actors.
@@ -475,21 +471,23 @@ func agentServesActors(pod *apiv1.Pod) bool {
 	return pod.Labels[common.LabelKeyActorAgent] == "true"
 }
 
-// hasActorTemplates reports whether the workflow has an actor template, of
+// anyTemplate reports whether pred is true of a template of the workflow, of
 // its own or stored from a template reference.
-func (woc *wfOperationCtx) hasActorTemplates() bool {
+func (woc *wfOperationCtx) anyTemplate(pred func(*wfv1.Template) bool) bool {
 	for _, t := range woc.execWf.Spec.Templates {
-		if t.Actor != nil {
+		if pred(&t) {
 			return true
 		}
 	}
 	for _, t := range woc.wf.Status.StoredTemplates {
-		if t.Actor != nil {
+		if pred(&t) {
 			return true
 		}
 	}
 	return false
 }
+
+func isActorTemplate(t *wfv1.Template) bool { return t.Actor != nil }
 
 // serveActors makes argo-agent's main container ctr serve the workflow's
 // actors as info says: the actor port, the flags of `argoexec agent main`,
@@ -529,10 +527,8 @@ func (woc *wfOperationCtx) serveActors(ctr *apiv1.Container, info actors.AgentIn
 			Projected: &apiv1.ProjectedVolumeSource{
 				Sources: []apiv1.VolumeProjection{{
 					ClusterTrustBundle: &apiv1.ClusterTrustBundleProjection{
-						SignerName: new(info.IssuerTrustBundleSignerName),
-						// The live bundles of the signer, as Agent
-						// Substrate's own pods select them.
-						LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{substrateTrustBundleLabel: substrateTrustBundleLive}},
+						SignerName:    new(info.IssuerTrustBundleSignerName),
+						LabelSelector: &metav1.LabelSelector{MatchLabels: info.IssuerTrustBundleLabels},
 						Path:          agentActorIssuerFile,
 					},
 				}},

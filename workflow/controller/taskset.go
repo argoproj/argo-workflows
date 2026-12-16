@@ -194,7 +194,7 @@ func (woc *wfOperationCtx) taskSetResultReconciliation(ctx context.Context) {
 	}
 }
 
-// taskSetReconciliation hands the unfinished HTTP and plugin nodes this
+// taskSetReconciliation hands the unfinished HTTP, plugin and actor nodes this
 // operation visited (woc.taskSet) to the agent: it writes them to the
 // WorkflowTaskSet and makes sure the agent pod exists. It runs after
 // reconcileTemplate, which creates the new ones.
@@ -223,12 +223,12 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 	if err != nil {
 		return false
 	}
-	// If this node is of type HTTP, it will need an HTTP reconciliation
+	// An HTTP, plugin or actor node needs a task set reconciliation.
 	if node.IsTaskSetNode() {
 		return true
 	}
 	for _, child := range node.Children {
-		// If any of the node's children need an HTTP reconciliation, the parent node will also need one
+		// If any of the node's children need a task set reconciliation, the parent node will also need one
 		childNodeName, err := woc.wf.Status.Nodes.GetName(child)
 		if err != nil {
 			woc.log.WithField("nodeID", child).Error(ctx, "was unable to get child node name for nodeID")
@@ -238,7 +238,7 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 			return true
 		}
 	}
-	// If neither of the children need one -- or if there are no children -- no HTTP reconciliation is needed.
+	// If neither of the children need one -- or if there are no children -- no task set reconciliation is needed.
 	return false
 }
 

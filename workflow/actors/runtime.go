@@ -41,9 +41,8 @@ type Runtime interface {
 	// generation of its snapshot, which is at least 1, and whether that
 	// snapshot is stored yet. An actor suspended outside Argo may hold a
 	// snapshot that is still being uploaded: call it again until stored is
-	// true. Revert later restores
-	// that snapshot. Checkpointing an actor that is suspended and stored
-	// costs nothing.
+	// true. Revert later restores that snapshot. Checkpointing an actor that
+	// is suspended and stored costs nothing.
 	Checkpoint(ctx context.Context, ref ActorRef) (generation int64, stored bool, err error)
 	// Revert discards everything a running, crashed or suspended actor did
 	// since its durable snapshot and leaves it suspended at that snapshot. It
@@ -104,8 +103,9 @@ type StartRequest struct {
 	// while the argo-agent its executor calls on resuming starts, so that
 	// building the actor's first snapshot overlaps the pod's start.
 	Prepare bool
-	// Egress is written as the actor's egress policy when the actor is
-	// created, and never changed afterwards.
+	// Egress is written as the actor's egress policy before the actor first
+	// runs, and never changed afterwards. A Start with Prepare doesn't write
+	// it.
 	Egress []EgressRule
 	// Pool names the worker pool an actor created from Image runs on (PoolOf),
 	// or is empty for the namespace's default. A fork runs where its
@@ -142,7 +142,8 @@ const (
 
 // StartResult is the outcome of a Start that returned no error.
 type StartResult struct {
-	// Ready is true once the actor runs and its executor answers.
+	// Ready is true once the actor runs and its executor answers, or, for a
+	// Start with Prepare, once the actor exists.
 	Ready bool
 	// Message says what a not-ready actor waits for, for the node message.
 	Message string
@@ -186,6 +187,9 @@ type AgentInfo struct {
 	// IssuerTrustBundleSignerName names the ClusterTrustBundle signer that
 	// holds the issuer's CA.
 	IssuerTrustBundleSignerName string
+	// IssuerTrustBundleLabels select, by label, the signer's
+	// ClusterTrustBundles that are in use.
+	IssuerTrustBundleLabels map[string]string
 	// AudiencePrefix, followed by the workflow UID, is the JWT audience
 	// argo-agent accepts.
 	AudiencePrefix string
@@ -207,6 +211,16 @@ const AgentService = "argo-agents"
 func AgentHost(agent, namespace, clusterDomain string) string {
 	return agent + "." + AgentService + "." + namespace + ".svc." + clusterDomain
 }
+
+// ReadyzPath is served by the actor's executor (argoexec actor): 200 OK once
+// it takes tasks. It is the actor's wake-up probe.
+const ReadyzPath = "/readyz"
+
+// AgentKeyPlaceholder marks, in the argo-agent URL the executor is given, where
+// the agent key goes: the actor's name up to its first hyphen. The
+// controller names every actor of a workflow <agent key>-<suffix>, and the
+// workflow's argo-agent has hostname <agent key> (AgentHost).
+const AgentKeyPlaceholder = "{agentKey}"
 
 var (
 	// ErrNotFound means the actor does not exist.

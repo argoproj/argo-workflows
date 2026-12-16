@@ -271,14 +271,14 @@ func TestCheckImageDigest(t *testing.T) {
 	require.Error(t, CheckImageDigest("python@sha256:abc"))
 }
 
-func TestSubstrateConfigHasEgressRule(t *testing.T) {
+func TestSubstrateConfigEgressRuleFor(t *testing.T) {
 	c := &SubstrateConfig{Egress: []SubstrateEgressRule{{Host: "minio.example.com"}}}
-	assert.True(t, c.HasEgressRule("minio.example.com", 443))
-	assert.True(t, c.HasEgressRule("MinIO.Example.com", 443), "hosts compare case-insensitively")
-	assert.False(t, c.HasEgressRule("minio.example.com", 9000), "admin rules are for port 443 only")
-	assert.False(t, c.HasEgressRule("other.example.com", 443))
+	assert.Same(t, &c.Egress[0], c.EgressRuleFor("minio.example.com", 443))
+	assert.Same(t, &c.Egress[0], c.EgressRuleFor("MinIO.Example.com", 443), "hosts compare case-insensitively")
+	assert.Nil(t, c.EgressRuleFor("minio.example.com", 9000), "admin rules are for port 443 only")
+	assert.Nil(t, c.EgressRuleFor("other.example.com", 443))
 	var none *SubstrateConfig
-	assert.False(t, none.HasEgressRule("minio.example.com", 443))
+	assert.Nil(t, none.EgressRuleFor("minio.example.com", 443))
 }
 
 func TestActorLimitsSize(t *testing.T) {

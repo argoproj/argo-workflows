@@ -83,7 +83,7 @@ func TestActorAgentPod(t *testing.T) {
 	assert.Equal(t, &apiv1.ProjectedVolumeSource{Sources: []apiv1.VolumeProjection{{
 		ClusterTrustBundle: &apiv1.ClusterTrustBundleProjection{
 			SignerName:    new("fake.invalid/issuer"),
-			LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"podcert.ate.dev/canarying": "live"}},
+			LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"fake.invalid/state": "live"}},
 			Path:          "ca.pem",
 		},
 	}}}, pod.Spec.Volumes[i].Projected)

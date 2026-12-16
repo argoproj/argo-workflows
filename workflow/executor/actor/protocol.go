@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 )
 
 // Headers every request to argo-agent carries.
@@ -68,9 +69,8 @@ const (
 	NodeIDPlaceholder = "{nodeID}"
 )
 
-// ReadyzPath is served by the executor itself, on its listen address: 200
-// OK once it is taking tasks. It is the actor's wake-up probe.
-const ReadyzPath = "/readyz"
+// ReadyzPath is served by the executor itself, on its listen address.
+const ReadyzPath = actors.ReadyzPath
 
 // Task is one task argo-agent hands an actor: the template to run, and
 // the per-task values a pod's executor would read from its environment

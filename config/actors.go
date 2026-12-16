@@ -60,7 +60,7 @@ type SubstrateConfig struct {
 	TokenFile string `json:"tokenFile,omitempty"`
 
 	// CallTimeout is the longest the workflow controller waits for an answer to a call to the control API: a call that an Agent Substrate that cannot be reached, or does not answer, leaves unanswered then fails, and the actor step stays Pending and is retried with backoff.
-	// A call that resumes an actor may take up to 40s, or CallTimeout if longer, and one that waits for a snapshot to be stored, to fork or checkpoint an actor, up to 10m.
+	// A call that resumes an actor may take up to 40s, or CallTimeout if longer, and one that waits for a snapshot to be stored, to suspend, checkpoint or fork an actor, up to 10m.
 	// It must be more than 0 and at most 1m.
 	// Default is 10s.
 	CallTimeout *metav1.Duration `json:"callTimeout,omitempty"`
@@ -103,7 +103,8 @@ type SubstrateConfig struct {
 	// Namespaces sets where the actors of the namespaces listed run.
 	Namespaces map[string]SubstrateNamespace `json:"namespaces,omitempty"`
 
-	// Egress lets every actor reach these hosts over HTTPS on port 443, besides argo-agent and its artifact stores.
+	// Egress lets every actor reach these hosts over HTTPS on port 443, besides argo-agent and the artifact repository's S3 store.
+	// An actor step's artifacts may be in an S3 store other than the artifact repository's only if its host is listed here.
 	// The egress gateway intercepts the TLS connection, so actors trust its certificate authority: the gateway's and the public trust bundles are mounted into every actor, and SSL_CERT_FILE points at them.
 	// A rule can put a credential from a Secret in the workflow's namespace in a request header, which Agent Substrate's credential provider reads; the credential never enters the actor.
 	// An actor's egress is fixed when it first runs.
@@ -210,15 +211,19 @@ func (c *SubstrateConfig) workerPoolsHint(namespace string) string {
 	return fmt.Sprintf("namespace %q may use %s", namespace, strings.Join(pools, ", "))
 }
 
-// HasEgressRule reports whether an actors.substrate.egress rule decides
-// host and port: its host, compared case-insensitively, on AdminEgressPort.
-// Agent Substrate lets only one rule decide a host and port, so no other
-// rule may be written for them.
-func (c *SubstrateConfig) HasEgressRule(host string, port int32) bool {
+// EgressRuleFor returns the actors.substrate.egress rule that decides host
+// and port, or nil: the rule of that host, compared case-insensitively, if
+// the port is AdminEgressPort. Agent Substrate lets only one rule decide a
+// host and port, so no other rule may be written for them.
+func (c *SubstrateConfig) EgressRuleFor(host string, port int32) *SubstrateEgressRule {
 	if c == nil || port != AdminEgressPort {
-		return false
+		return nil
 	}
-	return slices.ContainsFunc(c.Egress, func(r SubstrateEgressRule) bool { return strings.EqualFold(r.Host, host) })
+	i := slices.IndexFunc(c.Egress, func(r SubstrateEgressRule) bool { return strings.EqualFold(r.Host, host) })
+	if i < 0 {
+		return nil
+	}
+	return &c.Egress[i]
 }
 
 const (
@@ -277,10 +282,7 @@ const defaultEgressCredentialHeader = "Authorization"
 
 // GetHeader returns the credential's header name, or its default.
 func (c *SubstrateEgressCredential) GetHeader() string {
-	if c.Header == "" {
-		return defaultEgressCredentialHeader
-	}
-	return c.Header
+	return cmp.Or(c.Header, defaultEgressCredentialHeader)
 }
 
 // SubstrateSecretKeyRef names a key of a Secret in the workflow's namespace.
@@ -401,10 +403,7 @@ func (c *SubstrateConfig) GetCallTimeout() time.Duration {
 
 // GetClusterDomain returns the configured cluster domain or its default.
 func (c *SubstrateConfig) GetClusterDomain() string {
-	if c.ClusterDomain == "" {
-		return defaultSubstrateClusterDomain
-	}
-	return c.ClusterDomain
+	return cmp.Or(c.ClusterDomain, defaultSubstrateClusterDomain)
 }
 
 // For returns the limits of a namespace: its own max laid over Max, key by

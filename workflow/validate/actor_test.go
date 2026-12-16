@@ -1,6 +1,7 @@
 package validate
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -178,7 +179,7 @@ func TestActorFieldPolicyCoversEveryField(t *testing.T) {
 			require.NotEmpty(t, name, "%s.%s has no JSON name", typ.Name(), f.Name)
 			key := typ.Name() + "." + name
 			fields[key] = true
-			assert.Contains(t, actorFieldPolicies, key, "%s has no actor field policy: add it to actorFieldPolicies in actor_fields.go", key)
+			assert.Contains(t, actorFieldPolicies, key, "%s has no actor field policy: add it to actorFieldPolicies in actor_fields_test.go", key)
 		}
 	}
 	for key := range actorFieldPolicies {
@@ -207,6 +208,12 @@ func TestActorPolicyCases(t *testing.T) {
 			assert.ErrorContains(t, validateActor(t, wf, nil, submitOpts()), c.err)
 		})
 	}
+}
+
+// TestActorPodFields checks that validation refuses the fields whose policy is
+// rulePodField, and no others, as pod fields.
+func TestActorPodFields(t *testing.T) {
+	assert.ElementsMatch(t, policyFields("Template", rulePodField), slices.Collect(maps.Keys(actorPodFields)))
 }
 
 // TestActorTemplateRejectedFields sets each pod field on an actor template.

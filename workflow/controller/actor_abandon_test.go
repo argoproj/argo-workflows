@@ -76,7 +76,7 @@ func TestActorsAbandon(t *testing.T) {
 	wf := h.stored()
 	assert.NotContains(t, wf.Finalizers, common.FinalizerActors)
 	assert.False(t, reconciliationNeeded(wf))
-	assert.Equal(t, wfv1.ActorSuspended, wf.Status.Actors[0].State, "the record is left as it was")
+	assert.Equal(t, wfv1.ActorRunning, wf.Status.Actors[0].State, "the record is left as it was")
 	assert.Equal(t, []string{name}, h.rt.Actors("default"), "the actor is left in the runtime")
 	assert.Equal(t, `Warning ActorsAbandoned workflows.argoproj.io/actors-abandon is "true": removed the workflows.argoproj.io/actors finalizer and left 1 actors in the actor runtime, to be deleted there: argo-default/`+name, eventWithReason(h.events(), "ActorsAbandoned"))
 }

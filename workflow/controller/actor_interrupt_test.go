@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apiv1 "k8s.io/api/core/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -115,7 +116,10 @@ func TestActorStopFailsHandedOutTask(t *testing.T) {
 	// A late result is ignored.
 	h.complete(create.ID, wfv1.NodeSucceeded, "")
 	h.reconcile()
-	assert.Equal(t, wfv1.NodeFailed, h.node("create").Phase)
+	create = h.node("create")
+	assert.Equal(t, wfv1.NodeFailed, create.Phase)
+	assert.Equal(t, "Stopped with strategy 'Stop'", create.Message)
+	assert.Nil(t, create.Outputs)
 }
 
 func TestActorStopCleansUpAfterGrace(t *testing.T) {
@@ -272,7 +276,7 @@ func TestActorWorkflowDeadlineFails(t *testing.T) {
 }
 
 func TestActorBackstop(t *testing.T) {
-	defaults := actorSettingsFromConfig(nil)
+	defaults := actorSettingsFromConfig(nil).withDefaults()
 	grace := defaults.gracePeriod + defaults.backstopSlack
 	t.Run("Deadline", func(t *testing.T) {
 		h := newActorHarness(t, keyedSteps)
@@ -328,4 +332,52 @@ func TestActorExecutorDeadlineResult(t *testing.T) {
 	join := h.dispatch("join")
 	require.NotNil(t, join.ActorTask, join.Message)
 	assert.Equal(t, create.ActorTask.ActorName, join.ActorTask.ActorName)
+}
+
+// An actor step that a stop, a terminate or the workflow deadline ends has
+// the resources duration of the time its actor was its own, as one its own
+// result ends.
+func TestActorInterruptedStepResourcesDuration(t *testing.T) {
+	for name, end := range map[string]func(wf *wfv1.Workflow){
+		"stop":      func(wf *wfv1.Workflow) { wf.Spec.Shutdown = wfv1.ShutdownStrategyStop },
+		"terminate": func(wf *wfv1.Workflow) { wf.Spec.Shutdown = wfv1.ShutdownStrategyTerminate },
+		"deadline": func(wf *wfv1.Workflow) {
+			wf.Spec.ActiveDeadlineSeconds = new(int64(1))
+			wf.Status.StartedAt = metav1.NewTime(time.Now().Add(-time.Hour))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newActorHarness(t, keyedSteps)
+			create := h.dispatch("create")
+			h.handOut(create.ID)
+			h.reconcile()
+			h.updateStored(func(wf *wfv1.Workflow) {
+				n := wf.Status.Nodes[create.ID]
+				n.ActorTask.DispatchedAt = metav1.NewTime(time.Now().Add(-100 * time.Second))
+				wf.Status.Nodes[create.ID] = n
+				end(wf)
+			})
+			h.reconcile()
+			create = h.node("create")
+			require.Equal(t, wfv1.NodeFailed, create.Phase)
+			assert.InDelta(t, 100, int64(create.ResourcesDuration[apiv1.ResourceCPU]), 5, "1 CPU, the default, for 100s")
+			assert.InDelta(t, 100, int64(h.stored().Status.ResourcesDuration[apiv1.ResourceCPU]), 5, "and it counts for the workflow")
+		})
+	}
+}
+
+// A task that argo-agent handed out after the operation that ended its step
+// read the results is out all the same: its actor stays busy for the grace
+// period.
+func TestActorGraceForHandOutNotRecorded(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	create := h.dispatch("create")
+	create.Phase = wfv1.NodeFailed
+	create.FinishedAt = metav1.Now()
+	require.Empty(t, create.ActorTask.TaskResultUID)
+	assert.Zero(t, h.woc.actorGraceLeft(create), "not handed out: nothing to stop")
+	h.handOut(create.ID)
+	assert.Positive(t, h.woc.actorGraceLeft(create), "handed out, as the result shows")
+	h.complete(create.ID, wfv1.NodeFailed, "interrupted")
+	assert.Zero(t, h.woc.actorGraceLeft(create), "stopped")
 }

@@ -27,7 +27,7 @@ func TestActorBreakerWindows(t *testing.T) {
 	_, err = b.allow(at(29 * time.Second))
 	require.Error(t, err)
 	assert.True(t, actors.IsTransient(err))
-	assert.False(t, actors.IsUnavailable(err), "a skipped call is not itself an unavailable answer")
+	assert.True(t, actors.IsUnavailable(err), "callers back off as after an unavailable answer")
 	b.Record(false, unavailableErr(), at(29*time.Second))
 	probe, err = b.allow(at(30 * time.Second))
 	require.NoError(t, err, "a late answer from before it opened does not extend the window")

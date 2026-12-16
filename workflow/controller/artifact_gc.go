@@ -678,7 +678,8 @@ func (woc *wfOperationCtx) processArtifactGCCompletion(ctx context.Context) erro
 		// check if all artifacts have been deleted and if so remove Finalizer
 		removeFinalizer = woc.allArtifactsDeleted()
 	}
-	if removeFinalizer {
+	// A completed workflow without this finalizer is here for its actors.
+	if removeFinalizer && slices.Contains(woc.wf.Finalizers, common.FinalizerArtifactGC) {
 		woc.log.WithField("forceFinalizerRemoval", forceFinalizerRemoval).Info(ctx, "no remaining artifacts to GC, removing artifact GC finalizer")
 		woc.wf.Finalizers = slices.DeleteFunc(woc.wf.Finalizers,
 			func(x string) bool { return x == common.FinalizerArtifactGC })

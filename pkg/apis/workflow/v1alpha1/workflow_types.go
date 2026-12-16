@@ -890,7 +890,7 @@ type Template struct {
 	// ResourceClaims defines the ResourceClaims that must be allocated and reserved before this template's pod is allowed to start.
 	// Each entry names either an existing ResourceClaim or a ResourceClaimTemplate in the workflow's namespace, and containers ask for one by name through resources.claims.
 	// Replaces the workflow-level resourceClaims as a whole rather than merging with it.
-	// Not supported for a template that creates no pod: Steps, DAG and Suspend, which orchestrate other templates, and HTTP and Plugin, which run on the shared agent pod.
+	// Not supported for a template that creates no pod: Steps, DAG and Suspend, which orchestrate other templates, HTTP and Plugin, which run on the shared agent pod, and Actor, which runs in an actor.
 	// A template reached through a templateRef keeps its own claims, and falls back to those of the workflow calling it rather than to the spec-level claims of the WorkflowTemplate it was defined in.
 	// Requires the DynamicResourceAllocation feature gate to be enabled on the cluster.
 	// +listType=atomic
@@ -1481,28 +1481,30 @@ func (a *ArtifactLocation) Get() (ArtifactLocationType, error) {
 // Kind returns the JSON name of the location's kind, as Get chooses it, for
 // example "s3", or "" if it has none.
 func (a *ArtifactLocation) Kind() string {
-	switch {
-	case a == nil:
+	loc, err := a.Get()
+	if err != nil {
 		return ""
-	case a.Artifactory != nil:
+	}
+	switch loc.(type) {
+	case *ArtifactoryArtifact:
 		return "artifactory"
-	case a.Azure != nil:
+	case *AzureArtifact:
 		return "azure"
-	case a.Git != nil:
+	case *GitArtifact:
 		return "git"
-	case a.GCS != nil:
+	case *GCSArtifact:
 		return "gcs"
-	case a.HDFS != nil:
+	case *HDFSArtifact:
 		return "hdfs"
-	case a.HTTP != nil:
+	case *HTTPArtifact:
 		return "http"
-	case a.OSS != nil:
+	case *OSSArtifact:
 		return "oss"
-	case a.Raw != nil:
+	case *RawArtifact:
 		return "raw"
-	case a.S3 != nil:
+	case *S3Artifact:
 		return "s3"
-	case a.Plugin != nil:
+	case *PluginArtifact:
 		return "plugin"
 	default:
 		return ""

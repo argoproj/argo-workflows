@@ -473,7 +473,7 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 
 	defer wfc.cacheFactory.SetQueries(ctx, nil)
 	defer wfc.wfQueue.ShutDown()
-	// Its calls in flight are cancelled, and asked for again by whichever
+	// The actor pool's calls in flight are cancelled, and asked for again by whichever
 	// controller leads next.
 	defer wfc.actorRuntime.stopPool()
 	// The archive workers block in Get() until the queue shuts down, so
@@ -1151,7 +1151,7 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 	// A Running workflow must never be postponed, even if the throttler no longer admits
 	// it (e.g. it was removed when an archive attempt failed mid-flight): skipping
 	// reconciliation would orphan its pods (#14123).
-	if (!shutdownStrategy.Enabled() || shutdownStrategy != wfv1.ShutdownStrategyTerminate) && !wfc.throttler.Admit(key) && wf.Status.Phase != wfv1.WorkflowRunning {
+	if (!shutdownStrategy.Enabled() || shutdownStrategy != wfv1.ShutdownStrategyTerminate) && !wfc.throttler.Admit(key) && wf.Status.Phase != wfv1.WorkflowRunning && !onlyActorsLeft(wf) {
 		logger.WithFields(logging.Fields{"workflow": wf.Name, "namespace": wf.Namespace, "key": key}).
 			Info(ctx, "Workflow processing has been postponed due to max parallelism limit")
 		if wf.Status.Phase == wfv1.WorkflowUnknown {
@@ -1176,7 +1176,7 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 		// must be done with woc
 		// woc.reapplyFailed (set in memory when Update failed) also blocks Remove so we do not free
 		// parallelism while woc.wf may not match the API object (e.g. connection reset before persist).
-		if !reconciliationNeeded(woc.wf) && !woc.reapplyFailed {
+		if (!reconciliationNeeded(woc.wf) || onlyActorsLeft(woc.wf)) && !woc.reapplyFailed {
 			wfc.throttler.Remove(key)
 		}
 	}()
@@ -1312,7 +1312,16 @@ func workflowFromInformerObj(obj any) (*unstructured.Unstructured, bool) {
 func reconciliationNeeded(wf metav1.Object) bool {
 	return wf.GetLabels()[common.LabelKeyCompleted] != "true" ||
 		slices.Contains(wf.GetFinalizers(), common.FinalizerArtifactGC) ||
-		slices.Contains(wf.GetFinalizers(), common.FinalizerActors)
+		hasActorsFinalizer(wf)
+}
+
+// onlyActorsLeft reports whether the completed workflow is reconciled only
+// for its actors to be deleted. It holds no place in the controller's or
+// the namespace's parallelism: that may take until the actor runtime is back.
+func onlyActorsLeft(wf metav1.Object) bool {
+	return wf.GetLabels()[common.LabelKeyCompleted] == "true" &&
+		!slices.Contains(wf.GetFinalizers(), common.FinalizerArtifactGC) &&
+		hasActorsFinalizer(wf)
 }
 
 // enqueueWfFromPodLabel will extract the workflow name from pod label and
@@ -1492,6 +1501,9 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 					if err == nil {
 						// for a new workflow, we do not want to rate limit its execution using AddRateLimited
 						wfc.wfQueue.AddAfter(key, wfc.Config.InitialDelay.Duration)
+						if un, ok := workflowFromInformerObj(obj); ok && onlyActorsLeft(un) {
+							return
+						}
 						priority, creation := getWfPriority(obj)
 						wfc.throttler.Add(key, priority, creation)
 					}
@@ -1507,6 +1519,10 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 					key, err := cache.MetaNamespaceKeyFunc(newObj)
 					if err == nil {
 						wfc.enqueueWorkflowUpdate(ctx, key, newWf)
+						if onlyActorsLeft(newWf) {
+							wfc.throttler.Remove(key)
+							return
+						}
 						priority, creation := getWfPriority(newObj)
 						wfc.throttler.Add(key, priority, creation)
 					}

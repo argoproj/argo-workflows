@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -54,7 +55,6 @@ type Server struct {
 	golden      map[key]int
 	goldenDelay int
 	goldenError string
-	async       bool
 	noCapacity  bool
 	tooLarge    bool
 	token       string
@@ -74,7 +74,6 @@ func New() *Server {
 		tags:      map[key]*ateapi.Tag{},
 		policies:  map[key]*ateapi.EgressPolicy{},
 		golden:    map[key]int{},
-		async:     true,
 		errs:      map[string][]error{},
 	}
 }
@@ -150,14 +149,6 @@ func (s *Server) SetGoldenError(message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.goldenError = message
-}
-
-// SetAsyncUploads sets whether an asynchronous suspend leaves its snapshot
-// unstored until CompleteUploads (the default) or stores it at once.
-func (s *Server) SetAsyncUploads(async bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.async = async
 }
 
 // CompleteUploads stores every snapshot still being uploaded.
@@ -463,12 +454,7 @@ func checkPinned(field, image string) error {
 // checkMountPath refuses what internal/resources/validate.go
 // (ValidateMountPath) refuses.
 func checkMountPath(p string) error {
-	bad := !strings.HasPrefix(p, "/") || len(p) == 1 || strings.HasSuffix(p, "/") ||
-		strings.Contains(p, "//") || strings.Contains(p, ":")
-	for seg := range strings.SplitSeq(p, "/") {
-		bad = bad || seg == "." || seg == ".."
-	}
-	if bad {
+	if !path.IsAbs(p) || p == "/" || path.Clean(p) != p || strings.Contains(p, ":") {
 		return invalid("mount_path %q must be a clean absolute Unix path", p)
 	}
 	for _, dir := range []string{"/dev", "/proc", "/sys"} {
@@ -685,7 +671,7 @@ func (s *Server) SuspendActor(_ context.Context, req *ateapi.SuspendActorRequest
 	st := a.GetStatus()
 	st.LastAssignedGeneration++
 	t := s.templates[refKey(a.GetActorTemplate())]
-	snap := snapshot(st.GetLastAssignedGeneration(), ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, t.GetMetadata().GetUid(), sync || !s.async, Node)
+	snap := snapshot(st.GetLastAssignedGeneration(), ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, t.GetMetadata().GetUid(), sync, Node)
 	st.Snapshots = append(st.Snapshots, snap)
 	prune(st, snap)
 	st.State = ateapi.ActorState_ACTOR_STATE_SUSPENDED
@@ -1065,19 +1051,7 @@ func validCredentialURI(raw string) bool {
 		return false
 	}
 	p := u.EscapedPath()
-	if p != u.Path || !strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") {
-		return false
-	}
-	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
-	if len(parts) < 2 {
-		return false
-	}
-	for _, part := range parts {
-		if part == "" || part == "." || part == ".." {
-			return false
-		}
-	}
-	return true
+	return p == u.Path && path.IsAbs(p) && path.Clean(p) == p && strings.Count(p, "/") >= 2
 }
 
 // validHostnamePattern accepts a lowercase DNS name, one with "*" as its

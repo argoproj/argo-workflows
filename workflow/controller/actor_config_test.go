@@ -1,18 +1,10 @@
 package controller
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
-	"math/big"
 	"net"
 	"os"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,6 +20,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors/fake"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/fakesubstrate"
 	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
 
@@ -41,7 +34,7 @@ func testActorsConfig(t *testing.T, address string) *config.ActorsConfig {
 	require.NoError(t, os.WriteFile(token, []byte("token"), 0o600))
 	return &config.ActorsConfig{Substrate: &config.SubstrateConfig{
 		Address:   address,
-		CAFile:    writeTestCA(t, dir),
+		CAFile:    fakesubstrate.WriteCA(t),
 		TokenFile: token,
 		Issuer: config.SubstrateIssuer{
 			URL:         "https://idp.ate-system.svc",
@@ -52,28 +45,6 @@ func testActorsConfig(t *testing.T, address string) *config.ActorsConfig {
 	}}
 }
 
-// writeTestCA writes a self-signed CA certificate to dir and returns its
-// path.
-func writeTestCA(t *testing.T, dir string) string {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	tmpl := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "test CA"},
-		NotBefore:             time.Now(),
-		NotAfter:              time.Now().Add(time.Hour),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	require.NoError(t, err)
-	file := filepath.Join(dir, "ca.pem")
-	require.NoError(t, os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
-	return file
-}
-
 // unusedAddress is a local address nothing listens on.
 func unusedAddress(t *testing.T) string {
 	t.Helper()
@@ -82,37 +53,6 @@ func unusedAddress(t *testing.T) string {
 	address := lis.Addr().String()
 	require.NoError(t, lis.Close())
 	return address
-}
-
-// blackHoledAddress returns the address of a listener that accepts
-// connections and never answers, as an address whose traffic is dropped
-// behaves.
-func blackHoledAddress(t *testing.T) string {
-	t.Helper()
-	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	var mu sync.Mutex
-	var conns []net.Conn
-	go func() {
-		for {
-			c, err := lis.Accept()
-			if err != nil {
-				return
-			}
-			mu.Lock()
-			conns = append(conns, c)
-			mu.Unlock()
-		}
-	}()
-	t.Cleanup(func() {
-		_ = lis.Close()
-		mu.Lock()
-		defer mu.Unlock()
-		for _, c := range conns {
-			_ = c.Close()
-		}
-	})
-	return lis.Addr().String()
 }
 
 // closableRuntime is a fake runtime that records whether it was closed.
@@ -177,7 +117,7 @@ func TestActorsConfigAbsent(t *testing.T) {
 
 	require.NoError(t, controller.updateConfig(ctx))
 	assert.Equal(t, &validate.ActorRuntimeInfo{}, controller.validateOpts.ActorRuntime)
-	rt, _ := controller.actorRuntime.get()
+	rt := controller.actorRuntime.get()
 	assert.Nil(t, rt)
 	assert.Zero(t, built.Load(), "no runtime is built")
 
@@ -211,7 +151,7 @@ func TestActorsConfigPresent(t *testing.T) {
 	require.NoError(t, controller.updateConfig(ctx))
 
 	assert.Equal(t, int32(1), built.Load())
-	rt, settings := controller.actorRuntime.get()
+	rt, settings := controller.actorRuntime.get(), controller.actorRuntime.settings
 	assert.Same(t, made, rt)
 	assert.Equal(t, ActorSettings{SignedURLLifetime: 2 * time.Hour}.withDefaults(), settings)
 	info := controller.validateOpts.ActorRuntime
@@ -275,7 +215,7 @@ func TestActorsConfigDefaults(t *testing.T) {
 		crashPollInterval: 10 * time.Second,
 		gracePeriod:       30 * time.Second,
 		backstopSlack:     30 * time.Second,
-	}, actorSettingsFromConfig(nil))
+	}, actorSettingsFromConfig(nil).withDefaults())
 	assert.Equal(t, actorSettingsFromConfig(nil), actorSettingsFromConfig(testActorsConfig(t, "a:1")))
 
 	cfg := testActorsConfig(t, "a:1")
@@ -316,7 +256,7 @@ func TestActorsConfigInvalid(t *testing.T) {
 			controller.Config.Actors = cfg
 
 			require.NoError(t, controller.updateConfig(ctx), "the controller keeps running")
-			rt, _ := controller.actorRuntime.get()
+			rt := controller.actorRuntime.get()
 			assert.Nil(t, rt)
 			info := controller.validateOpts.ActorRuntime
 			assert.False(t, info.Configured)
@@ -355,7 +295,7 @@ func TestActorsConfigReload(t *testing.T) {
 	controller.Config.Parallelism = 7
 	require.NoError(t, controller.updateConfig(ctx))
 	assert.Equal(t, int32(1), built.Load())
-	rt, _ := controller.actorRuntime.get()
+	rt := controller.actorRuntime.get()
 	assert.Same(t, made[0], rt)
 	assert.False(t, made[0].closed.Load())
 
@@ -365,7 +305,7 @@ func TestActorsConfigReload(t *testing.T) {
 	controller.Config.Actors = &changed
 	require.NoError(t, controller.updateConfig(ctx))
 	require.Len(t, made, 2)
-	rt, settings := controller.actorRuntime.get()
+	rt, settings := controller.actorRuntime.get(), controller.actorRuntime.settings
 	assert.Same(t, made[1], rt)
 	assert.Equal(t, 3*time.Hour, settings.SignedURLLifetime)
 	assert.Eventually(t, made[0].closed.Load, 10*time.Second, 10*time.Millisecond, "the replaced runtime is closed")
@@ -378,7 +318,7 @@ func TestActorsConfigReload(t *testing.T) {
 	controller.Config.Actors = &invalid
 	for range 2 {
 		require.NoError(t, controller.updateConfig(ctx))
-		rt, _ = controller.actorRuntime.get()
+		rt = controller.actorRuntime.get()
 		assert.Same(t, made[1], rt, "the last good runtime is kept")
 		assert.True(t, controller.validateOpts.ActorRuntime.Configured)
 	}
@@ -386,13 +326,13 @@ func TestActorsConfigReload(t *testing.T) {
 	assert.Equal(t, int32(2), built.Load())
 	controller.Config.Actors = &changed
 	require.NoError(t, controller.updateConfig(ctx))
-	rt, _ = controller.actorRuntime.get()
+	rt = controller.actorRuntime.get()
 	assert.Same(t, made[1], rt, "back to the configuration in use: nothing changes")
 
 	// The actors key goes: actor templates are unavailable.
 	controller.Config.Actors = nil
 	require.NoError(t, controller.updateConfig(ctx))
-	rt, _ = controller.actorRuntime.get()
+	rt = controller.actorRuntime.get()
 	assert.Nil(t, rt)
 	assert.Equal(t, &validate.ActorRuntimeInfo{}, controller.validateOpts.ActorRuntime)
 	assert.Eventually(t, made[1].closed.Load, 10*time.Second, 10*time.Millisecond, "the removed runtime is closed")
@@ -402,10 +342,17 @@ func TestActorsConfigReload(t *testing.T) {
 	broken.Substrate = nil
 	controller.Config.Actors = &broken
 	require.NoError(t, controller.updateConfig(ctx))
-	rt, _ = controller.actorRuntime.get()
+	rt = controller.actorRuntime.get()
 	assert.Nil(t, rt)
 	assert.Equal(t, "actors.substrate is required", controller.validateOpts.ActorRuntime.Reason)
 	assert.Equal(t, int32(2), built.Load())
+
+	// Once it is valid, actor templates are available.
+	controller.Config.Actors = cfg
+	require.NoError(t, controller.updateConfig(ctx))
+	assert.True(t, controller.validateOpts.ActorRuntime.Configured)
+	require.Len(t, made, 3)
+	assert.Same(t, made[2], controller.actorRuntime.get())
 }
 
 // mixedWorkflow runs a pod step and an actor step side by side.
@@ -445,7 +392,7 @@ func TestActorsWithUnreachableSubstrate(t *testing.T) {
 		message string
 	}{
 		{"refused", unusedAddress, "Unavailable"},
-		{"black-holed", blackHoledAddress, "within 500ms (actors.substrate.callTimeout)"},
+		{"black-holed", fakesubstrate.BlackHole, "within 500ms (actors.substrate.callTimeout)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wf := wfv1.MustUnmarshalWorkflow(mixedWorkflow)
@@ -457,7 +404,7 @@ func TestActorsWithUnreachableSubstrate(t *testing.T) {
 			controller.Config.Actors = testActorsConfig(t, tc.address(t))
 			controller.Config.Actors.Substrate.CallTimeout = &metav1.Duration{Duration: callTimeout}
 			require.NoError(t, controller.updateConfig(ctx), "the controller starts")
-			rt, _ := controller.actorRuntime.get()
+			rt := controller.actorRuntime.get()
 			require.NotNil(t, rt, "the Agent Substrate runtime is configured")
 			assert.True(t, controller.validateOpts.ActorRuntime.Configured)
 

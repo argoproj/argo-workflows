@@ -10,6 +10,7 @@ import (
 
 	"github.com/minio/minio-go/v7/pkg/s3utils"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 )
 
@@ -30,8 +31,7 @@ const NoS3Endpoint = "actor steps need an S3 endpoint; set endpoint, e.g. s3.<re
 // endpoint table, which includes the China regions.
 func S3EndpointRewritten(bucket wfv1.S3Bucket) error {
 	u := url.URL{Host: bucket.Endpoint}
-	if !strings.HasSuffix(u.Hostname(), ".amazonaws.com") || !s3utils.IsAmazonEndpoint(u) ||
-		s3utils.IsAmazonFIPSEndpoint(u) || s3utils.IsAmazonPrivateLinkEndpoint(u) || s3utils.IsAmazonExpressRegionalEndpoint(u) {
+	if !replacedByMinio(u) {
 		return nil
 	}
 	// The region minio-go signs for: the bucket's, or else the endpoint's.
@@ -98,4 +98,67 @@ func S3EgressRule(bucket wfv1.S3Bucket) EgressRule {
 		mode = EgressHTTP
 	}
 	return EgressRule{Host: host, Port: port, Mode: mode}
+}
+
+// S3StoreEgress is the egress rule an actor needs to reach the store of
+// bucket (S3EgressRule), or nil if a rule of admin's, the
+// actors.substrate.egress configuration, already admits it: Agent Substrate
+// lets only one rule decide a host and port. The actor's executor trusts the
+// gateway that intercepts an admin rule's connections, so a signed URL works
+// through it. It is an error if a signed URL can't reach the store: its
+// endpoint is rewritten (S3EndpointRewritten, awsPortDropped), or the admin's
+// rule decides its host but the URL can't work through it.
+func S3StoreEgress(bucket wfv1.S3Bucket, admin *config.SubstrateConfig) (*EgressRule, error) {
+	if err := S3EndpointRewritten(bucket); err != nil {
+		return nil, err
+	}
+	rule := S3EgressRule(bucket)
+	if err := awsPortDropped(bucket, rule); err != nil {
+		return nil, err
+	}
+	decides := admin.EgressRuleFor(rule.Host, rule.Port)
+	switch {
+	case decides == nil:
+		return &rule, nil
+	case rule.Mode == EgressHTTP:
+		return nil, fmt.Errorf("actors reach %s, a host in actors.substrate.egress, only over HTTPS, but the S3 location sets insecure: true", rule.Host)
+	case decides.Credential != nil && strings.EqualFold(decides.Credential.GetHeader(), "Authorization"):
+		return nil, fmt.Errorf("the actors.substrate.egress rule for %s puts a credential in the Authorization header, which the store would take for its own", rule.Host)
+	}
+	return nil, nil
+}
+
+// replacedByMinio reports whether minio-go signs URLs for a host of its own
+// in place of the endpoint u.
+func replacedByMinio(u url.URL) bool {
+	return strings.HasSuffix(u.Hostname(), ".amazonaws.com") && s3utils.IsAmazonEndpoint(u) &&
+		!s3utils.IsAmazonFIPSEndpoint(u) && !s3utils.IsAmazonPrivateLinkEndpoint(u) && !s3utils.IsAmazonExpressRegionalEndpoint(u)
+}
+
+// awsPortDropped says why an actor step refuses the port of bucket's AWS
+// endpoint, whose egress rule is rule, or is nil: minio-go signs the URLs of
+// an AWS endpoint without its port, so they are for the scheme's default.
+func awsPortDropped(bucket wfv1.S3Bucket, rule EgressRule) error {
+	if !replacedByMinio(url.URL{Host: bucket.Endpoint}) {
+		return nil
+	}
+	defaultPort := int32(443)
+	if rule.Mode == EgressHTTP {
+		defaultPort = 80
+	}
+	if rule.Port != defaultPort {
+		return fmt.Errorf("actor steps reach the S3 endpoint %s only on port %d, not %d", rule.Host, defaultPort, rule.Port)
+	}
+	return nil
+}
+
+// HostPort is the host and port the rule admits.
+func (r EgressRule) HostPort() string {
+	return net.JoinHostPort(r.Host, strconv.Itoa(int(r.Port)))
+}
+
+// SameHost reports whether the rules admit the same host, compared
+// case-insensitively, and port.
+func (r EgressRule) SameHost(o EgressRule) bool {
+	return strings.EqualFold(r.Host, o.Host) && r.Port == o.Port
 }

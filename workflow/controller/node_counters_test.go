@@ -176,10 +176,18 @@ func TestCountersActorNodes(t *testing.T) {
 		"other":      {ID: "other", Type: v1alpha1.NodeTypeActor, Phase: v1alpha1.NodeRunning, BoundaryID: "c", ActorTask: task},
 	}}}}
 
-	// An Actor node counts towards parallelism once its task is handed out,
-	// never while it waits for its actor or for a lock.
+	// An Actor node counts towards parallelism once it uses an actor, never
+	// while it waits to claim one or for a lock.
 	assert.Equal(t, int64(2), woc.getActivePods("b"))
 	assert.Equal(t, int64(3), woc.getActivePods(""))
+	woc.wf.Status.Actors = []v1alpha1.ActorStatus{
+		{Name: "starting", State: v1alpha1.ActorCreating, LastNodeID: "waiting"},
+		{Name: "failed", State: v1alpha1.ActorRunning, LastNodeID: "failed"},
+	}
+	assert.Equal(t, int64(3), woc.getActivePods("b"), "an actor that is created or starting is in use, until its step ends")
+	woc.wf.Status.Actors[0].State = v1alpha1.ActorSuspended
+	assert.Equal(t, int64(2), woc.getActivePods("b"), "a suspended one is not")
+	woc.wf.Status.Actors = nil
 	assert.Equal(t, int64(4), woc.getActiveChildren("b"))
 	// failFast sees failed and errored Actor nodes.
 	assert.Equal(t, int64(2), woc.getUnsuccessfulChildren("b"))

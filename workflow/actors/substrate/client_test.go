@@ -5,7 +5,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -20,38 +19,8 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/ateapi"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/fakesubstrate"
 )
-
-// blackHole accepts TCP connections and never writes to them, as an address
-// whose traffic is dropped behaves once the connection is made: the TLS
-// handshake never completes.
-func blackHole(t *testing.T) string {
-	t.Helper()
-	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	var mu sync.Mutex
-	var conns []net.Conn
-	go func() {
-		for {
-			c, err := lis.Accept()
-			if err != nil {
-				return
-			}
-			mu.Lock()
-			conns = append(conns, c)
-			mu.Unlock()
-		}
-	}()
-	t.Cleanup(func() {
-		_ = lis.Close()
-		mu.Lock()
-		defer mu.Unlock()
-		for _, c := range conns {
-			_ = c.Close()
-		}
-	})
-	return lis.Addr().String()
-}
 
 // assertCutByCallTimeout checks that err is the transient error of a call
 // that actors.substrate.callTimeout cut after about timeout.
@@ -70,8 +39,8 @@ func assertCutByCallTimeout(t *testing.T, err error, elapsed, timeout time.Durat
 // transient error.
 func TestCallTimeoutBlackHoledAddress(t *testing.T) {
 	cfg := testConfig()
-	cfg.Substrate.Address = blackHole(t)
-	cfg.Substrate.CAFile = writeCA(t)
+	cfg.Substrate.Address = fakesubstrate.BlackHole(t)
+	cfg.Substrate.CAFile = fakesubstrate.WriteCA(t)
 	cfg.Substrate.TokenFile = filepath.Join(t.TempDir(), "token")
 	require.NoError(t, os.WriteFile(cfg.Substrate.TokenFile, []byte("token"), 0o600))
 	timeout := 300 * time.Millisecond

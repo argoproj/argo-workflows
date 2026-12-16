@@ -219,3 +219,33 @@ func TestActorPoolBreaker(t *testing.T) {
 	_, err = calls.Status("node", ref(1))
 	assert.True(t, IsPending(err), "the probe's answer closed it")
 }
+
+// An outcome no operation takes, as the workflow is gone, is dropped once it
+// is older than outcomeTTL, when another call is asked for.
+func TestActorPoolDropsOldOutcomes(t *testing.T) {
+	clock := newTestClock()
+	rt := fake.New()
+	rt.AddNamespace("default", "argo-default")
+	pool, _ := newTestActorPool(t, rt, clock)
+	calls := NewCaller(pool, "default/wf")
+	a := actors.ActorRef{Namespace: "default", Scope: "argo-default", Name: "a"}
+	b := actors.ActorRef{Namespace: "default", Scope: "argo-default", Name: "b"}
+	kept := func() bool {
+		_, answered := calls.Asked(a, "node", OpStatus)
+		return answered
+	}
+	ask := func() {
+		_, _ = calls.Status("node", b)
+		waitPoolIdle(t, pool)
+	}
+
+	_, err := calls.Status("node", a)
+	require.True(t, IsPending(err), err)
+	waitPoolIdle(t, pool)
+	clock.advance(outcomeTTL)
+	ask()
+	assert.True(t, kept(), "kept for outcomeTTL")
+	clock.advance(time.Minute)
+	ask()
+	assert.False(t, kept(), "then dropped")
+}

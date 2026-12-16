@@ -120,8 +120,9 @@ func TestActorRetryRevertsToCheckpoint(t *testing.T) {
 	assert.Equal(t, wfv1.NodeSucceeded, h.node("fix").Phase)
 	assert.Equal(t, retryNotice, h.node("fix(1)").Message)
 	assert.Equal(t, 1, countCalls(h.rt, fake.OpCheckpoint), "checkpoint only before attempt 1")
+	h.reconcile()
 	rec = h.sRecord()
-	assert.Nil(t, rec.Checkpoint, "the checkpoint is dropped once the Retry node ends")
+	assert.Nil(t, rec.Checkpoint, "the checkpoint is dropped once the Retry node has ended and its actor is settled")
 }
 
 func TestActorRetryFinalFailureReverts(t *testing.T) {
@@ -583,4 +584,58 @@ func TestActorRetryRevertFindsActorMissing(t *testing.T) {
 	second := h.dispatch("fix(1)")
 	assert.Equal(t, wfv1.NodeError, second.Phase)
 	assert.Equal(t, `actor key "s" has run and is now missing; it is not created again`, second.Message)
+}
+
+// An actor that can no longer be restored, as the runtime was removed or its
+// namespace is mapped elsewhere, ends the Retry node with the reason, rather
+// than leave the next attempt waiting for it.
+func TestActorRetryEndsWhenActorCannotBeRestored(t *testing.T) {
+	const always = "      limit: 5\n      retryPolicy: Always"
+	for name, tc := range map[string]struct {
+		manifest string
+		step     string
+		change   func(h *actorHarness)
+		reason   string
+	}{
+		"runtime removed": {retriedJoin(always), "fix", func(h *actorHarness) { h.setRuntime(nil, ActorSettings{}) }, actorRuntimeNotConfiguredMessage},
+		"namespace mapped elsewhere": {retriedJoin(always), "fix", func(h *actorHarness) { h.rt.AddNamespace("default", "other") },
+			`was created in atespace "argo-default", but namespace "default" is now mapped to "other"`},
+		"namespace no longer mapped": {retriedJoin(always), "fix", func(h *actorHarness) { h.setRuntime(fake.New(), ActorSettings{}) },
+			`actor templates are not available in namespace "default": it is not mapped to an atespace`},
+		"actor created by the attempt": {actorWorkflow(`
+  - name: main
+    steps:
+    - - name: make
+        template: make
+  - name: make
+    retryStrategy:
+` + always + `
+    actor:
+      key: s
+      image: ` + actorImage + `
+      command: [true]
+`), "make", func(h *actorHarness) { h.rt.AddNamespace("default", "other") }, `is now mapped to "other"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newActorHarness(t, tc.manifest)
+			if tc.step == "fix" {
+				h.runStep("create")
+			}
+			first := h.dispatch(tc.step + "(0)")
+			require.NotNil(t, first.ActorTask, first.Message)
+			h.handOut(first.ID)
+			h.reconcile()
+			tc.change(h)
+			h.complete(first.ID, wfv1.NodeFailed, "main: Error (exit code 1)")
+			for range 3 {
+				h.reconcile()
+			}
+			retry := h.node(tc.step)
+			assert.True(t, retry.FailedOrError(), "%s: %s", retry.Phase, retry.Message)
+			assert.Contains(t, retry.Message, `cannot restore actor for key "s" for the next attempt: `)
+			assert.Contains(t, retry.Message, tc.reason)
+			assert.Len(t, retry.Children, 1, "no attempt runs in an actor that is not restored")
+			assert.Equal(t, retry.Phase, wfv1.NodePhase(h.stored().Status.Phase), "the workflow ends")
+		})
+	}
 }

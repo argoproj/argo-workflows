@@ -33,7 +33,7 @@ func newActorTemplateRefs() *actorTemplateRefs {
 }
 
 func hasActorTemplate(templates []wfv1.Template) bool {
-	return slices.ContainsFunc(templates, func(t wfv1.Template) bool { return t.Actor != nil })
+	return slices.ContainsFunc(templates, func(t wfv1.Template) bool { return isActorTemplate(&t) })
 }
 
 // wrapWorkflowTemplates wraps getter to record what it returns.

@@ -62,10 +62,9 @@ type Pool struct {
 	// actor.
 	calls map[string]*request
 	// queue holds the calls not yet taken by a goroutine, oldest first.
-	queue     []*request
-	stopped   bool
-	sweptAt   time.Time
-	submitted int
+	queue   []*request
+	stopped bool
+	sweptAt time.Time
 }
 
 // request is one runtime call for an actor.
@@ -93,21 +92,14 @@ func NewPool(ctx context.Context, rt actors.Runtime, breaker *Breaker, now func(
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	p := &Pool{rt: rt, breaker: breaker, now: now, requeue: requeue, cancel: cancel, calls: map[string]*request{}}
 	p.cond = sync.NewCond(&p.mu)
-	p.wg.Add(PoolSize)
 	for range PoolSize {
-		go p.work(ctx)
+		p.wg.Go(func() { p.work(ctx) })
 	}
 	return p
 }
 
-// Submitted counts the calls the pool was asked to make.
-func (p *Pool) Submitted() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.submitted
-}
-
-// Outstanding counts the calls queued or in flight.
+// Outstanding counts the calls queued or in flight. Tests wait for it to
+// reach 0, when every outcome can be taken.
 func (p *Pool) Outstanding() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -118,13 +110,6 @@ func (p *Pool) Outstanding() int {
 		}
 	}
 	return n
-}
-
-// Stopped reports whether the pool has stopped.
-func (p *Pool) Stopped() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.stopped
 }
 
 // Stop cancels the calls in flight, drops everything queued, and returns
@@ -192,7 +177,6 @@ func (p *Pool) do(wfKey, actor, op, caller, id, message string, call func(contex
 	c := &request{id: id, op: op, caller: caller, wfKey: wfKey, call: call, probe: probe}
 	p.calls[actor] = c
 	p.queue = append(p.queue, c)
-	p.submitted++
 	p.cond.Signal()
 	return nil, pending(message)
 }
@@ -226,7 +210,6 @@ func (p *Pool) sweep(now time.Time) {
 
 // work makes the queued calls, with ctx, until the pool stops.
 func (p *Pool) work(ctx context.Context) {
-	defer p.wg.Done()
 	for {
 		p.mu.Lock()
 		for len(p.queue) == 0 && !p.stopped {

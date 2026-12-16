@@ -2,10 +2,7 @@ package substrate
 
 import (
 	"fmt"
-	"slices"
 	"strings"
-
-	"google.golang.org/protobuf/proto"
 
 	"github.com/argoproj/argo-workflows/v4/config"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
@@ -21,25 +18,20 @@ const (
 )
 
 // egressRules turns the rules a Start asks for, followed by the admin's
-// rules for the namespace, into Substrate egress rules, dropping exact
-// repeats. A requested rule for an admin rule's host and port is refused:
-// Substrate lets only one rule decide a host and port.
+// rules for the namespace, into Substrate egress rules. A requested rule for
+// an admin rule's host and port is refused: Substrate lets only one rule
+// decide a host and port.
 func egressRules(rules []actors.EgressRule, admin *config.SubstrateConfig, namespace string) ([]*ateapi.EgressRule, error) {
 	var out []*ateapi.EgressRule
 	for _, rule := range rules {
-		if admin.HasEgressRule(rule.Host, rule.Port) {
+		if admin.EgressRuleFor(rule.Host, rule.Port) != nil {
 			return nil, fmt.Errorf("egress rule for %s:%d conflicts with actors.substrate.egress", rule.Host, rule.Port)
 		}
 		r, err := egressRule(rule)
 		if err != nil {
 			return nil, err
 		}
-		if !slices.ContainsFunc(out, func(o *ateapi.EgressRule) bool { return proto.Equal(o, r) }) {
-			out = append(out, r)
-		}
-	}
-	if admin == nil {
-		return out, nil
+		out = append(out, r)
 	}
 	for _, rule := range admin.Egress {
 		out = append(out, adminEgressRule(rule, namespace))

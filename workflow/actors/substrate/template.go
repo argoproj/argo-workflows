@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"strconv"
-	"strings"
 
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/ateapi"
@@ -43,17 +42,8 @@ const (
 
 	// executorPort is where argoexec answers the wake-up probe.
 	executorPort = 80
-	// readyzPath is argoexec's wake-up probe.
-	readyzPath = "/readyz"
 	// wakeupTimeoutSeconds is how long a resume waits for the probe.
 	wakeupTimeoutSeconds = 30
-
-	// agentKeyPlaceholder in argoexec actor's --agent-url is replaced by the
-	// agent key from the actor's name: actors are named
-	// `<agent key>-<suffix>`, and they reach argo-agent at
-	// `<agent key>.argo-agents.<namespace>.svc`, through the namespace's
-	// headless Service argo-agents (actors.AgentService).
-	agentKeyPlaceholder = "{agentKey}"
 
 	// templateKeyVersion changes when the actor template the driver builds
 	// changes in a way templateKey does not show, so new actors get a new
@@ -138,7 +128,7 @@ func (r *Runtime) templateFor(namespace, image string, res actors.Resources, poo
 			Command: key.Command,
 			Env:     env,
 			WakeupProbe: &ateapi.WakeupProbe{
-				HttpGet:        &ateapi.HttpGetAction{Path: readyzPath, Port: executorPort},
+				HttpGet:        &ateapi.HttpGetAction{Path: actors.ReadyzPath, Port: executorPort},
 				TimeoutSeconds: wakeupTimeoutSeconds,
 			},
 			VolumeMounts: []*ateapi.VolumeMount{
@@ -164,7 +154,7 @@ func (r *Runtime) templateFor(namespace, image string, res actors.Resources, poo
 
 // command is argoexec's command line in namespace's actors.
 func (r *Runtime) command(namespace string) []string {
-	agentURL := "http://" + net.JoinHostPort(actors.AgentHost(agentKeyPlaceholder, namespace, r.substrate.GetClusterDomain()), strconv.Itoa(int(actors.AgentPort)))
+	agentURL := "http://" + net.JoinHostPort(actors.AgentHost(actors.AgentKeyPlaceholder, namespace, r.substrate.GetClusterDomain()), strconv.Itoa(int(actors.AgentPort)))
 	return []string{
 		executorBinary, "actor",
 		"--agent-url=" + agentURL,
@@ -174,15 +164,6 @@ func (r *Runtime) command(namespace string) []string {
 	}
 }
 
-// maxNameLength is the longest Agent Substrate resource name (a DNS label).
-const maxNameLength = 63
-
 // forkTagName is the name of the tag an actor forked from another actor is
 // created from.
-func forkTagName(actor string) string {
-	if name := actor + "-fork"; len(name) <= maxNameLength {
-		return name
-	}
-	sum := sha256.Sum256([]byte(actor))
-	return strings.TrimRight(actor[:maxNameLength-len("-fork-")-16], "-") + "-fork-" + hex.EncodeToString(sum[:8])
-}
+func forkTagName(actor string) string { return actor + "-fork" }

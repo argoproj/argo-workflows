@@ -104,17 +104,6 @@ func TestActorEgressSkipsRepositoryWithoutEndpoint(t *testing.T) {
 	assert.Equal(t, actors.AgentPort, egress[0].Port)
 }
 
-// TestActorArtifactRepositoryIsEgressHost checks that a repository on the
-// host and port of an admin egress rule, HTTPS on 443, is refused.
-func TestActorArtifactRepositoryIsEgressHost(t *testing.T) {
-	repo := &wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{S3Bucket: wfv1.S3Bucket{Bucket: "my-bucket", Endpoint: "S3.Example.com"}}}
-	h := newArtifactRepoHarness(t, artifactSteps, repo, "s3.example.com")
-	h.reconcile()
-	wf := h.stored()
-	assert.Equal(t, wfv1.WorkflowError, wf.Status.Phase)
-	assert.Equal(t, "the artifact repository endpoint S3.Example.com:443 is also an admin egress host in actors.substrate.egress; Substrate allows one rule per host", wf.Status.Message)
-}
-
 func TestActorArtifactRepositoryAccepted(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

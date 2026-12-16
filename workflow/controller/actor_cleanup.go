@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -19,11 +18,11 @@ import (
 // A workflow with actors carries the workflows.argoproj.io/actors finalizer
 // until every actor it is responsible for is deleted, or released under
 // actorGC Retain: an actor is not a Kubernetes object, so owner references
-// cannot collect it. A completed
-// workflow is normally not reconciled again, so the workflow informer
-// treats one that still carries the finalizer as needing reconciliation
-// (controller.go), and operate deletes its actors right after it resolves
-// the workflow's execution spec, before anything else that can return early.
+// cannot collect it. A completed workflow is normally not reconciled again,
+// so the workflow informer treats one that still carries the finalizer as
+// needing reconciliation (controller.go), and operate deletes its actors
+// right after it resolves the workflow's execution spec, before anything
+// else that can return early.
 // If that spec cannot be resolved, the actors are not deleted, as their
 // actorGC strategy is unknown, but the abandon annotation, which needs no
 // spec, is honoured before the spec is resolved.
@@ -37,6 +36,10 @@ import (
 // out: the workflows.argoproj.io/actors-abandon annotation, which releases
 // the finalizer and leaves the actors in the runtime.
 
+// actorCleanupUnavailableInterval is how soon the deletion of a finished
+// workflow's actors is tried again while the runtime is unavailable.
+const actorCleanupUnavailableInterval = 30 * time.Second
+
 // finishWorkflowActors deletes every actor the finished or deleted workflow
 // is responsible for, then removes its actors finalizer and its argo-agent
 // pod. Under actorGC Retain it suspends and releases each keyed actor
@@ -45,7 +48,7 @@ import (
 // state Crashed. An actor without a key is always deleted. A workflow
 // annotated to abandon its actors has them left as they are instead.
 func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
-	if !slices.Contains(woc.wf.GetFinalizers(), common.FinalizerActors) || woc.abandonFinishedWorkflowActors(ctx) {
+	if !hasActorsFinalizer(woc.wf) || woc.abandonFinishedWorkflowActors(ctx) {
 		return
 	}
 	calls := woc.actorCalls
@@ -59,6 +62,7 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 		return
 	}
 	var blocked []string
+	var unavailable error
 	done := true
 	for _, name := range woc.undeletedActorNames() {
 		rec := &woc.wf.Status.Actors[woc.actorRecordIndex(name)]
@@ -86,33 +90,36 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 				}
 			}
 		}
-		ref := woc.actorRef(rec)
+		settle := woc.deleteActor
 		if rec.Key != "" && woc.execWf.Spec.GetActorGCStrategy() == wfv1.ActorGCRetain {
-			if !woc.releaseActor(ctx, rec, ref, &blocked) {
-				done = false
-			}
+			settle = woc.releaseActor
+		}
+		err := settle(actorcalls.CleanupCaller, rec)
+		if err == nil {
+			woc.log.WithField("actor", name).Info(ctx, "Deleted or released an actor of a finished workflow")
 			continue
 		}
-		if err := calls.Delete(actorcalls.CleanupCaller, ref); err != nil {
-			if !actorcalls.IsPending(err) {
-				woc.log.WithField("actor", rec.Name).WithError(err).Warn(ctx, "Failed to delete an actor of a finished workflow")
-			}
+		done = false
+		switch {
+		case actorcalls.IsPending(err):
+		case actors.IsUnavailable(err):
+			// Every actor of the workflow has the same error: it is logged once.
+			unavailable = err
+		default:
+			woc.log.WithField("actor", name).WithError(err).Warn(ctx, "Failed to delete or release an actor of a finished workflow")
 			if !actors.IsTransient(err) {
-				blocked = append(blocked, fmt.Sprintf("actor %s: %v", rec.Name, err))
+				blocked = append(blocked, fmt.Sprintf("actor %s: %v", name, err))
 			}
-			done = false
-			continue
-		}
-		woc.controller.actorRuntime.forget(ref)
-		rec.State = wfv1.ActorDeleted
-		woc.updated = true
-		if rec.Key == "" {
-			woc.dropActorRecord(rec.Name)
 		}
 	}
 	woc.clearActorCheckpoints()
 	if len(blocked) > 0 {
 		woc.actorCleanupBlocked(ctx, strings.Join(blocked, "\n"))
+	}
+	if unavailable != nil {
+		woc.log.WithError(unavailable).Warn(ctx, "The actor runtime is unavailable, so the finished workflow's actors stay for now; trying again later")
+		woc.requeueAfter(actorCleanupUnavailableInterval)
+		return
 	}
 	if !done {
 		woc.requeueAfter(actorStartPollInterval)
@@ -126,7 +133,7 @@ func (woc *wfOperationCtx) finishWorkflowActors(ctx context.Context) {
 // deleted workflow if it is annotated to, and reports whether it did. It
 // needs no execution spec, so operate calls it before resolving one.
 func (woc *wfOperationCtx) abandonFinishedWorkflowActors(ctx context.Context) bool {
-	if !slices.Contains(woc.wf.GetFinalizers(), common.FinalizerActors) ||
+	if !hasActorsFinalizer(woc.wf) ||
 		(!woc.wf.Status.Fulfilled() && woc.wf.DeletionTimestamp == nil) ||
 		woc.wf.GetAnnotations()[common.AnnotationKeyActorsAbandon] != "true" {
 		return false
@@ -140,7 +147,7 @@ func (woc *wfOperationCtx) abandonFinishedWorkflowActors(ctx context.Context) bo
 // actorGC strategy, cannot be resolved: err says why. The finalizer stays,
 // and the Warning event names the abandon annotation.
 func (woc *wfOperationCtx) finishWorkflowActorsWithoutSpec(ctx context.Context, err error) {
-	if !slices.Contains(woc.wf.GetFinalizers(), common.FinalizerActors) || (!woc.wf.Status.Fulfilled() && woc.wf.DeletionTimestamp == nil) {
+	if !hasActorsFinalizer(woc.wf) || (!woc.wf.Status.Fulfilled() && woc.wf.DeletionTimestamp == nil) {
 		return
 	}
 	woc.actorCleanupBlocked(ctx, fmt.Sprintf("the workflow's spec cannot be resolved, so its actorGC strategy is unknown: %v", err))
@@ -172,6 +179,7 @@ func (woc *wfOperationCtx) abandonWorkflowActors(ctx context.Context) {
 	for _, name := range woc.undeletedActorNames() {
 		rec := woc.wf.Status.Actors[woc.actorRecordIndex(name)]
 		left = append(left, rec.Scope+"/"+rec.Name)
+		woc.controller.actorRuntime.forget(woc.actorRef(&rec))
 	}
 	woc.log.WithField("actors", left).Warn(ctx, "Abandoning the workflow's actors, as its annotation asks: removing the actors finalizer and leaving them in the actor runtime")
 	if len(left) > 0 {
@@ -185,34 +193,16 @@ func (woc *wfOperationCtx) abandonWorkflowActors(ctx context.Context) {
 }
 
 // releaseActor suspends the keyed actor rec of a finished workflow under
-// actorGC Retain and records it as Released, so it uses storage only and
-// someone can go on using it through the runtime. A crashed actor cannot be
-// suspended, and is released as it is; a missing one is recorded as
-// Deleted. It reports whether the actor is done with; an error that is not
-// transient is added to blocked.
-func (woc *wfOperationCtx) releaseActor(ctx context.Context, rec *wfv1.ActorStatus, ref actors.ActorRef, blocked *[]string) bool {
-	log := woc.log.WithField("actor", rec.Name)
-	err := woc.actorCalls.Suspend(actorcalls.CleanupCaller, ref)
-	switch {
-	case err == nil:
-		rec.State = wfv1.ActorReleased
-	case errors.Is(err, actors.ErrCrashed):
-		rec.State = wfv1.ActorCrashed
-	case errors.Is(err, actors.ErrNotFound):
-		rec.State = wfv1.ActorDeleted
-	case actorcalls.IsPending(err):
-		return false
-	default:
-		log.WithError(err).Warn(ctx, "Failed to suspend an actor of a finished workflow to release it")
-		if !actors.IsTransient(err) {
-			*blocked = append(*blocked, fmt.Sprintf("actor %s: %v", rec.Name, err))
-		}
-		return false
+// actorGC Retain, with a call made for caller, and records it as Released, so
+// it uses storage only and someone can go on using it through the runtime. A
+// crashed actor cannot be suspended, and is released as it is; a missing one
+// is recorded as Deleted.
+func (woc *wfOperationCtx) releaseActor(caller string, rec *wfv1.ActorStatus) error {
+	if err := woc.suspendActor(caller, rec, wfv1.ActorReleased); err != nil {
+		return err
 	}
-	woc.controller.actorRuntime.forget(ref)
-	woc.updated = true
-	log.WithField("state", rec.State).Info(ctx, "Released an actor of a finished workflow (actorGC Retain)")
-	return true
+	woc.controller.actorRuntime.forget(woc.actorRef(rec))
+	return nil
 }
 
 // undeletedActorNames are the names of the workflow's actors not yet

@@ -157,9 +157,8 @@ func (h *actorHarness) ctx() context.Context {
 func (h *actorHarness) reconcile() {
 	h.t.Helper()
 	h.runCalls()
-	before := actorPoolSubmitted(h.controller)
 	h.reconcileOnce()
-	if actorPoolSubmitted(h.controller) != before {
+	if actorPoolOutstanding(h.controller) > 0 {
 		h.runCalls()
 		h.reconcileOnce()
 	}
@@ -405,6 +404,7 @@ func TestActorKeyedLifecycle(t *testing.T) {
 	assert.Equal(t, []string{"sh", "-c", "echo create"}, task.Container.Command)
 	require.Contains(t, ts.Spec.ActorDispatch, create.ID)
 	assert.Equal(t, rec.Name, ts.Spec.ActorDispatch[create.ID].ActorName)
+	assert.Equal(t, "argo-default", ts.Spec.ActorDispatch[create.ID].Scope, "argo-agent accepts the task only from this atespace")
 
 	h.handOut(create.ID)
 	h.reconcile()
@@ -436,10 +436,7 @@ func TestActorKeyedLifecycle(t *testing.T) {
 	h.complete(join.ID, wfv1.NodeSucceeded, "")
 	h.reconcile()
 	assert.Equal(t, wfv1.NodeSucceeded, h.node("join").Phase)
-	assert.Equal(t, wfv1.ActorSuspended, h.actor(rec.Name).State, "an idle keyed actor is suspended")
-	status, err = h.rt.Status(h.ctx(), h.ref(rec.Name))
-	require.NoError(t, err)
-	assert.Equal(t, actors.StateSuspended, status.State)
+	assert.Zero(t, countCalls(h.rt, fake.OpSuspend), "the actor is deleted next, so no snapshot is taken")
 	assert.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
 
 	assert.True(t, reconciliationNeeded(h.stored()), "a completed workflow holding the actors finalizer is reconciled")
@@ -686,12 +683,8 @@ func TestActorFinalizerWithoutRuntime(t *testing.T) {
 	assert.Len(t, h.rt.Actors("default"), 1)
 }
 
-func TestActorTaskSetNode(t *testing.T) {
-	assert.True(t, (&wfv1.NodeStatus{Type: wfv1.NodeTypeActor}).IsTaskSetNode())
-}
-
 func TestActorStepFails(t *testing.T) {
-	h := newActorHarness(t, keyedSteps)
+	h := newActorHarness(t, withActorGC(keyedSteps, wfv1.ActorGCRetain))
 	create := h.dispatch("create")
 	h.handOut(create.ID)
 	h.complete(create.ID, wfv1.NodeFailed, "main: Error (exit code 1)")
@@ -805,12 +798,9 @@ func TestActorResourcesDuration(t *testing.T) {
 	// The duration is the size times the time from hand-out to the step's end.
 	create := h.node("create")
 	create.ActorTask.DispatchedAt = metav1.NewTime(create.FinishedAt.Add(-100 * time.Second))
-	h.woc.wf.Status.Nodes.Set(h.ctx(), create.ID, *create)
-	h.woc.setActorResourcesDuration(h.ctx(), create.ID)
-	got, err := h.woc.wf.Status.Nodes.Get(create.ID)
-	require.NoError(t, err)
-	assert.Equal(t, wfv1.NewResourceDuration(200*time.Second), got.ResourcesDuration[apiv1.ResourceCPU], "2 CPUs for 100s")
-	assert.Equal(t, wfv1.NewResourceDuration(4096*time.Second), got.ResourcesDuration[apiv1.ResourceMemory], "4Gi for 100s, in units of 100Mi")
+	h.woc.setActorResourcesDuration(create)
+	assert.Equal(t, wfv1.NewResourceDuration(200*time.Second), create.ResourcesDuration[apiv1.ResourceCPU], "2 CPUs for 100s")
+	assert.Equal(t, wfv1.NewResourceDuration(4096*time.Second), create.ResourcesDuration[apiv1.ResourceMemory], "4Gi for 100s, in units of 100Mi")
 }
 
 // For a later joiner, an actor that ran a step and is gone is not
@@ -1139,4 +1129,153 @@ func TestActorSuspendedWhenOperationReturnsEarly(t *testing.T) {
 	assert.Nil(t, h.stored().Status.Nodes.FindByDisplayName("join"), "the suspended workflow runs no step")
 	assert.Equal(t, []string{create.ActorTask.ActorName}, suspendsOf(h.rt.Calls()[before:]))
 	assert.Equal(t, wfv1.ActorSuspended, h.sRecord().State)
+}
+
+// The task carries the settings a pod's executor has in its environment:
+// whether stdout is the step's result, the trace it continues, and how often
+// progress is read and reported, if both are set.
+func TestActorTaskExecutorSettings(t *testing.T) {
+	manifest := actorWorkflow(`
+  - name: main
+    steps:
+    - - name: create
+        template: create
+    - - name: join
+        template: join
+        arguments: {parameters: [{name: r, value: "{{steps.create.outputs.result}}"}]}
+  - name: create
+    actor:
+      key: s
+      image: ` + actorImage + `
+      command: [true]
+  - name: join
+    inputs: {parameters: [{name: r}]}
+    actor:
+      key: s
+      command: [true]
+`)
+	for _, ticks := range []bool{true, false} {
+		h := newActorHarness(t, manifest, func(c *WorkflowController) {
+			c.progressPatchTickDuration = time.Minute
+			c.progressFileTickDuration = 0
+			if ticks {
+				c.progressFileTickDuration = 3 * time.Second
+			}
+		})
+		create := h.dispatch("create")
+		require.NotNil(t, create.ActorTask, create.Message)
+		task := h.taskSet().Spec.ActorDispatch[create.ID]
+		assert.True(t, task.IncludeScriptOutput, "a later step uses its result")
+		assert.NotEmpty(t, task.TraceContext["traceparent"])
+		if ticks {
+			assert.Equal(t, &metav1.Duration{Duration: time.Minute}, task.ProgressPatchTickDuration)
+			assert.Equal(t, &metav1.Duration{Duration: 3 * time.Second}, task.ProgressFileTickDuration)
+		} else {
+			assert.Nil(t, task.ProgressPatchTickDuration)
+			assert.Nil(t, task.ProgressFileTickDuration)
+		}
+		h.handOut(create.ID)
+		h.writeResult(create.ID, true, wfv1.NodeResult{Phase: wfv1.NodeSucceeded, Outputs: &wfv1.Outputs{ExitCode: new("0"), Result: new("ok")}})
+		h.reconcile()
+		join := h.dispatch("join")
+		require.NotNil(t, join.ActorTask, join.Message)
+		assert.False(t, h.taskSet().Spec.ActorDispatch[join.ID].IncludeScriptOutput, "nothing uses its result")
+	}
+}
+
+// No actor is started for a workflow that is being deleted: nothing would be
+// left to delete it.
+func TestActorNotStartedWhileWorkflowIsDeleted(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	h.updateStored(func(wf *wfv1.Workflow) {
+		now := metav1.Now()
+		wf.DeletionTimestamp = &now
+	})
+	h.reconcile()
+	create := h.node("create")
+	assert.Equal(t, wfv1.NodeError, create.Phase)
+	assert.Equal(t, "the workflow is being deleted, so no actor is started", create.Message)
+	assert.Empty(t, h.rt.Actors("default"))
+}
+
+// A crash is an Error, which only some retry policies retry: the message
+// says so when the step's doesn't.
+func TestActorCrashMessageWithRetryPolicy(t *testing.T) {
+	for policy, message := range map[wfv1.RetryPolicy]string{
+		wfv1.RetryPolicyOnFailure: "actor crashed: OOMKilled; not retried because retryPolicy is OnFailure",
+		wfv1.RetryPolicyAlways:    "actor crashed: OOMKilled",
+	} {
+		h := newActorHarness(t, retriedJoin("      limit: 1\n      retryPolicy: "+string(policy)))
+		h.runStep("create")
+		fix := h.dispatch("fix(0)")
+		require.NotNil(t, fix.ActorTask, fix.Message)
+		h.handOut(fix.ID)
+		require.NoError(t, h.rt.Crash(h.ref(fix.ActorTask.ActorName), "OOMKilled"))
+		h.reconcile()
+		fix = h.node("fix(0)")
+		assert.Equal(t, wfv1.NodeError, fix.Phase)
+		assert.Equal(t, message, fix.Message)
+	}
+}
+
+// While argo-agent's init container can't start, the waiting step says why.
+func TestActorWaitsForAgentInitContainer(t *testing.T) {
+	h := newActorHarness(t, keyedSteps)
+	h.reconcile()
+	h.reconcile()
+	pod := h.agentPod()
+	pod.Status.InitContainerStatuses = []apiv1.ContainerStatus{{
+		Name:  common.InitContainerName,
+		State: apiv1.ContainerState{Waiting: &apiv1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "can't pull"}},
+	}}
+	updated, err := h.controller.kubeclientset.CoreV1().Pods("default").Update(h.ctx(), pod, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	waitForInformer(h.ctx(), h.controller.PodController.TestingPodInformer(), updated, func(obj any) bool {
+		return len(obj.(*apiv1.Pod).Status.InitContainerStatuses) == 1
+	})
+	h.reconcile()
+	create := h.node("create")
+	assert.Equal(t, wfv1.NodePending, create.Phase)
+	assert.Contains(t, create.Message, "waiting for argo-agent to be ready")
+	assert.Contains(t, create.Message, "ImagePullBackOff")
+}
+
+// Once the namespace is mapped to another atespace, no step uses an actor
+// created in the old one, and the controller does not delete it: a call
+// would be for another actor. The finalizer stays, and an event says why.
+func TestActorNamespaceMappedElsewhere(t *testing.T) {
+	for step, created := range map[string]bool{"create": false, "join": true} {
+		t.Run(step, func(t *testing.T) {
+			h := newActorHarness(t, keyedSteps)
+			create := h.dispatch("create")
+			require.NotNil(t, create.ActorTask, create.Message)
+			name := create.ActorTask.ActorName
+			h.handOut(create.ID)
+			h.reconcile()
+			if created {
+				h.complete(create.ID, wfv1.NodeSucceeded, "")
+			}
+			h.runCalls()
+			h.events()
+			runtimeCalls := func() int { return len(h.rt.Calls()) - countCalls(h.rt, fake.OpAgent) }
+			h.rt.AddNamespace("default", "other")
+			calls := runtimeCalls()
+			for range 4 {
+				h.reconcile()
+			}
+			node := h.node(step)
+			message := fmt.Sprintf(`actor %s was created in atespace "argo-default", but namespace "default" is now mapped to "other"; restore the mapping, or annotate the workflow workflows.argoproj.io/actors-abandon="true" to leave its actors once it has completed`, name)
+			assert.Equal(t, wfv1.NodeError, node.Phase)
+			assert.Equal(t, message, node.Message)
+			events := h.events()
+			if created {
+				assert.Contains(t, eventWithReason(events, "ActorAtespaceChanged"), message)
+			}
+			assert.Contains(t, eventWithReason(events, "ActorCleanupBlocked"), message)
+			assert.True(t, h.stored().Status.Fulfilled())
+			assert.Contains(t, h.stored().Finalizers, common.FinalizerActors)
+			assert.Equal(t, calls, runtimeCalls(), "no call is made for the actor")
+			assert.NotEqual(t, wfv1.ActorDeleted, h.actor(name).State)
+		})
+	}
 }

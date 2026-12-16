@@ -16,7 +16,7 @@ func (woc *wfOperationCtx) getActivePodsCounter(boundaryID string) counter {
 			// Only count pods that are NOT waiting for a lock
 			(node.SynchronizationStatus == nil || node.SynchronizationStatus.Waiting == "") &&
 			// Only count nodes with a backing execution: a created pod, an
-			// enqueued pooled task or a task handed to an actor.
+			// enqueued pooled task or an actor.
 			woc.nodeHasExecution(node)
 	}
 }
@@ -74,12 +74,12 @@ func isPooled(node *wfv1.NodeStatus) bool {
 	return node.PooledTask != nil
 }
 
-// nodeHasExecution reports whether node's task has been handed to something
-// that runs it: its pod has been created, it has been enqueued for a pool, or
-// it has been handed to an actor. An Actor node never has a pod.
+// nodeHasExecution reports whether node has something that runs its task: its
+// pod has been created, its task has been enqueued for a pool, or it uses an
+// actor, which may still be starting. An Actor node never has a pod.
 func (woc *wfOperationCtx) nodeHasExecution(node wfv1.NodeStatus) bool {
 	if node.Type == wfv1.NodeTypeActor {
-		return node.ActorTask != nil
+		return node.ActorTask != nil || woc.nodeUsesActor(node.ID)
 	}
 	return isPooled(&node) || woc.nodePodExist(node)
 }

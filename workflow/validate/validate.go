@@ -583,7 +583,8 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 
 	// Claims are attached to the pod a template runs, so a template that never
 	// creates one has nowhere to put them: Steps, DAG and Suspend orchestrate
-	// other templates, and HTTP and Plugin run on the shared agent pod.
+	// other templates, HTTP and Plugin run on the shared agent pod, and Actor
+	// runs in an actor.
 	//
 	// Which kind a template is can itself be written as a parameter, so this is
 	// asked of the substituted template rather than the one as written.

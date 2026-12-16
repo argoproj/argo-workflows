@@ -17,14 +17,12 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	errorsutil "github.com/argoproj/argo-workflows/v4/util/errors"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/executor"
 )
 
-// AgentKeyPlaceholder is replaced in Client.AgentURL by the agent key: the
-// actor's name up to its first hyphen. The controller names every actor of
-// a workflow <agent key>-<suffix>, and the workflow's argo-agent is at
-// <agent key>.argo-agents.<namespace>.svc.
-const AgentKeyPlaceholder = "{agentKey}"
+// AgentKeyPlaceholder is replaced in Client.AgentURL by the agent key.
+const AgentKeyPlaceholder = actors.AgentKeyPlaceholder
 
 // pollMargin is how much longer than a long poll's wait the executor waits
 // for argo-agent's answer.

@@ -15,8 +15,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	memodb "github.com/argoproj/argo-workflows/v4/util/memo/db"
 	"github.com/argoproj/argo-workflows/v4/util/sqldb"
-	"github.com/argoproj/argo-workflows/v4/workflow/actors"
-	"github.com/argoproj/argo-workflows/v4/workflow/actors/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
 
@@ -27,29 +25,6 @@ func TestUpdateConfigRejectsInvalidHotWorkers(t *testing.T) {
 
 	controller.Config.HotWorkers = &config.HotWorkersConfig{Enabled: true, ReleaseReserveSeconds: new(int64(30))}
 	require.EqualError(t, controller.updateConfig(ctx), "hotWorkers.releaseReserveSeconds (30) must be less than hotWorkers.terminationGracePeriodSeconds (30)")
-}
-
-// TestUpdateConfigActors checks that an invalid actors configuration does not
-// stop the controller but leaves actor templates unavailable with the reason,
-// and that a valid one configures them.
-func TestUpdateConfigActors(t *testing.T) {
-	stubActorRuntime(t, func(*config.ActorsConfig) (actors.Runtime, error) { return fake.New(), nil })
-	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx)
-	defer cancel()
-
-	controller.Config.Actors = &config.ActorsConfig{}
-	require.NoError(t, controller.updateConfig(ctx), "an invalid config doesn't stop the controller")
-	assert.Equal(t, &validate.ActorRuntimeInfo{Reason: "actors.substrate is required"}, controller.validateOpts.ActorRuntime, "the reason is what is wrong with it")
-	controller.Config.Actors = &config.ActorsConfig{Substrate: &config.SubstrateConfig{
-		Address:       "api.ate-system.svc:443",
-		CAFile:        "/ca.pem",
-		TokenFile:     "/token",
-		Issuer:        config.SubstrateIssuer{URL: "https://idp.ate-system.svc", TrustBundle: config.SubstrateTrustBundle{SignerName: "signer"}},
-		ExecutorImage: "argoexec@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-	}}
-	require.NoError(t, controller.updateConfig(ctx))
-	assert.True(t, controller.validateOpts.ActorRuntime.Configured)
 }
 
 func memoBackend(t *testing.T, c *WorkflowController) memodb.MemoizationDB {

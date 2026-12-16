@@ -1511,7 +1511,7 @@ ActorGC says what happens to a workflow's keyed actors when it completes. An act
 ### Fields
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
-|`strategy`|`string`|Strategy is OnWorkflowCompletion, the default: the keyed actors are deleted when the workflow completes. Or Retain: they are suspended and released, so they use storage only, and Argo stops tracking them; they are recorded as Released in status.actors. Nothing deletes a released actor, released actors are not counted against actors.limits, and no other workflow can reuse one.|
+|`strategy`|`string`|Strategy is OnWorkflowCompletion, the default: the keyed actors are deleted when the workflow completes. Or Retain: they are suspended and released, so they use storage only, and Argo stops tracking them; they are recorded as Released in status.actors. Nothing deletes a released actor, and no other workflow can reuse one.|
 
 ## Arguments
 
@@ -2404,7 +2404,7 @@ Template is a reusable and composable unit of execution in a workflow
 |`pool`|[`Pool`](#pool)|Pool runs this template's tasks on a pool of long-lived worker pods instead of a pod per task. Only container and script templates can be pooled. Experimental: it needs hotWorkers.enabled in the workflow controller configmap when the controller starts, and without it the template's nodes fail. See https://argo-workflows.readthedocs.io/en/latest/hot-workers/|
 |`priorityClassName`|`string`|PriorityClassName to apply to workflow pods.|
 |`resource`|[`ResourceTemplate`](#resourcetemplate)|Resource template subtype which can run k8s resources|
-|`resourceClaims`|`Array<`[`PodResourceClaim`](#podresourceclaim)`>`|ResourceClaims defines the ResourceClaims that must be allocated and reserved before this template's pod is allowed to start. Each entry names either an existing ResourceClaim or a ResourceClaimTemplate in the workflow's namespace, and containers ask for one by name through resources.claims. Replaces the workflow-level resourceClaims as a whole rather than merging with it. Not supported for a template that creates no pod: Steps, DAG and Suspend, which orchestrate other templates, and HTTP and Plugin, which run on the shared agent pod. A template reached through a templateRef keeps its own claims, and falls back to those of the workflow calling it rather than to the spec-level claims of the WorkflowTemplate it was defined in. Requires the DynamicResourceAllocation feature gate to be enabled on the cluster.|
+|`resourceClaims`|`Array<`[`PodResourceClaim`](#podresourceclaim)`>`|ResourceClaims defines the ResourceClaims that must be allocated and reserved before this template's pod is allowed to start. Each entry names either an existing ResourceClaim or a ResourceClaimTemplate in the workflow's namespace, and containers ask for one by name through resources.claims. Replaces the workflow-level resourceClaims as a whole rather than merging with it. Not supported for a template that creates no pod: Steps, DAG and Suspend, which orchestrate other templates, HTTP and Plugin, which run on the shared agent pod, and Actor, which runs in an actor. A template reached through a templateRef keeps its own claims, and falls back to those of the workflow calling it rather than to the spec-level claims of the WorkflowTemplate it was defined in. Requires the DynamicResourceAllocation feature gate to be enabled on the cluster.|
 |`retryStrategy`|[`RetryStrategy`](#retrystrategy)|RetryStrategy describes how to retry a template when it fails|
 |`schedulerName`|`string`|If specified, the pod will be dispatched by specified scheduler. Or it will be dispatched by workflow scope scheduler if specified. If neither specified, the pod will be dispatched by default scheduler.|
 |`script`|[`ScriptTemplate`](#scripttemplate)|Script runs a portion of code against an interpreter|
@@ -2499,8 +2499,6 @@ ActorStatus records an actor the workflow is responsible for.
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
-
-- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
@@ -4251,8 +4249,6 @@ ActorResources are an actor's CPU and memory.
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
-- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
-
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
@@ -4321,7 +4317,7 @@ ActorTaskStatus records the task of a node whose template is an actor template.
 |:----------:|:----------:|---------------|
 |`actorName`|`string`|ActorName is the runtime name of the actor the task was handed to.|
 |`deadline`|[`Time`](#time)|Deadline is the task's absolute deadline, as dispatched.|
-|`dispatchedAt`|[`Time`](#time)|DispatchedAt is when the task was handed out.|
+|`dispatchedAt`|[`Time`](#time)|DispatchedAt is when the controller offered the task to argo-agent.|
 |`taskResultUID`|`string`|TaskResultUID is the UID of the WorkflowTaskResult created when the task was handed out. Only results that carry it are applied to the node.|
 
 ## MemoizationStatus
@@ -6332,8 +6328,6 @@ ResourceRequirements describes the compute resource requirements.
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
-- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
-
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
@@ -7229,8 +7223,6 @@ Quantity is a fixed-point representation of a number. It provides convenient mar
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
-- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
-
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 
 - [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
@@ -7288,8 +7280,6 @@ SecretKeySelector selects a key of a Secret.
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
-
-- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`artifact-passing-explicit-plugin.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/artifact-passing-explicit-plugin.yaml)
 
@@ -8590,8 +8580,6 @@ VolumeResourceRequirements describes the storage resource requirements for a vol
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
-
-- [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml)
 
 - [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
 

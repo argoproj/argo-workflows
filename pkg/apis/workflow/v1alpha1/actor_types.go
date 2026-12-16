@@ -76,8 +76,7 @@ type ActorGC struct {
 	// deleted when the workflow completes. Or Retain: they are suspended and
 	// released, so they use storage only, and Argo stops tracking them; they
 	// are recorded as Released in status.actors. Nothing deletes a released
-	// actor, released actors are not counted against actors.limits, and no
-	// other workflow can reuse one.
+	// actor, and no other workflow can reuse one.
 	// +kubebuilder:validation:Enum="";OnWorkflowCompletion;Retain
 	// +optional
 	Strategy ActorGCStrategy `json:"strategy,omitempty" protobuf:"bytes,1,opt,name=strategy,casttype=ActorGCStrategy"`
@@ -184,7 +183,7 @@ type ActorTaskStatus struct {
 	// +optional
 	TaskResultUID types.UID `json:"taskResultUID,omitempty" protobuf:"bytes,2,opt,name=taskResultUID,casttype=k8s.io/apimachinery/pkg/types.UID"`
 
-	// DispatchedAt is when the task was handed out.
+	// DispatchedAt is when the controller offered the task to argo-agent.
 	DispatchedAt metav1.Time `json:"dispatchedAt" protobuf:"bytes,3,opt,name=dispatchedAt"`
 
 	// Deadline is the task's absolute deadline, as dispatched.

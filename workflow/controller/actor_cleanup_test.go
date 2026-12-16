@@ -2,7 +2,10 @@ package controller
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,8 +15,10 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/workqueue"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors/fake"
 	armocks "github.com/argoproj/argo-workflows/v4/workflow/artifactrepositories/mocks"
@@ -296,4 +301,93 @@ func TestActorCleanupWithoutExecSpec(t *testing.T) {
 	h.reconcile()
 	assert.NotContains(t, h.stored().Finalizers, common.FinalizerActors)
 	assert.Len(t, h.rt.Actors("default"), 1, "left in the runtime")
+}
+
+// The last step's actor is deleted as it is when the workflow completes: a
+// snapshot of it would only be thrown away. Under actorGC Retain it is kept,
+// so it is suspended, and so is an actor that a step still to come uses.
+func TestActorNotSuspendedBeforeDeletion(t *testing.T) {
+	h := newActorHarness(t, keyedAndOwnSteps)
+	create := h.runStep("create")
+	h.runStep("lint")
+	h.reconcile()
+	require.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
+	assert.Equal(t, 1, actorCalls(h.rt, fake.OpSuspend, create.ActorTask.ActorName), "suspended while another step runs")
+
+	for strategy, suspends := range map[wfv1.ActorGCStrategy]bool{wfv1.ActorGCOnWorkflowCompletion: false, wfv1.ActorGCRetain: true} {
+		t.Run(string(strategy), func(t *testing.T) {
+			h := newActorHarness(t, withActorGC(keyedSteps, strategy))
+			h.runStep("create")
+			h.runStep("join")
+			for range 3 {
+				h.reconcile()
+			}
+			require.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
+			assert.NotContains(t, h.stored().Finalizers, common.FinalizerActors)
+			assert.Equal(t, suspends, countCalls(h.rt, fake.OpSuspend) > 0)
+			assert.Equal(t, !suspends, len(h.rt.Actors("default")) == 0)
+		})
+	}
+}
+
+// delayQueue records how long the workflows queued for later wait.
+type delayQueue struct {
+	workqueue.TypedRateLimitingInterface[string]
+	mu     sync.Mutex
+	delays []time.Duration
+}
+
+func (q *delayQueue) AddAfter(key string, d time.Duration) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.delays = append(q.delays, d)
+	q.TypedRateLimitingInterface.AddAfter(key, d)
+}
+
+// take returns the delays recorded since it was last called.
+func (q *delayQueue) take() []time.Duration {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	delays := q.delays
+	q.delays = nil
+	return delays
+}
+
+// While Agent Substrate is unavailable, a finished workflow with many actors
+// tries again once in a while, and logs it once, not per actor.
+func TestActorCleanupBacksOffWhileUnavailable(t *testing.T) {
+	queue := &delayQueue{}
+	h := newActorHarness(t, keyedSteps, queue)
+	h.runStep("create")
+	h.runStep("join")
+	h.updateStored(func(wf *wfv1.Workflow) {
+		for i := range 5 {
+			wf.Status.Actors = append(wf.Status.Actors, wfv1.ActorStatus{Name: fmt.Sprintf("a%d", i), Key: fmt.Sprintf("k%d", i), Scope: "argo-default", State: wfv1.ActorSuspended})
+		}
+	})
+	down := actors.Unavailable(errors.New("connection refused"))
+	h.rt.FailNext(fake.OpDelete, down, down, down, down, down, down)
+	h.reconcileOnce()
+	h.runCalls()
+
+	hook := logging.NewTestHook()
+	ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.JSON, hook))
+	for range 2 {
+		hook.Reset()
+		queue.take()
+		h.woc = newWorkflowOperationCtx(ctx, h.stored(), h.controller)
+		h.woc.log = h.woc.log.WithField("test", "true")
+		h.woc.operate(ctx)
+		warnings := 0
+		for _, e := range hook.AllEntries() {
+			if e.Level == logging.Warn {
+				warnings++
+			}
+		}
+		assert.Equal(t, 1, warnings, "%v", hook.AllEntries())
+	}
+	delays := queue.take()
+	require.NotEmpty(t, delays)
+	assert.GreaterOrEqual(t, slices.Min(delays), actorCleanupUnavailableInterval)
+	assert.Contains(t, h.stored().Finalizers, common.FinalizerActors)
 }

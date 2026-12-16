@@ -192,6 +192,13 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 			}
 		}
 		wfc.wfQueue = workqueue.NewTypedRateLimitingQueue(limiter)
+		// A *delayQueue option records what is added to the queue.
+		for _, opt := range options {
+			if q, ok := opt.(*delayQueue); ok {
+				q.TypedRateLimitingInterface = wfc.wfQueue
+				wfc.wfQueue = q
+			}
+		}
 		wfc.wfArchiveQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.throttler = wfc.newThrottler()
 		wfc.rateLimiter = wfc.newRateLimiter()

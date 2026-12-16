@@ -94,8 +94,7 @@ func (wfc *WorkflowController) updateConfig(ctx context.Context) error {
 	}, indexes.ConfigMapLabelsIndex)
 	// Validation options that depend on the configuration are derived here; call sites copy
 	// them and set their own per-call flags. An actors configuration that cannot be used
-	// doesn't stop the controller: it leaves actor templates unavailable, and validation
-	// refuses them with the reason.
+	// doesn't stop the controller (configureActors).
 	wfc.dropActorTemplateDefaults(ctx)
 	wfc.validateOpts = validate.Opts{ActorRuntime: wfc.configureActors(ctx)}
 	wfc.offloadNodeStatusRepo = persist.ExplosiveOffloadNodeStatusRepo

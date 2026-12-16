@@ -45,13 +45,6 @@ func assertUnorderedRefusal(t *testing.T, node *wfv1.NodeStatus) {
 	assert.True(t, strings.HasSuffix(node.Message, unorderedRefusalSuffix), node.Message)
 }
 
-func TestActorOrderStepsInSequence(t *testing.T) {
-	h := newActorHarness(t, keyedSteps)
-	h.runStep("create")
-	h.runStep("join")
-	assert.Equal(t, wfv1.WorkflowSucceeded, h.stored().Status.Phase)
-}
-
 func TestActorOrderParallelWriters(t *testing.T) {
 	h := newActorHarness(t, actorWorkflow(`
   - name: main

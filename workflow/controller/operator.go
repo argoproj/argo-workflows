@@ -152,9 +152,9 @@ type wfOperationCtx struct {
 	// deferredActorSteps are the new actor nodes that start using their
 	// actors once this operation has linked them into the node graph.
 	deferredActorSteps []deferredActorStep
-	// actorStepsEnded is set once this operation has settled the actors of
-	// the actor steps that ended, at its end or on an early return.
-	actorStepsEnded bool
+	// actorsOnly are the IDs of the nodes checkParallelism let through at a
+	// limit only for the steps beneath them that use an actor.
+	actorsOnly map[string]bool
 	// actorCalls makes this operation's calls to the controller's actor
 	// runtime as the operation started, through its pool, and is nil when
 	// none is configured; actorSettings are the runtime's settings.
@@ -335,7 +335,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	if firstResolve {
 		// Once, at the workflow's first reconcile: actor steps need an S3
 		// artifact repository.
-		if checkErr := woc.checkActorArtifactRepository(); checkErr != nil {
+		if checkErr := woc.checkActorArtifactRepository(ctx); checkErr != nil {
 			woc.markWorkflowError(ctx, checkErr)
 			return
 		}
@@ -450,7 +450,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			// Actor nodes have no pods either: their actors are polled, and
 			// the actors of ended steps are settled at the end of the
 			// operation, including when it returns early.
-			defer woc.endActorStepsOnce(reconcileCtx)
+			defer woc.endActorSteps(reconcileCtx, true)
 			woc.reconcileActors(reconcileCtx)
 			// Merge the results the agent reported in the WorkflowTaskSet for
 			// HTTP and plugin nodes before reconcileTemplate, so the nodes that
@@ -599,11 +599,8 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		woc.markNodeError(ctx, node.Name, err)
 	}
 	// The new actor steps start using their actors now that they are linked
-	// into the node graph, and the actors of the actor steps this operation
-	// finished are suspended or deleted now, rather than at the next
-	// reconcile, unless a step that runs next has taken one over.
+	// into the node graph.
 	woc.startDeferredActorSteps(ctx)
-	woc.endActorStepsOnce(ctx)
 	// Hand the unfinished HTTP/Plugin nodes this operation visited to the
 	// agent, unless shutting down. Their results were merged before
 	// reconcileTemplate.
@@ -1301,7 +1298,10 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 		node = woc.markNodePhase(ctx, node.Name, node.Phase, "")
 	}
 
-	if woc.actorRestorePending(lastChildNode) {
+	if rec := woc.actorToRestore(lastChildNode); rec != nil {
+		if reason := woc.actorOutOfReach(ctx, rec); reason != "" {
+			return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, fmt.Sprintf("cannot restore actor for key %q for the next attempt: %s", rec.Key, reason)), true, nil
+		}
 		// The next attempt waits for the actor pool to restore the failed
 		// attempt's actor, which can end the retries when the actor's
 		// snapshot has moved past the checkpoint.
@@ -2964,7 +2964,7 @@ func (woc *wfOperationCtx) markWorkflowPhase(ctx context.Context, phase wfv1.Wor
 		woc.updated = true
 		// argo-agent stays while the workflow's actors are cleaned up, so
 		// an interrupted actor step gets its interrupt (finishWorkflowActors).
-		if woc.hasTaskSetNodes() && !slices.Contains(woc.wf.GetFinalizers(), common.FinalizerActors) {
+		if woc.hasTaskSetNodes() && !hasActorsFinalizer(woc.wf) {
 			woc.controller.PodController.DeletePod(ctx, woc.wf.Namespace, woc.getAgentPodName())
 		}
 	}
@@ -3312,6 +3312,7 @@ func (woc *wfOperationCtx) markNodePhase(ctx context.Context, nodeName string, p
 		woc.log.WithFields(logging.Fields{"node": node.ID, "finishedAt": node.FinishedAt}).Info(ctx, "node finished")
 		woc.updated = true
 	}
+	woc.setActorResourcesDuration(node)
 	woc.wf.Status.Nodes.Set(ctx, node.ID, *node)
 	return node
 }
@@ -3458,8 +3459,8 @@ func (woc *wfOperationCtx) failOpenGroups(ctx context.Context, boundaryID, messa
 	}
 }
 
-// checkParallelism checks if the given template is able to be executed, considering the current active pods and workflow/template parallelism
-func (woc *wfOperationCtx) checkParallelism(ctx context.Context, tmpl *wfv1.Template, node *wfv1.NodeStatus, boundaryID string) error {
+// checkParallelismLimits checks if the given template is able to be executed, considering the current active pods and workflow/template parallelism
+func (woc *wfOperationCtx) checkParallelismLimits(ctx context.Context, tmpl *wfv1.Template, node *wfv1.NodeStatus, boundaryID string) error {
 	if woc.execWf.Spec.Parallelism != nil && woc.activePods >= *woc.execWf.Spec.Parallelism {
 		woc.log.WithFields(logging.Fields{"activePods": woc.activePods, "parallelism": *woc.execWf.Spec.Parallelism}).Info(ctx, "workflow active pod spec parallelism reached")
 		return ErrParallelismReached

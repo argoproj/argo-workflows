@@ -114,6 +114,12 @@ func TestActorExamples(t *testing.T) {
 				assert.Empty(t, validation.IsValidLabelValue(v), "label %s", k)
 			}
 			require.NoError(t, validateActor(t, wf.DeepCopy(), nil, Opts{Lint: true}))
+			for i := range wf.Spec.Arguments.Parameters {
+				// `argo submit -p` gives a value to a parameter without one.
+				if p := &wf.Spec.Arguments.Parameters[i]; p.Value == nil && p.ValueFrom == nil {
+					p.Value = wfv1.AnyStringPtr("given")
+				}
+			}
 			require.NoError(t, validateActor(t, wf.DeepCopy(), nil, Opts{Submit: true, ActorRuntime: ActorRuntimeFromConfig(substrateConfig())}))
 			require.ErrorContains(t, validateActor(t, wf.DeepCopy(), nil, Opts{Submit: true, ActorRuntime: ActorRuntimeFromConfig(nil)}), errNoActorRuntime)
 			hasActor := false
@@ -122,5 +128,47 @@ func TestActorExamples(t *testing.T) {
 			}
 			assert.True(t, hasActor)
 		})
+	}
+}
+
+// An artifact at a literal S3 endpoint no signed URL works with is refused at
+// submit; whether an endpoint is one actors may reach is not known yet.
+func TestActorStoresAtSubmit(t *testing.T) {
+	cfg := substrateConfig()
+	cfg.Substrate.Egress = []config.SubstrateEgressRule{
+		{Host: "s3.listed.example"},
+		{Host: "s3.authorization.example", Credential: &config.SubstrateEgressCredential{SecretKeyRef: config.SubstrateSecretKeyRef{Name: "s3", Key: "token"}}},
+	}
+	const credential = "the actors.substrate.egress rule for s3.authorization.example puts a credential in the Authorization header, which the store would take for its own"
+	for name, tc := range map[string]struct {
+		bucket wfv1.S3Bucket
+		want   string
+	}{
+		"listed":                         {wfv1.S3Bucket{Endpoint: "s3.listed.example", Bucket: "b"}, ""},
+		"unknown":                        {wfv1.S3Bucket{Endpoint: "s3.other.example", Bucket: "b"}, ""},
+		"templated":                      {wfv1.S3Bucket{Endpoint: "{{workflow.name}}.example", Bucket: "b"}, ""},
+		"with an Authorization header":   {wfv1.S3Bucket{Endpoint: "s3.authorization.example", Bucket: "b"}, credential},
+		"AWS endpoint of no region":      {wfv1.S3Bucket{Endpoint: "s3.amazonaws.com", Bucket: "b"}, "actor steps need a regional S3 endpoint"},
+		"AWS endpoint on a non-TLS port": {wfv1.S3Bucket{Endpoint: "s3.eu-west-1.amazonaws.com:8443", Bucket: "b"}, "8443"},
+	} {
+		for _, kind := range []string{"inputs", "outputs"} {
+			t.Run(name+"/"+kind, func(t *testing.T) {
+				wf := actorWorkflow()
+				art := wfv1.Artifact{Name: "a", Path: "/tmp/a", ArtifactLocation: wfv1.ArtifactLocation{S3: &wfv1.S3Artifact{S3Bucket: tc.bucket, Key: "k"}}}
+				tmpl := tmplNamed(wf, "create")
+				if kind == "inputs" {
+					tmpl.Inputs.Artifacts = wfv1.Artifacts{art}
+				} else {
+					tmpl.Outputs.Artifacts = wfv1.Artifacts{art}
+				}
+				err := validateActor(t, wf, nil, Opts{Submit: true, ActorRuntime: ActorRuntimeFromConfig(cfg)})
+				if tc.want == "" {
+					require.NoError(t, err)
+					return
+				}
+				require.ErrorContains(t, err, "templates.create."+kind+".artifacts.a: ")
+				require.ErrorContains(t, err, tc.want)
+			})
+		}
 	}
 }

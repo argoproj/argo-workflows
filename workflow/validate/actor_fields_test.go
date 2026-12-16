@@ -17,7 +17,7 @@ const (
 	// ruleTemplateType: one type per template (validateTemplateType).
 	ruleTemplateType = "type"
 	// rulePodField: a pod field, refused on an actor template when set
-	// (checkActorTemplateFields).
+	// (actorPodFields).
 	rulePodField = "podField"
 )
 

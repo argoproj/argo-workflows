@@ -16,8 +16,8 @@ import (
 //
 // Closed, every call goes through. The first unavailable answer opens it for
 // breakerWindows times callTimeout; while it is open no call is queued
-// and a queued call is not made: either fails at once with a transient
-// error, so actor steps stay Pending and cleanup is tried again later. When
+// and a queued call is not made: either fails at once with an unavailable
+// error, which is transient, so actor steps stay Pending and cleanup is tried again later. When
 // the window ends, one call goes through as a probe: any answer that is not
 // unavailable closes the breaker, and an unavailable one opens it again for
 // twice as long, up to breakerMaxWindows times the first window. A
@@ -65,8 +65,8 @@ func (b *Breaker) currentWindow(n int) time.Duration {
 }
 
 // allow reports whether a call may be made at now, and whether it is the
-// probe, whose answer decides whether the breaker closes. It returns a
-// transient error instead when the breaker is open.
+// probe, whose answer decides whether the breaker closes. It returns an
+// unavailable error instead when the breaker is open.
 func (b *Breaker) allow(now time.Time) (probe bool, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -93,7 +93,7 @@ func (b *Breaker) refusalLocked(now time.Time) error {
 		return nil
 	}
 	if now.Before(b.until) || !b.probeAt.IsZero() && now.Before(b.probeAt.Add(b.currentWindow(b.opened))) {
-		return actors.Transient(fmt.Errorf("not calling the actor runtime for now: a recent call found it unavailable (%s); calls resume once it answers again", b.cause.Error()))
+		return actors.Unavailable(fmt.Errorf("not calling the actor runtime for now: a recent call found it unavailable (%s); calls resume once it answers again", b.cause.Error()))
 	}
 	return nil
 }

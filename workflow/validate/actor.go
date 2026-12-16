@@ -31,6 +31,9 @@ type ActorRuntimeInfo struct {
 	// Namespaces, which may then run actor steps too: actors.substrate.atespaces
 	// maps every namespace.
 	AnyNamespace func(namespace string) ActorNamespaceLimits
+	// Substrate is actors.substrate, whose egress hosts are S3 stores an
+	// actor may reach.
+	Substrate *config.SubstrateConfig
 }
 
 // namespace returns the caps of a namespace whose workflows may run actor
@@ -65,7 +68,7 @@ func ActorRuntimeFromConfig(cfg *config.ActorsConfig) *ActorRuntimeInfo {
 	if err := cfg.Validate(); err != nil {
 		return &ActorRuntimeInfo{Reason: err.Error()}
 	}
-	info := &ActorRuntimeInfo{Configured: true, Namespaces: map[string]ActorNamespaceLimits{}}
+	info := &ActorRuntimeInfo{Configured: true, Namespaces: map[string]ActorNamespaceLimits{}, Substrate: cfg.Substrate}
 	limitsOf := func(namespace string) ActorNamespaceLimits {
 		return ActorNamespaceLimits{ActorLimit: cfg.Limits.For(namespace), WorkerPools: cfg.Substrate.WorkerPoolsFor(namespace)}
 	}
@@ -214,13 +217,39 @@ func checkActorResources(tmpl *wfv1.Template) error {
 	return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.resources: only cpu and memory are supported for actor templates, found %s", tmpl.Name, strings.Join(found, ", "))
 }
 
+// actorPodFields are the template fields, by JSON name, that only a pod can
+// honour, so an actor template refuses them. The tests' actorFieldPolicies
+// has a decision for every field that can reach an actor step.
+var actorPodFields = map[string]bool{
+	"nodeSelector":       true,
+	"affinity":           true,
+	"metadata":           true,
+	"daemon":             true,
+	"volumes":            true,
+	"initContainers":     true,
+	"sidecars":           true,
+	"parallelism":        true,
+	"failFast":           true,
+	"tolerations":        true,
+	"schedulerName":      true,
+	"priorityClassName":  true,
+	"serviceAccountName": true,
+	"executor":           true,
+	"hostAliases":        true,
+	"securityContext":    true,
+	"podSpecPatch":       true,
+	"podResources":       true,
+	"resourceClaims":     true,
+	"pool":               true,
+}
+
 // checkActorTemplateFields refuses the template fields an actor step can't
-// honour: those with rulePodField in actorFieldPolicies.
+// honour.
 func checkActorTemplateFields(tmpl *wfv1.Template) error {
 	v := reflect.ValueOf(tmpl).Elem()
 	for i := range v.NumField() {
 		name := jsonFieldName(v.Type().Field(i))
-		if actorFieldPolicies["Template."+name].rule == rulePodField && !v.Field(i).IsZero() {
+		if actorPodFields[name] && !v.Field(i).IsZero() {
 			return errors.Errorf(errors.CodeBadRequest, "templates.%s.%s is not supported for actor templates", tmpl.Name, name)
 		}
 	}
@@ -276,7 +305,8 @@ func checkActorArtifactKind(path string, l *wfv1.ArtifactLocation) error {
 }
 
 // checkActorRuntime runs the checks that depend on the controller's actor
-// runtime: that one is configured, that the namespace is mapped to an
+// runtime: that one is configured, that its artifacts' S3 stores can be
+// reached, that the namespace is mapped to an
 // atespace, and that the actor's size and worker pool are allowed. They are
 // skipped when the runtime is unknown, as in offline lint, and for
 // WorkflowTemplates and ClusterWorkflowTemplates, which may be stored before
@@ -289,6 +319,9 @@ func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error 
 	}
 	if !rt.Configured {
 		return actorRuntimeNotConfigured(rt.Reason)
+	}
+	if err := checkActorStores(tmpl, rt.Substrate); err != nil {
+		return err
 	}
 	if tctx.wf == nil || tctx.wf.Namespace == "" {
 		return nil
@@ -308,6 +341,29 @@ func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error 
 		}
 	}
 	return tctx.checkActorPool(tmpl, namespace, limits.WorkerPools)
+}
+
+// checkActorStores refuses an artifact whose literal S3 endpoint no signed URL
+// works with, given the admin's egress rules. Whether an endpoint is one
+// actors may reach at all depends on the artifact repository, so the
+// controller checks that at the workflow's first reconcile, with the archive
+// location, and before a step starts for what is substituted.
+func checkActorStores(tmpl *wfv1.Template, substrate *config.SubstrateConfig) error {
+	check := func(kind string, artifacts wfv1.Artifacts) error {
+		for _, art := range artifacts {
+			if art.S3 == nil || art.S3.Endpoint == "" || isTemplated(art.S3.Endpoint+art.S3.Bucket) {
+				continue
+			}
+			if _, err := actors.S3StoreEgress(art.S3.S3Bucket, substrate); err != nil {
+				return errors.Errorf(errors.CodeBadRequest, "templates.%s.%s.artifacts.%s: %v", tmpl.Name, kind, art.Name, err)
+			}
+		}
+		return nil
+	}
+	if err := check("inputs", tmpl.Inputs.Artifacts); err != nil {
+		return err
+	}
+	return check("outputs", tmpl.Outputs.Artifacts)
 }
 
 // checkActorPool refuses a literal actor-pool annotation, on the template or

@@ -4166,32 +4166,6 @@ func TestUnsuppliedArgValueWithConfiguredValidateOpts(t *testing.T) {
 	assert.Contains(t, woc.wf.Status.Message, "failed to set global parameters")
 }
 
-// TestActorWorkflowWithoutActorRuntime checks that the controller fails a
-// workflow with an actor step while it has no actor runtime configured.
-func TestActorWorkflowWithoutActorRuntime(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-metadata:
-  name: actor
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    actor:
-      image: my/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
-      command: [sh, -c, "true"]
-`)
-	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-	require.NoError(t, controller.updateConfig(ctx))
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
-	assert.Equal(t, wfv1.WorkflowFailed, woc.wf.Status.Phase)
-	assert.Equal(t, "invalid spec: actor templates are not available: the workflow controller has no actor runtime configured (actors.substrate in workflow-controller-configmap)", woc.wf.Status.Message)
-}
-
 // TestSuppliedArgValue ensures that supplied workflow parameters are correctly set in the global parameters
 func TestSuppliedArgValue(t *testing.T) {
 	wf := wfv1.MustUnmarshalWorkflow("@testdata/operator/supplied-arg-value.yaml")

@@ -83,7 +83,7 @@ func (wfc *WorkflowController) configureActors(ctx context.Context) *validate.Ac
 		wfc.recordConfigWarning(ctx, "InvalidActorsConfig", message)
 		return state.info
 	}
-	old, _ := wfc.actorRuntime.get()
+	old := wfc.actorRuntime.get()
 	wfc.SetActorRuntime(ctx, rt, actorSettingsFromConfig(cfg))
 	closeActorRuntimeLater(ctx, old)
 	state.applied, state.info = string(serialized), info
@@ -126,13 +126,13 @@ func (wfc *WorkflowController) recordConfigWarning(ctx context.Context, reason, 
 }
 
 // actorSettingsFromConfig returns the settings the `actors` configuration
-// gives, with the defaults of the ones it leaves out.
+// gives.
 func actorSettingsFromConfig(cfg *config.ActorsConfig) ActorSettings {
 	var substrate *config.SubstrateConfig
 	if cfg != nil {
 		substrate = cfg.Substrate
 	}
-	return ActorSettings{SignedURLLifetime: cfg.GetSignedURLLifetime(), callTimeout: substrate.GetCallTimeout()}.withDefaults()
+	return ActorSettings{SignedURLLifetime: cfg.GetSignedURLLifetime(), callTimeout: substrate.GetCallTimeout()}
 }
 
 // closeActorRuntimeLater closes rt, if it can be closed, after

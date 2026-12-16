@@ -45,12 +45,10 @@ type snapshot struct {
 }
 
 type actor struct {
-	state     actors.State
-	reason    string
-	image     string
-	resources actors.Resources
-	egress    []actors.EgressRule
-	forkTag   string
+	state   actors.State
+	reason  string
+	egress  []actors.EgressRule
+	forkTag string
 	// live is what the running actor holds: its memory, processes and files.
 	live map[string]string
 	// snap is the durable snapshot, nil until the first suspend.
@@ -60,9 +58,7 @@ type actor struct {
 }
 
 type tag struct {
-	image     string
-	resources actors.Resources
-	data      map[string]string
+	data map[string]string
 }
 
 type tagKey struct{ namespace, name string }
@@ -108,6 +104,7 @@ func (r *Runtime) AddNamespace(namespace, atespace string) actors.AgentInfo {
 		Scope:                       atespace,
 		IssuerURL:                   "https://issuer.fake.invalid",
 		IssuerTrustBundleSignerName: "fake.invalid/issuer",
+		IssuerTrustBundleLabels:     map[string]string{"fake.invalid/state": "live"},
 		AudiencePrefix:              "argo-agent:",
 		ClusterDomain:               "cluster.local",
 	}
@@ -255,7 +252,7 @@ func (r *Runtime) Tags(namespace string) []string {
 func (r *Runtime) Calls() []Call {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]Call(nil), r.calls...)
+	return slices.Clone(r.calls)
 }
 
 // begin records a call and returns an injected error, if any. r.mu is held.
@@ -338,13 +335,11 @@ func (r *Runtime) create(req actors.StartRequest) (*actor, actors.StartResult, e
 	ref := req.Actor
 	a := &actor{
 		state:   actors.StateCreating,
-		egress:  append([]actors.EgressRule(nil), req.Egress...),
+		egress:  slices.Clone(req.Egress),
 		pending: r.startDelay,
 	}
 	switch {
 	case req.Image != "":
-		a.image = req.Image
-		a.resources = req.Resources
 		a.live = map[string]string{}
 	default:
 		src, ok := r.actors[nameKey{ref.Namespace, req.ForkFrom}]
@@ -357,7 +352,7 @@ func (r *Runtime) create(req actors.StartRequest) (*actor, actors.StartResult, e
 		// Tagging stores the source's snapshot, as Substrate's CreateTag does.
 		src.snap.stored = true
 		name := forkTagName(ref.Name)
-		r.tags[tagKey{ref.Namespace, name}] = &tag{image: src.image, resources: src.resources, data: maps.Clone(src.snap.data)}
+		r.tags[tagKey{ref.Namespace, name}] = &tag{data: maps.Clone(src.snap.data)}
 		a.fromTag(name, r.tags[tagKey{ref.Namespace, name}])
 	}
 	return a, actors.StartResult{}, nil
@@ -366,8 +361,6 @@ func (r *Runtime) create(req actors.StartRequest) (*actor, actors.StartResult, e
 // fromTag makes the actor a copy of the tag, whose snapshot becomes its
 // durable snapshot at generation 1.
 func (a *actor) fromTag(name string, t *tag) {
-	a.image = t.image
-	a.resources = t.resources
 	a.forkTag = name
 	a.snap = &snapshot{generation: 1, data: maps.Clone(t.data), stored: true}
 	a.live = maps.Clone(t.data)

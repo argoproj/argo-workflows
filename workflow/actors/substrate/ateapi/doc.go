@@ -5,5 +5,6 @@
 // 16a64bfc), licensed under the Apache License, Version 2.0, as its header
 // says. ateapi.pb.go and ateapi_grpc.pb.go are generated from it by
 // `make codegen` (buf.gen.yaml). To move to a newer Substrate, copy the
-// proto again, update the tag and commit here, and regenerate.
+// proto again, update the tag and commit here and in hack/substrate/env.sh,
+// which pins the Substrate the e2e tests install, and regenerate.
 package ateapi

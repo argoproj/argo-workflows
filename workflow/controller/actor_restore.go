@@ -112,38 +112,33 @@ func (woc *wfOperationCtx) actorRestorable(rec *wfv1.ActorStatus, node *wfv1.Nod
 	return rec.Key != "" && node.FailedOrError() && actorCheckpointFor(rec, woc.retryParent(node))
 }
 
-// actorRestorePending reports whether the actor of the ended actor node is
-// still to be restored to its checkpoint.
-func (woc *wfOperationCtx) actorRestorePending(node *wfv1.NodeStatus) bool {
+// actorToRestore is the actor of the ended actor node if it is still to be
+// restored to its checkpoint, or nil.
+func (woc *wfOperationCtx) actorToRestore(node *wfv1.NodeStatus) *wfv1.ActorStatus {
 	if node.Type != wfv1.NodeTypeActor {
-		return false
+		return nil
 	}
 	for i := range woc.wf.Status.Actors {
 		if rec := &woc.wf.Status.Actors[i]; rec.LastNodeID == node.ID && actorInUse(rec) && woc.actorRestorable(rec, node) {
-			return true
+			return rec
 		}
 	}
-	return false
+	return nil
 }
 
 // restoreActor restores rec, the actor of the failed attempt node, to the
 // base its Retry node restarts from. If the runtime fails to, rec stays in
 // use and is restored at a later reconcile.
 func (woc *wfOperationCtx) restoreActor(ctx context.Context, rec *wfv1.ActorStatus, node *wfv1.NodeStatus) {
-	calls := woc.actorCalls
-	ref := woc.actorRef(rec)
 	parent := woc.retryParent(node)
 	log := woc.log.WithFields(logging.Fields{"nodeID": node.ID, "actor": rec.Name, "key": rec.Key})
 	if rec.Checkpoint.Generation == 0 {
-		if err := calls.Delete(node.ID, ref); err != nil {
+		if err := woc.deleteActor(node.ID, rec); err != nil {
 			woc.actorCallFailed(ctx, log, err, "Failed to delete an actor to restore it; trying again later")
 			return
 		}
-		woc.controller.actorRuntime.forget(ref)
-		rec.State = wfv1.ActorDeleted
 		checkpoint := *rec.Checkpoint
 		rec.Checkpoint = nil
-		woc.updated = true
 		// The actor the step created is gone, and the key reads as never
 		// created, whether or not the step is retried.
 		woc.resetActorKey(rec.Key)
@@ -156,7 +151,7 @@ func (woc *wfOperationCtx) restoreActor(ctx context.Context, rec *wfv1.ActorStat
 		return
 	}
 	gen := rec.Checkpoint.Generation
-	err := calls.Revert(node.ID, actors.RevertRequest{Actor: ref, Generation: gen})
+	err := woc.actorCalls.Revert(node.ID, actors.RevertRequest{Actor: woc.actorRef(rec), Generation: gen})
 	var mismatch *actors.GenerationMismatchError
 	switch {
 	case err == nil:
@@ -168,7 +163,7 @@ func (woc *wfOperationCtx) restoreActor(ctx context.Context, rec *wfv1.ActorStat
 		// it as the failure left it.
 		message := fmt.Sprintf("cannot revert actor for key %q: its snapshot moved past the checkpoint taken before this step (expected generation %d, found %d)", rec.Key, gen, mismatch.Found)
 		log.Warn(ctx, message)
-		if parent != nil && !parent.Fulfilled() {
+		if !parent.Fulfilled() {
 			woc.markNodePhase(ctx, parent.Name, wfv1.NodeFailed, message)
 		}
 		rec.Checkpoint = nil

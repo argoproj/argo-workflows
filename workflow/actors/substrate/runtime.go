@@ -12,6 +12,7 @@
 package substrate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -627,12 +628,19 @@ func latestSnapshot(a *ateapi.Actor) *ateapi.Snapshot {
 	if len(snaps) == 0 {
 		return nil
 	}
-	return slices.MaxFunc(snaps, func(x, y *ateapi.Snapshot) int { return int(x.GetGeneration()) - int(y.GetGeneration()) })
+	return slices.MaxFunc(snaps, func(x, y *ateapi.Snapshot) int { return cmp.Compare(x.GetGeneration(), y.GetGeneration()) })
 }
 
 func stored(s *ateapi.Snapshot) bool {
 	return s.GetDurableSnapshot().GetState() == ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED
 }
+
+// trustBundleLabel, set to trustBundleLive, is on the ClusterTrustBundles of a
+// signer that are in use, as Agent Substrate's own pods select them.
+const (
+	trustBundleLabel = "podcert.ate.dev/canarying"
+	trustBundleLive  = "live"
+)
 
 // Agent implements actors.Runtime.
 func (r *Runtime) Agent(_ context.Context, namespace string) (actors.AgentInfo, error) {
@@ -644,6 +652,7 @@ func (r *Runtime) Agent(_ context.Context, namespace string) (actors.AgentInfo, 
 		Scope:                       atespace,
 		IssuerURL:                   r.substrate.Issuer.URL,
 		IssuerTrustBundleSignerName: r.substrate.Issuer.TrustBundle.SignerName,
+		IssuerTrustBundleLabels:     map[string]string{trustBundleLabel: trustBundleLive},
 		AudiencePrefix:              AudiencePrefix,
 		ClusterDomain:               r.substrate.GetClusterDomain(),
 	}, nil
