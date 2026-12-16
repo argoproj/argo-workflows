@@ -75,7 +75,7 @@ export function WorkflowTimeline(props: WorkflowTimelineProps) {
             node.startedAt = node.startedAt || now.toISOString();
             return node;
         })
-        .filter(node => node.startedAt && node.type === 'Pod')
+        .filter(node => node.startedAt && (node.type === 'Pod' || node.type === 'Actor'))
         .sort((first, second) => {
             const diff = dateDiff(first.startedAt, second.startedAt);
             if (diff <= 2) {
