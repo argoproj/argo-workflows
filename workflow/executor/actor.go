@@ -391,6 +391,12 @@ func (we *WorkflowExecutor) watchActorTask(ctx context.Context, pid int) (stop f
 			}
 			reason = we.actorStopReason()
 		}
+		// A select picks at random among the cases ready, and the command may
+		// have exited since: a task whose command finished is reported as it
+		// ended, not stopped.
+		if ctx.Err() != nil {
+			return
+		}
 		we.sink.Fail(ctx, reason)
 		logger.WithError(reason).WithField("gracePeriod", we.taskGracePeriod).Info(ctx, "Stopping the task: SIGTERM, then SIGKILL after its grace period")
 		if err := osspecific.Kill(pid, syscall.SIGTERM); err != nil {
@@ -402,6 +408,9 @@ func (we *WorkflowExecutor) watchActorTask(ctx context.Context, pid int) (stop f
 		case <-ctx.Done():
 			return
 		case <-grace.C:
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		logger.Info(ctx, "The task's grace period is over: SIGKILL")
 		if err := osspecific.Kill(pid, syscall.SIGKILL); err != nil {

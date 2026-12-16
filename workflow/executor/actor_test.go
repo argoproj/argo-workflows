@@ -1,8 +1,11 @@
 package executor
 
 import (
+	"math"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -69,6 +72,58 @@ func TestActorTaskPaths(t *testing.T) {
 		_, err := ActorTaskPaths("/argo-tasks", bad)
 		assert.Error(t, err, bad)
 	}
+}
+
+// blockedChannel is an ActorChannel of an interrupted task whose
+// Interrupted, once blocked is set, waits for release before it answers.
+type blockedChannel struct {
+	ActorChannel
+	interrupted chan struct{}
+	blocked     atomic.Bool
+	release     chan struct{}
+}
+
+func (c *blockedChannel) Interrupted() <-chan struct{} {
+	if c.blocked.Load() {
+		<-c.release
+	}
+	return c.interrupted
+}
+
+// A task whose command has exited is not failed for a reason to stop found
+// at the same time, and nothing is signalled: its pid may be another
+// process's by then.
+func TestWatchActorTask_CommandAlreadyExited(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hook := logging.NewTestHook()
+		logger := logging.NewTestLogger(logging.Info, logging.JSON, hook)
+		ctx := logging.WithLogger(t.Context(), logger)
+		ch := &blockedChannel{interrupted: make(chan struct{}), release: make(chan struct{})}
+		sink := (&Process{}).NewActorSink(ch)
+		we := &WorkflowExecutor{sink: sink}
+		// No process has this pid.
+		stop := we.watchActorTask(ctx, math.MaxInt32)
+		synctest.Wait()
+
+		// The task is interrupted, and the command exits while the watch is
+		// finding that out.
+		ch.blocked.Store(true)
+		close(ch.interrupted)
+		synctest.Wait()
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			stop()
+		}()
+		synctest.Wait()
+		close(ch.release)
+		<-stopped
+
+		assert.Empty(t, sink.result.Phase, sink.result.Message)
+		for _, e := range hook.AllEntries() {
+			assert.NotContains(t, e.Msg, "SIGTERM")
+		}
+	})
 }
 
 func TestPlanFor_ActorLayout(t *testing.T) {
