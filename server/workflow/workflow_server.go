@@ -704,9 +704,15 @@ func (s *workflowServer) ResumeWorkflow(ctx context.Context, req *workflowpkg.Wo
 	if err != nil {
 		return nil, err
 	}
+	if len(req.OutputParameters) > 0 && req.NodeFieldSelector == "" {
+		return nil, status.Error(codes.InvalidArgument, "outputParameters requires a nodeFieldSelector")
+	}
 	spec := wfv1.WorkflowActionSpec{WorkflowRef: actionRef(wf), Action: wfv1.ActionTypeResume}
 	if req.NodeFieldSelector != "" {
 		spec.Resume = &wfv1.ResumeAction{NodeFieldSelector: req.NodeFieldSelector}
+		if len(req.OutputParameters) > 0 {
+			spec.Resume.OutputParameters = req.OutputParameters
+		}
 	}
 	return s.performAction(ctx, wf, spec, creator.ActionResume)
 }
@@ -740,48 +746,38 @@ func (s *workflowServer) StopWorkflow(ctx context.Context, req *workflowpkg.Work
 }
 
 func (s *workflowServer) SetWorkflow(ctx context.Context, req *workflowpkg.WorkflowSetRequest) (*wfv1.Workflow, error) {
-	wfClient := auth.GetWfClient(ctx)
-	wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, req.Name, "", metav1.GetOptions{})
+	wf, err := s.actionTarget(ctx, req.Namespace, req.Name)
 	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
+		return nil, err
 	}
-	err = s.validateWorkflow(wf)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
-	}
-
-	phaseToSet := wfv1.NodePhase(req.Phase)
-	switch phaseToSet {
-	case wfv1.NodeSucceeded, wfv1.NodeFailed, wfv1.NodeError, "":
-		// Do nothing, passes validation
-	default:
-		return nil, sutils.ToStatusError(fmt.Errorf("%s is an invalid phase to set to", req.Phase), codes.InvalidArgument)
-	}
-
-	outputParams := make(map[string]string)
+	var outputParams map[string]string
 	if req.OutputParameters != "" {
-		err = json.Unmarshal([]byte(req.OutputParameters), &outputParams)
-		if err != nil {
+		if err := json.Unmarshal([]byte(req.OutputParameters), &outputParams); err != nil {
 			return nil, sutils.ToStatusError(fmt.Errorf("unable to parse output parameter set request: %w", err), codes.InvalidArgument)
 		}
 	}
-
-	operation := util.SetOperationValues{
-		Phase:            phaseToSet,
+	if len(outputParams) == 0 {
+		outputParams = nil
+	}
+	values := util.SetOperationValues{
+		Phase:            wfv1.NodePhase(req.Phase),
 		Message:          req.Message,
 		OutputParameters: outputParams,
 	}
-
-	err = util.SetWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), s.hydrator, wf.Name, req.NodeFieldSelector, operation)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
+	if err := util.ValidateSetOperation(req.NodeFieldSelector, values); err != nil {
+		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
-
-	wf, err = wfClient.ArgoprojV1alpha1().Workflows(req.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
+	spec := wfv1.WorkflowActionSpec{
+		WorkflowRef: actionRef(wf),
+		Action:      wfv1.ActionTypeSet,
+		Set: &wfv1.SetAction{
+			NodeFieldSelector: req.NodeFieldSelector,
+			Phase:             values.Phase,
+			Message:           values.Message,
+			OutputParameters:  values.OutputParameters,
+		},
 	}
-	return wf, nil
+	return s.performAction(ctx, wf, spec, creator.ActionSet)
 }
 
 func (s *workflowServer) LintWorkflow(ctx context.Context, req *workflowpkg.WorkflowLintRequest) (*wfv1.Workflow, error) {
