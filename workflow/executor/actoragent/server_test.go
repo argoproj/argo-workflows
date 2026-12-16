@@ -525,7 +525,7 @@ func TestProgressRelayed(t *testing.T) {
 
 // TestInterruptRelayed checks that the control long poll answers 410 Gone
 // as soon as the controller interrupts the task by taking it out of the
-// task set.
+// task set, and 204 No Content if it doesn't within the wait.
 func TestInterruptRelayed(t *testing.T) {
 	h := newHarness(t, taskSet(map[string]string{"wf-1": "a-1"}))
 	_, _ = h.nextTask("a-1", time.Second)
@@ -534,8 +534,7 @@ func TestInterruptRelayed(t *testing.T) {
 	}
 
 	resp := control("a-1", 100*time.Millisecond)
-	require.Equal(t, http.StatusOK, resp.status, resp.body)
-	assert.JSONEq(t, `{}`, resp.body)
+	require.Equal(t, http.StatusNoContent, resp.status, resp.body)
 
 	resp = control("b-1", 100*time.Millisecond)
 	assert.Equal(t, http.StatusNotFound, resp.status)
@@ -546,8 +545,7 @@ func TestInterruptRelayed(t *testing.T) {
 	_, err := h.client.ArgoprojV1alpha1().WorkflowTaskResults(testNamespace).Update(h.ctx, r, metav1.UpdateOptions{})
 	require.NoError(t, err)
 	resp = control("a-1", 200*time.Millisecond)
-	require.Equal(t, http.StatusOK, resp.status, resp.body)
-	assert.JSONEq(t, `{}`, resp.body)
+	require.Equal(t, http.StatusNoContent, resp.status, resp.body)
 
 	got := make(chan response, 1)
 	start := time.Now()

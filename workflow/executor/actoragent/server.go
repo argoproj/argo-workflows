@@ -6,7 +6,7 @@
 // is a template in spec.tasks and an entry in spec.actorDispatch naming the
 // actor that runs it, both keyed by the step's node ID. argo-agent reads
 // them and never writes the spec. It hands each actor only the tasks
-// dispatched to it, in node name order, creating each step's
+// dispatched to it, in node ID order, creating each step's
 // WorkflowTaskResult as it hands the step out, and writes the step's
 // progress and final result there for the executor. A task stays on offer
 // until its result is complete, or until it leaves the task set. argo-agent
@@ -52,9 +52,6 @@ const (
 	// maxBodyBytes bounds a request's body: a task result is at most what
 	// a WorkflowTaskResult can hold.
 	maxBodyBytes = 4 << 20
-	// defaultGracePeriod is the grace period of a task that has none of
-	// its own: the executor's default, a pod's.
-	defaultGracePeriod = 30 * time.Second
 )
 
 // Config is what the actor listener serves and how it checks its callers.
@@ -350,7 +347,7 @@ func (s *Server) handOut(ctx context.Context, nodeID string, at wfv1.ActorTask, 
 		ProgressPatchTickDuration: at.ProgressPatchTickDuration.DeepCopy(),
 		ProgressFileTickDuration:  at.ProgressFileTickDuration.DeepCopy(),
 	}
-	grace := defaultGracePeriod
+	grace := actor.DefaultGracePeriod
 	if task.GracePeriod != nil && task.GracePeriod.Duration > 0 {
 		grace = task.GracePeriod.Duration
 	}
@@ -449,7 +446,8 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request, caller identit
 // control answers the caller's long poll on whether its task was
 // interrupted. The controller interrupts a task by taking it out of the
 // task set: it is then gone (410), at once. Another actor's task is not
-// found (404). The executor treats both as interrupted.
+// found (404). The executor treats both as interrupted. A poll that ends
+// with the task still on offer has no content (204).
 func (s *Server) control(w http.ResponseWriter, r *http.Request, caller identity) error {
 	wait, err := s.waitParam(r)
 	if err != nil {
@@ -471,7 +469,8 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request, caller identity
 		select {
 		case <-changed:
 		case <-timer.C:
-			return writeJSON(w, actor.Control{})
+			w.WriteHeader(http.StatusNoContent)
+			return nil
 		case <-ctx.Done():
 			return nil
 		}

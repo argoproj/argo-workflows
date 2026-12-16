@@ -44,9 +44,6 @@ type ActorProcessConfig struct {
 	// it, under the task's own env, and the task's $(VAR) references
 	// resolve against it, as in a pool pod's main container.
 	Environ []string
-	// WorkingDir is where a task's command runs when its template sets no
-	// workingDir: the actor's own. Empty to inherit the executor's.
-	WorkingDir string
 }
 
 // actorProcess is an actor's executor's process-wide state.
@@ -293,8 +290,10 @@ func (we *WorkflowExecutor) runActorMain(ctx context.Context) error {
 		we.actorTask.noMainOutputs = true
 		return err
 	}
-	dir := we.actor.cfg.WorkingDir
-	if c := mainContainer(&we.Template); c != nil && c.WorkingDir != "" {
+	// Without a workingDir the command inherits the executor's, the actor's
+	// own.
+	var dir string
+	if c := mainContainer(&we.Template); c != nil {
 		dir = c.WorkingDir
 	}
 	stopWatch := func() {}
@@ -336,7 +335,7 @@ func (we *WorkflowExecutor) actorCommand(ctx context.Context) (command, env []st
 	// Validation requires an actor template to have a command: an actor's
 	// image has no entrypoint the executor could read.
 	spec := we.mainTaskSpec(nil)
-	if len(spec.Command) == 0 && len(spec.ImageCommand) == 0 {
+	if len(spec.Command) == 0 {
 		return nil, nil, errors.New("the task has no command to run")
 	}
 	command, env = spec.Resolve(we.actor.cfg.Environ)

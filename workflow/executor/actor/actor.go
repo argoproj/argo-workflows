@@ -11,7 +11,6 @@ import (
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
-	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/executor"
 )
 
@@ -93,7 +92,10 @@ type Source struct {
 	RetryInterval time.Duration
 
 	// seen holds the channel of every task taken, by node ID. Only the
-	// task source's caller, the harness, uses it, one task at a time.
+	// task source's caller, the harness, uses it, one task at a time. None
+	// is dropped, as dropping one would let its task run twice if argo-agent
+	// offered it again from an old view of the task set. An actor belongs to
+	// one workflow, so there are at most as many as the workflow's steps.
 	seen    map[string]*taskChannel
 	current *taskChannel
 }
@@ -197,20 +199,17 @@ func (s *Source) retryInterval() time.Duration {
 // paths.
 func (t Task) config(paths executor.TaskPaths) executor.TaskConfig {
 	cfg := executor.TaskConfig{
-		WorkflowName:           t.WorkflowName,
-		WorkflowUID:            t.WorkflowUID,
-		NodeID:                 t.NodeID,
-		Template:               t.Template,
-		IncludeScriptOutput:    t.IncludeScriptOutput,
-		Deadline:               timeOf(t.Deadline),
-		TerminationGracePeriod: duration(t.GracePeriod),
-		TraceContext:           t.TraceContext,
+		WorkflowName:        t.WorkflowName,
+		WorkflowUID:         t.WorkflowUID,
+		NodeID:              t.NodeID,
+		Template:            t.Template,
+		IncludeScriptOutput: t.IncludeScriptOutput,
+		Deadline:            timeOf(t.Deadline),
+		TraceContext:        t.TraceContext,
 	}
-	patchTick, fileTick := duration(t.ProgressPatchTickDuration), duration(t.ProgressFileTickDuration)
-	if common.ProgressMonitored(patchTick, fileTick) {
-		cfg.ProgressPatchTickDuration = patchTick
-		cfg.ProgressFileTickDuration = fileTick
-		cfg.ProgressFile = filepath.Join(paths.VarRunArgo, "progress")
+	if t.GracePeriod != nil {
+		cfg.TerminationGracePeriod = t.GracePeriod.Duration
 	}
+	cfg.MonitorProgress(filepath.Join(paths.VarRunArgo, "progress"), t.ProgressPatchTickDuration, t.ProgressFileTickDuration)
 	return cfg
 }

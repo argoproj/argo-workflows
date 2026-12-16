@@ -1,12 +1,11 @@
 package actoragent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/url"
-	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,6 +20,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util"
 	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/executor"
 )
 
 // This file gives an actor's task its S3 artifacts by pre-signed URL. No
@@ -169,7 +169,7 @@ func outputLocation(tmpl *wfv1.Template, art *wfv1.Artifact) (*wfv1.ArtifactLoca
 	if loc.HasKey() {
 		return loc, nil
 	}
-	if err := setArchiveKey(tmpl, loc, outputFileName(art)); err != nil {
+	if err := executor.SetArchiveKey(loc, tmpl.ArchiveLocation, outputFileName(art)); err != nil {
 		return nil, fmt.Errorf("output artifact %q: %w", art.Name, err)
 	}
 	return loc, nil
@@ -180,38 +180,17 @@ func outputLocation(tmpl *wfv1.Template, art *wfv1.Artifact) (*wfv1.ArtifactLoca
 // the archive key and main.log.
 func logLocation(tmpl *wfv1.Template) (*wfv1.ArtifactLocation, error) {
 	loc := &wfv1.ArtifactLocation{}
-	if err := setArchiveKey(tmpl, loc, logFileName); err != nil {
+	if err := executor.SetArchiveKey(loc, tmpl.ArchiveLocation, logFileName); err != nil {
 		return nil, fmt.Errorf("main's log: %w", err)
 	}
 	return loc, nil
 }
 
-// setArchiveKey gives loc the kind of tmpl's archive location and its key
-// joined with fileName.
-func setArchiveKey(tmpl *wfv1.Template, loc *wfv1.ArtifactLocation, fileName string) error {
-	key, err := tmpl.ArchiveLocation.GetKey()
-	if err != nil {
-		return err
-	}
-	kind, err := tmpl.ArchiveLocation.Get()
-	if err != nil {
-		return err
-	}
-	if err := loc.SetType(kind); err != nil {
-		return err
-	}
-	return loc.SetKey(path.Join(key, fileName))
-}
-
 // outputFileName is the name the executor saves an output artifact under
 // in its archive location: <name>.tgz for a tarball, the default,
-// <name>.zip for a zip, and the base name of its path when not archived.
+// and <name>.zip for a zip. prepare refuses an artifact that isn't archived.
 func outputFileName(art *wfv1.Artifact) string {
-	archive := art.GetArchive()
-	switch {
-	case archive.None != nil:
-		return filepath.Base(art.Path)
-	case archive.Zip != nil:
+	if art.GetArchive().Zip != nil {
 		return art.Name + ".zip"
 	}
 	return art.Name + ".tgz"
@@ -282,11 +261,7 @@ func (a *artifactSigner) sign(ctx context.Context, keys secretCache, name string
 // sign: in a bucket at an endpoint, reached with access keys from Secrets.
 func s3Location(loc *wfv1.ArtifactLocation) (*wfv1.S3Artifact, error) {
 	if loc.S3 == nil {
-		kind := loc.Kind()
-		if kind == "" {
-			kind = "these"
-		}
-		return nil, fmt.Errorf("actor steps load and save only S3 artifacts; %s artifacts are not implemented yet", kind)
+		return nil, fmt.Errorf("actor steps load and save only S3 artifacts; %s artifacts are not implemented yet", cmp.Or(loc.Kind(), "these"))
 	}
 	s3 := loc.S3
 	switch {

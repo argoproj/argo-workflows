@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -17,10 +16,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/executor/actor"
 	"github.com/argoproj/argo-workflows/v4/workflow/executor/emissary"
 )
-
-// actorDefaultGracePeriod is the grace period of an actor's task that has
-// none of its own, a pod's default terminationGracePeriodSeconds.
-const actorDefaultGracePeriod = 30 * time.Second
 
 // actorOptions are `argoexec actor`'s flags.
 type actorOptions struct {
@@ -46,10 +41,11 @@ func NewActorCommand() *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&opts.agentURL, "agent-url", "", "argo-agent's base URL; "+actor.AgentKeyPlaceholder+" in it is replaced by the agent key from the actor's name")
-	command.Flags().StringVar(&opts.nameFile, "name-file", "", "file holding the actor's name, read for every request when --agent-url contains "+actor.AgentKeyPlaceholder)
+	command.Flags().StringVar(&opts.nameFile, "name-file", "", "file holding the actor's name, read for every request")
 	command.Flags().StringVar(&opts.listen, "listen", ":80", "address to serve "+actor.ReadyzPath+" on")
 	command.Flags().StringVar(&opts.tasksDir, "tasks-dir", "/argo-tasks", "directory each task gets a directory tree of its own beneath")
 	_ = command.MarkFlagRequired("agent-url")
+	_ = command.MarkFlagRequired("name-file")
 	return command
 }
 
@@ -59,10 +55,6 @@ func runActor(ctx context.Context, opts actorOptions) error {
 	ctx = context.WithoutCancel(ctx)
 	stop := dropSIGTERM(ctx)
 	defer stop()
-	workingDir, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("get the working directory: %w", err)
-	}
 	// No API clients: an actor reaches the cluster only through argo-agent.
 	process, err := executor.NewProcess(ctx, nil, nil, nil,
 		func(paths executor.TaskPaths) executor.ContainerRuntimeExecutor {
@@ -71,10 +63,10 @@ func runActor(ctx context.Context, opts actorOptions) error {
 			return emissary.New(paths.VarRunArgo)
 		},
 		executor.ProcessConfig{
-			TerminationGracePeriod: actorDefaultGracePeriod,
+			TerminationGracePeriod: actor.DefaultGracePeriod,
 			RetryBackoff:           retry.ExecutorRetry(ctx),
 			TaskResultRetryTimeout: retry.ExecutorTaskResultRetryTimeout(ctx),
-			Actor:                  executor.ActorProcessConfig{Environ: os.Environ(), WorkingDir: workingDir},
+			Actor:                  executor.ActorProcessConfig{Environ: os.Environ()},
 		})
 	if err != nil {
 		return err

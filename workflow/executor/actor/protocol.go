@@ -32,6 +32,11 @@ const (
 	PlaceholderAuthorization = "Bearer argo-actor-placeholder"
 )
 
+// DefaultGracePeriod is the grace period of a task that has none of its
+// own, a pod's default terminationGracePeriodSeconds. argo-agent signs the
+// task's artifact URLs for as long as the executor gives it.
+const DefaultGracePeriod = 30 * time.Second
+
 // Endpoints argo-agent serves, relative to its base URL. {nodeID} is the
 // task's node ID, path-escaped.
 const (
@@ -44,9 +49,8 @@ const (
 	// ControlPath is GET: whether the task was interrupted. A long poll:
 	// argo-agent answers 410 Gone as soon as the controller interrupts the
 	// task by taking it out of the task set, 404 Not Found if the task is
-	// not the actor's, and 200 OK with a Control once WaitParam has passed.
-	// The executor treats 404, 410 and a Control with Interrupted true as
-	// interrupted.
+	// not the actor's, and 204 No Content once WaitParam has passed. The
+	// executor treats 404 and 410 as interrupted.
 	ControlPath = "/actor/v1/tasks/{nodeID}/control"
 	// ResultPath is PUT, with a ResultRequest: the task's final result,
 	// which completes it. 2xx means written. The executor retries 429 Too
@@ -88,8 +92,7 @@ type Task struct {
 	// deadline, which already includes the template's activeDeadlineSeconds.
 	Deadline *metav1.Time `json:"deadline,omitempty"`
 	// GracePeriod is how long the task's processes get between SIGTERM and
-	// SIGKILL when it is stopped. Unset or zero means the executor's
-	// default.
+	// SIGKILL when it is stopped. Unset or zero means DefaultGracePeriod.
 	GracePeriod *metav1.Duration `json:"gracePeriod,omitempty"`
 	// TraceContext is the W3C trace context the task's spans continue.
 	TraceContext map[string]string `json:"traceContext,omitempty"`
@@ -98,14 +101,6 @@ type Task struct {
 	// read. Progress is monitored only when both are set.
 	ProgressPatchTickDuration *metav1.Duration `json:"progressPatchTickDuration,omitempty"`
 	ProgressFileTickDuration  *metav1.Duration `json:"progressFileTickDuration,omitempty"`
-}
-
-// Control is argo-agent's answer to a long poll on ControlPath.
-type Control struct {
-	// Interrupted, if true, tells the executor to stop the task and write
-	// its result. argo-agent interrupts with 410 Gone instead, and never
-	// sets it.
-	Interrupted bool `json:"interrupted,omitempty"`
 }
 
 // ResultRequest is the body of a PUT to ResultPath.
@@ -117,14 +112,6 @@ type ResultRequest struct {
 // ProgressRequest is the body of a PUT to ProgressPath.
 type ProgressRequest struct {
 	Progress wfv1.Progress `json:"progress"`
-}
-
-// duration returns d's duration, or zero if d is nil.
-func duration(d *metav1.Duration) time.Duration {
-	if d == nil {
-		return 0
-	}
-	return d.Duration
 }
 
 // timeOf returns t's time, or the zero time if t is nil.

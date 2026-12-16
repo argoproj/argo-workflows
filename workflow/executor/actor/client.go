@@ -22,8 +22,8 @@ import (
 
 // AgentKeyPlaceholder is replaced in Client.AgentURL by the agent key: the
 // actor's name up to its first hyphen. The controller names every actor of
-// a workflow <agent key>-<suffix>, and the workflow's argo-agent Service
-// <agent key>-agent.
+// a workflow <agent key>-<suffix>, and the workflow's argo-agent is at
+// <agent key>.argo-agents.<namespace>.svc.
 const AgentKeyPlaceholder = "{agentKey}"
 
 // pollMargin is how much longer than a long poll's wait the executor waits
@@ -32,12 +32,12 @@ const pollMargin = 10 * time.Second
 
 // Client calls the workflow's argo-agent.
 type Client struct {
-	// AgentURL is argo-agent's base URL. If it contains
-	// AgentKeyPlaceholder, the actor's name is read from NameFile for
-	// every request: a forked or reverted actor keeps another actor's
-	// memory, so a name read once could be another actor's.
+	// AgentURL is argo-agent's base URL, with AgentKeyPlaceholder for the
+	// agent key.
 	AgentURL string
-	// NameFile holds the actor's name.
+	// NameFile holds the actor's name, which gives the agent key. It is read
+	// for every request: a forked or reverted actor keeps another actor's
+	// memory, so a name read once could be another actor's.
 	NameFile string
 	// HTTP makes the requests; nil means http.DefaultClient.
 	HTTP *http.Client
@@ -57,12 +57,11 @@ func (c *Client) nextTask(ctx context.Context, wait time.Duration) (*Task, error
 // interrupted long-polls, for up to wait, whether the task nodeID was
 // interrupted.
 func (c *Client) interrupted(ctx context.Context, nodeID string, wait time.Duration) (bool, error) {
-	var control Control
-	status, err := c.do(ctx, http.MethodGet, taskPath(ControlPath, nodeID), wait, nil, &control)
+	status, err := c.do(ctx, http.MethodGet, taskPath(ControlPath, nodeID), wait, nil, nil)
 	if status == http.StatusNotFound || status == http.StatusGone {
 		return true, nil
 	}
-	return control.Interrupted, err
+	return false, err
 }
 
 func (c *Client) writeResult(ctx context.Context, nodeID string, result wfv1.NodeResult) error {
@@ -81,9 +80,6 @@ func taskPath(pattern, nodeID string) string {
 
 // baseURL is AgentURL with the agent key filled in.
 func (c *Client) baseURL() (string, error) {
-	if !strings.Contains(c.AgentURL, AgentKeyPlaceholder) {
-		return c.AgentURL, nil
-	}
 	data, err := os.ReadFile(c.NameFile)
 	if err != nil {
 		return "", fmt.Errorf("failed to read the actor's name: %w", err)

@@ -287,6 +287,17 @@ type TaskConfig struct {
 	EmptyDirs []string
 }
 
+// MonitorProgress has the task's progress read from file and reported at
+// the given ticks, if both are set.
+func (c *TaskConfig) MonitorProgress(file string, patchTick, fileTick *metav1.Duration) {
+	if patchTick == nil || fileTick == nil || !common.ProgressMonitored(patchTick.Duration, fileTick.Duration) {
+		return
+	}
+	c.ProgressFile = file
+	c.ProgressPatchTickDuration = patchTick.Duration
+	c.ProgressFileTickDuration = fileTick.Duration
+}
+
 // Task is one task as a Process runs it: what to run, and where its files
 // live.
 type Task struct {
@@ -725,21 +736,27 @@ func (we *WorkflowExecutor) saveArtifact(ctx context.Context, containerName stri
 	return err == nil, err
 }
 
+// SetArchiveKey gives loc, an output's location without a key, the kind of
+// the template's archive location and its key joined with fileName.
+func SetArchiveKey(loc, archiveLocation *wfv1.ArtifactLocation, fileName string) error {
+	key, err := archiveLocation.GetKey()
+	if err != nil {
+		return err
+	}
+	kind, err := archiveLocation.Get()
+	if err != nil {
+		return err
+	}
+	if err := loc.SetType(kind); err != nil {
+		return err
+	}
+	return loc.SetKey(path.Join(key, fileName))
+}
+
 // fileBase is probably path.Base(filePath), but can be something else
 func (we *WorkflowExecutor) saveArtifactFromFile(ctx context.Context, art *wfv1.Artifact, fileName, localArtPath string) error {
 	if !art.HasKey() {
-		key, err := we.Template.ArchiveLocation.GetKey()
-		if err != nil {
-			return err
-		}
-		artLocation, err := we.Template.ArchiveLocation.Get()
-		if err != nil {
-			return err
-		}
-		if err = art.SetType(artLocation); err != nil {
-			return err
-		}
-		if err := art.SetKey(path.Join(key, fileName)); err != nil {
+		if err := SetArchiveKey(&art.ArtifactLocation, we.Template.ArchiveLocation, fileName); err != nil {
 			return err
 		}
 	}

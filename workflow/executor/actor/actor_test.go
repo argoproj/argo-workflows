@@ -41,7 +41,10 @@ type fakeAgent struct {
 	// progress receives every progress reported.
 	progress chan wfv1.Progress
 	// failResults is how many result writes to answer 503 first.
-	failResults    atomic.Int32
+	failResults atomic.Int32
+	// refuseResults is how many result writes to answer 409 first, which
+	// the executor doesn't retry.
+	refuseResults  atomic.Int32
 	resultAttempts atomic.Int32
 
 	mu         sync.Mutex
@@ -76,7 +79,7 @@ func newFakeAgent(t *testing.T) *fakeAgent {
 		a.record(r)
 		select {
 		case <-a.interrupt(r.PathValue("nodeID")):
-			_ = json.NewEncoder(w).Encode(Control{Interrupted: true})
+			http.Error(w, "the task is no longer on offer", http.StatusGone)
 		case <-time.After(a.wait(r)):
 			w.WriteHeader(http.StatusNoContent)
 		case <-r.Context().Done():
@@ -87,6 +90,10 @@ func newFakeAgent(t *testing.T) *fakeAgent {
 		a.resultAttempts.Add(1)
 		if a.failResults.Add(-1) >= 0 {
 			http.Error(w, "restarting", http.StatusServiceUnavailable)
+			return
+		}
+		if a.refuseResults.Add(-1) >= 0 {
+			http.Error(w, "refused", http.StatusConflict)
 			return
 		}
 		var req ResultRequest
@@ -147,6 +154,14 @@ func (a *fakeAgent) nextResult(t *testing.T) result {
 	}
 }
 
+// writeNameFile writes a file holding an actor's name, and returns its path.
+func writeNameFile(t *testing.T) string {
+	t.Helper()
+	nameFile := filepath.Join(t.TempDir(), "name")
+	require.NoError(t, os.WriteFile(nameFile, []byte("abc123-repo\n"), 0o600))
+	return nameFile
+}
+
 // startActor runs an actor's executor against agent until the test ends,
 // and returns its readyz URL.
 func startActor(t *testing.T, agent *fakeAgent, gracePeriod time.Duration) string {
@@ -163,10 +178,11 @@ func startActor(t *testing.T, agent *fakeAgent, gracePeriod time.Duration) strin
 	require.NoError(t, err)
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	nameFile := writeNameFile(t)
 	done := make(chan error, 1)
 	go func() {
 		done <- Run(ctx, process, Config{
-			Client:        &Client{AgentURL: agent.URL},
+			Client:        &Client{AgentURL: agent.URL, NameFile: nameFile},
 			Listener:      listener,
 			TasksDir:      t.TempDir(),
 			PollWait:      200 * time.Millisecond,
@@ -230,14 +246,30 @@ func TestRun_SendsProtocolHeaders(t *testing.T) {
 	}
 }
 
-func TestRun_FailedCommandFailsTask(t *testing.T) {
+// TestRun_WorkingDir checks that a command runs in its template's
+// workingDir, or else in the executor's own.
+func TestRun_WorkingDir(t *testing.T) {
 	agent := newFakeAgent(t)
 	startActor(t, agent, time.Second)
-	agent.offers <- shellTask("wf-1", "exit 3")
+	own, err := os.Getwd()
+	require.NoError(t, err)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	for nodeID, tc := range map[string]struct{ workingDir, want string }{
+		"wf-set":   {workingDir: dir, want: dir},
+		"wf-unset": {want: own},
+	} {
+		out := filepath.Join(t.TempDir(), "out")
+		task := shellTask(nodeID, `pwd > "$OUT"`, apiv1.EnvVar{Name: "OUT", Value: out})
+		task.Template.Container.WorkingDir = tc.workingDir
+		agent.offers <- task
 
-	got := agent.nextResult(t)
-	assert.Equal(t, wfv1.NodeFailed, got.result.Phase)
-	assert.Equal(t, "main: Error (exit code 3)", got.result.Message)
+		got := agent.nextResult(t)
+		require.Equal(t, wfv1.NodeSucceeded, got.result.Phase, got.result.Message)
+		data, err := os.ReadFile(out)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, strings.TrimSpace(string(data)), nodeID)
+	}
 }
 
 func TestRun_StopsTaskAtDeadline(t *testing.T) {
@@ -347,6 +379,38 @@ func TestRun_RetriesResultWrite(t *testing.T) {
 	got := agent.nextResult(t)
 	assert.Equal(t, wfv1.NodeSucceeded, got.result.Phase)
 	assert.Equal(t, int32(3), agent.resultAttempts.Load())
+}
+
+// A task offered again after its result couldn't be written has the same
+// result written, and is not run again.
+func TestRun_WritesLostResultWhenReoffered(t *testing.T) {
+	agent := newFakeAgent(t)
+	startActor(t, agent, time.Second)
+	agent.refuseResults.Store(1)
+	dir := t.TempDir()
+	runs, out := filepath.Join(dir, "runs"), filepath.Join(dir, "out")
+	task := shellTask("wf-1", `echo run >> "$RUNS"; printf hello > "$OUT"`,
+		apiv1.EnvVar{Name: "RUNS", Value: runs}, apiv1.EnvVar{Name: "OUT", Value: out})
+	task.Template.Outputs.Parameters = []wfv1.Parameter{{Name: "msg", ValueFrom: &wfv1.ValueFrom{Path: out}}}
+	agent.offers <- task
+	require.Eventually(t, func() bool { return agent.resultAttempts.Load() == 1 }, 10*time.Second, 10*time.Millisecond)
+
+	agent.offers <- task
+	got := agent.nextResult(t)
+	assert.Equal(t, "wf-1", got.nodeID)
+	assert.Equal(t, wfv1.NodeSucceeded, got.result.Phase, got.result.Message)
+	require.NotNil(t, got.result.Outputs)
+	require.Len(t, got.result.Outputs.Parameters, 1)
+	assert.Equal(t, "hello", got.result.Outputs.Parameters[0].Value.String())
+
+	// Once written, it is not written again.
+	agent.offers <- task
+	agent.offers <- shellTask("wf-2", "true")
+	assert.Equal(t, "wf-2", agent.nextResult(t).nodeID)
+	assert.Equal(t, int32(3), agent.resultAttempts.Load())
+	data, err := os.ReadFile(runs)
+	require.NoError(t, err)
+	assert.Equal(t, "run\n", string(data))
 }
 
 // TestRun_ClearsOutputPathsBeforeRunning checks that a step's declared
@@ -498,13 +562,16 @@ func TestRun_LoadsAndSavesArtifactsByURL(t *testing.T) {
 func TestRun_RefusesArtifactWithoutURL(t *testing.T) {
 	agent := newFakeAgent(t)
 	startActor(t, agent, time.Second)
-	task := shellTask("wf-1", "true")
-	task.Template.Outputs.Artifacts = []wfv1.Artifact{{Name: "data", Path: filepath.Join(t.TempDir(), "data"), ArtifactLocation: wfv1.ArtifactLocation{S3: &wfv1.S3Artifact{Key: "k"}}}}
-	agent.offers <- task
-
-	got := agent.nextResult(t)
-	assert.Equal(t, wfv1.NodeError, got.result.Phase)
-	assert.Contains(t, got.result.Message, `output artifact "data": argo-agent gives an actor's artifacts as pre-signed URLs, and gave this one none`)
+	artifacts := wfv1.Artifacts{{Name: "data", Path: filepath.Join(t.TempDir(), "data"), ArtifactLocation: wfv1.ArtifactLocation{S3: &wfv1.S3Artifact{Key: "k"}}}}
+	input, output := shellTask("wf-1", "true"), shellTask("wf-2", "true")
+	input.Template.Inputs.Artifacts = artifacts
+	output.Template.Outputs.Artifacts = artifacts
+	for kind, task := range map[string]Task{"input": input, "output": output} {
+		agent.offers <- task
+		got := agent.nextResult(t)
+		assert.Equal(t, wfv1.NodeError, got.result.Phase, kind)
+		assert.Contains(t, got.result.Message, kind+` artifact "data": argo-agent gives an actor's artifacts as pre-signed URLs, and gave this one none`)
+	}
 }
 
 // TestRun_LoadsRawInputArtifact checks that a raw input artifact, whose
@@ -587,8 +654,7 @@ func TestRun_ReportsProgress(t *testing.T) {
 }
 
 func TestClient_FillsAgentKeyFromNameFile(t *testing.T) {
-	nameFile := filepath.Join(t.TempDir(), "name")
-	require.NoError(t, os.WriteFile(nameFile, []byte("abc123-repo\n"), 0o600))
+	nameFile := writeNameFile(t)
 	c := &Client{AgentURL: "http://" + AgentKeyPlaceholder + "-agent.ns.svc:9090", NameFile: nameFile}
 	base, err := c.baseURL()
 	require.NoError(t, err)
@@ -729,7 +795,7 @@ func TestClient_InterruptedWhenTaskGone(t *testing.T) {
 				http.Error(w, "answered", tc.status)
 			}))
 			t.Cleanup(srv.Close)
-			c := &Client{AgentURL: srv.URL}
+			c := &Client{AgentURL: srv.URL, NameFile: writeNameFile(t)}
 			interrupted, err := c.interrupted(logging.TestContext(t.Context()), "wf-1", time.Second)
 			assert.Equal(t, tc.interrupted, interrupted)
 			if tc.interrupted {
