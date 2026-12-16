@@ -9,9 +9,9 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
-// TestUpdaterNodeKinds pins that only Pod nodes contribute their own
-// resources duration. Any other finished node gets the sum of its pod
-// descendants, overwriting what it carried, and an unfinished one is left as
+// TestUpdaterNodeKinds pins that only Pod and Actor nodes contribute their
+// own resources duration. Any other finished node gets the sum of its Pod and
+// Actor descendants, overwriting what it carried, and an unfinished one is left as
 // it is.
 func TestUpdaterNodeKinds(t *testing.T) {
 	wf := &wfv1.Workflow{}
@@ -22,7 +22,7 @@ status:
     root:
       phase: Succeeded
       type: Steps
-      children: [http, plugin, ctr, pod, running]
+      children: [http, plugin, ctr, pod, actor, running]
     http:
       phase: Succeeded
       type: HTTP
@@ -43,6 +43,11 @@ status:
       type: Pod
       resourcesDuration:
         cpu: 1
+    actor:
+      phase: Succeeded
+      type: Actor
+      resourcesDuration:
+        cpu: 17
     running:
       phase: Running
       type: DAG
@@ -61,7 +66,8 @@ status:
 	assert.Equal(t, wfv1.ResourcesDuration{}, nodes["plugin"].ResourcesDuration)
 	assert.Equal(t, wfv1.ResourcesDuration{}, nodes["ctr"].ResourcesDuration)
 	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 1}, nodes["pod"].ResourcesDuration)
+	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 17}, nodes["actor"].ResourcesDuration)
 	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 13}, nodes["running"].ResourcesDuration)
-	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 3}, nodes["root"].ResourcesDuration)
-	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 3}, wf.Status.ResourcesDuration)
+	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 20}, nodes["root"].ResourcesDuration)
+	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 20}, wf.Status.ResourcesDuration)
 }

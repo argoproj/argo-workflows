@@ -16,12 +16,14 @@ import (
 var allNodeTypes = []wfv1.NodeType{
 	wfv1.NodeTypePod, wfv1.NodeTypeContainer, wfv1.NodeTypeSteps, wfv1.NodeTypeStepGroup, wfv1.NodeTypeDAG,
 	wfv1.NodeTypeTaskGroup, wfv1.NodeTypeRetry, wfv1.NodeTypeSkipped, wfv1.NodeTypeSuspend, wfv1.NodeTypeHTTP, wfv1.NodeTypePlugin,
+	wfv1.NodeTypeActor,
 }
 
-// TestNodeKindActivePodsCounter pins that only Pod nodes count as active
-// pods for the workflow's parallelism, and a Pod node only once its task has
-// somewhere to run (here: enqueued for a pool), in a matching boundary, while
-// Pending or Running and not waiting for a lock.
+// TestNodeKindActivePodsCounter pins that, without an actor, only Pod nodes
+// count as active pods for the workflow's parallelism, and a Pod node only
+// once its task has somewhere to run (here: enqueued for a pool), in a
+// matching boundary, while Pending or Running and not waiting for a lock.
+// TestCountersActorNodes covers Actor nodes that have an actor.
 func TestNodeKindActivePodsCounter(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	cancel, controller := newController(ctx)
