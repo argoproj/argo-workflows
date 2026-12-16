@@ -172,17 +172,10 @@ export const WorkflowsService = {
         return requests.put(`api/v1/workflows/${namespace}/${name}/suspend`).then(res => res.body as Workflow);
     },
 
-    set(name: string, namespace: string, nodeFieldSelector: string, outputParameters: string) {
-        return requests
-            .put(`api/v1/workflows/${namespace}/${name}/set`)
-            .send({nodeFieldSelector, outputParameters})
-            .then(res => res.body as Workflow);
-    },
-
-    resume(name: string, namespace: string, nodeFieldSelector: string) {
+    resume(name: string, namespace: string, nodeFieldSelector: string, outputParameters?: {[name: string]: string}) {
         return requests
             .put(`api/v1/workflows/${namespace}/${name}/resume`)
-            .send({nodeFieldSelector})
+            .send({nodeFieldSelector, outputParameters})
             .then(res => res.body as Workflow);
     },
 
