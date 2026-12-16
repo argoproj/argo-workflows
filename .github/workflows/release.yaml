@@ -216,6 +216,8 @@ jobs:
             tag="latest"
           fi
 
+          cosign public-key --key env://COSIGN_PRIVATE_KEY > "$RUNNER_TEMP/cosign.pub"
+
           targets="workflow-controller argoexec argoexec-nonroot argocli argo-workflows-crdinstaller"
           for target in $targets; do
             if [ "$target" = "argoexec-nonroot" ]; then
@@ -232,7 +234,12 @@ jobs:
 
             docker manifest push quay.io/$image_name
 
+            # Sign in both formats: the Sigstore bundle, and the deprecated one that cosign wrote by default before v3.
+            # Verify the bundle before adding the old signature, because cosign falls back to the old one if it finds no bundle.
             cosign sign -y --key env://COSIGN_PRIVATE_KEY quay.io/$image_name
+            cosign verify --key "$RUNNER_TEMP/cosign.pub" quay.io/$image_name > /dev/null
+            cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY quay.io/$image_name
+            cosign verify --new-bundle-format=false --key "$RUNNER_TEMP/cosign.pub" quay.io/$image_name > /dev/null
 
           done
 
@@ -478,9 +485,15 @@ jobs:
       - run: make checksums
       - name: Sign checksums and create public key for release assets
         run: |
-          cosign sign-blob -y --key env://COSIGN_PRIVATE_KEY ./dist/argo-workflows-cli-checksums.txt > ./dist/argo-workflows-cli-checksums.sig
           # Retrieves the public key to release as an asset
           cosign public-key --key env://COSIGN_PRIVATE_KEY > ./dist/argo-workflows-cosign.pub
+
+          checksums=./dist/argo-workflows-cli-checksums.txt
+          # Sign in both formats: the Sigstore bundle, and the deprecated one that cosign wrote by default before v3.
+          cosign sign-blob -y --key env://COSIGN_PRIVATE_KEY --bundle "$checksums.sigstore.json" "$checksums"
+          cosign verify-blob --key ./dist/argo-workflows-cosign.pub --bundle "$checksums.sigstore.json" "$checksums"
+          cosign sign-blob -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY "$checksums" > ./dist/argo-workflows-cli-checksums.sig
+          cosign verify-blob --key ./dist/argo-workflows-cosign.pub --signature ./dist/argo-workflows-cli-checksums.sig "$checksums"
 
       # https://github.com/softprops/action-gh-release
       # This will publish the release and upload assets.
@@ -495,6 +508,7 @@ jobs:
           files: |
             dist/argo-*.gz
             dist/argo-workflows-cli-checksums.txt
+            dist/argo-workflows-cli-checksums.txt.sigstore.json
             dist/argo-workflows-cli-checksums.sig
             dist/manifests/*.yaml
             dist/argo-workflows-cosign.pub

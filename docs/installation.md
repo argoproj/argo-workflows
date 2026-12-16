@@ -81,6 +81,37 @@ If your installation tooling cannot perform server-side apply, you can install t
 
 You can install Argo Workflows using the community maintained [Helm charts](https://github.com/argoproj/argo-helm).
 
+### Verify the signatures
+
+Release images and the CLI checksums are signed with [cosign](https://docs.sigstore.dev/cosign/).
+The public key is the `argo-workflows-cosign.pub` asset of each release.
+
+v4.2 and later are signed in two formats: the Sigstore bundle format, and an older format that is deprecated.
+Earlier releases have only the older format.
+
+These commands need cosign v3 or later, and verify the Sigstore bundle format.
+Replace `v4.2.0` with the release you chose, which must be v4.2.0 or later:
+
+```bash
+ARGO_WORKFLOWS_VERSION="v4.2.0"
+RELEASE_URL="https://github.com/argoproj/argo-workflows/releases/download/${ARGO_WORKFLOWS_VERSION}"
+
+curl -fsSLO "${RELEASE_URL}/argo-workflows-cosign.pub"
+curl -fsSLO "${RELEASE_URL}/argo-workflows-cli-checksums.txt"
+curl -fsSLO "${RELEASE_URL}/argo-workflows-cli-checksums.txt.sigstore.json"
+
+# the CLI checksums
+cosign verify-blob --key argo-workflows-cosign.pub \
+  --bundle argo-workflows-cli-checksums.txt.sigstore.json \
+  argo-workflows-cli-checksums.txt
+
+# an image
+cosign verify --key argo-workflows-cosign.pub "quay.io/argoproj/workflow-controller:${ARGO_WORKFLOWS_VERSION}"
+```
+
+To verify the CLI checksums in the older format, download `argo-workflows-cli-checksums.sig` and pass it with `--signature` instead of `--bundle`.
+To verify an image in the older format with cosign v3, add `--new-bundle-format=false`.
+
 ## Installation options
 
 Determine your base installation option.

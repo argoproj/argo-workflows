@@ -277,6 +277,19 @@ A semaphore that the controller has forgotten also loses its last known limit.
 If its limit has been removed from its ConfigMap or database, the next workflow that uses it as a workflow-level lock fails, and the next node that uses it as a template-level lock ends `Error`.
 Previously the controller kept using the last known limit until it restarted.
 
+### Release signatures use the Sigstore bundle format
+
+Release images and the CLI checksums are now signed in two formats: the Sigstore bundle format, which is the default in cosign v3, and the format that earlier releases use.
+The signing key is the same for both.
+
+The earlier format is deprecated, and that includes the `argo-workflows-cli-checksums.sig` release asset.
+If you don't verify signatures, you don't need to do anything.
+If you do, switch to the Sigstore bundle format:
+
+* For the CLI checksums, use the new `argo-workflows-cli-checksums.txt.sigstore.json` release asset with `cosign verify-blob --bundle`.
+* For images, use cosign v3 or later, which checks the Sigstore bundle by default.
+* If an admission controller, such as Kyverno or the Sigstore policy-controller, checks the signatures of Argo images, make sure that its version and your policy accept the Sigstore bundle format.
+
 ### The Java SDK requires Java 11
 
 The Java SDK now depends on the Kubernetes `io.kubernetes:client-java` 28.0.0 instead of 14.0.1, and is built for Java 11.
