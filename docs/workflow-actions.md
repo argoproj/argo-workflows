@@ -2,11 +2,11 @@
 
 > v4.2 and after
 
-A WorkflowAction requests an action on a Workflow: `Suspend`, `Resume`, `Stop`, `Terminate` or `Set`.
+A WorkflowAction requests an action on a Workflow: `Suspend`, `Resume`, `Stop`, `Terminate`, `Set` or `Retry`.
 Instead of clients modifying the Workflow directly, the workflow controller performs the action inside its reconciliation loop and reports the outcome on the WorkflowAction's `status`.
 This makes actions serialized with reconciliation, observable when they fail, and available to `kubectl`-only users without the Argo Server.
 
-The Argo Server's stop, terminate, suspend, resume and set endpoints, the `argo stop`, `argo terminate`, `argo suspend`, `argo resume` and `argo node set` commands, and the UI's buttons for them all use WorkflowActions automatically.
+The Argo Server's stop, terminate, suspend, resume, set and retry endpoints, the `argo stop`, `argo terminate`, `argo suspend`, `argo resume`, `argo node set`, `argo retry` and `argo archive retry` commands, and the UI's buttons for them all use WorkflowActions automatically.
 You only need to create WorkflowActions yourself when working directly against the Kubernetes API.
 
 ## Example
@@ -43,7 +43,7 @@ kubectl describe wfa my-wf-resume-abcde  # the outcome is also recorded as an Ev
 A `nodeFieldSelector` on its own is valid, and is what `argo resume --node-field-selector` sends.
 If the controller is configured with an [instance ID](scaling.md#declarative-usage), the action must carry the `workflows.argoproj.io/controller-instanceid` label, like every other resource that controller watches; without it the action is never processed and stays `Pending`.
 
-The `resume` parameter block is only valid with `action: Resume`, `stop` only with `action: Stop`, and `set` only with `action: Set`:
+The `resume` parameter block is only valid with `action: Resume`, `stop` only with `action: Stop`, `set` only with `action: Set`, and `retry` only with `action: Retry`:
 
 ```yaml
 spec:
@@ -78,6 +78,66 @@ A Resume without a `nodeFieldSelector` appends its own message to one a Set left
 `Suspend` and `Terminate` take no parameters.
 The spec is immutable after creation.
 
+## Retry
+
+A Retry runs the failed nodes of a completed Workflow again, as `argo retry` does.
+It is the only action that can be applied to a completed Workflow, and fails with `InvalidAction` on one that isn't.
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowAction
+metadata:
+  generateName: my-wf-retry-
+spec:
+  workflowRef:
+    name: my-wf
+  action: Retry
+  retry:                                # optional, as is each of its fields
+    parameters:                         # override the Workflow's arguments
+      environment: staging
+    restartSuccessful: true             # also run these successful nodes again
+    nodeFieldSelector: displayName=build
+```
+
+Set `restartSuccessful` and `nodeFieldSelector` together or not at all; both are needed to retry a Workflow that succeeded.
+Only nodes that run again see the new `parameters`.
+
+The controller first deletes the pods of the nodes that will run again, and retries the Workflow once they are gone.
+Until then the action stays `Pending`, with a `WorkflowActionWaiting` Event that names one of the pods, which `kubectl describe wfa` shows.
+This usually takes a few seconds, but longer if there are many pods.
+A pod that can't finish terminating, for example because its node is down, holds the retry up until you force-delete the pod.
+`argo retry`, `argo archive retry` and the UI report `DeadlineExceeded` after 30 seconds, but the controller still retries the Workflow when the pods are gone.
+To give up on a waiting Retry, delete the WorkflowAction; deleting the Workflow also ends it.
+The controller doesn't delete a Workflow whose [TTL](fields.md#ttlstrategy) expires while a Retry of it is pending.
+
+Actions created after a Retry wait for it and then apply to the retried Workflow, so you can create a Retry and then a Suspend.
+If the Retry fails, so do they, unless they are Retries themselves.
+
+To retry a Workflow that is only in the [workflow archive](workflow-archive.md), set `archived`, and the archived Workflow's name and UID:
+
+```yaml
+spec:
+  workflowRef:
+    name: my-wf
+    uid: 0c8f5d0e-2f0b-4f4e-8f0f-6f3f4f1c9b7d  # as `argo archive list` shows
+  action: Retry
+  retry:
+    archived: true
+```
+
+The controller recreates the Workflow under its old name with a new UID, which the action's status reports:
+
+```yaml
+status:
+  phase: Succeeded
+  resultingWorkflow:
+    name: my-wf
+    uid: 3a0b5a3e-5c0e-4b5e-9a54-0d6d3c1f7f0a
+```
+
+The action must be in the namespace the Workflow was archived from, and fails with `WorkflowNotFound` if another Workflow has taken the name.
+While the archive's database is unavailable, the action stays `Pending`.
+
 ## Outcome
 
 The controller records the outcome on the action's status:
@@ -90,11 +150,12 @@ status:
 
 | Phase | Reason | Meaning |
 |---|---|---|
-| `Pending` (or empty) | | The controller has not yet processed the action. |
+| `Pending` (or empty) | | The controller has not yet processed the action, or it is a [Retry](#retry) that is waiting, for example for pods to be deleted. |
 | `Succeeded` | | The action was applied, or the Workflow was already in the requested state, for example a Suspend of a suspended Workflow. |
-| `Failed` | `WorkflowNotFound` | The target Workflow does not exist, or exists with a different `uid` than the one in `workflowRef`. The action is not retried. |
-| `Failed` | `WorkflowCompleted` | The target Workflow already completed. |
-| `Failed` | `InvalidAction` | The action could not be applied, for example a `nodeFieldSelector` matching no suspended nodes, as when repeating a Stop, Resume or Set whose nodes an earlier action already completed, or a Set of an output parameter that is already set; `message` has the details. |
+| `Failed` | `WorkflowNotFound` | The target Workflow does not exist, or exists with a different `uid` than the one in `workflowRef`. For a Retry with `archived`, it isn't in the archive either. The action is not attempted again. |
+| `Failed` | `WorkflowCompleted` | The target Workflow already completed, and the action isn't a Retry. |
+| `Failed` | `InvalidAction` | The action could not be applied, for example a `nodeFieldSelector` matching no suspended nodes, as when repeating a Stop, Resume or Set whose nodes an earlier action already completed, a Set of an output parameter that is already set, or a Retry of a Workflow that isn't completed; `message` has the details. |
+| `Failed` | `InternalError` | The action was valid, but the controller could not carry it out, for example because a resource quota prevented a change, or the retried Workflow would be too large to store; `message` has the details. |
 
 You can repeat a Suspend, a Terminate, or a Stop or Resume without a `nodeFieldSelector`: it succeeds when the Workflow is already in the requested state.
 A Set that only sets a `message` can be repeated while the nodes are suspended.
@@ -123,13 +184,20 @@ The Argo Server creates the action, and then `get`s and `watch`es it to report i
 Which identity that is depends on the [auth mode](argo-server-auth-mode.md): the caller in `client` mode, and the Argo Server's service account in `server` mode.
 In `sso` and `header` modes it is the Argo Server's service account or, with [SSO RBAC](argo-server-sso.md#sso-rbac) or [header RBAC](argo-server-header-auth.md#rbac), the service account the caller maps to.
 The `argo` CLI without an Argo Server creates and watches the action with the credentials it runs with, so they need `create`, `get` and `watch` on `workflowactions` too.
-That includes a workflow step that runs `argo stop`, `argo terminate`, `argo suspend`, `argo resume` or `argo node set` under its pod's service account.
-None of these need the `patch` or `update` on `workflows` that the old mechanism required.
+That includes a workflow step that runs `argo stop`, `argo terminate`, `argo suspend`, `argo resume`, `argo node set` or `argo retry` under its pod's service account.
+None of these need the `patch` or `update` on `workflows` that the old mechanism required, nor does a retry need `delete` on `pods`.
+`argo archive retry` also needs `get` on `workflows`, as reading the archive does, but no longer `create`.
 The bundled aggregate cluster roles grant `workflowactions` access alongside the other Argo resources; hand-written roles must be extended when upgrading to v4.2.
 
 To allow some actions but not others, use a [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) — no webhook or policy engine required.
 A Set can complete a suspended node, as a Resume or Stop with a `nodeFieldSelector` does, and supply its output parameters, so a policy that restricts `Resume` or `Stop`, for example to control who approves a suspend step, must restrict `Set` too.
 A Resume can supply output parameters as well, so a policy that controls who supplies them must restrict both `Set` and a Resume that has them, which the expression `object.spec.action != 'Resume' || !has(object.spec.resume) || !has(object.spec.resume.outputParameters)` rejects.
+A Retry can change the Workflow's parameters, and can recreate an archived Workflow in the action's namespace for anyone who knows its UID, without `create` or `update` on `workflows`.
+If that matters, restrict `Retry`, or only retries that do one of these, with one of these expressions in the policy below:
+
+* No changed parameters: `!has(object.spec.retry) || !has(object.spec.retry.parameters)`
+* No archived Workflows: `!has(object.spec.retry) || !has(object.spec.retry.archived) || !object.spec.retry.archived`
+
 The policy sees the identity that creates the action.
 That is the user for `kubectl`, for the `argo` CLI without an Argo Server, and for the Argo Server in `client` auth mode, where this example applies.
 In the other auth modes it is a service account, as described above, so the user's groups never match: match the service account in `request.userInfo.username` instead.
@@ -170,7 +238,7 @@ To create a Workflow suspended, set `spec.startSuspended: true`.
 Setting `spec.suspend` at creation time still works and is not deprecated.
 `spec.startSuspended` is honored once, before anything has run: retrying the Workflow sets it to `false`, so the retry does not suspend again.
 An Argo Server v4.2 or later requires a workflow controller v4.2 or later to perform actions; against an older controller the action endpoints time out after 30 seconds.
-This applies to the `argo` CLI without an Argo Server too (the Kubernetes API mode): it creates a WorkflowAction and waits for the controller, so the controller must be running, and the WorkflowAction CRD installed, for `argo stop`, `argo terminate`, `argo suspend`, `argo resume` and `argo node set` to work.
+This applies to the `argo` CLI without an Argo Server too (the Kubernetes API mode): it creates a WorkflowAction and waits for the controller, so the controller must be running, and the WorkflowAction CRD installed, for `argo stop`, `argo terminate`, `argo suspend`, `argo resume`, `argo node set` and `argo retry` to work.
 When the endpoints do time out, the action stays recorded and the controller may still apply it.
 It can also still fail, for example with `WorkflowCompleted` if the Workflow completes first, so check its [outcome](#outcome) with `kubectl get wfa`.
 An older controller never processes the action: it stays `Pending` until you delete it.
