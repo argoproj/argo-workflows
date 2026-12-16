@@ -799,7 +799,7 @@ spec:
 			return n != nil && n.Phase == wfv1.NodeRunning && n.ActorTask != nil, "the actor step to run"
 		}), actorTimeout).
 		Wait(5*time.Second).
-		ShutdownWorkflow(wfv1.ShutdownStrategyStop).
+		CreateWorkflowAction(wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeStop}).
 		WaitForWorkflow(fixtures.ToBeFailed, actorTimeout).
 		Then().
 		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {

@@ -79,6 +79,9 @@ var interrupts = map[string]struct {
 }{
 	"stop":      {"Stopped with strategy 'Stop'", func(wf *wfv1.Workflow) { wf.Spec.Shutdown = wfv1.ShutdownStrategyStop }},
 	"terminate": {"Stopped with strategy 'Terminate'", func(wf *wfv1.Workflow) { wf.Spec.Shutdown = wfv1.ShutdownStrategyTerminate }},
+	// A Stop or Terminate WorkflowAction the controller accepted.
+	"stop action":      {"Stopped with strategy 'Stop'", func(wf *wfv1.Workflow) { wf.Status.Shutdown = wfv1.ShutdownStrategyStop }},
+	"terminate action": {"Stopped with strategy 'Terminate'", func(wf *wfv1.Workflow) { wf.Status.Shutdown = wfv1.ShutdownStrategyTerminate }},
 	"deadline": {common.DeadlineExceededMessage, func(wf *wfv1.Workflow) {
 		wf.Spec.ActiveDeadlineSeconds = new(int64(1))
 		wf.Status.StartedAt = metav1.NewTime(time.Now().Add(-time.Hour))
@@ -121,6 +124,41 @@ func TestActorInterruptKeepsLateOutputs(t *testing.T) {
 			h.reconcile()
 			assert.Empty(t, h.rt.Actors("default"), "the cleanup does not wait out the grace period")
 			assert.NotContains(t, h.stored().Finalizers, common.FinalizerActors)
+		})
+	}
+}
+
+// A WorkflowAction, as argo stop and argo terminate create, interrupts a
+// running step in the operation that applies it, and the action succeeds.
+func TestActorInterruptedByWorkflowAction(t *testing.T) {
+	for action, message := range map[wfv1.WorkflowActionType]string{
+		wfv1.ActionTypeStop:      "Stopped with strategy 'Stop'",
+		wfv1.ActionTypeTerminate: "Stopped with strategy 'Terminate'",
+	} {
+		t.Run(string(action), func(t *testing.T) {
+			h := newActorHarness(t, outputSteps)
+			build := h.dispatch("build")
+			h.handOut(build.ID)
+			h.reconcile()
+			a := newTestAction("interrupt", h.wf.Name, action, func(a *wfv1.WorkflowAction) { a.Namespace = h.wf.Namespace })
+			actions := h.controller.wfclientset.ArgoprojV1alpha1().WorkflowActions(a.Namespace)
+			_, err := actions.Create(h.ctx(), a, metav1.CreateOptions{})
+			require.NoError(t, err)
+			// The informer may not have seen it yet.
+			require.NoError(t, h.controller.wfActionInformer.GetIndexer().Add(a))
+
+			h.reconcileOnce()
+			assert.Equal(t, message, h.node("build").Message)
+			assert.False(t, h.offered(build.ID), "interrupted")
+			assert.Equal(t, wfv1.WorkflowRunning, h.stored().Status.Phase, "waits for the final result")
+			applied, err := actions.Get(h.ctx(), a.Name, metav1.GetOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, wfv1.WorkflowActionSucceeded, applied.Status.Phase)
+
+			h.writeResult(build.ID, true, wfv1.NodeResult{Phase: wfv1.NodeFailed, Outputs: lateOutputs()})
+			h.reconcile()
+			assert.Equal(t, wfv1.WorkflowFailed, h.stored().Status.Phase)
+			assert.Equal(t, lateOutputs(), h.node("build").Outputs)
 		})
 	}
 }
