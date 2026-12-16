@@ -165,3 +165,15 @@ func TestShutdownDrainsGatewayRequests(t *testing.T) {
 	stopGRPCServer(ctx, grpcServer, 5*time.Second)
 	assert.Less(t, time.Since(start), 5*time.Second, "no gateway calls should be left")
 }
+
+// A shutdown signal that arrives just as the server starts can stop the gRPC server
+// before the gateway's Serve call starts. That Serve returns grpc.ErrServerStopped,
+// which checkServeErr must treat as a graceful shutdown rather than exit the process.
+func TestCheckServeErrGRPCStoppedBeforeServe(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	grpcServer := grpc.NewServer()
+	stopGRPCServer(ctx, grpcServer, 5*time.Second)
+	err := grpcServer.Serve(bufconn.Listen(gatewayListenerBufferSize))
+	require.ErrorIs(t, err, grpc.ErrServerStopped)
+	(&argoServer{}).checkServeErr(ctx, "grpcGateway", err) // the test process survives
+}

@@ -779,11 +779,13 @@ func mustRegisterGWHandler(ctx context.Context, register registerFunc, mux *runt
 	}
 }
 
-// checkServeErr checks the error from a .Serve() call to decide if it was a graceful shutdown
+// checkServeErr checks the error from a .Serve() call to decide if it was a graceful shutdown.
+// A gRPC server stopped before its Serve call started returns grpc.ErrServerStopped, which
+// happens if a shutdown signal arrives just as the server starts.
 func (as *argoServer) checkServeErr(ctx context.Context, name string, err error) {
 	log := logging.RequireLoggerFromContext(ctx)
 	nameField := logging.Fields{"name": name}
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, grpc.ErrServerStopped) {
 		log.WithFields(nameField).WithError(err).Error(ctx, "server failure")
 		os.Exit(1)
 	}

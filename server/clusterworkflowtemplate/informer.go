@@ -6,10 +6,10 @@ import (
 
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/cache"
 
 	wfextvv1alpha1 "github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/server/types"
+	utilinformer "github.com/argoproj/argo-workflows/v4/util/informer"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/informer"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
@@ -48,10 +48,8 @@ func NewInformer(restConfig *rest.Config) (Informer, error) {
 func (cwti *informerImpl) Run(ctx context.Context, stopCh <-chan struct{}) {
 	go cwti.informer.Informer().Run(stopCh)
 
-	// Callers close stopCh only after ctx is done, so waiting on ctx also stops
-	// waiting when a shutdown signal arrives before the cache has synced.
-	// The caller checks ctx.Err() to tell that from a synced cache.
-	cache.WaitForCacheSync(ctx.Done(), cwti.informer.Informer().HasSynced)
+	// Returns early, with the cache unsynced, if ctx is done or stopCh closes first.
+	utilinformer.WaitForCacheSync(ctx, stopCh, cwti.informer.Informer().HasSynced)
 }
 
 // if namespace contains empty string Lister will use the namespace provided during initialization
