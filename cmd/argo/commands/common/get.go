@@ -2,6 +2,7 @@ package common
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"log"
 	"strings"
@@ -607,15 +608,8 @@ func printActors(wf *wfv1.Workflow) string {
 		if node, ok := wf.Status.Nodes[a.LastNodeID]; ok && node.DisplayName != "" {
 			lastNode = node.DisplayName
 		}
-		_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%d\t%s\n", a.Name, dash(a.Key), a.State, a.Scope, a.StepCount, dash(lastNode))
+		_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%d\t%s\n", a.Name, cmp.Or(a.Key, "-"), a.State, a.Scope, a.StepCount, cmp.Or(lastNode, "-"))
 	}
 	_ = w.Flush()
 	return "\nActors:\n" + buf.String()
-}
-
-func dash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
 }

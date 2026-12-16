@@ -131,13 +131,13 @@ func countCompletedWorkflows(wfList []wfv1.Workflow) (int, int) {
 	return completed, incomplete
 }
 
-// countPendingRunningCompletedNodes returns the number of pending, running and completed workflow nodes
+// countPendingRunningCompletedNodes returns the number of pending, running and completed pod and actor nodes
 func countPendingRunningCompletedNodes(wf *wfv1.Workflow) (int, int, int) {
 	pending := 0
 	running := 0
 	completed := 0
 	for _, node := range wf.Status.Nodes {
-		if node.Type != wfv1.NodeTypePod {
+		if node.Type != wfv1.NodeTypePod && node.Type != wfv1.NodeTypeActor {
 			continue
 		}
 		switch {
