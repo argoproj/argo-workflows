@@ -84,7 +84,9 @@ export class WorkflowDetailsPage {
     }
 
     async openNode(label: string): Promise<void> {
-        await this.node(label).click();
+        // The icons of running and suspended nodes are animated, so such a node is
+        // never "stable" enough for click(): dispatch the click to it directly.
+        await this.node(label).dispatchEvent('click');
         await expect(this.nodeInfo).toBeVisible();
     }
 
