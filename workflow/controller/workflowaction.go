@@ -424,6 +424,16 @@ func (woc *wfOperationCtx) applyAction(ctx context.Context, a *wfv1.WorkflowActi
 			woc.copyActorLabels(a)
 		}
 		return changed, nil
+	case wfv1.ActionTypeSet:
+		if a.Spec.Set == nil {
+			return false, fmt.Errorf("action: Set requires set parameters")
+		}
+		values := util.SetOperationValues{Phase: a.Spec.Set.Phase, Message: a.Spec.Set.Message, OutputParameters: a.Spec.Set.OutputParameters}
+		// the CRD's validation rules may be absent (an older CRD), so check what they would
+		if err := util.ValidateSetOperation(a.Spec.Set.NodeFieldSelector, values); err != nil {
+			return false, err
+		}
+		return woc.applyNodeSet(ctx, a, a.Spec.Set.NodeFieldSelector, values)
 	default:
 		return false, fmt.Errorf("unsupported action %q", a.Spec.Action)
 	}
