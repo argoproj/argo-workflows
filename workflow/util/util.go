@@ -518,6 +518,26 @@ type SetOperationValues struct {
 	OutputParameters map[string]string
 }
 
+// ValidateSetOperation checks a node set operation before it is applied: it must select nodes,
+// set something, and only set a phase that completes a suspend node.
+func ValidateSetOperation(nodeFieldSelector string, values SetOperationValues) error {
+	if nodeFieldSelector == "" {
+		return fmt.Errorf("'set' currently only targets suspend nodes, use a node field selector to target them")
+	}
+	if _, err := fields.ParseSelector(nodeFieldSelector); err != nil {
+		return err
+	}
+	switch values.Phase {
+	case wfv1.NodeSucceeded, wfv1.NodeFailed, wfv1.NodeError, "":
+	default:
+		return fmt.Errorf("%s is an invalid phase to set to", values.Phase)
+	}
+	if values.Phase == "" && values.Message == "" && len(values.OutputParameters) == 0 {
+		return fmt.Errorf("set requires at least one of phase, message or outputParameters")
+	}
+	return nil
+}
+
 func AddParamToGlobalScope(ctx context.Context, wf *wfv1.Workflow, param wfv1.Parameter) bool {
 	log := logging.RequireLoggerFromContext(ctx)
 	wfUpdated := false
