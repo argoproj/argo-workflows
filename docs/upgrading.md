@@ -301,6 +301,7 @@ That includes the set endpoint (`argo node set`, and setting the output paramete
 Without an Argo Server, the credentials the `argo` CLI runs with need `create`, `get` and `watch` on `workflowactions` for `argo stop`, `argo terminate`, `argo suspend`, `argo resume` and `argo node set`.
 That includes a workflow step that runs one of these commands under its pod's service account.
 Roles that use a resource wildcard in the `argoproj.io` group silently gain the ability to create actions.
+Anyone who can create WorkflowActions can now also do what `argo node set` does, which used to need `update` on `workflows`: a ValidatingAdmissionPolicy that restricts `Resume` or `Stop` must restrict `Set` too.
 
 The five endpoints now wait up to 30 seconds for the controller to apply the action and return `DeadlineExceeded` if it has not; the action stays recorded, the controller may still apply it, and its `status` shows the outcome.
 The set endpoint now reports a request it cannot apply, such as a `nodeFieldSelector` matching no suspend node, as `InvalidArgument` rather than `Internal`.

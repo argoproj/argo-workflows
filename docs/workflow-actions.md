@@ -124,6 +124,7 @@ None of these need the `patch` or `update` on `workflows` that the old mechanism
 The bundled aggregate cluster roles grant `workflowactions` access alongside the other Argo resources; hand-written roles must be extended when upgrading to v4.2.
 
 To allow some actions but not others, use a [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) — no webhook or policy engine required.
+A `Set` can complete a suspended node, as a Resume or Stop with a `nodeFieldSelector` does, and supply its output parameters, so a policy that restricts `Resume` or `Stop`, for example to control who approves a suspend step, must restrict `Set` too.
 The policy sees the identity that creates the action.
 That is the user for `kubectl`, for the `argo` CLI without an Argo Server, and for the Argo Server in `client` auth mode, where this example applies.
 In the other auth modes it is a service account, as described above, so the user's groups never match: match the service account in `request.userInfo.username` instead.
