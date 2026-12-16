@@ -214,6 +214,46 @@ func TestWfHookWfWaitForTriggeredHook(t *testing.T) {
 	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
 }
 
+// A workflow hook held back by spec.parallelism waits for the pod that holds the
+// slot: it doesn't fail the workflow.
+func TestWfHookWaitsForParallelism(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(`
+metadata:
+  name: hook-parallelism
+  namespace: default
+spec:
+  entrypoint: main
+  parallelism: 1
+  hooks:
+    always:
+      expression: "true"
+      template: main
+  templates:
+  - name: main
+    container:
+      image: argoproj/argosay:v2
+`)
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, woc.wf.Status.Message)
+	assert.Equal(t, wfv1.NodePending, woc.wf.Status.Nodes.FindByDisplayName("hook-parallelism").Phase)
+	assert.Nil(t, woc.wf.Status.Nodes.FindByDisplayName("hook-parallelism.hooks.always"))
+
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, woc.wf.Status.Message)
+	require.NotNil(t, woc.wf.Status.Nodes.FindByDisplayName("hook-parallelism.hooks.always"))
+
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase, woc.wf.Status.Message)
+}
+
 func TestWfTemplHookWfWaitForTriggeredHook(t *testing.T) {
 	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/wf-templ-hook-wf-wait-for-triggered-hook.yaml")
 
