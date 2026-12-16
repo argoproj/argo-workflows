@@ -43,7 +43,7 @@ func (s *lifecycleSessionStub) TxContext(ctx context.Context, fn func(db.Session
 func TestSessionProxyCloseRejectsAutomaticReconnect(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	sess := &lifecycleSessionStub{}
-	proxy := &SessionProxy{sess: sess}
+	proxy := &SessionProxy{sess: &liveSession{sess: sess}}
 
 	require.NoError(t, proxy.Close())
 	require.NoError(t, proxy.Close())
@@ -55,7 +55,7 @@ func TestSessionProxyCloseRejectsAutomaticReconnect(t *testing.T) {
 	require.ErrorIs(t, err, errSessionProxyClosed)
 
 	// An operation that failed before Close must not reopen the proxy later.
-	err = proxy.reconnectIfStale(ctx, sess)
+	err = proxy.reconnectIfStale(ctx, proxy.sess)
 	require.ErrorIs(t, err, errSessionProxyClosed)
 	assert.Equal(t, 1, sess.closeCalls)
 }
@@ -64,7 +64,7 @@ func TestSessionProxyFailedReconnectKeepsProxyOpen(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	sess := &lifecycleSessionStub{}
 	// Missing credentials fail immediately, without a database or retry delays.
-	proxy := &SessionProxy{sess: sess}
+	proxy := &SessionProxy{sess: &liveSession{sess: sess}}
 
 	require.ErrorContains(t, proxy.Reconnect(ctx), "insufficient authentication information")
 
@@ -116,7 +116,7 @@ func TestSessionProxyFailedReconnectIsShared(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	cfg, dials := droppingDatabase(t)
 	proxy := &SessionProxy{
-		sess:     &lifecycleSessionStub{},
+		sess:     &liveSession{sess: &lifecycleSessionStub{}},
 		dbConfig: &cfg, username: "argo", password: "argo",
 		maxRetries: 2, baseDelay: 50 * time.Millisecond, maxDelay: 50 * time.Millisecond, retryMultiple: 1,
 	}
@@ -153,7 +153,7 @@ func TestSessionProxyReconnectDoesNotBlockOtherCallers(t *testing.T) {
 		ConnectionTimeoutSeconds: 1,
 	}
 	sess := &lifecycleSessionStub{}
-	proxy := &SessionProxy{sess: sess, dbConfig: &cfg, username: "argo", password: "argo", retryMultiple: 1}
+	proxy := &SessionProxy{sess: &liveSession{sess: sess}, dbConfig: &cfg, username: "argo", password: "argo", retryMultiple: 1}
 
 	reconnectDone := make(chan error, 1)
 	go func() {
@@ -185,7 +185,7 @@ func TestSessionProxyReconnectDoesNotBlockOtherCallers(t *testing.T) {
 func TestSessionProxyFailedExplicitReconnectPreservesClose(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	sess := &lifecycleSessionStub{}
-	proxy := &SessionProxy{sess: sess}
+	proxy := &SessionProxy{sess: &liveSession{sess: sess}}
 	require.NoError(t, proxy.Close())
 
 	// Explicit Reconnect may reopen a closed proxy, but only after connecting.
@@ -202,9 +202,9 @@ func TestSessionProxyStaleReconnectPreservesReplacement(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	stale := &lifecycleSessionStub{}
 	replacement := &lifecycleSessionStub{}
-	proxy := &SessionProxy{sess: replacement}
+	proxy := &SessionProxy{sess: &liveSession{sess: replacement}}
 
-	require.NoError(t, proxy.reconnectIfStale(ctx, stale))
+	require.NoError(t, proxy.reconnectIfStale(ctx, &liveSession{sess: stale}))
 	calls := 0
 	require.NoError(t, proxy.With(ctx, func(sess db.Session) error {
 		calls++
@@ -228,7 +228,7 @@ func TestSessionProxyWithDoesNotReplayNonRetryableOperation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := logging.TestContext(t.Context())
 			sess := &lifecycleSessionStub{}
-			proxy := &SessionProxy{sess: sess, insideTransaction: tt.insideTransaction}
+			proxy := &SessionProxy{sess: &liveSession{sess: sess}, insideTransaction: tt.insideTransaction}
 			calls := 0
 
 			err := proxy.With(ctx, func(current db.Session) error {
@@ -267,7 +267,7 @@ func TestSessionProxyTransactionDoesNotInheritConcurrentClose(t *testing.T) {
 			return fn(txSession)
 		},
 	}
-	proxy := &SessionProxy{sess: sess}
+	proxy := &SessionProxy{sess: &liveSession{sess: sess}}
 	done := make(chan error, 1)
 	calls := 0
 	go func() {

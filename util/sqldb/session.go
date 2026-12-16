@@ -10,6 +10,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -36,7 +37,7 @@ type SessionProxy struct {
 	dbType        DBType
 
 	// Current session and state
-	sess   db.Session
+	sess   *liveSession
 	mu     sync.RWMutex
 	closed bool
 
@@ -50,6 +51,47 @@ type SessionProxy struct {
 	retryMultiple float64
 
 	insideTransaction bool
+}
+
+// liveSession wraps a session with a reference count of the With callers
+// using it. A reconnect or Close retires it instead of closing it directly,
+// so it is only closed once the callers that took it have finished. Closing
+// a session that is still in use makes the next statement on it panic.
+type liveSession struct {
+	sess      db.Session
+	refs      atomic.Int32
+	retired   atomic.Bool
+	closeOnce sync.Once
+}
+
+// release drops a reference taken by acquire and closes the session if it
+// was retired and this was the last reference.
+func (l *liveSession) release() {
+	l.refs.Add(-1)
+	_ = l.tryClose()
+}
+
+// retire closes the session once every caller that took a reference has
+// released it. It must only be called after the proxy no longer hands out
+// the session, so no new references can appear. The close error is returned
+// only when the session closes here: a deferred close on the last release
+// has no caller left to report it to.
+func (l *liveSession) retire() error {
+	l.retired.Store(true)
+	return l.tryClose()
+}
+
+// tryClose closes the session if it is retired and has no references left,
+// and returns the close error when this call performs the close.
+func (l *liveSession) tryClose() error {
+	if l.retired.Load() && l.refs.Load() == 0 {
+		var err error
+		l.closeOnce.Do(func() {
+			err = l.sess.Close()
+		})
+		return err
+	}
+	return nil
 }
 
 // SessionProxyConfig contains configuration for creating a SessionProxy
@@ -128,7 +170,7 @@ func NewSessionProxy(ctx context.Context, config SessionProxyConfig) (*SessionPr
 	if err != nil {
 		return nil, fmt.Errorf("failed to create initial database session: %w", err)
 	}
-	proxy.sess = sess
+	proxy.sess = &liveSession{sess: sess}
 
 	return proxy, nil
 }
@@ -136,7 +178,7 @@ func NewSessionProxy(ctx context.Context, config SessionProxyConfig) (*SessionPr
 // NewSessionProxyFromSession creates a SessionProxy from an existing session with credentials
 func NewSessionProxyFromSession(sess db.Session, dbConfig *config.DBConfig, username, password string) *SessionProxy {
 	return &SessionProxy{
-		sess:          sess,
+		sess:          &liveSession{sess: sess},
 		dbConfig:      dbConfig,
 		username:      username,
 		password:      password,
@@ -164,7 +206,7 @@ func (sp *SessionProxy) TxWith(ctx context.Context, fn func(*SessionProxy) error
 				username:          sp.username,
 				password:          sp.password,
 				dbType:            sp.dbType,
-				sess:              sess,
+				sess:              &liveSession{sess: sess},
 				maxRetries:        sp.maxRetries,
 				baseDelay:         sp.baseDelay,
 				maxDelay:          sp.maxDelay,
@@ -273,25 +315,39 @@ func (sp *SessionProxy) isNetworkError(err error) bool {
 	return false
 }
 
+var errNoSession = errors.New("no active session")
+
+// acquire returns the current session with a reference that keeps it open
+// until release is called, so a reconnect cannot close it mid-statement.
+func (sp *SessionProxy) acquire() (*liveSession, error) {
+	sp.mu.RLock()
+	defer sp.mu.RUnlock()
+	if sp.closed {
+		return nil, errSessionProxyClosed
+	}
+	if sp.sess == nil {
+		return nil, errNoSession
+	}
+	sp.sess.refs.Add(1)
+	return sp.sess, nil
+}
+
 // With executes fn with a db Session bound to ctx, so cancelling ctx cancels
 // the running statement.
 func (sp *SessionProxy) With(ctx context.Context, fn func(db.Session) error) error {
 	logger := logging.RequireLoggerFromContext(ctx)
-	sp.mu.RLock()
-	if sp.closed {
-		sp.mu.RUnlock()
-		logger.Warn(ctx, errSessionProxyClosed.Error())
-		return errSessionProxyClosed
+	sess, err := sp.acquire()
+	if err != nil {
+		if errors.Is(err, errSessionProxyClosed) {
+			logger.Warn(ctx, errSessionProxyClosed.Error())
+		}
+		return err
 	}
 
-	sess := sp.sess
-	sp.mu.RUnlock()
-
-	if sess == nil {
-		return fmt.Errorf("no active session")
-	}
-
-	err := fn(sess.WithContext(ctx))
+	err = func() error {
+		defer sess.release()
+		return fn(sess.sess.WithContext(ctx))
+	}()
 	if err == nil {
 		return nil
 	}
@@ -305,15 +361,13 @@ func (sp *SessionProxy) With(ctx context.Context, fn func(db.Session) error) err
 		return fmt.Errorf("operation failed and reconnection failed: %w", reconnectErr)
 	}
 
-	sp.mu.RLock()
-	sess = sp.sess
-	sp.mu.RUnlock()
-
-	if sess == nil {
+	sess, err = sp.acquire()
+	if err != nil {
 		return fmt.Errorf("no active session after reconnection")
 	}
+	defer sess.release()
 
-	if retryErr := fn(sess.WithContext(ctx)); retryErr != nil {
+	if retryErr := fn(sess.sess.WithContext(ctx)); retryErr != nil {
 		return fmt.Errorf("operation failed after reconnection: %w", retryErr)
 	}
 
@@ -328,7 +382,7 @@ func (sp *SessionProxy) With(ctx context.Context, fn func(db.Session) error) err
 // session meanwhile, and callers that fail on the same session share it. It is
 // not tied to any caller's ctx: each caller waits for it only as long as its
 // own ctx allows.
-func (sp *SessionProxy) reconnectIfStale(ctx context.Context, staleSess db.Session) error {
+func (sp *SessionProxy) reconnectIfStale(ctx context.Context, staleSess *liveSession) error {
 	sp.mu.RLock()
 	closed, current := sp.closed, sp.sess
 	sp.mu.RUnlock()
@@ -352,7 +406,7 @@ func (sp *SessionProxy) reconnectIfStale(ctx context.Context, staleSess db.Sessi
 // replaceSession dials a replacement for staleSess and swaps it in. The old
 // session stays in place until then: its pool redials by itself, and closing
 // it first would leave callers without a session if every attempt fails.
-func (sp *SessionProxy) replaceSession(ctx context.Context, staleSess db.Session) error {
+func (sp *SessionProxy) replaceSession(ctx context.Context, staleSess *liveSession) error {
 	sp.mu.RLock()
 	current := sp.sess
 	sp.mu.RUnlock()
@@ -375,9 +429,9 @@ func (sp *SessionProxy) replaceSession(ctx context.Context, staleSess db.Session
 		sess.Close()
 		return nil
 	}
-	sp.sess = sess
+	sp.sess = &liveSession{sess: sess}
 	if staleSess != nil {
-		staleSess.Close()
+		_ = staleSess.retire()
 	}
 	return nil
 }
@@ -392,11 +446,10 @@ func (sp *SessionProxy) Reconnect(ctx context.Context) error {
 
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	old, wasClosed := sp.sess, sp.closed
-	sp.sess, sp.closed = sess, false
-	// Close already closed the old session.
-	if old != nil && !wasClosed {
-		old.Close()
+	old := sp.sess
+	sp.sess, sp.closed = &liveSession{sess: sess}, false
+	if old != nil {
+		_ = old.retire()
 	}
 	return nil
 }
@@ -445,7 +498,7 @@ func (sp *SessionProxy) Session(ctx context.Context) db.Session {
 	if sp.sess == nil {
 		return nil
 	}
-	return sp.sess.WithContext(ctx)
+	return sp.sess.sess.WithContext(ctx)
 }
 
 // Close closes the session proxy and underlying session
@@ -460,7 +513,7 @@ func (sp *SessionProxy) Close() error {
 	sp.closed = true
 
 	if sp.sess != nil {
-		return sp.sess.Close()
+		return sp.sess.retire()
 	}
 
 	return nil

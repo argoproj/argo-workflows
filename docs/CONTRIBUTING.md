@@ -124,12 +124,10 @@ As a member (see [roles](https://github.com/argoproj/argoproj/blob/main/communit
 
 * `/retest` - re-run any failing test cases
 
-If your PR contains a bug fix, and you want to have that fix backported to a previous release branch, please label your PR with `cherry-pick/x.y` (example: `cherry-pick/3.1`).
+If your PR contains a bug fix, and you want to have that fix backported to a previous release branch, label your PR with `cherry-pick/x.y` (example: `cherry-pick/4.1`).
+The cherry-pick bot opens the backport PR once your PR is merged, or straight away if you add the label after it is merged.
 If you do not have access to add labels, ask a maintainer to add them for you.
-
-If you add labels before the PR is merged, the cherry-pick bot will open the backport PRs when your PR is merged.
-
-Adding a label after the PR is merged will also cause the bot to open the backport PR.
+See [Backporting Fixes](backporting-fixes.md) for details, including what to do when the cherry-pick fails.
 
 ## Get involved
 
