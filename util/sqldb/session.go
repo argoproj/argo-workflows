@@ -44,9 +44,8 @@ type SessionProxy struct {
 	// Callers that fail on the same session share one automatic reconnect.
 	reconnects singleflight.Group
 
-	// Close ends lifetime, which stops automatic reconnects in progress.
-	lifetime    context.Context
-	endLifetime context.CancelFunc
+	// Close closes closing, which stops automatic reconnects in progress.
+	closing chan struct{}
 
 	// Retry configuration
 	maxRetries    int
@@ -389,10 +388,10 @@ func (sp *SessionProxy) With(ctx context.Context, fn func(db.Session) error) err
 func (sp *SessionProxy) reconnectIfStale(ctx context.Context, staleSess *liveSession) error {
 	sp.mu.Lock()
 	closed, current := sp.closed, sp.sess
-	if !closed && sp.lifetime == nil {
-		sp.lifetime, sp.endLifetime = context.WithCancel(context.Background())
+	if !closed && sp.closing == nil {
+		sp.closing = make(chan struct{})
 	}
-	lifetime := sp.lifetime
+	closing := sp.closing
 	sp.mu.Unlock()
 	if closed {
 		return errSessionProxyClosed
@@ -403,12 +402,20 @@ func (sp *SessionProxy) reconnectIfStale(ctx context.Context, staleSess *liveSes
 	result := sp.reconnects.DoChan(fmt.Sprintf("%p", staleSess), func() (any, error) {
 		reconnectCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		defer cancel()
-		defer context.AfterFunc(lifetime, cancel)()
+		go func() {
+			select {
+			case <-closing:
+				cancel()
+			case <-reconnectCtx.Done():
+			}
+		}()
 		err := sp.replaceSession(reconnectCtx, staleSess)
-		if err != nil && lifetime.Err() != nil {
+		select {
+		case <-closing:
 			return nil, errSessionProxyClosed
+		default:
+			return nil, err
 		}
-		return nil, err
 	})
 	select {
 	case res := <-result:
@@ -463,7 +470,7 @@ func (sp *SessionProxy) Reconnect(ctx context.Context) error {
 	defer sp.mu.Unlock()
 	old := sp.sess
 	if sp.closed {
-		sp.lifetime, sp.endLifetime = nil, nil
+		sp.closing = nil
 	}
 	sp.sess, sp.closed = &liveSession{sess: sess}, false
 	if old != nil {
@@ -532,8 +539,8 @@ func (sp *SessionProxy) Close() error {
 	}
 
 	sp.closed = true
-	if sp.endLifetime != nil {
-		sp.endLifetime()
+	if sp.closing != nil {
+		close(sp.closing)
 	}
 
 	if sp.sess != nil {
