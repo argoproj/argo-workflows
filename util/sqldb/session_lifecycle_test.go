@@ -182,6 +182,73 @@ func TestSessionProxyReconnectDoesNotBlockOtherCallers(t *testing.T) {
 	assert.Zero(t, sess.closeCalls, "a failed reconnect must not close the old session")
 }
 
+func silentDatabase(t *testing.T) (config.DBConfig, func() int) {
+	t.Helper()
+	sl := newSilentListener(t)
+	host, port := sl.hostPort(t)
+	cfg := config.DBConfig{
+		PostgreSQL: &config.PostgreSQLConfig{
+			DatabaseConfig: config.DatabaseConfig{Database: "argo", Host: host, Port: port},
+		},
+		ConnectionTimeoutSeconds: 1,
+	}
+	return cfg, func() int {
+		sl.mu.Lock()
+		defer sl.mu.Unlock()
+		return len(sl.conns)
+	}
+}
+
+func TestSessionProxyCloseStopsAutomaticReconnect(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cfg, dials := silentDatabase(t)
+	proxy := &SessionProxy{
+		sess:     &liveSession{sess: &lifecycleSessionStub{}},
+		dbConfig: &cfg, username: "argo", password: "argo",
+		maxRetries: 20, baseDelay: 50 * time.Millisecond, maxDelay: 50 * time.Millisecond, retryMultiple: 1,
+	}
+
+	reconnectDone := make(chan error, 1)
+	go func() {
+		reconnectDone <- proxy.With(ctx, func(db.Session) error { return io.ErrUnexpectedEOF })
+	}()
+	require.Eventually(t, func() bool { return dials() > 0 }, 5*time.Second, time.Millisecond)
+
+	require.NoError(t, proxy.Close())
+	select {
+	case err := <-reconnectDone:
+		require.ErrorIs(t, err, errSessionProxyClosed)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reconnect continued after Close")
+	}
+}
+
+// A caller that fails on a newer session must not join a reconnect that was
+// started for an older one.
+func TestSessionProxyReconnectIsPerStaleSession(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cfg, dials := silentDatabase(t)
+	first := &liveSession{sess: &lifecycleSessionStub{}}
+	second := &liveSession{sess: &lifecycleSessionStub{}}
+	proxy := &SessionProxy{sess: first, dbConfig: &cfg, username: "argo", password: "argo", retryMultiple: 1}
+
+	require.Error(t, proxy.Reconnect(ctx))
+	dialsPerReconnect := dials()
+
+	errs := make(chan error, 2)
+	go func() { errs <- proxy.reconnectIfStale(ctx, first) }()
+	require.Eventually(t, func() bool { return dials() > dialsPerReconnect }, 5*time.Second, time.Millisecond)
+
+	proxy.mu.Lock()
+	proxy.sess = second
+	proxy.mu.Unlock()
+	go func() { errs <- proxy.reconnectIfStale(ctx, second) }()
+
+	require.Error(t, <-errs)
+	require.Error(t, <-errs)
+	assert.Equal(t, 3*dialsPerReconnect, dials(), "each stale session needs its own reconnect")
+}
+
 func TestSessionProxyFailedExplicitReconnectPreservesClose(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	sess := &lifecycleSessionStub{}

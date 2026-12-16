@@ -44,6 +44,10 @@ type SessionProxy struct {
 	// Callers that fail on the same session share one automatic reconnect.
 	reconnects singleflight.Group
 
+	// Close ends lifetime, which stops automatic reconnects in progress.
+	lifetime    context.Context
+	endLifetime context.CancelFunc
+
 	// Retry configuration
 	maxRetries    int
 	baseDelay     time.Duration
@@ -381,19 +385,30 @@ func (sp *SessionProxy) With(ctx context.Context, fn func(db.Session) error) err
 // The reconnect runs outside sp.mu, so other callers keep using the current
 // session meanwhile, and callers that fail on the same session share it. It is
 // not tied to any caller's ctx: each caller waits for it only as long as its
-// own ctx allows.
+// own ctx allows. Close stops it.
 func (sp *SessionProxy) reconnectIfStale(ctx context.Context, staleSess *liveSession) error {
-	sp.mu.RLock()
+	sp.mu.Lock()
 	closed, current := sp.closed, sp.sess
-	sp.mu.RUnlock()
+	if !closed && sp.lifetime == nil {
+		sp.lifetime, sp.endLifetime = context.WithCancel(context.Background())
+	}
+	lifetime := sp.lifetime
+	sp.mu.Unlock()
 	if closed {
 		return errSessionProxyClosed
 	}
 	if current != staleSess {
 		return nil
 	}
-	result := sp.reconnects.DoChan("reconnect", func() (any, error) {
-		return nil, sp.replaceSession(context.WithoutCancel(ctx), staleSess)
+	result := sp.reconnects.DoChan(fmt.Sprintf("%p", staleSess), func() (any, error) {
+		reconnectCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		defer cancel()
+		defer context.AfterFunc(lifetime, cancel)()
+		err := sp.replaceSession(reconnectCtx, staleSess)
+		if err != nil && lifetime.Err() != nil {
+			return nil, errSessionProxyClosed
+		}
+		return nil, err
 	})
 	select {
 	case res := <-result:
@@ -447,6 +462,9 @@ func (sp *SessionProxy) Reconnect(ctx context.Context) error {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	old := sp.sess
+	if sp.closed {
+		sp.lifetime, sp.endLifetime = nil, nil
+	}
 	sp.sess, sp.closed = &liveSession{sess: sess}, false
 	if old != nil {
 		_ = old.retire()
@@ -461,6 +479,9 @@ func (sp *SessionProxy) dialWithRetries(ctx context.Context) (db.Session, error)
 	var err error
 
 	for attempt := 0; attempt <= sp.maxRetries; attempt++ {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		var sess db.Session
 		sess, err = sp.dial(ctx)
 		if err == nil {
@@ -511,6 +532,9 @@ func (sp *SessionProxy) Close() error {
 	}
 
 	sp.closed = true
+	if sp.endLifetime != nil {
+		sp.endLifetime()
+	}
 
 	if sp.sess != nil {
 		return sp.sess.retire()
