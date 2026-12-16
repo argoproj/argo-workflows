@@ -204957,7 +204957,6 @@ rules:
   - get
   - list
   - watch
-  - delete
 - apiGroups:
   - ""
   resources:
@@ -204977,9 +204976,19 @@ rules:
 - apiGroups:
   - argoproj.io
   resources:
+  - workflows
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - patch
+  - delete
+- apiGroups:
+  - argoproj.io
+  resources:
   - eventsources
   - sensors
-  - workflows
   - workfloweventbindings
   - workflowtemplates
   - cronworkflows

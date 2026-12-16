@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -726,6 +727,12 @@ func startFakeActionController(ctx context.Context, t *testing.T, clientset *v1a
 				switch {
 				case err != nil:
 					a.Status = v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: v1alpha1.WorkflowActionReasonWorkflowNotFound, Message: "workflow not found"}
+				case wf.Status.Fulfilled() && a.Spec.Action == v1alpha1.ActionTypeRetry:
+					wf.Status.Phase = v1alpha1.WorkflowUnknown
+					wf.Labels[common.LabelKeyAction] = a.Labels[common.LabelKeyAction]
+					a.Status = v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionSucceeded}
+					//nolint:errcheck // best-effort in tests; assertions read the resulting state
+					wfIf.Update(ctx, wf, metav1.UpdateOptions{})
 				case wf.Status.Fulfilled():
 					a.Status = v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: v1alpha1.WorkflowActionReasonWorkflowCompleted, Message: "workflow is completed"}
 				default:
@@ -1114,6 +1121,17 @@ func TestRetryWorkflow(t *testing.T) {
 		_, err := server.RetryWorkflow(ctx, &workflowpkg.WorkflowRetryRequest{Name: "latest", Namespace: "workflows"})
 		require.Error(t, err)
 	})
+}
+
+func TestRetryWorkflowInvalidParameter(t *testing.T) {
+	shortActionTimeout(t)
+	server, ctx := newWorkflowServer(t, false)
+
+	_, err := server.RetryWorkflow(ctx, &workflowpkg.WorkflowRetryRequest{Name: "failed", Namespace: "workflows", Parameters: []string{"novalue"}})
+
+	require.ErrorContains(t, err, "expected parameter of the form: NAME=VALUE")
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Empty(t, listTestActions(ctx, t))
 }
 
 func TestSuspendResumeWorkflow(t *testing.T) {
@@ -1937,6 +1955,7 @@ func TestActionCarriesRequestParameters(t *testing.T) {
 	const name, namespace, selector = "hello-world-9tql2-run", "workflows", "displayName=approve"
 	outputs := map[string]string{"approved": "true"}
 	for testName, tt := range map[string]struct {
+		workflow   string // name unless given
 		call       func(context.Context, workflowpkg.WorkflowServiceServer) error
 		want       v1alpha1.WorkflowActionSpec // its workflowRef is filled in below
 		wantAction creator.ActionType
@@ -1965,6 +1984,15 @@ func TestActionCarriesRequestParameters(t *testing.T) {
 			want:       v1alpha1.WorkflowActionSpec{Action: v1alpha1.ActionTypeResume, Resume: &v1alpha1.ResumeAction{NodeFieldSelector: selector, OutputParameters: outputs}},
 			wantAction: creator.ActionResume,
 		},
+		"Retry": {
+			workflow: "failed",
+			call: func(ctx context.Context, server workflowpkg.WorkflowServiceServer) error {
+				_, err := server.RetryWorkflow(ctx, &workflowpkg.WorkflowRetryRequest{Name: "failed", Namespace: namespace, RestartSuccessful: true, NodeFieldSelector: selector, Parameters: []string{"a=b=c"}})
+				return err
+			},
+			want:       v1alpha1.WorkflowActionSpec{Action: v1alpha1.ActionTypeRetry, Retry: &v1alpha1.RetryAction{RestartSuccessful: true, NodeFieldSelector: selector, Parameters: map[string]string{"a": "b=c"}}},
+			wantAction: creator.ActionRetry,
+		},
 		"Set": {
 			call: func(ctx context.Context, server workflowpkg.WorkflowServiceServer) error {
 				_, err := server.SetWorkflow(ctx, &workflowpkg.WorkflowSetRequest{Name: name, Namespace: namespace, NodeFieldSelector: selector, Phase: "Error", Message: "m", OutputParameters: `{"approved":"true"}`})
@@ -1985,9 +2013,9 @@ func TestActionCarriesRequestParameters(t *testing.T) {
 			actions := listTestActions(ctx, t)
 			require.Len(t, actions, 1)
 			a := actions[0]
-			wf, err := auth.GetWfClient(ctx).ArgoprojV1alpha1().Workflows(namespace).Get(ctx, name, metav1.GetOptions{})
+			wf, err := auth.GetWfClient(ctx).ArgoprojV1alpha1().Workflows(namespace).Get(ctx, cmp.Or(tt.workflow, name), metav1.GetOptions{})
 			require.NoError(t, err)
-			tt.want.WorkflowRef = v1alpha1.WorkflowActionRef{Name: name, UID: wf.UID}
+			tt.want.WorkflowRef = v1alpha1.WorkflowActionRef{Name: wf.Name, UID: wf.UID}
 			assert.Equal(t, tt.want, a.Spec)
 			assert.Equal(t, "my-sub", a.Labels[common.LabelKeyActor])
 			assert.Equal(t, string(tt.wantAction), a.Labels[common.LabelKeyAction])
