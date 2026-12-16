@@ -85,7 +85,7 @@
             version = argoConfig.version;
           };
 
-          nodejs = pkgs.nodejs_22;
+          nodejs = pkgs.nodejs_26;
           nodeEnv = import ./node-env.nix {
             inherit (pkgs) stdenv lib python2 runCommand writeTextFile writeShellScript;
             inherit pkgs nodejs;

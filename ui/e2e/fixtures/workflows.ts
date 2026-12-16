@@ -8,7 +8,7 @@ import {NAMESPACE} from './auth';
 export const TEST_LABEL = 'workflows.argoproj.io/test';
 
 export interface TestResource {
-    metadata: {generateName?: string; name?: string; namespace?: string; labels?: Record<string, string>};
+    metadata: {generateName?: string; name?: string; namespace?: string; labels?: Record<string, string>; annotations?: Record<string, string>};
     spec: unknown;
 }
 
