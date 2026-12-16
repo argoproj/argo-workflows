@@ -13,14 +13,6 @@ import (
 	kubefake "k8s.io/client-go/kubernetes/fake"
 )
 
-var tlsOptions = options{
-	namespace:         "argo",
-	service:           "fake-substrate",
-	tlsSecret:         "fake-substrate-tls",
-	trustBundle:       "fake.ate.dev:issuer:e2e",
-	trustBundleSigner: "fake.ate.dev/issuer",
-}
-
 // The fake generates its certificate and CA at its first start, keeps them
 // across restarts, puts the CA back in the trust bundle, and generates new
 // ones once they are about to expire.
@@ -31,7 +23,7 @@ func TestServerCertificate(t *testing.T) {
 	secrets := kube.CoreV1().Secrets("argo")
 	bundles := kube.CertificatesV1().ClusterTrustBundles()
 
-	cert, err := serverCertificate(ctx, kube, tlsOptions, now)
+	cert, err := serverCertificate(ctx, kube, "argo", now)
 	require.NoError(t, err)
 	secret, err := secrets.Get(ctx, "fake-substrate-tls", metav1.GetOptions{})
 	require.NoError(t, err)
@@ -53,7 +45,7 @@ func TestServerCertificate(t *testing.T) {
 	bundle.Spec.TrustBundle = "stale"
 	_, err = bundles.Update(ctx, bundle, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	kept, err := serverCertificate(ctx, kube, tlsOptions, now.Add(time.Hour))
+	kept, err := serverCertificate(ctx, kube, "argo", now.Add(time.Hour))
 	require.NoError(t, err)
 	assert.Equal(t, cert.Certificate, kept.Certificate)
 	bundle, err = bundles.Get(ctx, "fake.ate.dev:issuer:e2e", metav1.GetOptions{})
@@ -61,7 +53,7 @@ func TestServerCertificate(t *testing.T) {
 	assert.Equal(t, ca, bundle.Spec.TrustBundle)
 
 	// Close to their expiry, new ones replace them.
-	renewed, err := serverCertificate(ctx, kube, tlsOptions, now.Add(certValidity-time.Hour))
+	renewed, err := serverCertificate(ctx, kube, "argo", now.Add(certValidity-time.Hour))
 	require.NoError(t, err)
 	assert.NotEqual(t, cert.Certificate, renewed.Certificate)
 	secret, err = secrets.Get(ctx, "fake-substrate-tls", metav1.GetOptions{})

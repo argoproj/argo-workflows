@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -188,7 +189,7 @@ func (f *fake) restoreWork(ctx context.Context, ref actorRef, pod *apiv1.Pod) er
 		return fmt.Errorf("failed to store the /work of actor %s/%s: %w", ref.atespace, ref.name, err)
 	}
 	script := "rm -rf /work; if [ -s " + restoreDir + "/work.tar ]; then tar -C / -xf " + restoreDir + "/work.tar; fi; exec \"$0\" \"$@\""
-	c.Args = append(append([]string{}, c.Command[1:]...), c.Args...)
+	c.Args = slices.Concat(c.Command[1:], c.Args)
 	c.Command = []string{"sh", "-c", script, c.Command[0]}
 	c.VolumeMounts = append(c.VolumeMounts, apiv1.VolumeMount{Name: "fake-substrate-restore", MountPath: restoreDir, ReadOnly: true})
 	pod.Spec.Volumes = append(pod.Spec.Volumes, apiv1.Volume{Name: "fake-substrate-restore", VolumeSource: apiv1.VolumeSource{

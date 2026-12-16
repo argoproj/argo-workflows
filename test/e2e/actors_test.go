@@ -918,7 +918,7 @@ spec:
 }
 
 // TestActorPoolRefused checks that a workflow naming a worker pool that is
-// not configured is refused when it is submitted.
+// not configured fails when the workflow controller first reconciles it.
 func (s *ActorsSuite) TestActorPoolRefused() {
 	s.requireFake()
 	s.Given().

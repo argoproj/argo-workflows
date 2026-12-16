@@ -22,6 +22,14 @@ import (
 )
 
 const (
+	// serviceName is the Service whose DNS names the certificate is for, and
+	// tlsSecret the Secret it and its CA are kept in.
+	serviceName = "fake-substrate"
+	tlsSecret   = "fake-substrate-tls"
+	// trustBundle is the ClusterTrustBundle of the CA, which argo-agent
+	// trusts the issuer with, and trustBundleSigner its signer.
+	trustBundle       = "fake.ate.dev:issuer:e2e"
+	trustBundleSigner = "fake.ate.dev/issuer"
 	// The keys of the TLS Secret. The workflow controller mounts ca.crt.
 	secretCA   = "ca.crt"
 	secretCert = "tls.crt"
@@ -37,24 +45,24 @@ const (
 )
 
 // serverCertificate is the TLS certificate of the control API and the
-// issuer, for the DNS names of o's Service. It is the one kept in the Secret
-// o.tlsSecret while that is valid, so a restarted fake keeps the CA the
-// workflow controller read at its start. Otherwise it is a new one, signed
-// by a new CA, written to the Secret. Either way, the ClusterTrustBundle
-// o.trustBundle is made to hold the CA, for argo-agent.
-func serverCertificate(ctx context.Context, kube kubernetes.Interface, o options, now time.Time) (tls.Certificate, error) {
-	dnsNames := serviceDNSNames(o.service, o.namespace)
-	secrets := kube.CoreV1().Secrets(o.namespace)
-	secret, err := secrets.Get(ctx, o.tlsSecret, metav1.GetOptions{})
+// issuer, for the DNS names of the Service serviceName in namespace. It is
+// the one kept in the Secret tlsSecret while that is valid, so a restarted
+// fake keeps the CA the workflow controller read at its start. Otherwise it
+// is a new one, signed by a new CA, written to the Secret. Either way, the
+// ClusterTrustBundle trustBundle is made to hold the CA, for argo-agent.
+func serverCertificate(ctx context.Context, kube kubernetes.Interface, namespace string, now time.Time) (tls.Certificate, error) {
+	dnsNames := serviceDNSNames(serviceName, namespace)
+	secrets := kube.CoreV1().Secrets(namespace)
+	secret, err := secrets.Get(ctx, tlsSecret, metav1.GetOptions{})
 	missing := apierr.IsNotFound(err)
 	if missing {
-		secret = &apiv1.Secret{ObjectMeta: metav1.ObjectMeta{Name: o.tlsSecret}, Type: apiv1.SecretTypeOpaque}
+		secret = &apiv1.Secret{ObjectMeta: metav1.ObjectMeta{Name: tlsSecret}, Type: apiv1.SecretTypeOpaque}
 	} else if err != nil {
 		return tls.Certificate{}, err
 	}
 	cert, err := keptCertificate(secret.Data, dnsNames, now)
 	if err != nil {
-		log.Printf("generating a new CA and TLS certificate: the Secret %s has none to keep: %v", o.tlsSecret, err)
+		log.Printf("generating a new CA and TLS certificate: the Secret %s has none to keep: %v", tlsSecret, err)
 		secret.Data, err = newCertificate(dnsNames, now)
 		if err != nil {
 			return tls.Certificate{}, err
@@ -71,8 +79,8 @@ func serverCertificate(ctx context.Context, kube kubernetes.Interface, o options
 			return tls.Certificate{}, err
 		}
 	}
-	if err := ensureTrustBundle(ctx, kube, o, secret.Data[secretCA]); err != nil {
-		return tls.Certificate{}, fmt.Errorf("ClusterTrustBundle %s: %w", o.trustBundle, err)
+	if err := ensureTrustBundle(ctx, kube, secret.Data[secretCA]); err != nil {
+		return tls.Certificate{}, fmt.Errorf("ClusterTrustBundle %s: %w", trustBundle, err)
 	}
 	return cert, nil
 }
@@ -168,15 +176,15 @@ func certTemplate(now time.Time) (*x509.Certificate, error) {
 	return &x509.Certificate{SerialNumber: serial, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(certValidity)}, nil
 }
 
-// ensureTrustBundle makes the ClusterTrustBundle o.trustBundle, of signer
-// o.trustBundleSigner and labelled live, hold the CA caPEM.
-func ensureTrustBundle(ctx context.Context, kube kubernetes.Interface, o options, caPEM []byte) error {
+// ensureTrustBundle makes the ClusterTrustBundle trustBundle, of signer
+// trustBundleSigner and labelled live, hold the CA caPEM.
+func ensureTrustBundle(ctx context.Context, kube kubernetes.Interface, caPEM []byte) error {
 	bundles := kube.CertificatesV1().ClusterTrustBundles()
-	bundle, err := bundles.Get(ctx, o.trustBundle, metav1.GetOptions{})
+	bundle, err := bundles.Get(ctx, trustBundle, metav1.GetOptions{})
 	if apierr.IsNotFound(err) {
 		_, err = bundles.Create(ctx, &certificatesv1.ClusterTrustBundle{
-			ObjectMeta: metav1.ObjectMeta{Name: o.trustBundle, Labels: map[string]string{trustBundleLabel: trustBundleLive}},
-			Spec:       certificatesv1.ClusterTrustBundleSpec{SignerName: o.trustBundleSigner, TrustBundle: string(caPEM)},
+			ObjectMeta: metav1.ObjectMeta{Name: trustBundle, Labels: map[string]string{trustBundleLabel: trustBundleLive}},
+			Spec:       certificatesv1.ClusterTrustBundleSpec{SignerName: trustBundleSigner, TrustBundle: string(caPEM)},
 		}, metav1.CreateOptions{})
 		return err
 	}

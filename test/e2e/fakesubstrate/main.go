@@ -59,6 +59,7 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
@@ -87,10 +88,6 @@ func main() {
 	flag.StringVar(&o.issuer, "issuer", "https://fake-substrate.argo.svc:8443", "the actor token issuer's URL")
 	flag.StringVar(&o.gatewayURL, "gateway-url", "http://fake-substrate.argo.svc:3128", "the egress gateway URL actor pods use as their HTTP proxy")
 	flag.StringVar(&o.executorImage, "executor-image", "", "the image actor pods mount argoexec from, in place of the actor template's (empty keeps it)")
-	flag.StringVar(&o.service, "service", "fake-substrate", "the Service whose DNS names the TLS certificate of the control API and the issuer is for")
-	flag.StringVar(&o.tlsSecret, "tls-secret", "fake-substrate-tls", "the Secret the TLS certificate and its CA are kept in, whose ca.crt the workflow controller trusts")
-	flag.StringVar(&o.trustBundle, "trust-bundle", "fake.ate.dev:issuer:e2e", "the ClusterTrustBundle of the CA, which argo-agent trusts the issuer with")
-	flag.StringVar(&o.trustBundleSigner, "trust-bundle-signer", "fake.ate.dev/issuer", "the ClusterTrustBundle's signer name")
 	flag.Parse()
 	if err := run(o); err != nil {
 		log.Fatal(err)
@@ -99,7 +96,6 @@ func main() {
 
 type options struct {
 	namespace, atespaces, issuer, gatewayURL, executorImage string
-	service, tlsSecret, trustBundle, trustBundleSigner      string
 }
 
 func run(o options) error {
@@ -116,7 +112,7 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
-	cert, err := serverCertificate(ctx, kube, o, time.Now())
+	cert, err := serverCertificate(ctx, kube, o.namespace, time.Now())
 	if err != nil {
 		return err
 	}
@@ -134,10 +130,6 @@ func run(o options) error {
 		kid:        strconv.FormatInt(time.Now().UnixNano(), 36),
 		ips:        map[string]actorRef{},
 	}
-	// An asynchronous suspend's snapshot is never stored, as on Substrate,
-	// where atelet uploads it only after its upload delay (5 minutes by
-	// default): a step that waits for one times out.
-	f.SetAsyncUploads(true)
 	for a := range strings.SplitSeq(o.atespaces, ",") {
 		if a = strings.TrimSpace(a); a != "" {
 			f.AddAtespace(a)
@@ -321,7 +313,7 @@ func (f *fake) actorPod(atespace, name string, tmpl *ateapi.ActorTemplate) (*api
 		ObjectMeta: metav1.ObjectMeta{
 			GenerateName: "actor-",
 			Labels:       map[string]string{labelAtespace: atespace, labelActor: name},
-			Annotations:  map[string]string{annotationActor: name, annotationWorkerSelector: workerSelector(tmpl)},
+			Annotations:  map[string]string{annotationActor: name, annotationWorkerSelector: labels.Set(tmpl.GetWorkerSelector().GetMatchLabels()).String()},
 		},
 		Spec: apiv1.PodSpec{
 			RestartPolicy:                 apiv1.RestartPolicyNever,
@@ -338,17 +330,6 @@ func (f *fake) actorPod(atespace, name string, tmpl *ateapi.ActorTemplate) (*api
 			Volumes: volumes,
 		},
 	}, nil
-}
-
-// workerSelector is tmpl's worker selector as sorted key=value pairs joined
-// by commas, or empty for any worker pool.
-func workerSelector(tmpl *ateapi.ActorTemplate) string {
-	labels := tmpl.GetWorkerSelector().GetMatchLabels()
-	pairs := make([]string, 0, len(labels))
-	for _, key := range slices.Sorted(maps.Keys(labels)) {
-		pairs = append(pairs, key+"="+labels[key])
-	}
-	return strings.Join(pairs, ",")
 }
 
 // watchPods keeps the IP of each actor pod, for the gateway, and crashes
@@ -552,7 +533,6 @@ func tunnel(w http.ResponseWriter, r *http.Request) {
 //	GET /unavailable?value=true|false  make the control API (un)available
 //	GET /delete-actor?atespace=a&name=n delete an actor and its pod, as if it vanished
 //	GET /crash?atespace=a&name=n&reason=r crash a running actor
-//	GET /actors?atespace=a             list an atespace's actors
 func (f *fake) controlHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
@@ -592,9 +572,6 @@ func (f *fake) controlHandler() http.Handler {
 		}
 		log.Printf("crashed actor %s/%s", atespace, name)
 		_, _ = io.WriteString(w, "ok")
-	})
-	mux.HandleFunc("GET /actors", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, f.Actors(r.URL.Query().Get("atespace")))
 	})
 	return mux
 }
