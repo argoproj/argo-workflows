@@ -109,8 +109,25 @@ cosign verify-blob --key argo-workflows-cosign.pub \
 cosign verify --key argo-workflows-cosign.pub "quay.io/argoproj/workflow-controller:${ARGO_WORKFLOWS_VERSION}"
 ```
 
-To verify the CLI checksums in the older format, download `argo-workflows-cli-checksums.sig` and pass it with `--signature` instead of `--bundle`.
-To verify an image in the older format with cosign v3, add `--new-bundle-format=false`.
+To verify the older format, which also works for releases before v4.2.0, use these commands.
+With cosign v2, leave out `--new-bundle-format=false`:
+
+```bash
+ARGO_WORKFLOWS_VERSION="v4.2.0"
+RELEASE_URL="https://github.com/argoproj/argo-workflows/releases/download/${ARGO_WORKFLOWS_VERSION}"
+
+curl -fsSLO "${RELEASE_URL}/argo-workflows-cosign.pub"
+curl -fsSLO "${RELEASE_URL}/argo-workflows-cli-checksums.txt"
+curl -fsSLO "${RELEASE_URL}/argo-workflows-cli-checksums.sig"
+
+# the CLI checksums
+cosign verify-blob --key argo-workflows-cosign.pub \
+  --signature argo-workflows-cli-checksums.sig \
+  argo-workflows-cli-checksums.txt
+
+# an image
+cosign verify --new-bundle-format=false --key argo-workflows-cosign.pub "quay.io/argoproj/workflow-controller:${ARGO_WORKFLOWS_VERSION}"
+```
 
 ## Installation options
 
