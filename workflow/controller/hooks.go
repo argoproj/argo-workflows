@@ -12,6 +12,7 @@ import (
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
 	wfutil "github.com/argoproj/argo-workflows/v4/workflow/util"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func (woc *wfOperationCtx) executeWfLifeCycleHook(ctx context.Context, tmplCtx *templateresolution.TemplateContext) (bool, error) {
@@ -198,8 +199,14 @@ func (woc *wfOperationCtx) recordPendingHookNode(ctx context.Context, nodeName s
 		// form loses them.
 		woc.resolveInputFieldsForSuspendNode(ctx, node)
 	}
-	if node.MemoizationStatus != nil {
+	// Neither the cache lookup nor the node's clock starts until the hook can
+	// run: initializeNode set StartedAt when it recorded the node, which would
+	// otherwise count the time the hook is held back towards its timeout,
+	// pendingTimeout and suspend duration. executeProcessedTemplate sets
+	// StartedAt once the constraints pass.
+	if node.MemoizationStatus != nil || !node.StartedAt.IsZero() {
 		node.MemoizationStatus = nil
+		node.StartedAt = metav1.Time{}
 		woc.wf.Status.Nodes.Set(ctx, node.ID, *node)
 		woc.updated = true
 	}

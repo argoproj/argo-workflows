@@ -181,7 +181,7 @@ func (woc *wfOperationCtx) handleMemoization(ctx context.Context, nodeName strin
 		return false, node, nil
 	}
 
-// A node that exists but carries no MemoizationStatus has not consulted the
+	// A node that exists but carries no MemoizationStatus has not consulted the
 	// cache yet: a hook node recorded while back-pressure held it back is
 	// created before this point (#17511), so the cache must still be loaded
 	// here rather than treated as already checked.

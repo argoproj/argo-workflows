@@ -1046,3 +1046,68 @@ func TestSpecRetryDAGWithWorkflowHook(t *testing.T) {
 	assert.ElementsMatch(t, []string{wf.Name + "(0).a(0)", wf.Name + "(0).b(0)", wf.Name + ".hooks.running(0)"}, r4PodNodeNames(ctx, t, woc))
 	assert.Empty(t, r4UnfulfilledTyped(woc.wf), "every node must finish")
 }
+
+// TestWfHookParallelismBackpressureTimeout verifies that the time a
+// workflow-level hook is held back does not count towards its own timeout:
+// initializeNode sets the hook node's StartedAt when the held-back node is
+// recorded, which would otherwise let a hook with a timeout fail without ever
+// running once the parallelism slot frees up — putting the workflow in Error,
+// as in #17511 but with the message "timeout". The node's clock must start when
+// the hook can actually run, as executeProcessedTemplate sets it.
+func TestWfHookParallelismBackpressureTimeout(t *testing.T) {
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/wf-hook-parallelism-backpressure-timeout.yaml")
+
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	// The business pod occupies the only parallelism slot, so the hook is held
+	// back — and its clock has not started yet.
+	hookNode := woc.wf.Status.Nodes.FindByDisplayName("running-hook-parallelism-timeout.hooks.running")
+	require.NotNil(t, hookNode, "the held-back hook must be preserved as a pending node")
+	assert.Equal(t, wfv1.NodePending, hookNode.Phase)
+	assert.True(t, hookNode.StartedAt.IsZero(), "a held-back hook must not have its clock running, or the hold-back counts towards its timeout")
+
+	// The hook stays held back for longer than its 5m timeout. With the fix the
+	// node carries no clock while it is held back, so there is nothing to rewind;
+	// without it the clock started when the node was recorded, and rewinding it
+	// ten minutes is what makes the timeout fire once the slot frees up.
+	if !hookNode.StartedAt.IsZero() {
+		heldBack := *hookNode
+		heldBack.StartedAt = metav1.Time{Time: heldBack.StartedAt.Add(-10 * time.Minute)}
+		woc.wf.Status.Nodes.Set(ctx, heldBack.ID, heldBack)
+		woc.updated = true
+	}
+
+	// Business pod completed: the slot frees up and the hook must run — not
+	// fail with "timeout" for the time it was held back.
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	hookNode = woc.wf.Status.Nodes.FindByDisplayName("running-hook-parallelism-timeout.hooks.running")
+	require.NotNil(t, hookNode)
+	assert.NotEqual(t, wfv1.NodeError, hookNode.Phase, "a hook held back longer than its timeout must still run: %s", hookNode.Message)
+	entry := woc.wf.Status.Nodes.FindByDisplayName("running-hook-parallelism-timeout")
+	require.NotNil(t, entry)
+	assert.NotEqual(t, wfv1.NodeError, entry.Phase, "the timed-out-while-held-back hook must not put the workflow in Error: %s", entry.Message)
+	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+
+	// The hook pod reaches the pod informer asynchronously from the test's point
+	// of view, so wait for its delivery instead of racing it.
+	require.Eventually(t, func() bool {
+		_, exists, err := woc.podExists(hookNode.ID)
+		return err == nil && exists
+	}, 10*time.Second, time.Millisecond, "the hook must be dispatched once a parallelism slot is free, however long it was held back")
+
+	// Hook pod completed: the workflow finishes successfully.
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	hookNode = woc.wf.Status.Nodes.FindByDisplayName("running-hook-parallelism-timeout.hooks.running")
+	require.NotNil(t, hookNode)
+	assert.Equal(t, wfv1.NodeSucceeded, hookNode.Phase)
+	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
+}
