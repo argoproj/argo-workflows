@@ -100,7 +100,7 @@ type StopAction struct {
 // SetAction parameterizes a Set action, which sets the phase, message or supplied output
 // parameters of the active suspend nodes selected by nodeFieldSelector. Without a phase the nodes
 // stay suspended, so outputs and a message can be set ahead of a later Resume.
-// +kubebuilder:validation:XValidation:rule="has(self.phase) || has(self.message) || has(self.outputParameters)",message="set requires at least one of phase, message or outputParameters"
+// +kubebuilder:validation:XValidation:rule="has(self.phase) || (has(self.message) && size(self.message) > 0) || (has(self.outputParameters) && size(self.outputParameters) > 0)",message="set requires at least one of phase, message or outputParameters"
 type SetAction struct {
 	// NodeFieldSelector selects the suspend nodes to set
 	// +kubebuilder:validation:MinLength=1
