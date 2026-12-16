@@ -73,14 +73,14 @@ func (c *Controller) signalContainers(ctx context.Context, namespace string, pod
 	return time.Duration(*pod.Spec.TerminationGracePeriodSeconds) * time.Second, nil
 }
 
-func (c *Controller) patchPodForCleanup(ctx context.Context, pods typedv1.PodInterface, namespace, podName string, labelPodCompleted bool) error {
+func (c *Controller) patchPodForCleanup(ctx context.Context, pods typedv1.PodInterface, namespace, podName string, labelPodCompleted bool, uid types.UID) error {
 	pod, err := c.GetPod(namespace, podName)
 	// err is always nil in all kind of caches for now
 	if err != nil {
 		return err
 	}
-	// if pod is nil, it must have been deleted
-	if pod == nil {
+	// A queued deletion may refer to a previous pod with the same name.
+	if pod == nil || (uid != "" && pod.UID != uid) {
 		return nil
 	}
 
@@ -215,12 +215,12 @@ func (c *Controller) processNextPodCleanupItem(ctx context.Context) bool {
 			}
 		case labelPodCompleted:
 			pods := c.kubeclientset.CoreV1().Pods(namespace)
-			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, true); err != nil {
+			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, true, ""); err != nil {
 				return err
 			}
 		case deletePod:
 			pods := c.kubeclientset.CoreV1().Pods(namespace)
-			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false); err != nil {
+			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false, ""); err != nil {
 				return err
 			}
 			propagation := metav1.DeletePropagationBackground
@@ -233,22 +233,30 @@ func (c *Controller) processNextPodCleanupItem(ctx context.Context) bool {
 			}
 		case deletePodByUID:
 			pods := c.kubeclientset.CoreV1().Pods(namespace)
-			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false); err != nil {
+			podUID := types.UID(uid)
+			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false, podUID); err != nil {
 				return err
 			}
 			propagation := metav1.DeletePropagationBackground
-			podUID := types.UID(uid)
 			err := pods.Delete(ctx, podName, metav1.DeleteOptions{
 				PropagationPolicy:  &propagation,
 				GracePeriodSeconds: c.config.PodGCGracePeriodSeconds,
 				Preconditions:      &metav1.Preconditions{UID: &podUID},
 			})
+			if apierr.IsConflict(err) {
+				// A failed UID precondition means this cleanup cannot succeed.
+				// Check the live pod so unrelated conflicts still get retried.
+				live, getErr := pods.Get(ctx, podName, metav1.GetOptions{})
+				if apierr.IsNotFound(getErr) || (getErr == nil && live.UID != podUID) {
+					return nil
+				}
+			}
 			if err != nil && !apierr.IsNotFound(err) {
 				return err
 			}
 		case removeFinalizer:
 			pods := c.kubeclientset.CoreV1().Pods(namespace)
-			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false); err != nil {
+			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false, ""); err != nil {
 				return err
 			}
 		}
@@ -279,6 +287,10 @@ func (c *Controller) queuePodForCleanupAfter(ctx context.Context, namespace stri
 }
 
 func (c *Controller) queuePodForCleanupByUID(ctx context.Context, namespace string, podName string, uid string) {
-	c.log.WithFields(logging.Fields{"namespace": namespace, "podName": podName, "uid": uid, "action": deletePodByUID}).Info(ctx, "queueing pod for cleanup by UID")
-	c.addPodCleanup(newPodCleanupKeyWithUID(namespace, podName, deletePodByUID, uid), 0)
+	c.queuePodForCleanupByUIDAfter(ctx, namespace, podName, uid, 0)
+}
+
+func (c *Controller) queuePodForCleanupByUIDAfter(ctx context.Context, namespace string, podName string, uid string, delay time.Duration) {
+	c.log.WithFields(logging.Fields{"namespace": namespace, "podName": podName, "uid": uid, "action": deletePodByUID, "after": delay}).Info(ctx, "queueing pod for cleanup by UID")
+	c.addPodCleanup(newPodCleanupKeyWithUID(namespace, podName, deletePodByUID, uid), delay)
 }
