@@ -3,14 +3,14 @@ import {History} from 'history';
 import React, {useContext, useEffect, useMemo, useState} from 'react';
 
 import {uiUrl} from '../../shared/base';
-import {ArbitraryParameter, ArbitraryParametersInput} from '../../shared/components/arbitrary-parameters-input';
 import {ArtifactsInput, ArtifactUploadResponse} from '../../shared/components/artifacts-input';
+import {KeyValueEditor} from '../../shared/components/editors/key-value-editor';
 import {ErrorNotice} from '../../shared/components/error-notice';
 import {getValueFromParameter, ParametersInput} from '../../shared/components/parameters-input';
 import {TagsInput} from '../../shared/components/tags-input/tags-input';
 import {TextInput} from '../../shared/components/text-input';
 import {Context} from '../../shared/context';
-import {getWorkflowParametersFromQuery} from '../../shared/get_workflow_params';
+import {getInitialEntrypoint, getInitialEntrypointParameters, getLabelsFromQuery, getWorkflowParametersFromQuery} from '../../shared/get_workflow_params';
 import {Artifact, Parameter, Template} from '../../shared/models';
 import {services} from '../../shared/services';
 
@@ -36,16 +36,20 @@ const defaultTemplate: Template = {
 
 export function SubmitWorkflowPanel(props: Props) {
     const {navigation} = useContext(Context);
-    const [entrypoint, setEntrypoint] = useState(props.entrypoint || workflowEntrypoint);
-    const [parameters, setParameters] = useState<Parameter[]>([]);
+    const [entrypoint, setEntrypoint] = useState(() => getInitialEntrypoint(props.history, props.templates, props.entrypoint, workflowEntrypoint));
+    // Prefill the URL entrypoint's inputs once, when the panel opens. Later template changes must not replace values the user has set.
+    const [parameters, setParameters] = useState<Parameter[]>(() => getInitialEntrypointParameters(props.history, props.templates, props.workflowParameters));
     const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(JSON.parse(JSON.stringify(props.workflowParameters)));
-    const [arbitraryParameters, setArbitraryParameters] = useState<ArbitraryParameter[]>([]);
-    const [labels, setLabels] = useState(['submit-from-ui=true']);
+    const [extraParameters, setExtraParameters] = useState<[string, string][]>([]);
+    const [draft, setDraft] = useState<[string, string]>(['', '']);
+    const [labels, setLabels] = useState(() => getLabelsFromQuery(props.history));
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [uploadedArtifacts, setUploadedArtifacts] = useState<Record<string, ArtifactUploadResponse>>({});
     const [uploadingArtifacts, setUploadingArtifacts] = useState<Set<string>>(new Set());
-    const hasIncompleteArbitraryParameter = arbitraryParameters.some(parameter => parameter.name.length === 0);
+
+    const [draftName, draftValue] = draft;
+    const missingName = !draftName && !!draftValue;
 
     const handleArtifactUploadStart = (artifactName: string) => {
         setUploadingArtifacts(prev => new Set(prev).add(artifactName));
@@ -101,12 +105,14 @@ export function SubmitWorkflowPanel(props: Props) {
                 return `${name}=${response.key}`;
             });
 
+            // Include the last pair even if the user clicks Submit without clicking Add first.
+            const additionalParameters = draftName ? [...extraParameters, draft] : extraParameters;
             const submitted = await services.workflows.submit(props.kind, props.name, props.namespace, {
                 entryPoint: entrypoint === workflowEntrypoint ? null : entrypoint,
                 parameters: [
                     ...workflowParameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p)),
                     ...parameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p)),
-                    ...arbitraryParameters.map(parameter => `${parameter.name}=${parameter.value}`)
+                    ...additionalParameters.map(([name, value]) => `${name}=${value}`)
                 ],
                 labels: labels.join(','),
                 artifacts: artifactOverrides.length > 0 ? artifactOverrides : undefined
@@ -148,15 +154,13 @@ export function SubmitWorkflowPanel(props: Props) {
                     <label>Parameters</label>
                     {workflowParameters.length > 0 && <ParametersInput parameters={workflowParameters} onChange={setWorkflowParameters} />}
                     {parameters.length > 0 && <ParametersInput parameters={parameters} onChange={setParameters} />}
-                    {workflowParameters.length === 0 && parameters.length === 0 && arbitraryParameters.length === 0 ? (
-                        <>
-                            <br />
-                            <label>No parameters</label>
-                        </>
-                    ) : (
-                        <></>
+                    {workflowParameters.length === 0 && parameters.length === 0 && extraParameters.length === 0 && !draftName && !draftValue && <div>No parameters</div>}
+                    <KeyValueEditor entries={extraParameters} onEntriesChange={setExtraParameters} draft={draft} onDraftChange={setDraft} />
+                    {missingName && (
+                        <div role='alert' className='argo-form-row__error-msg'>
+                            Parameter name is required
+                        </div>
                     )}
-                    <ArbitraryParametersInput parameters={arbitraryParameters} onChange={setArbitraryParameters} />
                 </div>
                 {props.workflowArtifacts && props.workflowArtifacts.length > 0 && (
                     <div key='artifacts' style={{marginBottom: 25}}>
@@ -182,7 +186,7 @@ export function SubmitWorkflowPanel(props: Props) {
                     <TagsInput tags={labels} onChange={setLabels} />
                 </div>
                 <div key='submit'>
-                    <button onClick={submit} className='argo-button argo-button--base' disabled={isSubmitting || uploadingArtifacts.size > 0 || hasIncompleteArbitraryParameter}>
+                    <button onClick={submit} className='argo-button argo-button--base' disabled={isSubmitting || uploadingArtifacts.size > 0 || missingName}>
                         <i className='fa fa-plus' /> {isSubmitting ? 'Loading...' : uploadingArtifacts.size > 0 ? 'Uploading...' : 'Submit'}
                     </button>
                 </div>
