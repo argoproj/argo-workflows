@@ -350,8 +350,8 @@ schema = 3
     version = "v5.9.2"
     hash = "sha256-VW8mfdLjvAuiooR2WV7P0IoOosAvtDZvFWcGQJJVSSY="
   [mod."github.com/go-git/go-git/v5"]
-    version = "v5.19.4"
-    hash = "sha256-MZPROuNCV3z0G3oOXRuzjcVAoHbUcaYJcTTjmWbpPoU="
+    version = "v5.19.5"
+    hash = "sha256-jvf11K3dscem4O2rWerAcN2kGm88NH0v4pb00d6pMFc="
   [mod."github.com/go-jose/go-jose/v4"]
     version = "v4.1.9"
     hash = "sha256-dZlIU0b5enp6Y6Rq+X5Gby0ylNHwfrilBzp/Cct9Cns="
