@@ -6,7 +6,7 @@ test('resumes a suspended node with its intermediate parameter from the details 
     await api.waitForPhase(name, 'Running');
 
     await workflowDetailsPage.goto(name);
-    await workflowDetailsPage.openNode(APPROVAL_NODE);
+    await workflowDetailsPage.openNode(APPROVAL_NODE, {animated: true});
     await workflowDetailsPage.nodeInfo.getByRole('button', {name: 'RESUME'}).click();
 
     // The popup offers the node's input parameter, pre-filled with its default.
