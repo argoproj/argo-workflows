@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -22,6 +23,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/argoproj/argo-workflows/v4/config"
+	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	headerauth "github.com/argoproj/argo-workflows/v4/server/auth/header"
 	headermocks "github.com/argoproj/argo-workflows/v4/server/auth/header/mocks"
@@ -635,6 +637,44 @@ func TestServer_GetWFClient(t *testing.T) {
 		_, err = g.Context(x(logging.TestContext(t.Context()), "Bearer v2:whatever"))
 		require.EqualError(t, err, "rpc error: code = PermissionDenied desc = not allowed")
 	})
+	t.Run("SSO+RBAC, audit entry names the call and its target", func(t *testing.T) {
+		ssoIf := &ssomocks.Interface{}
+		ssoIf.On("Authorize", mock.Anything, mock.Anything).Return(&authTypes.Claims{Groups: []string{"my-group"}}, nil)
+		ssoIf.On("IsRBACEnabled").Return(true)
+		g, err := NewGatekeeper(Modes{SSO: true}, clients, &rest.Config{Username: "my-username"}, ssoIf, nil, clientForAuthorization, "my-ns", "my-ns", "my-ns", true, resourceCache, time.Minute)
+		require.NoError(t, err)
+		tests := []struct {
+			name       string
+			method     string
+			req        any
+			wantFields logging.Fields
+		}{
+			{
+				name:       "stop names the workflow",
+				method:     "/workflow.WorkflowService/StopWorkflow",
+				req:        &workflowpkg.WorkflowStopRequest{Namespace: "user1-ns", Name: "my-wf"},
+				wantFields: logging.Fields{"serviceAccount": "my-sa", "grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"},
+			},
+			{
+				name:       "submit names the template",
+				method:     "/workflow.WorkflowService/SubmitWorkflow",
+				req:        &workflowpkg.WorkflowSubmitRequest{Namespace: "user1-ns", ResourceKind: "WorkflowTemplate", ResourceName: "my-tmpl"},
+				wantFields: logging.Fields{"serviceAccount": "my-sa", "grpcMethod": "/workflow.WorkflowService/SubmitWorkflow", "namespace": "user1-ns", "resourceKind": "WorkflowTemplate", "resourceName": "my-tmpl"},
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				hook := logging.NewTestHook()
+				ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.Text, hook))
+				ctx = grpc.NewContextWithServerTransportStream(x(ctx, "Bearer v2:whatever"), mockServerTransportStream{method: tt.method})
+				_, err := g.ContextWithRequest(ctx, tt.req)
+				require.NoError(t, err)
+				entry := hook.LastEntry()
+				require.NotNil(t, entry)
+				assert.Subset(t, entry.Fields, tt.wantFields)
+			})
+		}
+	})
 	t.Run("Multiple cookies, unrecognised ones are skipped", func(t *testing.T) {
 		g, err := NewGatekeeper(Modes{Client: true}, clients, &rest.Config{Username: "my-username"}, nil, nil, clientForAuthorization, "my-ns", "my-ns", "my-ns", true, resourceCache, time.Minute)
 		require.NoError(t, err)
@@ -707,6 +747,17 @@ func TestServer_GetWFClient(t *testing.T) {
 func x(ctx context.Context, authorization string) context.Context {
 	return metadata.NewIncomingContext(ctx, metadata.New(map[string]string{"authorization": authorization}))
 }
+
+type mockServerTransportStream struct {
+	method string
+}
+
+func (m mockServerTransportStream) Method() string             { return m.method }
+func (mockServerTransportStream) SetHeader(metadata.MD) error  { return nil }
+func (mockServerTransportStream) SendHeader(metadata.MD) error { return nil }
+func (mockServerTransportStream) SetTrailer(metadata.MD) error { return nil }
+
+var _ grpc.ServerTransportStream = mockServerTransportStream{}
 
 func TestGetClaimSet(t *testing.T) {
 	assert.Nil(t, GetClaims(logging.TestContext(t.Context())))
