@@ -422,7 +422,7 @@ func (p *Process) NewExecutor(task Task, layout Layout, sink ResultSink) *Workfl
 	case LayoutPool:
 		we.poolTask = newPoolTask(cfg)
 	case LayoutActor:
-		we.actorTask = newActorTask(cfg)
+		we.actorTask = newActorTask()
 	}
 	return we
 }
@@ -475,7 +475,11 @@ func (we *WorkflowExecutor) loadArtifacts(ctx context.Context, pluginName wfv1.A
 	logger.WithFields(logging.Fields{"pluginName": pluginName}).Info(ctx, "Start loading input artifacts...")
 	ctx, span := we.Tracing.StartLoadArtifacts(ctx)
 	defer span.End()
-	for _, art := range we.Template.Inputs.Artifacts {
+	artifacts := we.Template.Inputs.Artifacts
+	if we.layout == LayoutActor {
+		artifacts = outerFirst(artifacts)
+	}
+	for _, art := range artifacts {
 		err := we.loadArtifact(ctx, pluginName, art)
 		if err != nil {
 			return err
@@ -545,7 +549,17 @@ func (we *WorkflowExecutor) loadArtifact(ctx context.Context, pluginName wfv1.Ar
 	// The artifact is downloaded to a temporary location, after which we determine if
 	// the file is a tarball or not. If it is, it is first extracted then renamed to
 	// the desired location. If not, it is simply renamed to the location.
-	tempArtPath := artPath + ".tmp"
+	loadPath := artPath
+	var replacement *actorInput
+	if we.layout == LayoutActor {
+		replacement, err = we.newActorInput(art)
+		if err != nil {
+			return err
+		}
+		defer replacement.discard(ctx)
+		loadPath = replacement.loadPath()
+	}
+	tempArtPath := loadPath + ".tmp"
 	// Ensure parent directory exist, create if missing
 	tempArtDir := filepath.Dir(tempArtPath)
 	if mkdirErr := os.MkdirAll(tempArtDir, 0o700); mkdirErr != nil {
@@ -562,9 +576,14 @@ func (we *WorkflowExecutor) loadArtifact(ctx context.Context, pluginName wfv1.Ar
 		return fmt.Errorf("artifact %s failed to load: %w", art.Name, err)
 	}
 
-	err = we.unarchiveArtifact(ctx, art, tempArtPath, artPath)
+	err = we.unarchiveArtifact(ctx, art, tempArtPath, loadPath)
 	if err != nil {
 		return err
+	}
+	if replacement != nil {
+		if err = replacement.replace(); err != nil {
+			return err
+		}
 	}
 
 	logger.WithField("path", artPath).Info(ctx, "Successfully download file")

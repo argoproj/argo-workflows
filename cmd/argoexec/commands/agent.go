@@ -123,7 +123,7 @@ func NewAgentMainCommand() *cobra.Command {
 	command.Flags().StringVar(&actorOpts.issuerURL, "actor-issuer-url", "", "URL of the issuer of actor tokens, whose keys are found through its OpenID discovery document")
 	command.Flags().StringVar(&actorOpts.trustBundle, "actor-trust-bundle", "", "PEM bundle that verifies the actor token issuer's TLS certificate; empty for the system's roots")
 	command.Flags().StringVar(&actorOpts.audience, "actor-audience", "", "audience every actor token must have; the controller sets it")
-	command.Flags().DurationVar(&actorOpts.urlLifetime, "actor-signed-url-lifetime", config.DefaultActorsSignedURLLifetime, "longest an actor step's artifact URL stays valid; a step's URLs expire at its deadline plus grace period if sooner")
+	command.Flags().DurationVar(&actorOpts.urlLifetime, "actor-signed-url-lifetime", config.DefaultActorsSignedURLLifetime, "longest an actor step's artifact URL stays valid; a step's URLs expire soon after its deadline plus grace period if sooner")
 	return command
 }
 
@@ -139,25 +139,22 @@ func NewAgentMainCommand() *cobra.Command {
 // steps still running must keep reaching argo-agent, which answers them
 // 410 Gone once their tasks leave the task set: that is their interrupt.
 func runAgentServingActors(ctx context.Context, agent func(context.Context) error, serve func(context.Context) (stop func(), err error)) error {
-	serveCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop, err := serve(serveCtx)
+	stop, err := serve(ctx)
 	if err != nil {
 		return err
 	}
+	defer stop()
 	err = agent(ctx)
 	if err == nil {
 		logger := logging.RequireLoggerFromContext(ctx)
 		logger.Info(ctx, "Serving actors until argo-agent is deleted, once the workflow's actors finalizer is removed")
 		<-ctx.Done()
 	}
-	cancel()
-	stop()
 	return err
 }
 
-// serveActors starts serving the workflow's actors until ctx ends. stop
-// waits for the listener to stop.
+// serveActors starts serving the workflow's actors until ctx ends or stop is
+// called, which waits for the listener to stop.
 func serveActors(ctx context.Context, ae *executor.AgentExecutor, process *executor.Process, opts agentActorOptions) (stop func(), err error) {
 	logger := logging.RequireLoggerFromContext(ctx)
 	workflowUID := os.Getenv(common.EnvVarWorkflowUID)
@@ -190,14 +187,11 @@ func serveActors(ctx context.Context, ae *executor.AgentExecutor, process *execu
 	if err != nil {
 		return nil, fmt.Errorf("cannot serve actors: %w", err)
 	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	return goUntilStopped(ctx, func(ctx context.Context) {
 		if err := server.Serve(ctx, listener); err != nil {
 			logger.WithError(err).Error(ctx, "Stopped serving actors")
 		}
-	}()
-	return func() { <-done }, nil
+	}), nil
 }
 
 func initAgentExecutor(ctx context.Context) (*executor.AgentExecutor, *executor.Process) {

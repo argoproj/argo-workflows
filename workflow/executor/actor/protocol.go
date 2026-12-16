@@ -33,6 +33,10 @@ const (
 	PlaceholderAuthorization = "Bearer argo-actor-placeholder"
 )
 
+// MaxBodyBytes is the largest request argo-agent reads: a little more than
+// the API server takes, so no result that could be stored is refused.
+const MaxBodyBytes = 4 << 20
+
 // DefaultGracePeriod is the grace period of a task that has none of its
 // own, a pod's default terminationGracePeriodSeconds. argo-agent signs the
 // task's artifact URLs for as long as the executor gives it.
@@ -57,7 +61,10 @@ const (
 	// which completes it. 2xx means written. The executor retries 429 Too
 	// Many Requests, any 5xx and a failed connection; any other answer,
 	// such as 409 Conflict for a task whose node is already fulfilled or
-	// isn't the actor's, is final.
+	// isn't the actor's, is final. 413 Content Too Large and 422
+	// Unprocessable Content mean this result can never be stored: the
+	// executor writes a short one in its place. An interrupted task's final
+	// result is still taken.
 	ResultPath = "/actor/v1/tasks/{nodeID}/result"
 	// ProgressPath is PUT, with a ProgressRequest: the task's progress.
 	// Answers as ResultPath.

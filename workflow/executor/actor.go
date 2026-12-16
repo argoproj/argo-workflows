@@ -44,6 +44,9 @@ type ActorProcessConfig struct {
 	// it, under the task's own env, and the task's $(VAR) references
 	// resolve against it, as in a pool pod's main container.
 	Environ []string
+	// OwnFiles are the executor's own files in the actor, such as its
+	// binary, which no input artifact may replace.
+	OwnFiles []string
 }
 
 // actorProcess is an actor's executor's process-wide state.
@@ -64,10 +67,12 @@ type actorTask struct {
 	// its outputs weren't staged, so Collect skips the stages that read
 	// them.
 	noMainOutputs bool
+	// loadedInputs is where each input artifact loaded so far is, by name.
+	loadedInputs map[string]string
 }
 
-func newActorTask(cfg TaskConfig) *actorTask {
-	return &actorTask{}
+func newActorTask() *actorTask {
+	return &actorTask{loadedInputs: map[string]string{}}
 }
 
 // ActorChannel is how an actor's task reaches the workflow's argo-agent.
@@ -202,7 +207,7 @@ func (we *WorkflowExecutor) clearOutputPaths() error {
 // checkActorArtifacts fails for an artifact argo-agent didn't give a
 // pre-signed URL, other than a raw input, whose data is in the template:
 // an actor holds no credentials, so it can load and save nothing else. An
-// input artifact replaces what is at its path, as in a pod.
+// input artifact replaces what is at its path, as in a pod (actorInput).
 func (we *WorkflowExecutor) checkActorArtifacts() error {
 	for _, a := range we.Template.Inputs.Artifacts {
 		if !a.HasLocationOrKey() && a.Optional {

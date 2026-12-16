@@ -146,7 +146,7 @@ func (s *taskResultSink) Fail(_ context.Context, err error) {
 }
 
 // firstFailure records a task's first failure in its result, and ignores
-// the rest, as a pool pod's worker's sinks do.
+// the rest, for the sinks of a pool pod's worker and of an actor's executor.
 type firstFailure struct {
 	// mu guards failed: the deadline and progress goroutines report
 	// alongside the task's own flow.

@@ -3,6 +3,10 @@
 package actor
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -166,6 +170,13 @@ func writeNameFile(t *testing.T) string {
 // and returns its readyz URL.
 func startActor(t *testing.T, agent *fakeAgent, gracePeriod time.Duration) string {
 	t.Helper()
+	return startActorIn(t, agent, gracePeriod, t.TempDir())
+}
+
+// startActorIn is startActor with the tasks' directories beneath tasksDir,
+// and protected the executor's own files.
+func startActorIn(t *testing.T, agent *fakeAgent, gracePeriod time.Duration, tasksDir string, protected ...string) string {
+	t.Helper()
 	ctx, cancel := context.WithCancel(logging.TestContext(t.Context()))
 	process, err := executor.NewProcess(ctx, nil, nil, nil,
 		func(paths executor.TaskPaths) executor.ContainerRuntimeExecutor {
@@ -173,7 +184,7 @@ func startActor(t *testing.T, agent *fakeAgent, gracePeriod time.Duration) strin
 		},
 		executor.ProcessConfig{
 			TerminationGracePeriod: gracePeriod,
-			Actor:                  executor.ActorProcessConfig{Environ: []string{"PATH=/usr/bin:/bin"}},
+			Actor:                  executor.ActorProcessConfig{Environ: []string{"PATH=/usr/bin:/bin"}, OwnFiles: protected},
 		})
 	require.NoError(t, err)
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
@@ -184,7 +195,7 @@ func startActor(t *testing.T, agent *fakeAgent, gracePeriod time.Duration) strin
 		done <- Run(ctx, process, Config{
 			Client:        &Client{AgentURL: agent.URL, NameFile: nameFile},
 			Listener:      listener,
-			TasksDir:      t.TempDir(),
+			TasksDir:      tasksDir,
 			PollWait:      200 * time.Millisecond,
 			RetryInterval: 50 * time.Millisecond,
 		})
@@ -464,17 +475,30 @@ func TestRun_ClearsOutputPathsBeforeRunning(t *testing.T) {
 // before the command runs.
 func TestRun_RefusesOutputPathHoldingTasks(t *testing.T) {
 	agent := newFakeAgent(t)
-	startActor(t, agent, time.Second)
+	// Everything these paths hold is the test's own, so a broken guard
+	// clears nothing else.
+	holder := t.TempDir()
+	tasksDir := filepath.Join(holder, "actor", "tasks")
+	kept := filepath.Join(holder, "kept")
+	require.NoError(t, os.WriteFile(kept, nil, 0o600))
+	startActorIn(t, agent, time.Second, tasksDir)
 	marker := filepath.Join(t.TempDir(), "ran")
-	for i, path := range []string{"/", "relative/out"} {
+	for i, tc := range []struct{ path, message string }{
+		{holder, "holds the actor's task directories, " + tasksDir},
+		{filepath.Dir(tasksDir), "holds the actor's task directories, " + tasksDir},
+		{tasksDir, "holds the actor's task directories, " + tasksDir},
+		{"relative/out", "must be absolute in an actor"},
+	} {
 		task := shellTask(fmt.Sprintf("wf-%d", i), `touch "$MARKER"`, apiv1.EnvVar{Name: "MARKER", Value: marker})
-		task.Template.Outputs.Parameters = []wfv1.Parameter{{Name: "msg", ValueFrom: &wfv1.ValueFrom{Path: path}}}
+		task.Template.Outputs.Parameters = []wfv1.Parameter{{Name: "msg", ValueFrom: &wfv1.ValueFrom{Path: tc.path}}}
 		agent.offers <- task
 
 		got := agent.nextResult(t)
-		assert.Equal(t, wfv1.NodeError, got.result.Phase, path)
-		assert.Contains(t, got.result.Message, "clear-output-paths", path)
-		assert.NoFileExists(t, marker, path)
+		assert.Equal(t, wfv1.NodeError, got.result.Phase, tc.path)
+		assert.Contains(t, got.result.Message, "clear-output-paths", tc.path)
+		assert.Contains(t, got.result.Message, tc.message)
+		assert.NoFileExists(t, marker, tc.path)
+		assert.FileExists(t, kept, tc.path)
 	}
 }
 
@@ -510,6 +534,12 @@ func newFakeStore(t *testing.T) *fakeStore {
 	}))
 	t.Cleanup(st.Close)
 	return st
+}
+
+func (st *fakeStore) put(key string, data []byte) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.objects[key] = data
 }
 
 func (st *fakeStore) object(key string) ([]byte, bool) {
@@ -613,6 +643,278 @@ func TestRun_InputReplacesExistingPath(t *testing.T) {
 	data, err := os.ReadFile(in)
 	require.NoError(t, err)
 	assert.Equal(t, "loaded", string(data))
+}
+
+// tgz is a gzipped tarball of the files, by name, and zipped a zip of them.
+func tgz(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, content := range files {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(content))}))
+		_, err := tw.Write([]byte(content))
+		require.NoError(t, err)
+	}
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+	return buf.Bytes()
+}
+
+func zipped(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, content := range files {
+		f, err := zw.Create(name)
+		require.NoError(t, err)
+		_, err = f.Write([]byte(content))
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+// inputArtifact is an input artifact loaded from the store's key to path.
+func inputArtifact(store *fakeStore, name, key, path string, archive *wfv1.ArchiveStrategy) wfv1.Artifact {
+	return wfv1.Artifact{
+		Name: name, Path: path, Archive: archive,
+		ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: store.signedURL(key, time.Now())}},
+	}
+}
+
+// tree is the content of each file beneath path, by its path relative to
+// it; "." is path itself if it is a file.
+func tree(t *testing.T, path string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	require.NoError(t, filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(path, p)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		files[rel] = string(data)
+		return err
+	}))
+	return files
+}
+
+// TestRun_InputReplacesAnything checks that an input artifact, a file or a
+// directory, replaces a file, a directory or a symbolic link at its path,
+// without touching what the link points to and leaving nothing beside it.
+func TestRun_InputReplacesAnything(t *testing.T) {
+	earlier := map[string]func(t *testing.T, in, elsewhere string){
+		"nothing": func(*testing.T, string, string) {},
+		"file": func(t *testing.T, in, _ string) {
+			require.NoError(t, os.WriteFile(in, []byte("earlier"), 0o600))
+		},
+		"directory": func(t *testing.T, in, _ string) {
+			require.NoError(t, os.MkdirAll(filepath.Join(in, "sub"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(in, "sub", "stale"), []byte("earlier"), 0o600))
+		},
+		"link": func(t *testing.T, in, elsewhere string) {
+			require.NoError(t, os.Symlink(elsewhere, in))
+		},
+		"directory holding a link": func(t *testing.T, in, elsewhere string) {
+			require.NoError(t, os.MkdirAll(in, 0o755))
+			require.NoError(t, os.Symlink(elsewhere, filepath.Join(in, "link")))
+		},
+	}
+	dir := map[string]string{"src/a": "new a", "src/b": "new b"}
+	several := map[string]string{"a": "new a", "b": "new b"}
+	loaded := map[string]struct {
+		object  func(t *testing.T) []byte
+		archive *wfv1.ArchiveStrategy
+		want    map[string]string
+	}{
+		"file":             {func(*testing.T) []byte { return []byte("loaded") }, &wfv1.ArchiveStrategy{None: &wfv1.NoneStrategy{}}, map[string]string{".": "loaded"}},
+		"tarred file":      {func(t *testing.T) []byte { return tgz(t, map[string]string{"f": "loaded"}) }, nil, map[string]string{".": "loaded"}},
+		"tarred directory": {func(t *testing.T) []byte { return tgz(t, dir) }, nil, several},
+		"several tarred":   {func(t *testing.T) []byte { return tgz(t, several) }, nil, several},
+		"zipped directory": {func(t *testing.T) []byte { return zipped(t, several) }, &wfv1.ArchiveStrategy{Zip: &wfv1.ZipStrategy{}}, several},
+	}
+	agent := newFakeAgent(t)
+	store := newFakeStore(t)
+	startActor(t, agent, time.Second)
+	for before, leave := range earlier {
+		for after, tc := range loaded {
+			t.Run(after+" over "+before, func(t *testing.T) {
+				base, elsewhere := t.TempDir(), t.TempDir()
+				in := filepath.Join(base, "in")
+				require.NoError(t, os.WriteFile(filepath.Join(elsewhere, "kept"), []byte("kept"), 0o600))
+				leave(t, in, elsewhere)
+				store.put("/in", tc.object(t))
+				task := shellTask(t.Name(), "true")
+				task.NodeID = strings.NewReplacer("/", "-").Replace(t.Name())
+				task.Template.Inputs.Artifacts = []wfv1.Artifact{inputArtifact(store, "in", "/in", in, tc.archive)}
+				agent.offers <- task
+
+				got := agent.nextResult(t)
+				require.Equal(t, wfv1.NodeSucceeded, got.result.Phase, got.result.Message)
+				assert.Equal(t, tc.want, tree(t, in))
+				assert.Equal(t, map[string]string{"kept": "kept"}, tree(t, elsewhere))
+				entries, err := os.ReadDir(base)
+				require.NoError(t, err)
+				assert.Len(t, entries, 1, "nothing is left beside the artifact")
+			})
+		}
+	}
+}
+
+// TestRun_InputIgnoresLeftoverDirectory checks that what a load that was cut
+// short left beside an artifact's path isn't merged into a later load.
+func TestRun_InputIgnoresLeftoverDirectory(t *testing.T) {
+	agent := newFakeAgent(t)
+	store := newFakeStore(t)
+	startActor(t, agent, time.Second)
+	in := filepath.Join(t.TempDir(), "in")
+	require.NoError(t, os.MkdirAll(in+".tmpdir", 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(in+".tmpdir", "stale"), []byte("earlier"), 0o600))
+	store.put("/in", tgz(t, map[string]string{"a": "new a", "b": "new b"}))
+	task := shellTask("wf-1", "true")
+	task.Template.Inputs.Artifacts = []wfv1.Artifact{inputArtifact(store, "in", "/in", in, nil)}
+	agent.offers <- task
+
+	got := agent.nextResult(t)
+	require.Equal(t, wfv1.NodeSucceeded, got.result.Phase, got.result.Message)
+	assert.Equal(t, map[string]string{"a": "new a", "b": "new b"}, tree(t, in))
+}
+
+// TestRun_InputKeepsExistingPathWhenLoadFails checks that what is at an
+// input artifact's path stays until the artifact is loaded and unpacked.
+func TestRun_InputKeepsExistingPathWhenLoadFails(t *testing.T) {
+	agent := newFakeAgent(t)
+	store := newFakeStore(t)
+	startActor(t, agent, time.Second)
+	base := t.TempDir()
+	in := filepath.Join(base, "in")
+	require.NoError(t, os.MkdirAll(in, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(in, "f"), []byte("earlier"), 0o600))
+	store.put("/corrupt", []byte("not a tarball"))
+	for i, key := range []string{"/missing", "/corrupt"} {
+		task := shellTask(fmt.Sprintf("wf-%d", i), "true")
+		task.Template.Inputs.Artifacts = []wfv1.Artifact{inputArtifact(store, "in", key, in, &wfv1.ArchiveStrategy{Tar: &wfv1.TarStrategy{}})}
+		agent.offers <- task
+		assert.Equal(t, wfv1.NodeError, agent.nextResult(t).result.Phase, key)
+		assert.Equal(t, map[string]string{"in/f": "earlier"}, tree(t, base), key)
+	}
+}
+
+// TestRun_NestedInputs checks that an input artifact inside another one's
+// path is kept, whichever order the template declares them in, as a pod's
+// mounts are.
+func TestRun_NestedInputs(t *testing.T) {
+	agent := newFakeAgent(t)
+	store := newFakeStore(t)
+	startActor(t, agent, time.Second)
+	store.put("/outer", tgz(t, map[string]string{"a": "outer a", "inner/stale": "outer"}))
+	store.put("/inner", tgz(t, map[string]string{"x": "inner x", "y": "inner y"}))
+	for i := range 2 {
+		work := filepath.Join(t.TempDir(), "work")
+		require.NoError(t, os.MkdirAll(filepath.Join(work, "inner"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(work, "inner", "earlier"), nil, 0o600))
+		task := shellTask(fmt.Sprintf("wf-%d", i), "true")
+		arts := []wfv1.Artifact{
+			inputArtifact(store, "outer", "/outer", work, nil),
+			inputArtifact(store, "inner", "/inner", filepath.Join(work, "inner"), nil),
+		}
+		if i == 1 {
+			slices.Reverse(arts)
+		}
+		task.Template.Inputs.Artifacts = arts
+		agent.offers <- task
+		got := agent.nextResult(t)
+		require.Equal(t, wfv1.NodeSucceeded, got.result.Phase, got.result.Message)
+		assert.Equal(t, map[string]string{"a": "outer a", "inner/x": "inner x", "inner/y": "inner y"}, tree(t, work))
+	}
+}
+
+// TestRun_InputReplacesWorkingDirectory checks that a command without a
+// workingDir still runs in the executor's own once an input artifact has
+// replaced it.
+func TestRun_InputReplacesWorkingDirectory(t *testing.T) {
+	wd, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(wd, "stale"), nil, 0o600))
+	t.Chdir(wd)
+	agent := newFakeAgent(t)
+	store := newFakeStore(t)
+	startActor(t, agent, time.Second)
+	store.put("/in", tgz(t, map[string]string{"a": "new a", "b": "new b"}))
+	task := shellTask("wf-1", `grep -q "new a" a && test ! -e stale && test "$(pwd -P)" = "$WD"`, apiv1.EnvVar{Name: "WD", Value: wd})
+	task.Template.Inputs.Artifacts = []wfv1.Artifact{inputArtifact(store, "in", "/in", wd, nil)}
+	agent.offers <- task
+	got := agent.nextResult(t)
+	assert.Equal(t, wfv1.NodeSucceeded, got.result.Phase, got.result.Message)
+}
+
+// TestRun_RefusesInputPath checks that an input artifact that would replace
+// the actor's task directories, the executor's own files or another input
+// artifact is refused, also when its path reaches them through a symbolic
+// link. Everything the paths hold is the test's own.
+func TestRun_RefusesInputPath(t *testing.T) {
+	agent := newFakeAgent(t)
+	store := newFakeStore(t)
+	holder, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	tasksDir, own := filepath.Join(holder, "actor", "tasks"), filepath.Join(holder, "own", "argoexec")
+	data := filepath.Join(holder, "data")
+	for _, dir := range []string{tasksDir, filepath.Dir(own), data} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+	require.NoError(t, os.WriteFile(own, []byte("binary"), 0o600))
+	link := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(holder, link))
+	startActorIn(t, agent, time.Second, tasksDir, own)
+	store.put("/in", tgz(t, map[string]string{"a": "new a", "b": "new b"}))
+	for i, tc := range []struct{ path, message string }{
+		{holder, "overlaps the actor's task directories"},
+		{tasksDir, "overlaps the actor's task directories"},
+		{filepath.Join(tasksDir, "other", "in"), "overlaps the actor's task directories"},
+		{filepath.Join(link, "actor"), "overlaps the actor's task directories"},
+		{own, "holds the actor's executor's own file"},
+		{filepath.Join(link, "own"), "holds the actor's executor's own file"},
+		{"relative/in", "must be absolute in an actor"},
+	} {
+		task := shellTask(fmt.Sprintf("wf-%d", i), "true")
+		task.Template.Inputs.Artifacts = []wfv1.Artifact{inputArtifact(store, "in", "/in", tc.path, nil)}
+		agent.offers <- task
+		got := agent.nextResult(t)
+		assert.Equal(t, wfv1.NodeError, got.result.Phase, tc.path)
+		assert.Contains(t, got.result.Message, tc.message, tc.path)
+		assert.FileExists(t, own, tc.path)
+		assert.DirExists(t, tasksDir, tc.path)
+	}
+
+	// The second path is as deep as the first, but through the link it is
+	// the directory that holds it.
+	task := shellTask("wf-same", "true")
+	first := filepath.Join(data, "first")
+	task.Template.Inputs.Artifacts = []wfv1.Artifact{
+		inputArtifact(store, "first", "/in", first, nil),
+		inputArtifact(store, "second", "/in", filepath.Join(link, "data"), nil),
+	}
+	task.Template.Inputs.Artifacts[1].Path = deepen(t, link, "data", strings.Count(first, "/"))
+	agent.offers <- task
+	got := agent.nextResult(t)
+	assert.Equal(t, wfv1.NodeError, got.result.Phase)
+	assert.Contains(t, got.result.Message, `holds input artifact "first"`)
+	assert.Equal(t, map[string]string{"a": "new a", "b": "new b"}, tree(t, first))
+}
+
+// deepen is a path of at least depth separators that reaches name in the
+// directory dir links to, through links of that directory to itself.
+func deepen(t *testing.T, dir, name string, depth int) string {
+	t.Helper()
+	require.NoError(t, os.Symlink(".", filepath.Join(dir, "self")))
+	for strings.Count(dir, "/") < depth {
+		dir = filepath.Join(dir, "self")
+	}
+	return filepath.Join(dir, name)
 }
 
 // TestRun_SignedURLExpired checks that a step that outlives its output's

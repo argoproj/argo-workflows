@@ -62,9 +62,45 @@ func (c *Client) interrupted(ctx context.Context, nodeID string, wait time.Durat
 	return false, err
 }
 
+// errUnstorable is a result refused because it can never be stored, however
+// often it is sent.
+var errUnstorable = errors.New("the result can't be stored")
+
+// writeResult writes the task's final result. It fails with errUnstorable if
+// sending the same result again can't succeed.
 func (c *Client) writeResult(ctx context.Context, nodeID string, result wfv1.NodeResult) error {
-	_, err := c.do(ctx, http.MethodPut, taskPath(ResultPath, nodeID), 0, ResultRequest{Result: result}, nil)
+	status, err := c.do(ctx, http.MethodPut, taskPath(ResultPath, nodeID), 0, ResultRequest{Result: result}, nil)
+	if status == http.StatusRequestEntityTooLarge || status == http.StatusUnprocessableEntity {
+		return fmt.Errorf("%w: %w", errUnstorable, err)
+	}
 	return err
+}
+
+// maxKeptMessageBytes bounds what unstorableResult keeps of a result's
+// message.
+const maxKeptMessageBytes = 512
+
+// unstorableResult is the short result that ends a task whose result can't be
+// stored, as a pod whose outputs can't be reported ends: Error, unless the
+// task had failed by itself, which is kept. Its outputs are dropped but for
+// the exit code.
+func unstorableResult(result wfv1.NodeResult) wfv1.NodeResult {
+	short := wfv1.NodeResult{Phase: wfv1.NodeError, Progress: result.Progress}
+	if result.Phase == wfv1.NodeFailed {
+		short.Phase = wfv1.NodeFailed
+	}
+	if result.Message != "" {
+		kept := result.Message
+		if len(kept) > maxKeptMessageBytes {
+			kept = strings.ToValidUTF8(kept[:maxKeptMessageBytes], "") + "..."
+		}
+		short.Message = kept + "; "
+	}
+	short.Message += "the step's result can't be stored: its outputs are too large or not valid for a Kubernetes object; save large outputs as artifacts, not parameters"
+	if result.Outputs != nil && result.Outputs.ExitCode != nil {
+		short.Outputs = &wfv1.Outputs{ExitCode: result.Outputs.ExitCode}
+	}
+	return short
 }
 
 func (c *Client) progress(ctx context.Context, nodeID string, progress wfv1.Progress) error {
@@ -115,6 +151,11 @@ func (c *Client) do(ctx context.Context, method, path string, wait time.Duration
 		data, marshalErr := json.Marshal(body)
 		if marshalErr != nil {
 			return 0, marshalErr
+		}
+		// Refused here as argo-agent would: it stops reading such a request,
+		// which can break the connection before its answer is read.
+		if len(data) > MaxBodyBytes {
+			return http.StatusRequestEntityTooLarge, fmt.Errorf("%s %s: the request is %d bytes, more than argo-agent's limit of %d", method, path, len(data), MaxBodyBytes)
 		}
 		reader = bytes.NewReader(data)
 	}
@@ -212,8 +253,15 @@ func (ch *taskChannel) watch(ctx context.Context, wait, retryInterval time.Durat
 // end stops watching for the task's interruption.
 func (ch *taskChannel) end() { ch.stopWatch() }
 
+// WriteResult writes the task's final result, or a short one that says so in
+// its place if it can never be stored.
 func (ch *taskChannel) WriteResult(ctx context.Context, result wfv1.NodeResult) error {
 	err := ch.client.writeResult(ctx, ch.nodeID, result)
+	if errors.Is(err, errUnstorable) {
+		logging.RequireLoggerFromContext(ctx).WithField("nodeID", ch.nodeID).WithError(err).Error(ctx, "The task's result can't be stored: ending the task without its outputs")
+		result = unstorableResult(result)
+		err = ch.client.writeResult(ctx, ch.nodeID, result)
+	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
 	if err != nil {

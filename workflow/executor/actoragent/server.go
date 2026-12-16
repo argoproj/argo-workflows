@@ -13,6 +13,11 @@
 // keeps no state of its own: after a restart it rebuilds the offer from the
 // task set and results.
 //
+// The controller interrupts a task by taking it out of the task set. The
+// actor it was handed to may still write its final result, with what it
+// wrote until it stopped: argo-agent recorded that actor on the task's result
+// when it handed the task out (handedOut).
+//
 // Every request comes through Substrate's egress gateway, which replaces
 // its Authorization header with a token naming the actor
 // (actor/<atespace>/<name>). argo-agent verifies the token against the
@@ -33,6 +38,8 @@ import (
 	"strconv"
 	"time"
 
+	apierr "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
@@ -40,6 +47,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	errorsutil "github.com/argoproj/argo-workflows/v4/util/errors"
+	kubeerrors "github.com/argoproj/argo-workflows/v4/util/kube/errors"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/executor/actor"
@@ -49,9 +57,6 @@ const (
 	// maxWait is the longest argo-agent holds a long poll, whatever
 	// wait the executor asks for.
 	maxWait = time.Minute
-	// maxBodyBytes bounds a request's body: a task result is at most what
-	// a WorkflowTaskResult can hold.
-	maxBodyBytes = 4 << 20
 )
 
 // Config is what the actor listener serves and how it checks its callers.
@@ -222,8 +227,10 @@ func checkProtocol(version string) error {
 	return refuse(http.StatusBadRequest, "actor executor speaks protocol %s, which this argo-agent no longer supports; re-create the actor", version)
 }
 
-// fail answers err: a refusal with its status, a failed write the executor
-// may try again with 503 Service Unavailable, anything else with 500.
+// fail answers err: a refusal with its status, a write the API server will
+// never take with 413 Content Too Large or 422 Unprocessable Content, a failed
+// write the executor may try again with 503 Service Unavailable, anything else
+// with 500.
 func (s *Server) fail(ctx context.Context, w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	var se *statusError
@@ -235,6 +242,11 @@ func (s *Server) fail(ctx context.Context, w http.ResponseWriter, err error) {
 		status = ae.status
 	case errors.Is(err, errStale):
 		status = http.StatusConflict
+	case kubeerrors.IsRequestEntityTooLargeErr(err):
+		// Also etcd's limits, which the API server answers 500 for.
+		status = http.StatusRequestEntityTooLarge
+	case apierr.IsInvalid(err):
+		status = http.StatusUnprocessableEntity
 	case errorsutil.IsTransientErrQuiet(ctx, err):
 		status = http.StatusServiceUnavailable
 	}
@@ -328,7 +340,11 @@ func (s *Server) nextTask(ctx context.Context, caller identity) (*actor.Task, er
 // are given by URLs signed now; a task whose artifacts can't be is failed
 // with why, and never reaches its actor.
 func (s *Server) handOut(ctx context.Context, nodeID string, at wfv1.ActorTask, tmpl wfv1.Template) (*actor.Task, error) {
-	result, err := s.store.createResult(ctx, common.NewTaskResult(s.cfg.Namespace, nodeID, s.cfg.WorkflowName, s.cfg.WorkflowUID, s.cfg.InstanceID))
+	newResult := common.NewTaskResult(s.cfg.Namespace, nodeID, s.cfg.WorkflowName, s.cfg.WorkflowUID, s.cfg.InstanceID)
+	if err := recordHandedOut(newResult, at, tmpl); err != nil {
+		return nil, fmt.Errorf("failed to record the task's actor: %w", err)
+	}
+	result, err := s.store.createResult(ctx, newResult)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create the task's result: %w", err)
 	}
@@ -355,8 +371,8 @@ func (s *Server) handOut(ctx context.Context, nodeID string, at wfv1.ActorTask, 
 	if task.Deadline != nil {
 		deadline = task.Deadline.Time
 	}
-	lifetime, logLifetime := s.signer.urlLifetime(deadline, grace), s.signer.urlLifetime(deadline, grace+logUploadSlack)
-	if prepareErr := s.signer.prepare(ctx, &task.Template, lifetime, logLifetime); prepareErr != nil {
+	lifetime, uploadLifetime := s.signer.urlLifetime(deadline, grace), s.signer.urlLifetime(deadline, grace+uploadSlack)
+	if prepareErr := s.signer.prepare(ctx, &task.Template, lifetime, uploadLifetime); prepareErr != nil {
 		failure := wfv1.NodeResult{Phase: wfv1.NodeError, Message: "cannot give the task its artifacts: " + prepareErr.Error()}
 		if err := s.store.patchResult(ctx, nodeID, result.UID, failure, true); err != nil && !errors.Is(err, errStale) {
 			return nil, fmt.Errorf("failed to fail a task whose artifacts can't be given: %w", err)
@@ -370,10 +386,13 @@ func (s *Server) handOut(ctx context.Context, nodeID string, at wfv1.ActorTask, 
 // ownResult is the live result of the caller's task nodeID, refused with 409
 // Conflict if the task isn't the caller's, is no longer on offer, was never
 // handed out, or is already complete, so a late result can't overwrite the
-// controller's decision.
-func (s *Server) ownResult(ctx context.Context, caller identity, nodeID string) (*wfv1.WorkflowTaskResult, wfv1.Template, error) {
+// controller's decision. If final is set, a task that has left the task set
+// is still the caller's if argo-agent handed it to the caller (ownLeftTask).
+func (s *Server) ownResult(ctx context.Context, caller identity, nodeID string, final bool) (*wfv1.WorkflowTaskResult, wfv1.Template, error) {
 	at, tmpl, ok := s.store.dispatched(nodeID)
 	switch {
+	case !ok && final:
+		return s.ownLeftTask(ctx, caller, nodeID)
 	case !ok:
 		return nil, tmpl, refuse(http.StatusConflict, "task %s is not on offer: its node was fulfilled or retried", nodeID)
 	case !caller.owns(at):
@@ -391,6 +410,40 @@ func (s *Server) ownResult(ctx context.Context, caller identity, nodeID string) 
 	return result, tmpl, nil
 }
 
+// ownLeftTask is ownResult for a task the controller has taken out of the
+// task set, as it does to interrupt one. The task is the caller's if
+// argo-agent recorded the caller as its actor on the result, which no actor
+// can write to itself, and the caller has no later task: the controller gives
+// an actor its next task only once it waits for nothing from the one before.
+// The template returned holds only what the result's outputs are checked
+// against.
+func (s *Server) ownLeftTask(ctx context.Context, caller identity, nodeID string) (*wfv1.WorkflowTaskResult, wfv1.Template, error) {
+	var tmpl wfv1.Template
+	if later := s.offers(caller); len(later) > 0 {
+		return nil, tmpl, refuse(http.StatusConflict, "task %s is not on offer: its actor has been given task %s since", nodeID, later[0])
+	}
+	result, err := s.store.getResult(ctx, nodeID)
+	switch {
+	case apierr.IsNotFound(err):
+		return nil, tmpl, refuse(http.StatusConflict, "task %s is not on offer, and has no result to write", nodeID)
+	case err != nil:
+		return nil, tmpl, err
+	}
+	to, ok := handedOutTo(result)
+	switch {
+	case !ok || !caller.owns(to.ActorTask) || !s.ownsResult(result):
+		return nil, tmpl, refuse(http.StatusConflict, "task %s is not on offer, and was not handed to actor %s", nodeID, caller.name)
+	case completed(result):
+		return nil, tmpl, refuse(http.StatusConflict, "task %s's node is already fulfilled", nodeID)
+	}
+	return result, to.Template, nil
+}
+
+// ownsResult reports whether the task result is the workflow's.
+func (s *Server) ownsResult(result *wfv1.WorkflowTaskResult) bool {
+	return slices.ContainsFunc(result.OwnerReferences, func(o metav1.OwnerReference) bool { return o.UID == s.cfg.WorkflowUID })
+}
+
 // result writes the caller's task's final result, which completes it.
 func (s *Server) result(w http.ResponseWriter, r *http.Request, caller identity) error {
 	var req actor.ResultRequest
@@ -402,7 +455,7 @@ func (s *Server) result(w http.ResponseWriter, r *http.Request, caller identity)
 	}
 	ctx := r.Context()
 	nodeID := r.PathValue("nodeID")
-	live, tmpl, err := s.ownResult(ctx, caller, nodeID)
+	live, tmpl, err := s.ownResult(ctx, caller, nodeID, true)
 	if err != nil {
 		return err
 	}
@@ -432,7 +485,7 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request, caller identit
 	}
 	ctx := r.Context()
 	nodeID := r.PathValue("nodeID")
-	live, _, err := s.ownResult(ctx, caller, nodeID)
+	live, _, err := s.ownResult(ctx, caller, nodeID, false)
 	if err != nil {
 		return err
 	}
@@ -478,7 +531,10 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request, caller identity
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) error {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(v); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, actor.MaxBodyBytes)).Decode(v); err != nil {
+		if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			return refuse(http.StatusRequestEntityTooLarge, "the request is larger than %d bytes", tooLarge.Limit)
+		}
 		return refuse(http.StatusBadRequest, "failed to read the request: %v", err)
 	}
 	return nil

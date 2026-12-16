@@ -239,7 +239,7 @@ func TestRestore(t *testing.T) {
 
 // TestPrepareSignsLogURL checks that a task that archives its logs gets
 // the URL of main's log, at the key a pod's executor saves it to, as its
-// archive location, signed for the log's own lifetime.
+// archive location, signed for as long as the outputs.
 func TestPrepareSignsLogURL(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	tmpl := artifactTemplate(s3Bucket("minio.argo:9000", "us-east-1", true))
@@ -252,7 +252,8 @@ func TestPrepareSignsLogURL(t *testing.T) {
 	log := parseURL(t, wfv1.Artifact{Name: "main-logs", ArtifactLocation: *tmpl.ArchiveLocation})
 	assert.Equal(t, "/my-bucket/my-wf/my-node/main.log", log.Path)
 	assert.Equal(t, "7200", log.Query().Get("X-Amz-Expires"))
-	assert.Equal(t, "3600", parseURL(t, tmpl.Outputs.Artifacts[0]).Query().Get("X-Amz-Expires"), "outputs keep their lifetime")
+	assert.Equal(t, "7200", parseURL(t, tmpl.Outputs.Artifacts[0]).Query().Get("X-Amz-Expires"))
+	assert.Equal(t, "3600", parseURL(t, tmpl.Inputs.Artifacts[0]).Query().Get("X-Amz-Expires"), "inputs keep their lifetime")
 
 	// A log repository argo-agent can't sign for fails the task.
 	tmpl = artifactTemplate(s3Bucket("minio.argo:9000", "us-east-1", true))
@@ -290,8 +291,8 @@ func TestRestoreArchivedLog(t *testing.T) {
 
 // TestHandOutGivesArtifactsBySignedURL runs a task with artifacts and
 // archived logs through argo-agent: it is handed out with signed URLs valid
-// until its deadline plus its grace period, a little longer for main's log,
-// and its result records the real locations.
+// until its deadline plus its grace period, a little longer for what it
+// uploads, and its result records the real locations.
 func TestHandOutGivesArtifactsBySignedURL(t *testing.T) {
 	ts := taskSet(map[string]string{"wf-1": "a-1", "wf-2": "a-1"})
 	withLogs := artifactTemplate(s3Bucket("minio:9000", "us-east-1", true))
@@ -312,12 +313,15 @@ func TestHandOutGivesArtifactsBySignedURL(t *testing.T) {
 	expires, err := strconv.Atoi(in.Query().Get("X-Amz-Expires"))
 	require.NoError(t, err)
 	assert.InDelta(t, 3610, expires, 5, "valid until the deadline plus grace")
+	expires, err = strconv.Atoi(parseURL(t, task.Template.Outputs.Artifacts[0]).Query().Get("X-Amz-Expires"))
+	require.NoError(t, err)
+	assert.InDelta(t, 3640, expires, 5, "outputs: valid until the deadline plus grace plus uploadSlack")
 	require.NotNil(t, task.Template.ArchiveLocation)
 	logArt := wfv1.Artifact{Name: "main-logs", ArtifactLocation: *task.Template.ArchiveLocation}
 	logArt.ArchiveLogs = nil
 	expires, err = strconv.Atoi(parseURL(t, logArt).Query().Get("X-Amz-Expires"))
 	require.NoError(t, err)
-	assert.InDelta(t, 3640, expires, 5, "main's log: valid until the deadline plus grace plus logUploadSlack")
+	assert.InDelta(t, 3640, expires, 5, "main's log: valid until the deadline plus grace plus uploadSlack")
 
 	out := task.Template.Outputs.Artifacts[0]
 	resp = h.writeResult("a-1", "wf-1", wfv1.NodeResult{Phase: wfv1.NodeSucceeded, Outputs: &wfv1.Outputs{Artifacts: []wfv1.Artifact{out, logArt}}})

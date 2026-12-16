@@ -38,12 +38,13 @@ const (
 	// minSignedURLLifetime is the shortest lifetime a URL is signed for,
 	// for a task already past its deadline, which its executor fails.
 	minSignedURLLifetime = time.Second
-	// logUploadSlack is how much longer than the task's deadline plus its
-	// grace period the URL of main's log stays valid: a command that
-	// ignores SIGTERM is killed only once the grace period is over, and
-	// its log is saved after that. It matches the controller's backstop
-	// slack, after which the controller ends the task's node itself.
-	logUploadSlack = 30 * time.Second
+	// uploadSlack is how much longer than the task's deadline plus its
+	// grace period the URLs of its output artifacts and of main's log stay
+	// valid: a command that ignores SIGTERM is killed only once the grace
+	// period is over, and what it left is saved after that. It matches the
+	// controller's backstop slack, after which the controller waits for the
+	// task no longer.
+	uploadSlack = 30 * time.Second
 	// logFileName is the name main's log is saved under in the archive
 	// location, as a pod's executor saves it (WorkflowExecutor.SaveLogs).
 	logFileName = common.MainContainerName + ".log"
@@ -80,14 +81,15 @@ func (a *artifactSigner) urlLifetime(deadline time.Time, grace time.Duration) ti
 }
 
 // prepare replaces every S3 artifact of tmpl, which the controller wrote
-// for a pod's executor, with an HTTP artifact whose URL it signed for
-// lifetime. If tmpl archives its logs, its archive location becomes the
-// URL of main's log, signed for logLifetime, which the actor's executor
-// saves the log to; otherwise it is removed, as an actor doesn't use it.
+// for a pod's executor, with an HTTP artifact whose URL it signed, for
+// lifetime for an input and for uploadLifetime for an output. If tmpl archives
+// its logs, its archive location becomes the URL of main's log, also signed
+// for uploadLifetime, which the actor's executor saves the log to; otherwise
+// it is removed, as an actor doesn't use it.
 // A raw input artifact is left as it is: its data is in the template. It
 // fails, naming the artifact, for any other kind of artifact and any S3
 // store whose credentials aren't access keys from Secrets.
-func (a *artifactSigner) prepare(ctx context.Context, tmpl *wfv1.Template, lifetime, logLifetime time.Duration) error {
+func (a *artifactSigner) prepare(ctx context.Context, tmpl *wfv1.Template, lifetime, uploadLifetime time.Duration) error {
 	keys := secretCache{}
 	for i := range tmpl.Inputs.Artifacts {
 		art := &tmpl.Inputs.Artifacts[i]
@@ -120,7 +122,7 @@ func (a *artifactSigner) prepare(ctx context.Context, tmpl *wfv1.Template, lifet
 		if err = driverLoc.Relocate(tmpl.ArchiveLocation); err != nil {
 			return fmt.Errorf("output artifact %q: %w", art.Name, err)
 		}
-		u, err := a.sign(ctx, keys, art.Name, driverLoc, lifetime, true)
+		u, err := a.sign(ctx, keys, art.Name, driverLoc, uploadLifetime, true)
 		if err != nil {
 			return err
 		}
@@ -137,7 +139,7 @@ func (a *artifactSigner) prepare(ctx context.Context, tmpl *wfv1.Template, lifet
 	if err = loc.Relocate(tmpl.ArchiveLocation); err != nil {
 		return fmt.Errorf("main's log: %w", err)
 	}
-	u, err := a.sign(ctx, keys, logArtifactName, loc, logLifetime, true)
+	u, err := a.sign(ctx, keys, logArtifactName, loc, uploadLifetime, true)
 	if err != nil {
 		return err
 	}

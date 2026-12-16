@@ -56,6 +56,15 @@ func runActor(ctx context.Context, opts actorOptions) error {
 	stop := dropSIGTERM(ctx)
 	defer stop()
 	// No API clients: an actor reaches the cluster only through argo-agent.
+	ownFiles := []string{opts.nameFile}
+	if bundle := os.Getenv("SSL_CERT_FILE"); bundle != "" {
+		ownFiles = append(ownFiles, bundle)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("failed to find the executor's own binary: %w", err)
+	}
+	ownFiles = append(ownFiles, binary)
 	process, err := executor.NewProcess(ctx, nil, nil, nil,
 		func(paths executor.TaskPaths) executor.ContainerRuntimeExecutor {
 			// Reads the outputs the actor's executor staged for the task as
@@ -66,7 +75,7 @@ func runActor(ctx context.Context, opts actorOptions) error {
 			TerminationGracePeriod: actor.DefaultGracePeriod,
 			RetryBackoff:           retry.ExecutorRetry(ctx),
 			TaskResultRetryTimeout: retry.ExecutorTaskResultRetryTimeout(ctx),
-			Actor:                  executor.ActorProcessConfig{Environ: os.Environ()},
+			Actor:                  executor.ActorProcessConfig{Environ: os.Environ(), OwnFiles: ownFiles},
 		})
 	if err != nil {
 		return err

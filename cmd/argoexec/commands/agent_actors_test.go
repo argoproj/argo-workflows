@@ -13,7 +13,7 @@ import (
 )
 
 // fakeListener stands in for the actor listener: it serves until its
-// context ends, and its stop waits for that.
+// context ends or it is stopped, and its stop waits for that.
 type fakeListener struct {
 	served  chan struct{}
 	stopped chan struct{}
@@ -25,11 +25,10 @@ func newFakeListener() *fakeListener {
 
 func (l *fakeListener) serve(ctx context.Context) (func(), error) {
 	close(l.served)
-	go func() {
+	return goUntilStopped(ctx, func(ctx context.Context) {
 		<-ctx.Done()
 		close(l.stopped)
-	}()
-	return func() { <-l.stopped }, nil
+	}), nil
 }
 
 // TestAgentFailureStopsActorListener checks that argo-agent exits when its

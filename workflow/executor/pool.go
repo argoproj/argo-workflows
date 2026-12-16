@@ -84,9 +84,9 @@ func (we *WorkflowExecutor) reportPoolLogs(ctx context.Context) error {
 }
 
 // taskFailure is a failure of the task's own, such as main exiting non-zero:
-// a pooled task failing so is Failed, as a pod whose main container fails.
-// Any other failure is the worker's, so the task is Error, as a pod whose
-// init, wait or supervisor container fails.
+// a pooled or actor task failing so is Failed, as a pod whose main container
+// fails. Any other failure is the worker's or the actor's executor's, so the
+// task is Error, as a pod whose init, wait or supervisor container fails.
 type taskFailure struct{ error }
 
 func (f taskFailure) Unwrap() error { return f.error }
@@ -519,7 +519,8 @@ func mainContainer(tmpl *wfv1.Template) *apiv1.Container {
 	return tmpl.Container
 }
 
-// poolTaskFailurePhase is the phase of a pooled task that failed with err.
+// poolTaskFailurePhase is the phase of a pooled or actor task that failed
+// with err.
 func poolTaskFailurePhase(err error) wfv1.NodePhase {
 	if errors.As(err, new(taskFailure)) {
 		return wfv1.NodeFailed
