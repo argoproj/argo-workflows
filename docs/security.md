@@ -14,6 +14,7 @@ The controller has permission (via Kubernetes RBAC + its config map) with either
 
 * List/get/update workflows, and cron-workflows.
 * Create/get/delete pods, PVCs, and PDBs.
+* Get/create services, only for the headless Service `argo-agents` of [actor templates](actor-template.md).
 * List/get template, config maps, service accounts, and secrets.
 
 See [`workflow-controller-cluster-role.yaml`](https://raw.githubusercontent.com/argoproj/argo-workflows/main/manifests/cluster-install-no-crds/workflow-controller-rbac/workflow-controller-clusterrole.yaml) or [`workflow-controller-role.yaml`](https://raw.githubusercontent.com/argoproj/argo-workflows/main/manifests/namespace-install/workflow-controller-rbac/workflow-controller-role.yaml)

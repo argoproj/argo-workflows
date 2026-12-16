@@ -10,7 +10,7 @@ It is for trying the feature, not for production: see [Configuring Agent Substra
 * Linux, or Docker Desktop, with at least 8 GiB of memory and 15 GB of free disk for Docker.
 * [Go](https://go.dev/doc/install), with its `bin` directory (`$(go env GOPATH)/bin`) in your `PATH`.
 * [`kubectl`](https://kubernetes.io/docs/tasks/tools/) v1.31 or later, `git` and [`jq`](https://jqlang.org/).
-* The [Argo CLI](walk-through/argo-cli.md).
+* The [Argo CLI](walk-through/argo-cli.md) v4.2 or later.
 
 Run all the commands in one shell, since later ones use variables that earlier ones set.
 
@@ -30,6 +30,12 @@ go run ./cmd/ate-setup deploy ate-system \
   --credential-provider='{"name":"k8s.io"}' \
   --ingress-allowed-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/atenet-client
 go install ./cmd/kubectl-ate
+```
+
+Wait for the bucket that Agent Substrate stores snapshots in, which the installer does not wait for; until it exists, an actor's first snapshot fails:
+
+```bash
+kubectl -n ate-system wait --for=condition=complete job/rustfs-bucket-init --timeout=5m
 ```
 
 Create a pool of two workers for the actors to run on.

@@ -24,7 +24,7 @@ Actor templates need an installation of Agent Substrate v1.1.0 or later that you
 Without `actors.substrate` in the `workflow-controller-configmap`, the workflow controller fails every workflow with an actor template, about a second after it is submitted:
 
 ```text
-actor templates are not available: the workflow controller has no actor runtime configured (actors.substrate in workflow-controller-configmap)
+invalid spec: actor templates are not available: the workflow controller has no actor runtime configured (actors.substrate in workflow-controller-configmap)
 ```
 
 The `actors` key is parsed strictly, with the rest of the `workflow-controller-configmap`.
@@ -36,6 +36,7 @@ The workflow controller does not call Agent Substrate when it starts or reads it
 If Agent Substrate is unreachable, pod steps run as usual and actor steps wait in `Pending`, retried with backoff, until Agent Substrate answers or the step's `pendingTimeout` or `timeout` fails it.
 The workflow controller calls Agent Substrate from 8 goroutines of its own, never while it looks at a workflow, and makes at most one call at a time for each actor.
 While a call is out, the actor step waits in `Pending` with a message such as `the actor is starting`, and the workflow is looked at again as soon as the call returns, so a slow or unreachable Agent Substrate does not hold up the controller's `--workflow-workers` or the workflows without actor steps.
+A completed workflow whose actors are still to be deleted or released does not count towards the controller's `parallelism` or `namespaceParallelism`, so it keeps no other workflow from starting.
 Most calls that Agent Substrate does not answer, as when its address drops traffic, are given up after `actors.substrate.callTimeout` (default 10s).
 `callTimeout` does not bound every call.
 A call that resumes an actor is allowed up to 40 seconds, or `callTimeout` if it is longer.
@@ -56,7 +57,7 @@ Its nodes have the type `Actor`.
 | `key` | No | Run in the workflow's actor of that key. Keys are scoped to one workflow. |
 | `forkFrom` | No | Start this step's actor as a copy of the actor of that key. With `key`, the copy becomes that key's actor, or the key's actor is reused if it exists. Without `key`, the copy is deleted when the step ends. |
 | `image` | When the step has neither `key` nor `forkFrom` | The image the actor is created from, pinned by digest (`name@sha256:<digest>` or `name:tag@sha256:<digest>`). With `key`, the actor is created if it does not exist and reused if it does. Not allowed with `forkFrom`. |
-| `resources` | No | The CPU and memory reserved for the actor: limits, else requests, else the namespace's default size. Only `cpu` and `memory`, and only with `image`. |
+| `resources` | No | The CPU and memory reserved for the actor: limits, else requests, else the namespace's default size. Only `cpu` and `memory`, and only with `image`. Applies when the step creates the actor: a step that reuses its key's actor runs at the size the actor was created with. |
 | `command` | Yes | The command to run. The image's entry point is not used. |
 | `args`, `workingDir` | No | As for a container. |
 | `source` | No | A script, saved to a file whose path is the command's last argument, as for a `script` template. |
@@ -107,13 +108,13 @@ A declared output path must be absolute, and must not hold the actor's task dire
 
 | Strategy | Keyed actors at completion |
 |---|---|
-| `OnWorkflowCompletion` (default) | Deleted. |
+| `OnWorkflowCompletion` (default) | Deleted, without a snapshot of what the last step left. |
 | `Retain` | Suspended, so they use storage only, and released: `status.actors` records them as `Released`, and the workflow controller never touches them again. |
 
 An actor without a key is deleted when its step ends, whatever the strategy.
 A workflow is not deleted until its actors are deleted or released: the workflow controller adds the `workflows.argoproj.io/actors` finalizer and removes it once it is done with them.
-If Agent Substrate is unreachable or answers a deletion with an error worth retrying, the finalizer stays, and the workflow controller logs a warning and tries again later.
-If Agent Substrate refuses a deletion, `actors` is removed from the configuration, or the workflow's namespace is now mapped to another atespace than the one its actors were created in, the finalizer stays and the workflow also gets an `ActorCleanupBlocked` Warning event.
+If Agent Substrate is unreachable or answers a deletion with an error worth retrying, the finalizer stays, and the workflow controller logs a warning and tries again later, every 30 seconds while Agent Substrate is unreachable.
+If Agent Substrate refuses a deletion, `actors` is removed from the configuration, the workflow's namespace is now mapped to another atespace than the one its actors were created in, or the workflow's spec cannot be resolved, for example because the configuration now requires a `workflowTemplateRef` that the workflow does not have, the finalizer stays and the workflow also gets an `ActorCleanupBlocked` Warning event.
 
 To give up on the actors, annotate the workflow:
 
@@ -189,6 +190,9 @@ spec:
       image: golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
       command: [sh]
       source: |
+        set -e
+        # git does not read SSL_CERT_FILE, which holds the egress gateway's CA.
+        export GIT_SSL_CAINFO="$SSL_CERT_FILE"
         git clone --depth 1 --branch v1.9.3 https://github.com/sirupsen/logrus /work/src
         cd /work/src
         go get github.com/stretchr/testify@v1.9.0 && go mod tidy
@@ -201,7 +205,9 @@ spec:
       workingDir: /work/src
       command: [sh]
       source: |
-        go test ./... && git commit -am "upgrade testify"
+        set -e
+        go test ./...
+        git -c user.name=argo -c user.email=argo@example.com commit -am "upgrade testify"
 ```
 
 The actor is suspended while the workflow waits at `approve`, and resumed for `implement`, which finds the uncommitted change and the module cache that `plan` left.
@@ -213,7 +219,7 @@ The other examples are runnable too:
 * [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml) runs code in an actor that can reach only a host that [`actors.substrate.egress`](#configuring-agent-substrate) allows.
 * [`actor-agent.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-agent.yaml) asks a model for a draft, waits for a person's feedback, then revises in the same conversation, with the API key kept out of the actor.
 
-Actors reach no host outside the cluster unless `actors.substrate.egress` allows it, so each example that needs some lists them at its top.
+Actors reach no host outside the cluster except the endpoint of the workflow's artifact repository and the hosts in `actors.substrate.egress`, so each example that needs some of those lists them at its top.
 
 With an agent in the image, the same patterns run an agent instead of a script.
 In these snippets `my-org/...` stands for your own images.
@@ -240,7 +246,7 @@ An agent studies a codebase once, then forks into copies that each try a differe
   actor:
     key: repo
     image: my-org/coding-agent@sha256:<digest>
-    command: [sh, -c, "git clone https://github.com/my-org/app /work/repo && agent ask 'Study /work/repo and its failing test.'"]
+    command: [sh, -c, "GIT_SSL_CAINFO=$SSL_CERT_FILE git clone https://github.com/my-org/app /work/repo && agent ask 'Study /work/repo and its failing test.'"]
 - name: attempt
   inputs:
     parameters:
@@ -252,18 +258,22 @@ An agent studies a codebase once, then forks into copies that each try a differe
 
 ## Retries
 
-A retried actor step restarts from a checkpoint.
-Before the first attempt of a step with a `retryStrategy`, its actor is checkpointed, and each failed attempt reverts the actor to that checkpoint before the next attempt.
+A retried actor step restarts from the state its actor had before the first attempt.
+If a step with a `retryStrategy` runs in an existing keyed actor, the actor is checkpointed before the first attempt, and each failed attempt reverts the actor to that checkpoint before the next attempt.
 After the last failed attempt the actor is left reverted.
-If the step created the key's actor, the actor is deleted instead, and the key reads as never created: a later step on that key without `image` fails, and one with `image` creates the actor again.
+A step without `key` has no checkpoint: each attempt gets a new actor.
+If the step created its key's actor, that actor has no checkpoint either: it is deleted after each failed attempt, and the next attempt creates it again.
+After the last failed attempt the key reads as never created: a later step on that key without `image` fails, and one with `image` creates the actor again.
 `retryStrategy` decides whether and when there is another attempt, as for pods, including `limit: 0`.
 
 The next attempt starts once the workflow controller has removed the failed attempt's task from the `WorkflowTaskSet`.
 If it can't, the node stays `Pending` with a message that starts `waiting for the previous attempt's task to leave the task set`, and the controller tries again every two seconds.
 The message ends with the error if it needs fixing, such as a controller role of your own without `patch` on `workflowtasksets/status`.
+If `actors` is removed from the configuration, or the namespace is no longer mapped to the actor's atespace, before the actor is restored, the step ends without another attempt and its message says why.
 
 An actor that dies while its step runs, for example out of memory, is a crash: the node errors with `actor crashed: <reason>`.
-The default `retryPolicy`, `OnFailure`, does not retry an error; set `retryPolicy: Always` or `OnError` to retry after a crash.
+Without an `expression`, the default `retryPolicy` is `OnFailure`, which does not retry an error; set `retryPolicy: Always` or `OnError` to retry after a crash.
+With an `expression`, the default is `Always`, so the `expression` decides.
 
 A step without a `retryStrategy` has no checkpoint.
 A later step on the same key, through `depends: x.Failed`, `continueOn` or an exit handler, sees the actor as the failure left it.
@@ -274,23 +284,25 @@ A later step on the same key, through `depends: x.Failed`, `continueOn` or an ex
 Every field that reaches an actor step either works as for a pod, has a documented actor meaning, or is refused with a message naming it.
 Most refusals are at submit.
 Some come later: what depends on the `actors` configuration when the workflow starts (see below), a non-S3 artifact repository at the workflow's first reconcile, and S3 settings argo-agent cannot sign URLs for when it hands the step out, which errors the node.
-No field is accepted and then ignored.
 
 | Field | Actor step |
 |---|---|
 | `inputs.parameters`, `outputs.parameters` (`valueFrom.path`), `outputs.result`, `outputs.exitCode`, `synchronization`, `metrics`, `pendingTimeout` | As for a pod. |
-| `inputs.artifacts`, `outputs.artifacts`, `archiveLocation` | S3 by pre-signed URL, so no credential enters the actor, and raw input artifacts, whose data is in the workflow. A literal location of another kind, including a raw output, is refused at submit, and an artifact repository of another kind at the workflow's first reconcile. S3 settings a pre-signed URL cannot honour (see [Limitations](#limitations)) error the node when argo-agent hands the step out. |
+| `inputs.artifacts`, `outputs.artifacts`, `archiveLocation` | S3 by pre-signed URL, so no credential enters the actor, and raw input artifacts, whose data is in the workflow. A literal location of another kind, including a raw output, is refused at submit, and an artifact repository of another kind at the workflow's first reconcile. An S3 endpoint that is neither the artifact repository's nor a host in `actors.substrate.egress` is refused, and S3 settings a pre-signed URL cannot honour (see [Limitations](#limitations)) error the node when argo-agent hands the step out. |
 | `archiveLogs` on the template, in `spec`, or in the artifact repository | As for a pod: the step's log is archived as its `main-logs` artifact, S3 only, by pre-signed URL. |
 | `timeout`, `activeDeadlineSeconds`, `spec.activeDeadlineSeconds`, `retryStrategy.backoff.maxDuration` | The earliest is sent with the step as one deadline. The step's processes are stopped at the deadline, and killed 30 seconds later. Time spent `Pending` counts towards `timeout`. |
-| `retryStrategy` | As for a pod, except `affinity`, which is refused. Each retry restarts from a checkpoint. |
+| `retryStrategy` | As for a pod, except `affinity`, which is refused. Each retry restarts from the state before the first attempt (see [Retries](#retries)). |
 | `argo stop`, `argo terminate`, `spec.shutdown` | As for a pod, the node fails at once and the workflow completes. `argo stop` interrupts actor steps other than exit handlers, and `argo terminate` all of them. The actor stays busy until its step stops, at most 60 seconds, before a later step, such as an exit handler, runs in it. |
-| `spec.parallelism` | An actor step counts once argo-agent hands it to its actor. |
+| `spec.parallelism` | An actor step counts from when its actor is created or claimed for it, so `parallelism` bounds the running actors. |
 | Template `parallelism` on steps and DAG templates | An actor step counts while its node is `Pending` or `Running`, as a pod step does. |
 | `daemon`, `sidecars`, `initContainers`, `volumes`, `podSpecPatch`, `nodeSelector`, `affinity`, `tolerations`, `securityContext`, `serviceAccountName`, `executor`, `metadata` and the other pod fields of the template | Refused: an actor has no pod. |
 | `automountServiceAccountToken` | Only `false`: no token enters the actor. |
 | `memoize` | Refused. |
 | `spec.templateDefaults.actor` | Refused: set actor fields on each template. In the controller's `workflowDefaults` it is ignored, with an error in the controller log and a Warning event on its ConfigMap. |
+| Pod fields of `spec.templateDefaults`, or of `templateDefaults` in the controller's `workflowDefaults`, for example `nodeSelector` | Skipped for actor templates: they apply to the workflow's other templates. |
 | Pod fields of the workflow spec, for example `spec.nodeSelector` or `spec.podGC` | Apply to pod steps and to the workflow's argo-agent pod only. |
+
+An actor step's `resourcesDuration` is calculated from its actor's size: see [Resource Duration](resource-duration.md#actor-steps).
 
 `argo lint` runs the checks that need no configuration.
 The checks against the `actors` configuration, that the namespace is mapped to an atespace, that `resources` are within the namespace's `actors.limits`, and that the `workflows.argoproj.io/actor-pool` annotation names a worker pool the namespace may pick, run in the workflow controller when the workflow starts, and fail the workflow.
@@ -370,7 +382,7 @@ Every key is described in the [`workflow-controller-configmap` reference](workfl
    By default each namespace's actors live in the atespace of the same name; see [Atespaces](#atespaces) to map them otherwise.
    Don't share an atespace with another user of the same Agent Substrate: Agent Substrate does not isolate the actors of one atespace from each other.
    Never reuse the name of a deleted atespace.
-   The namespaces need no manifest of their own: the workflow controller creates the headless Service `argo-agents` in each namespace itself, with `create` on Services from its install manifest; without that permission, actor steps fail and say so.
+   The namespaces need no manifest of their own: the workflow controller creates the headless Service `argo-agents` in each namespace itself, with `get` and `create` on Services from its install manifest; without those permissions, actor steps fail and say so.
 3. Label the workflow controller's namespace `ate.dev/api-access=true`, so that Agent Substrate admits the controller to its control API.
 4. Give the workflow controller Deployment a projected ServiceAccount token with audience `api.ate-system.svc`, and the trust bundle of Agent Substrate's control API, as a projected `ClusterTrustBundle` of signer `servicedns.podcert.ate.dev/identity` with the label `podcert.ate.dev/canarying: live`.
    The workflow controller also gives argo-agent pods the issuer's trust bundle this way.
@@ -400,6 +412,12 @@ Every key is described in the [`workflow-controller-configmap` reference](workfl
     The workflow controller applies a changed `actors` key without a restart.
     A changed key that parses but cannot be used is not applied: the controller keeps the last good one, logs an error, and records a Warning event on its ConfigMap.
     A changed key that does not parse, for example with an unknown key, stops the workflow controller, as for any other key.
+
+### Upgrading Argo Workflows
+
+When you upgrade Argo Workflows from a version without actor templates, update its CRDs before the workflow controller, or together with it.
+Helm does not update the CRDs in a chart's `crds` directory on `helm upgrade`, so apply them yourself if your chart keeps them there.
+With older CRDs, the Kubernetes API server drops the fields it does not know, such as a WorkflowTaskSet's `spec.actorDispatch`, without which argo-agent hands no step to an actor.
 
 ### Upgrading Agent Substrate
 
@@ -470,18 +488,23 @@ spec:
       workflows.argoproj.io/actor-pool: gpu
     actor:
       image: python:3.13@sha256:<digest>
-      source: ...
+      command: [python3]
+      source: print("training")
 ```
 
 A pool that is not in `workerPools`, or that the workflow's namespace may not pick, fails the workflow when it starts, or, if the annotation is templated, the step that would create the actor.
 An actor stays on the worker pool it was created on: the annotation of a later step on its `key` changes nothing, and a fork runs where its source's template says.
 
-RBAC:
+### RBAC
 
 * The workflow controller needs `get` and `create` on Services in the workflow namespaces, to create the `argo-agents` Service, and `create` on Events in the workflow namespaces and in its own namespace, which the install manifests grant.
-* argo-agent runs as the workflow's ServiceAccount, which needs the [agent role](https://github.com/argoproj/argo-workflows/blob/main/manifests/quick-start/base/agent-role.yaml): `get` on WorkflowTaskSets, `create`, `get`, `list`, `watch` and `patch` on WorkflowTaskResults, and `get` on the Secret that holds the artifact repository's S3 access keys.
-* To reach hosts outside the cluster, for example a model's API, list them in `actors.substrate.egress`.
-  Agent Substrate's credential provider needs `get` on the Secrets those rules name, and a grant from each atespace to the namespaces whose Secrets it may read; without it every such request fails with `PermissionDenied`.
+  It also needs `patch` on `workflowtasksets/status`, which they grant too: without it, a finished task is not removed from its WorkflowTaskSet, and a retry stays `Pending`.
+* argo-agent runs as the workflow's ServiceAccount, which needs the [agent role](https://github.com/argoproj/argo-workflows/blob/main/manifests/quick-start/base/agent-role.yaml): `get`, `list` and `watch` on WorkflowTaskSets, `create`, `get`, `list`, `watch` and `patch` on WorkflowTaskResults, and `get` on the Secret that holds the artifact repository's S3 access keys.
+
+### Egress
+
+To let actors reach hosts outside the cluster other than the artifact repository's endpoint, for example a model's API, list them in `actors.substrate.egress`.
+Agent Substrate's credential provider needs `get` on the Secrets those rules name, and a grant from each atespace to the namespaces whose Secrets it may read; without it every such request fails with `PermissionDenied`.
 
 An egress rule's `credential` puts a key of a Secret in the workflow's namespace in a request header on its way out, so the credential never enters the actor:
 
@@ -509,6 +532,8 @@ The gateway intercepts the TLS connections that egress rules allow, so programs 
 `SSL_CERT_FILE` points at a bundle that holds it and the public ones, which Go, Python's standard library and OpenSSL's defaults read.
 Programs that don't read it need their own setting, for example `GIT_SSL_CAINFO="$SSL_CERT_FILE"` for git, `REQUESTS_CA_BUNDLE` for Python's `requests`, or `NODE_EXTRA_CA_CERTS` for Node.js.
 
+### Requeue time
+
 An actor step learns it has finished from its WorkflowTaskResult.
 Set the [`COMPLETED_REQUEUE_TIME_MS`](environment-variables.md#completed_requeue_time_ms) environment variable on the workflow controller, so the workflow moves on soon after a step finishes instead of at its next requeue, up to `DEFAULT_REQUEUE_TIME` (10 seconds) later.
 
@@ -518,10 +543,14 @@ Artifacts:
 
 * S3 only, with access keys in a Secret that the workflow's ServiceAccount can read, apart from raw input artifacts, which need no artifact repository.
   IRSA, workload identity, `useSDKCreds`, `roleARN`, `caSecret`, encryption, `createBucketIfNotPresent`, and `archive: none` (directory) artifacts error the node when argo-agent hands the step out, since a pre-signed URL is one object.
+* An actor reaches only the S3 endpoint of the workflow's artifact repository, at the same host and port, and the hosts in `actors.substrate.egress`: an artifact with any other S3 endpoint is refused.
+  An S3 host listed in `actors.substrate.egress`, which can be the artifact repository's, is reached through the egress gateway's HTTPS rule: on port 443 only, without `insecure: true`, and not if the rule puts a credential in the `Authorization` header.
+  An artifact at the artifact repository's endpoint must have the same `insecure` setting as the repository.
 * An S3 store needs `endpoint`, as for pods: an artifact repository without one errors the workflow at its first reconcile, and an S3 location without one errors the node when argo-agent hands the step out.
   For AWS, set the regional endpoint of the bucket's region, `s3.<region>.amazonaws.com`, or a FIPS or PrivateLink endpoint.
-  argo-agent signs each URL for the bucket's regional host, and the actor's egress rule admits only the endpoint's host.
+  argo-agent signs each URL for the bucket's regional host, and the artifact repository's egress rule admits only its endpoint's host.
   So the global `s3.amazonaws.com`, `s3-external-1.amazonaws.com`, `s3-<region>.amazonaws.com`, `s3.dualstack.<region>.amazonaws.com`, and another region's endpoint are refused, as a missing endpoint is.
+  So is an AWS endpoint with a port other than its scheme's default.
   A region that argo-agent's S3 client does not know, such as a China region, errors the node when argo-agent hands the step out.
 * At most 5GB per output artifact.
 * Outputs are signed when the step is handed out, so a step that runs longer than `actors.signedURLLifetime` (default 6h) or its deadline cannot save its outputs.
@@ -533,7 +562,7 @@ Artifacts:
 Egress and security:
 
 * An actor's egress is fixed when it first runs; a later step cannot add a host or an artifact store.
-* Egress rules are HTTPS on port 443, with an optional credential from a Secret in a header.
+* The rules of `actors.substrate.egress` are HTTPS on port 443, with an optional credential from a Secret in a header.
 * The gateway to argo-agent hop is plain HTTP.
 * Worker selectors are the only placement Agent Substrate offers: there are no node selectors, tolerations or affinity for actors.
 * Any pod creator in a mapped namespace can pose as an argo-agent: the namespace is the tenant boundary.
@@ -546,7 +575,7 @@ Ordering, retries and forks:
 * A step's declared output paths are cleared before it runs, including a file from the image and a directory with everything an earlier step put in it.
 * A step that reuses a key, unordered with an earlier fork of that key, is not refused: what the fork copied depends on timing.
   A retried fork copies its source as it is when the retry starts.
-* A retry always restarts from the checkpoint.
+* A retry always restarts from the state before the first attempt.
   A step with a `retryStrategy` that runs in an existing keyed actor pays for a checkpoint even when no attempt fails.
 * A step that runs after a failed step on the same key sees the actor as the failure left it.
 * `argo retry` and `argo resubmit --memoized` refuse to run a step with `key` or `forkFrom` again.
@@ -555,7 +584,7 @@ Ordering, retries and forks:
 Released actors (`actorGC` `Retain`):
 
 * Nothing deletes a released actor: delete it through Agent Substrate when you are done with it.
-* Released actors are not counted against `actors.limits`, and their snapshots take storage until they are deleted.
+* Nothing limits how many released actors there are, and their snapshots take storage until they are deleted.
 * No other workflow can reuse a released actor: its egress is fixed when it first ran, and its identity names the workflow that created it.
 * A released actor created by a fork keeps the Agent Substrate tag it was forked from; delete the tag after the actor.
 
@@ -580,5 +609,5 @@ Scale:
 
 Install:
 
-* The workflow controller needs `create` on Services, to create the headless Service `argo-agents` in each namespace that runs actor steps.
+* The workflow controller needs `get` and `create` on Services, to create the headless Service `argo-agents` in each namespace that runs actor steps, and `patch` on `workflowtasksets/status`.
 * A CronWorkflow with actor steps is accepted when no runtime is configured; each run then fails.

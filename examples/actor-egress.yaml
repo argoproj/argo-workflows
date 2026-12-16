@@ -1,4 +1,4 @@
-# Runs untrusted code in an actor whose only way out is the hosts the cluster
+# Runs untrusted code in an actor that can reach only the hosts the cluster
 # administrator allows. The code reads a package's metadata from pypi.org,
 # which the workflow controller's ConfigMap allows with:
 #
@@ -7,7 +7,8 @@
 #       egress:
 #       - host: pypi.org
 #
-# No other host is reachable, and no credential is inside the actor. Needs
+# No other host outside the cluster is reachable, except the endpoint of the
+# workflow's artifact repository, and no credential is inside the actor. Needs
 # Agent Substrate: see https://argo-workflows.readthedocs.io/en/latest/actor-template/
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow

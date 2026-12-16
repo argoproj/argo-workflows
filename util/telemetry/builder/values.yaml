@@ -741,7 +741,7 @@ spans:
     description: Run one task's whole flow in a worker process
     root: true
     extendedDescription: |
-      Workflows never emits this span, because no command runs a worker.
+      The executor emits this span once for each task, in a hot worker pool's worker or in an Agent Substrate actor.
     attributes:
       - name: WorkflowName
       - name: WorkflowNamespace
