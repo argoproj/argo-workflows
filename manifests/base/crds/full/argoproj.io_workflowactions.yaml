@@ -63,6 +63,7 @@ spec:
                 - Stop
                 - Terminate
                 - Set
+                - Retry
                 type: string
               resume:
                 description: 'Resume parameters, only for action: Resume'
@@ -82,6 +83,26 @@ spec:
                 - message: outputParameters requires a nodeFieldSelector
                   rule: '!has(self.outputParameters) || (has(self.nodeFieldSelector)
                     && size(self.nodeFieldSelector) > 0)'
+              retry:
+                description: |-
+                  Retry parameters, only for action: Retry. Retrying a Workflow that exists only in the archive
+                  requires workflowRef.uid.
+                properties:
+                  nodeFieldSelector:
+                    description: NodeFieldSelector selects the nodes to re-run. It
+                      has no effect without restartSuccessful.
+                    type: string
+                  parameters:
+                    additionalProperties:
+                      type: string
+                    description: Parameters overrides the Workflow's arguments, by
+                      parameter name
+                    type: object
+                  restartSuccessful:
+                    description: RestartSuccessful also re-runs the successful nodes
+                      selected by nodeFieldSelector
+                    type: boolean
+                type: object
               set:
                 description: 'Set parameters, required for action: Set'
                 properties:
@@ -160,6 +181,8 @@ spec:
               rule: '!has(self.set) || self.action == ''Set'''
             - message: 'action: Set requires set parameters'
               rule: self.action != 'Set' || has(self.set)
+            - message: 'retry parameters require action: Retry'
+              rule: '!has(self.retry) || self.action == ''Retry'''
           status:
             description: WorkflowActionStatus is the observed outcome of the action
             properties:
@@ -178,6 +201,21 @@ spec:
               reason:
                 description: Reason is a machine-readable reason for a Failed phase
                 type: string
+              resultingWorkflow:
+                description: ResultingWorkflow is the Workflow a Retry recreated from
+                  the archive
+                properties:
+                  name:
+                    description: Name of the target Workflow in the same namespace
+                    type: string
+                  uid:
+                    description: |-
+                      UID optionally pins the target across name reuse: when set, the action fails if the named
+                      workflow's UID differs. Leave empty to target whichever workflow currently holds the name.
+                    type: string
+                required:
+                - name
+                type: object
             type: object
         required:
         - metadata

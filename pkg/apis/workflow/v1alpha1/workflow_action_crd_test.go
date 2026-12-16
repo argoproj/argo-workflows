@@ -14,9 +14,9 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
-// TestWorkflowActionSetCRDValidation checks the Set action's validation rules in the generated CRD,
+// TestWorkflowActionCRDValidation checks the Set and Retry actions' validation rules in the generated CRD,
 // which the API server applies when a WorkflowAction is created.
-func TestWorkflowActionSetCRDValidation(t *testing.T) {
+func TestWorkflowActionCRDValidation(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	crds, err := loadCRDs(ctx, filepath.Join(repoRoot, "manifests", "base", "crds", "full"))
 	require.NoError(t, err)
@@ -36,6 +36,11 @@ func TestWorkflowActionSetCRDValidation(t *testing.T) {
 		"NothingToSet":          {spec: "{action: Set, set: {nodeFieldSelector: displayName=approve}}", wantErr: "set requires at least one of phase, message or outputParameters"},
 		"EmptyMessage":          {spec: "{action: Set, set: {nodeFieldSelector: displayName=approve, message: ''}}", wantErr: "set requires at least one of phase, message or outputParameters"},
 		"EmptyOutputParameters": {spec: "{action: Set, set: {nodeFieldSelector: displayName=approve, outputParameters: {}}}", wantErr: "set requires at least one of phase, message or outputParameters"},
+		"ValidRetry":            {spec: "{action: Retry}"},
+		"ValidRetryParameters":  {spec: "{action: Retry, retry: {restartSuccessful: true, nodeFieldSelector: id=1, parameters: {a: b}}}"},
+		// the selector is ignored without restartSuccessful, as it always has been
+		"ValidRetrySelectorOnly": {spec: "{action: Retry, retry: {nodeFieldSelector: id=1}}"},
+		"RetryParametersOnStop":  {spec: "{action: Stop, retry: {restartSuccessful: true}}", wantErr: "retry parameters require action: Retry"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var spec map[string]any
