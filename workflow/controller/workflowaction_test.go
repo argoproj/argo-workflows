@@ -56,7 +56,12 @@ func newTestAction(name, wfName string, action wfv1.WorkflowActionType, opts ...
 
 func getTestAction(t *testing.T, wfc *WorkflowController, name string) *wfv1.WorkflowAction {
 	t.Helper()
-	ctx := logging.TestContext(t.Context())
+	return storedAction(logging.TestContext(t.Context()), t, wfc, name)
+}
+
+// storedAction is getTestAction for where there is a context to pass.
+func storedAction(ctx context.Context, t *testing.T, wfc *WorkflowController, name string) *wfv1.WorkflowAction {
+	t.Helper()
 	a, err := wfc.wfclientset.ArgoprojV1alpha1().WorkflowActions("argo").Get(ctx, name, metav1.GetOptions{})
 	require.NoError(t, err)
 	return a
@@ -1721,7 +1726,7 @@ func TestRecordActionOutcomeSkipsReplacement(t *testing.T) {
 	defer cancel()
 
 	evaluated := newTestAction("same-name", "suspend", wfv1.ActionTypeSuspend)
-	wfc.recordActionOutcome(ctx, evaluated, wfv1.WorkflowActionSucceeded, "", "")
+	wfc.recordActionOutcome(ctx, evaluated, wfv1.WorkflowActionSucceeded, "", "", nil)
 
 	a := getTestAction(t, wfc, "same-name")
 	assert.Equal(t, types.UID("uid-replacement"), a.UID)
@@ -2055,7 +2060,7 @@ func TestActionReconciliationSetInvalid(t *testing.T) {
 }
 
 // An action recorded in a workflow's appliedActions took effect on that workflow, whatever UID it
-// names: a Retry that recreated an archived workflow names the archived one's UID, not the new one.
+// names, so it is neither failed for the mismatch nor applied again.
 func TestAppliedActionSucceedsDespiteUIDMismatch(t *testing.T) {
 	setup := func(t *testing.T) (context.Context, *WorkflowController, *wfv1.Workflow) {
 		t.Helper()

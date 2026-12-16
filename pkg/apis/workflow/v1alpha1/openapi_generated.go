@@ -5865,14 +5865,14 @@ func schema_pkg_apis_workflow_v1alpha1_RetryAction(ref common.ReferenceCallback)
 				Properties: map[string]spec.Schema{
 					"restartSuccessful": {
 						SchemaProps: spec.SchemaProps{
-							Description: "RestartSuccessful also re-runs the successful nodes selected by nodeFieldSelector",
+							Description: "RestartSuccessful also re-runs the successful nodes selected by nodeFieldSelector, which it requires",
 							Type:        []string{"boolean"},
 							Format:      "",
 						},
 					},
 					"nodeFieldSelector": {
 						SchemaProps: spec.SchemaProps{
-							Description: "NodeFieldSelector selects the nodes to re-run. It has no effect without restartSuccessful.",
+							Description: "NodeFieldSelector selects the successful nodes to re-run. It requires restartSuccessful.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -5890,6 +5890,13 @@ func schema_pkg_apis_workflow_v1alpha1_RetryAction(ref common.ReferenceCallback)
 									},
 								},
 							},
+						},
+					},
+					"archived": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Archived retries a Workflow that is no longer in the cluster, by recreating it from the archive. It requires workflowRef.uid, the UID of the archived Workflow.",
+							Type:        []string{"boolean"},
+							Format:      "",
 						},
 					},
 				},
@@ -8516,7 +8523,7 @@ func schema_pkg_apis_workflow_v1alpha1_WorkflowActionSpec(ref common.ReferenceCa
 					},
 					"retry": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Retry parameters, only for action: Retry. Retrying a Workflow that exists only in the archive requires workflowRef.uid.",
+							Description: "Retry parameters, only for action: Retry",
 							Ref:         ref("github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.RetryAction"),
 						},
 					},

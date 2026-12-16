@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/tools/cache"
@@ -255,4 +256,39 @@ func TestGetTTLStrategy(t *testing.T) {
 		ttl = wf1.GetTTLStrategy()
 		assert.Nil(t, ttl)
 	})
+}
+
+// A Retry that waits leaves the workflow completed until it is applied.
+func TestDeleteWorkflowWithPendingRetry(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	controller := newTTLController(t)
+	wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: failed
+  namespace: argo
+  labels:
+    workflows.argoproj.io/completed: "true"
+status:
+  phase: Failed
+`)
+	_, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
+	require.NoError(t, err)
+	un, err := util.ToUnstructured(wf)
+	require.NoError(t, err)
+	require.NoError(t, controller.wfInformer.GetStore().Add(un))
+	key := wf.Namespace + "/" + wf.Name
+	retryPending := true
+	controller.retryPending = func(k string) bool { return k == key && retryPending }
+
+	require.NoError(t, controller.deleteWorkflow(ctx, key))
+	_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err, "kept for its retry")
+
+	// the retry failed, so the workflow is still completed
+	retryPending = false
+	require.NoError(t, controller.deleteWorkflow(ctx, key))
+	_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	assert.True(t, apierr.IsNotFound(err))
 }
