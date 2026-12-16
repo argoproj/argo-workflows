@@ -31,6 +31,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/config"
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	typedwfv1 "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/typed/workflow/v1alpha1"
 	intstrutil "github.com/argoproj/argo-workflows/v4/util/intstr"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/strftime"
@@ -2051,6 +2052,30 @@ spec:
 	assert.Equal(t, "say-hello", tmpl.Name)
 }
 
+func TestGetNodeTemplateUsesInheritedScope(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	local := wfv1.Template{Name: "main", Daemon: new(true)}
+	stored := wfv1.Template{Name: "main", Daemon: new(false)}
+	wf := &wfv1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "inherited-scope", Namespace: "default"},
+		Spec:       wfv1.WorkflowSpec{Templates: []wfv1.Template{local}},
+		Status:     wfv1.WorkflowStatus{StoredTemplates: map[string]wfv1.Template{"namespaced/source/main": stored}},
+	}
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	node := &wfv1.NodeStatus{TemplateName: "main", TemplateScope: "namespaced/source"}
+
+	tmpl, err := woc.GetNodeTemplate(ctx, node)
+	require.NoError(t, err)
+	require.Equal(t, &stored, tmpl)
+
+	delete(woc.wf.Status.StoredTemplates, "namespaced/source/main")
+	tmpl, err = woc.GetNodeTemplate(ctx, node)
+	require.NoError(t, err)
+	require.Nil(t, tmpl)
+}
+
 // TestAssessNodeStatusWithTemplateRefUsesStoredTemplates verifies that assessNodeStatus
 // correctly resolves the phase from the pod when a cross-CWT templateRef node's template
 // has been removed from the CWT after pod creation. The node must not be marked Error.
@@ -2467,6 +2492,32 @@ func TestSidecarResourceLimits(t *testing.T) {
 	assert.Len(t, waitCtr.Resources.Requests, 2)
 }
 
+// editWorkflow fetches a stored workflow, applies edit to it (as the controller's WorkflowAction
+// drain does to the in-memory workflow) and writes it back.
+func editWorkflow(ctx context.Context, wfcset typedwfv1.WorkflowInterface, name string, edit func(wf *wfv1.Workflow) error) error {
+	wf, err := wfcset.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if editErr := edit(wf); editErr != nil {
+		return editErr
+	}
+	_, err = wfcset.Update(ctx, wf, metav1.UpdateOptions{})
+	return err
+}
+
+func resumeWorkflow(ctx context.Context, wfcset typedwfv1.WorkflowInterface, name, nodeFieldSelector string) error {
+	return editWorkflow(ctx, wfcset, name, func(wf *wfv1.Workflow) error {
+		var err error
+		if nodeFieldSelector != "" {
+			_, err = util.ApplySuspendedNodeSetOperation(ctx, wf, nodeFieldSelector, util.SetOperationValues{Phase: wfv1.NodeSucceeded})
+		} else {
+			_, err = util.ApplyResume(ctx, wf, "")
+		}
+		return err
+	})
+}
+
 // TestSuspendResume tests the suspend and resume feature
 func TestSuspendResume(t *testing.T) {
 	wf := wfv1.MustUnmarshalWorkflow(stepsTemplateParallelismLimit)
@@ -2476,7 +2527,10 @@ func TestSuspendResume(t *testing.T) {
 
 	// suspend the workflow
 	ctx := logging.TestContext(t.Context())
-	err := util.SuspendWorkflow(ctx, wfcset, wf.Name)
+	err := editWorkflow(ctx, wfcset, wf.Name, func(wf *wfv1.Workflow) error {
+		wf.Spec.Suspend = new(true)
+		return nil
+	})
 	require.NoError(t, err)
 	wf, err = wfcset.Get(ctx, wf.Name, metav1.GetOptions{})
 	require.NoError(t, err)
@@ -2490,7 +2544,7 @@ func TestSuspendResume(t *testing.T) {
 	assert.Empty(t, pods.Items)
 
 	// resume the workflow and operate again. two pods should be able to be scheduled
-	err = util.ResumeWorkflow(ctx, wfcset, controller.hydrator, wf.Name, "")
+	err = resumeWorkflow(ctx, wfcset, wf.Name, "")
 	require.NoError(t, err)
 	wf, err = wfcset.Get(ctx, wf.Name, metav1.GetOptions{})
 	require.NoError(t, err)
@@ -2869,7 +2923,7 @@ func TestSuspendTemplate(t *testing.T) {
 	assert.Empty(t, pods.Items)
 
 	// resume the workflow. verify resume workflow edits nodestatus correctly
-	err = util.ResumeWorkflow(ctx, wfcset, controller.hydrator, wf.Name, "")
+	err = resumeWorkflow(ctx, wfcset, wf.Name, "")
 	require.NoError(t, err)
 	wf, err = wfcset.Get(ctx, wf.Name, metav1.GetOptions{})
 	require.NoError(t, err)
@@ -2907,7 +2961,10 @@ func TestSuspendTemplateWithFailedResume(t *testing.T) {
 	assert.Empty(t, pods.Items)
 
 	// resume the workflow. verify resume workflow edits nodestatus correctly
-	err = util.StopWorkflow(ctx, wfcset, controller.hydrator, wf.Name, "inputs.parameters.param1.value=value1", "Step failed!")
+	err = editWorkflow(ctx, wfcset, wf.Name, func(wf *wfv1.Workflow) error {
+		_, applyErr := util.ApplySuspendedNodeSetOperation(ctx, wf, "inputs.parameters.param1.value=value1", util.SetOperationValues{Phase: wfv1.NodeFailed, Message: "Step failed!"})
+		return applyErr
+	})
 	require.NoError(t, err)
 	wf, err = wfcset.Get(ctx, wf.Name, metav1.GetOptions{})
 	require.NoError(t, err)
@@ -2946,7 +3003,7 @@ func TestSuspendTemplateWithFilteredResume(t *testing.T) {
 	assert.Empty(t, pods.Items)
 
 	// resume the workflow, but with non-matching selector
-	err = util.ResumeWorkflow(ctx, wfcset, controller.hydrator, wf.Name, "inputs.paramaters.param1.value=value2")
+	err = resumeWorkflow(ctx, wfcset, wf.Name, "inputs.paramaters.param1.value=value2")
 	require.Error(t, err)
 
 	// operate the workflow. nothing should have happened
@@ -2958,7 +3015,7 @@ func TestSuspendTemplateWithFilteredResume(t *testing.T) {
 	assert.True(t, util.IsWorkflowSuspended(wf))
 
 	// resume the workflow, but with matching selector
-	err = util.ResumeWorkflow(ctx, wfcset, controller.hydrator, wf.Name, "inputs.parameters.param1.value=value1")
+	err = resumeWorkflow(ctx, wfcset, wf.Name, "inputs.parameters.param1.value=value1")
 	require.NoError(t, err)
 	wf, err = wfcset.Get(ctx, wf.Name, metav1.GetOptions{})
 	require.NoError(t, err)
@@ -3782,6 +3839,26 @@ spec:
 			assert.ElementsMatch(t, want, getEventsWithoutAnnotations(controller, len(want)))
 		})
 	}
+}
+
+// A node message is user-controlled text, so a '%' in it must reach the event
+// unchanged rather than being read as a format verb.
+func TestRecordNodePhaseEventMessageWithPercent(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := &wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{Name: "percent"}}
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.recordNodePhaseEvent(ctx, &wfv1.NodeStatus{
+		ID:      "percent",
+		Name:    "percent",
+		Type:    wfv1.NodeTypePod,
+		Phase:   wfv1.NodeFailed,
+		Message: "disk 100% full: %d %s",
+	})
+	assert.Equal(t,
+		[]string{"Warning WorkflowNodeFailed Failed node percent: disk 100% full: %d %s"},
+		getEventsWithoutAnnotations(controller, 1))
 }
 
 func getEventsWithoutAnnotations(controller *WorkflowController, num int) []string {
@@ -6475,6 +6552,23 @@ func TestBuildRetryStrategyLocalScope(t *testing.T) {
 	assert.Equal(t, "Error (exit code 1)", localScope[varkeys.RetriesLastMessage.Template()])
 }
 
+// An older controller counted a retried hook as an attempt, so it can have
+// saved attempts (0) and (2). retries must be 2, the last attempt's number.
+func TestBuildRetryStrategyLocalScopeLegacyGap(t *testing.T) {
+	const step = "wf[0].step"
+	nodes := wfv1.Nodes{
+		"step": {ID: "step", Name: step, Type: wfv1.NodeTypeRetry, Children: []string{"a0", "hook", "a2"}},
+		"a0":   {ID: "a0", Name: step + "(0)", Type: wfv1.NodeTypePod, Phase: wfv1.NodeFailed, NodeFlag: &wfv1.NodeFlag{Retried: true}},
+		"hook": {ID: "hook", Name: step + ".hooks.running", Type: wfv1.NodeTypeRetry, Phase: wfv1.NodeFailed, NodeFlag: &wfv1.NodeFlag{Hooked: true, Retried: true}},
+		"a2":   {ID: "a2", Name: step + "(2)", Type: wfv1.NodeTypePod, Phase: wfv1.NodeFailed, NodeFlag: &wfv1.NodeFlag{Retried: true}},
+	}
+	retryNode := nodes["step"]
+
+	localScope := buildRetryStrategyLocalScope(&retryNode, nodes)
+
+	assert.Equal(t, "2", localScope[varkeys.Retries.Template()])
+}
+
 // TestOperatorRetryExpressionError tests that retryStrategy.expression works when the last node Errored.
 // The expression says retry "true" and as the policy is not specified
 // we are proving that the policy applied was Always not OnFailure
@@ -7780,4 +7874,33 @@ func TestGenerateOutputResultRegex(t *testing.T) {
 	ref, expr = generateOutputResultRegex("template-name", stepsTmpl)
 	assert.Equal(t, `steps\.template-name\.outputs\.result`, ref)
 	assert.Equal(t, `steps\[['\"]template-name['\"]\]\.outputs.result`, expr)
+}
+
+func TestIsRetryAttemptName(t *testing.T) {
+	const step = "wf(0)[0].step"
+	for _, tt := range []struct {
+		name, node string
+		want       bool
+	}{
+		{"first attempt", step + "(0)", true},
+		{"multi-digit attempt", step + "(12)", true},
+		{"lifecycle hook", step + ".hooks.running", false},
+		{"exit hook", step + ".onExit", false},
+		{"hook's own attempt", step + ".hooks.running(0)", false},
+		{"not a number", step + "(x)", false},
+		{"no closing bracket", step + "(0", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, isRetryAttemptName(step, tt.node))
+		})
+	}
+}
+
+func TestRetryAttemptNum(t *testing.T) {
+	const step = "wf(0)[0].step"
+	num, ok := retryAttemptNum(step, step+"(12)")
+	assert.True(t, ok)
+	assert.Equal(t, 12, num)
+	_, ok = retryAttemptNum(step, step+".hooks.running(0)")
+	assert.False(t, ok)
 }

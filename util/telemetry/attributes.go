@@ -41,11 +41,15 @@ const (
 	AttribPodPhase                 string = `phase`
 	AttribPodRestartCondition      string = `condition`
 	AttribPodRestartReason         string = `reason`
+	AttribPoolHash                 string = `pool_hash`
+	AttribPoolName                 string = `pool_name`
+	AttribPoolNamespace            string = `namespace`
 	AttribQueueName                string = `queue_name`
 	AttribRecentlyStarted          string = `recently_started`
 	AttribRequestCode              string = `status_code`
 	AttribRequestKind              string = `kind`
 	AttribRequestVerb              string = `verb`
+	AttribRequeueTrigger           string = `trigger`
 	AttribTaskResultCompleted      string = `completed`
 	AttribTaskResultMarksCompleted string = `marks_completed`
 	AttribTaskResultName           string = `name`
@@ -53,6 +57,8 @@ const (
 	AttribTemplateName             string = `name`
 	AttribTemplateNamespace        string = `namespace`
 	AttribWorkerType               string = `worker_type`
+	AttribWorkflowActionOutcome    string = `outcome`
+	AttribWorkflowActionType       string = `action`
 	AttribWorkflowName             string = `name`
 	AttribWorkflowNamespace        string = `namespace`
 	AttribWorkflowPhase            string = `phase`
