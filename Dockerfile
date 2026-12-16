@@ -181,7 +181,9 @@ RUN apk add --no-cache ca-certificates
 WORKDIR /home/argo
 COPY hack/ssh_known_hosts /etc/ssh/
 COPY hack/nsswitch.conf /etc/
-COPY dist/argo /bin/argo
+ARG TARGETARCH
+# dist/argo is the host CLI (e2e tests run it), so copy the Linux build.
+COPY dist/argo-linux-${TARGETARCH} /bin/argo
 # Delve, for `tilt up -- --debug=server` (the Tiltfile wraps the entrypoint).
 COPY --from=dlv-build /go/bin/dlv /bin/dlv
 USER 8737

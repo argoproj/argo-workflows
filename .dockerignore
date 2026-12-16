@@ -26,10 +26,12 @@ ui/node_modules
 v3
 vendor
 # Re-include host-compiled binaries consumed by the Tilt dev image stages
-# (workflow-controller-dev, argocli-dev, argoexec-dev). Prod stages compile
+# (workflow-controller-dev, argocli-dev, argoexec-dev). The dev CLI image uses
+# the Linux cross-build, because dist/argo is a host binary for e2e tests.
+# Prod stages compile
 # in-image and do not use these.
 !dist/workflow-controller
-!dist/argo
+!dist/argo-linux-*
 !dist/argoexec
 # Re-include the full CRDs bundled into the argo-workflows-crdinstaller image
 !manifests/base/crds/full/argoproj.io_*.yaml
