@@ -723,6 +723,12 @@ func startFakeActionController(ctx context.Context, t *testing.T, clientset *v1a
 				switch {
 				case err != nil:
 					a.Status = v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: v1alpha1.WorkflowActionReasonWorkflowNotFound, Message: "workflow not found"}
+				case wf.Status.Fulfilled() && a.Spec.Action == v1alpha1.ActionTypeRetry:
+					wf.Status.Phase = v1alpha1.WorkflowUnknown
+					wf.Labels[common.LabelKeyAction] = a.Labels[common.LabelKeyAction]
+					a.Status = v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionSucceeded}
+					//nolint:errcheck // best-effort in tests; assertions read the resulting state
+					wfIf.Update(ctx, wf, metav1.UpdateOptions{})
 				case wf.Status.Fulfilled():
 					a.Status = v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: v1alpha1.WorkflowActionReasonWorkflowCompleted, Message: "workflow is completed"}
 				default:
@@ -993,6 +999,34 @@ func TestRetryWorkflow(t *testing.T) {
 	})
 }
 
+func TestRetryActionCarriesRequestParameters(t *testing.T) {
+	shortActionTimeout(t)
+	server, ctx := newWorkflowServer(t, false)
+
+	_, err := server.RetryWorkflow(ctx, &workflowpkg.WorkflowRetryRequest{Name: "failed", Namespace: "workflows", RestartSuccessful: true, NodeFieldSelector: "id=1", Parameters: []string{"a=b=c"}})
+	require.Error(t, err)
+	assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
+
+	actions := listTestActions(ctx, t)
+	require.Len(t, actions, 1)
+	a := actions[0]
+	assert.Equal(t, v1alpha1.ActionTypeRetry, a.Spec.Action)
+	assert.Equal(t, "failed", a.Spec.WorkflowRef.Name)
+	assert.Equal(t, &v1alpha1.RetryAction{RestartSuccessful: true, NodeFieldSelector: "id=1", Parameters: map[string]string{"a": "b=c"}}, a.Spec.Retry)
+	assert.Equal(t, string(creator.ActionRetry), a.Labels[common.LabelKeyAction])
+}
+
+func TestRetryWorkflowInvalidParameter(t *testing.T) {
+	shortActionTimeout(t)
+	server, ctx := newWorkflowServer(t, false)
+
+	_, err := server.RetryWorkflow(ctx, &workflowpkg.WorkflowRetryRequest{Name: "failed", Namespace: "workflows", Parameters: []string{"novalue"}})
+
+	require.ErrorContains(t, err, "expected parameter of the form: NAME=VALUE")
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Empty(t, listTestActions(ctx, t))
+}
+
 func TestSuspendResumeWorkflow(t *testing.T) {
 	server, ctx := getWorkflowServer(t)
 	wf, err := server.SuspendWorkflow(ctx, &workflowpkg.WorkflowSuspendRequest{Name: "hello-world-9tql2-run", Namespace: "workflows"})
@@ -1013,9 +1047,7 @@ func TestSuspendResumeWorkflow(t *testing.T) {
 }
 
 func TestActionTimesOutWithoutController(t *testing.T) {
-	previous := workflowaction.Timeout
-	workflowaction.Timeout = 200 * time.Millisecond
-	t.Cleanup(func() { workflowaction.Timeout = previous })
+	shortActionTimeout(t)
 	server, ctx := newWorkflowServer(t, false)
 
 	_, err := server.SuspendWorkflow(ctx, &workflowpkg.WorkflowSuspendRequest{Name: "hello-world-9tql2-run", Namespace: "workflows"})
@@ -1040,9 +1072,7 @@ func TestActionTimesOutWithoutController(t *testing.T) {
 }
 
 func TestStopActionCarriesRequestParameters(t *testing.T) {
-	previous := workflowaction.Timeout
-	workflowaction.Timeout = 100 * time.Millisecond
-	t.Cleanup(func() { workflowaction.Timeout = previous })
+	shortActionTimeout(t)
 	server, ctx := newWorkflowServer(t, false)
 
 	_, err := server.StopWorkflow(ctx, &workflowpkg.WorkflowStopRequest{Name: "hello-world-9tql2-run", Namespace: "workflows", Message: "enough", NodeFieldSelector: "displayName=approve"})
@@ -1063,9 +1093,7 @@ func TestStopActionCarriesRequestParameters(t *testing.T) {
 }
 
 func TestActionOnLatestWorkflow(t *testing.T) {
-	previous := workflowaction.Timeout
-	workflowaction.Timeout = 100 * time.Millisecond
-	t.Cleanup(func() { workflowaction.Timeout = previous })
+	shortActionTimeout(t)
 	server, ctx := newWorkflowServer(t, false)
 
 	_, err := server.SuspendWorkflow(ctx, &workflowpkg.WorkflowSuspendRequest{Name: "@latest", Namespace: "workflows"})
@@ -1163,9 +1191,7 @@ func TestActionCallerDeadline(t *testing.T) {
 }
 
 func TestActionOnArchivedOnlyWorkflow(t *testing.T) {
-	previous := workflowaction.Timeout
-	workflowaction.Timeout = 100 * time.Millisecond
-	t.Cleanup(func() { workflowaction.Timeout = previous })
+	shortActionTimeout(t)
 	server, ctx := newWorkflowServer(t, false)
 
 	_, err := server.SuspendWorkflow(ctx, &workflowpkg.WorkflowSuspendRequest{Name: "archived-only", Namespace: "test"})

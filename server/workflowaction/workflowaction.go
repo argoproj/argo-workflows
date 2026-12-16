@@ -23,6 +23,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/creator"
+	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
 // Timeout is how long Perform waits for the controller to perform a requested action before
@@ -105,9 +106,8 @@ func outcome(a *wfv1.WorkflowAction) (*wfv1.WorkflowAction, error) {
 }
 
 // FailureError maps a Failed WorkflowAction's reason to a gRPC code: NotFound for a missing
-// target, FailedPrecondition for a completed one, InvalidArgument for anything the controller
-// rejected. (The direct-mutation implementation was inconsistent here, returning InvalidArgument
-// or Internal for a completed workflow depending on the action.)
+// target, FailedPrecondition for a completed one, Internal for a valid request that the controller
+// could not carry out, InvalidArgument for anything the controller rejected.
 func FailureError(a *wfv1.WorkflowAction) error {
 	msg := a.Status.Message
 	if msg == "" {
@@ -118,6 +118,8 @@ func FailureError(a *wfv1.WorkflowAction) error {
 		return status.Error(codes.NotFound, msg)
 	case wfv1.WorkflowActionReasonWorkflowCompleted:
 		return status.Error(codes.FailedPrecondition, msg)
+	case wfv1.WorkflowActionReasonInternalError:
+		return status.Error(codes.Internal, msg)
 	default:
 		return status.Error(codes.InvalidArgument, msg)
 	}
@@ -135,4 +137,25 @@ func generateName(wfName string, action wfv1.WorkflowActionType) string {
 // that a workflow recreated under the same name in the meantime is not acted on by mistake.
 func Ref(wf *wfv1.Workflow) wfv1.WorkflowActionRef {
 	return wfv1.WorkflowActionRef{Name: wf.Name, UID: wf.UID}
+}
+
+// RetrySpec returns the spec of an action that retries wf, with the parameter overrides in the
+// NAME=VALUE form the retry endpoints take. restartSuccessful and nodeFieldSelector have no effect
+// without each other there, and a WorkflowAction can't have only one of them.
+func RetrySpec(wf *wfv1.Workflow, restartSuccessful bool, nodeFieldSelector string, parameters []string) (wfv1.WorkflowActionSpec, error) {
+	retry := &wfv1.RetryAction{}
+	if restartSuccessful && nodeFieldSelector != "" {
+		retry.RestartSuccessful, retry.NodeFieldSelector = true, nodeFieldSelector
+	}
+	for _, parameter := range parameters {
+		name, value, err := util.ParseParameter(parameter)
+		if err != nil {
+			return wfv1.WorkflowActionSpec{}, status.Error(codes.InvalidArgument, err.Error())
+		}
+		if retry.Parameters == nil {
+			retry.Parameters = map[string]string{}
+		}
+		retry.Parameters[name] = value
+	}
+	return wfv1.WorkflowActionSpec{WorkflowRef: Ref(wf), Action: wfv1.ActionTypeRetry, Retry: retry}, nil
 }

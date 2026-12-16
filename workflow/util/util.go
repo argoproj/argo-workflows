@@ -307,16 +307,25 @@ func ApplySubmitOpts(wf *wfv1.Workflow, opts *wfv1.SubmitOpts) error {
 	return nil
 }
 
+// ParseParameter parses a parameter of the form NAME=VALUE.
+func ParseParameter(parameter string) (name, value string, err error) {
+	name, value, ok := strings.Cut(parameter, "=")
+	if !ok {
+		return "", "", fmt.Errorf("expected parameter of the form: NAME=VALUE. Received: %s", parameter)
+	}
+	return name, value, nil
+}
+
 func overrideParameters(wf *wfv1.Workflow, parameters []string) error {
 	if len(parameters) > 0 {
 		newParams := make([]wfv1.Parameter, 0)
 		passedParams := make(map[string]bool)
 		for _, paramStr := range parameters {
-			parts := strings.SplitN(paramStr, "=", 2)
-			if len(parts) != 2 {
-				return fmt.Errorf("expected parameter of the form: NAME=VALUE. Received: %s", paramStr)
+			name, value, err := ParseParameter(paramStr)
+			if err != nil {
+				return err
 			}
-			param := wfv1.Parameter{Name: parts[0], Value: wfv1.AnyStringPtr(parts[1])}
+			param := wfv1.Parameter{Name: name, Value: wfv1.AnyStringPtr(value)}
 			newParams = append(newParams, param)
 			passedParams[param.Name] = true
 		}

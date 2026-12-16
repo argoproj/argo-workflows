@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"sort"
-	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -464,72 +463,16 @@ func (s *workflowServer) DeleteWorkflow(ctx context.Context, req *workflowpkg.Wo
 	return &workflowpkg.WorkflowDeleteResponse{}, nil
 }
 
-func errorFromChannel(errCh <-chan error) error {
-	select {
-	case err := <-errCh:
-		return err
-	default:
-	}
-	return nil
-}
-
 func (s *workflowServer) RetryWorkflow(ctx context.Context, req *workflowpkg.WorkflowRetryRequest) (*wfv1.Workflow, error) {
-	logger := logging.RequireLoggerFromContext(ctx)
-	wfClient := auth.GetWfClient(ctx)
-	kubeClient := auth.GetKubeClient(ctx)
-
-	wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, req.Name, "", metav1.GetOptions{})
+	wf, err := s.actionTarget(ctx, req.Namespace, req.Name)
 	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
+		return nil, err
 	}
-
-	err = s.validateWorkflow(wf)
+	spec, err := workflowaction.RetrySpec(wf, req.RestartSuccessful, req.NodeFieldSelector, req.Parameters)
 	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
+		return nil, err
 	}
-
-	err = s.hydrator.Hydrate(ctx, wf)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-
-	wf, podsToDelete, err := util.FormulateRetryWorkflow(ctx, wf, req.RestartSuccessful, req.NodeFieldSelector, req.Parameters)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-
-	errCh := make(chan error, len(podsToDelete))
-	var wg sync.WaitGroup
-	for _, podName := range podsToDelete {
-		logger.WithFields(logging.Fields{"podDeleted": podName}).Info(ctx, "Deleting pod")
-		wg.Go(func() {
-			deleteErr := kubeClient.CoreV1().Pods(wf.Namespace).Delete(ctx, podName, metav1.DeleteOptions{})
-			if deleteErr != nil && !apierr.IsNotFound(deleteErr) {
-				errCh <- deleteErr
-				return
-			}
-		})
-	}
-	wg.Wait()
-
-	err = errorFromChannel(errCh)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-
-	err = s.hydrator.Dehydrate(ctx, wf)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-
-	creator.LabelActor(ctx, wf, creator.ActionRetry)
-
-	wf, err = wfClient.ArgoprojV1alpha1().Workflows(req.Namespace).Update(ctx, wf, metav1.UpdateOptions{})
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-
-	return wf, nil
+	return s.performAction(ctx, wf, spec, creator.ActionRetry)
 }
 
 func (s *workflowServer) ResubmitWorkflow(ctx context.Context, req *workflowpkg.WorkflowResubmitRequest) (*wfv1.Workflow, error) {

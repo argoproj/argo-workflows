@@ -3040,3 +3040,12 @@ func TestFormulateRetryWorkflowManyPaths(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, pods, 2*layers*width+1, "those of every failed node, and of the exit handler")
 }
+
+func TestParseParameter(t *testing.T) {
+	name, value, err := ParseParameter("a=b=c")
+	require.NoError(t, err)
+	assert.Equal(t, "a", name)
+	assert.Equal(t, "b=c", value)
+	_, _, err = ParseParameter("novalue")
+	require.EqualError(t, err, "expected parameter of the form: NAME=VALUE. Received: novalue")
+}
