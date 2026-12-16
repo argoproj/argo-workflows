@@ -2948,3 +2948,30 @@ func TestApplySuspendedNodeSetOperationStop(t *testing.T) {
 	assert.Equal(t, wfv1.NodeFailed, node.Phase)
 	assert.Equal(t, "stopped", node.Message)
 }
+
+func TestValidateSetOperation(t *testing.T) {
+	for name, tt := range map[string]struct {
+		selector string
+		values   SetOperationValues
+		wantErr  string
+	}{
+		"NoSelector":       {values: SetOperationValues{Phase: wfv1.NodeSucceeded}, wantErr: "use a node field selector"},
+		"NothingToSet":     {selector: "displayName=approve", wantErr: "set requires at least one of phase, message or outputParameters"},
+		"InvalidPhase":     {selector: "displayName=approve", values: SetOperationValues{Phase: wfv1.NodeRunning}, wantErr: "Running is an invalid phase to set to"},
+		"BadSelector":      {selector: "displayName", values: SetOperationValues{Phase: wfv1.NodeSucceeded}, wantErr: "invalid selector"},
+		"Succeeded":        {selector: "displayName=approve", values: SetOperationValues{Phase: wfv1.NodeSucceeded}},
+		"Failed":           {selector: "displayName=approve", values: SetOperationValues{Phase: wfv1.NodeFailed}},
+		"Error":            {selector: "displayName=approve", values: SetOperationValues{Phase: wfv1.NodeError}},
+		"MessageOnly":      {selector: "displayName=approve", values: SetOperationValues{Message: "m"}},
+		"OutputParameters": {selector: "displayName=approve", values: SetOperationValues{OutputParameters: map[string]string{"a": "b"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := ValidateSetOperation(tt.selector, tt.values)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
+			}
+		})
+	}
+}

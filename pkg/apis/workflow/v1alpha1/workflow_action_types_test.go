@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestWorkflowActionStatusFulfilled(t *testing.T) {
@@ -40,4 +41,29 @@ func TestEffectiveShutdown(t *testing.T) {
 	assert.Equal(t, ShutdownStrategyStop, wf.EffectiveShutdown())
 	wf.Status.Shutdown = ShutdownStrategyTerminate
 	assert.Equal(t, ShutdownStrategyTerminate, wf.EffectiveShutdown())
+}
+
+func TestWorkflowActionUnmarshalSet(t *testing.T) {
+	a := MustUnmarshalWorkflowAction(`
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowAction
+metadata:
+  generateName: my-wf-set-
+spec:
+  workflowRef:
+    name: my-wf
+  action: Set
+  set:
+    nodeFieldSelector: displayName=approve
+    phase: Error
+    message: why
+    outputParameters:
+      approved: "false"
+`)
+	assert.Equal(t, ActionTypeSet, a.Spec.Action)
+	require.NotNil(t, a.Spec.Set)
+	assert.Equal(t, "displayName=approve", a.Spec.Set.NodeFieldSelector)
+	assert.Equal(t, NodeError, a.Spec.Set.Phase)
+	assert.Equal(t, "why", a.Spec.Set.Message)
+	assert.Equal(t, "false", a.Spec.Set.OutputParameters["approved"])
 }
