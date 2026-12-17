@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
+	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -95,6 +96,39 @@ func (s *WorkflowActionSuite) TestSuspendResumeViaAction() {
 		})
 }
 
+func (s *WorkflowActionSuite) TestSetViaAction() {
+	s.Given().
+		Workflow(actionSuspendNodeWf).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeRunning).
+		// a Set without a phase leaves the node suspended
+		CreateWorkflowAction(wfv1.WorkflowActionSpec{
+			Action: wfv1.ActionTypeSet,
+			Set:    &wfv1.SetAction{NodeFieldSelector: "displayName=approve", Message: "set by action"},
+		}).
+		WaitForWorkflowAction(30*time.Second, actionSucceeded).
+		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
+			approve := wf.Status.Nodes.FindByDisplayName("approve")
+			return approve != nil && approve.Message == "set by action" && approve.Phase == wfv1.NodeRunning,
+				"approve has the message and is still suspended"
+		})).
+		CreateWorkflowAction(wfv1.WorkflowActionSpec{
+			Action: wfv1.ActionTypeSet,
+			Set:    &wfv1.SetAction{NodeFieldSelector: "displayName=approve", Phase: wfv1.NodeSucceeded},
+		}).
+		WaitForWorkflowAction(30*time.Second, actionSucceeded).
+		WaitForWorkflow(fixtures.ToBeSucceeded).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			approve := status.Nodes.FindByDisplayName("approve")
+			if assert.NotNil(t, approve) {
+				assert.Equal(t, wfv1.NodeSucceeded, approve.Phase)
+				assert.Equal(t, "set by action", approve.Message)
+			}
+		})
+}
+
 func (s *WorkflowActionSuite) TestShutdownViaAction() {
 	for _, tt := range []struct {
 		action   wfv1.WorkflowActionType
@@ -118,6 +152,95 @@ func (s *WorkflowActionSuite) TestShutdownViaAction() {
 				})
 		})
 	}
+}
+
+// actionRetryWf fails in its second step unless pass=true.
+const actionRetryWf = `
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: action-retry-
+spec:
+  entrypoint: main
+  arguments:
+    parameters:
+      - name: pass
+        value: "false"
+  templates:
+    - name: main
+      steps:
+        - - name: first
+            template: first
+        - - name: second
+            template: second
+    - name: first
+      container:
+        image: argoproj/argosay:v2
+    - name: second
+      container:
+        image: argoproj/argosay:v2
+        command: [test, "{{workflow.parameters.pass}}", "=", "true"]
+`
+
+func (s *WorkflowActionSuite) TestRetryViaAction() {
+	w := s.Given().
+		Workflow(actionRetryWf).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeFailed)
+	first := w.GetWorkflow().Status.Nodes.FindByDisplayName("first")
+	s.Require().NotNil(first)
+	w.CreateWorkflowAction(wfv1.WorkflowActionSpec{
+		Action: wfv1.ActionTypeRetry,
+		Retry:  &wfv1.RetryAction{Parameters: map[string]string{"pass": "true"}},
+	}).
+		WaitForWorkflowAction(60*time.Second, actionSucceeded).
+		WaitForWorkflow(fixtures.ToBeSucceeded).
+		Then().
+		ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
+			again := status.Nodes.FindByDisplayName("first")
+			if assert.NotNil(t, again) {
+				assert.Equal(t, first.FinishedAt, again.FinishedAt, "a step that succeeded isn't run again")
+			}
+		})
+}
+
+// TestRetryImmediately retries a workflow the moment it fails, while the controller still has the
+// failed step's pod: the step has to run again in a new pod, rather than adopt the failed one.
+func (s *WorkflowActionSuite) TestRetryImmediately() {
+	w := s.Given().
+		Workflow(actionRetryWf).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeFailed)
+	w.CreateWorkflowAction(wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeRetry})
+	failed := w.GetWorkflow().Status.Nodes.FindByDisplayName("second")
+	s.Require().NotNil(failed)
+	w.WaitForWorkflowAction(60*time.Second, actionSucceeded).
+		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
+			second := wf.Status.Nodes.FindByDisplayName("second")
+			return wf.Status.Phase == wfv1.WorkflowFailed && second != nil && second.StartedAt.After(failed.FinishedAt.Time),
+				"the second step ran, and failed, again"
+		})).
+		Then().
+		ExpectWorkflowNode(wfv1.NodeWithDisplayName("second"), func(t *testing.T, node *wfv1.NodeStatus, pod *apiv1.Pod) {
+			if assert.NotNil(t, pod) {
+				assert.False(t, pod.CreationTimestamp.Time.Before(failed.FinishedAt.Time), "in a new pod")
+			}
+		})
+}
+
+func (s *WorkflowActionSuite) TestRetryRunningWorkflow() {
+	s.Given().
+		Workflow(actionSleepWf).
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeRunning).
+		CreateWorkflowAction(wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeRetry}).
+		WaitForWorkflowAction(30*time.Second, func(a *wfv1.WorkflowAction) bool {
+			return a.Status.Phase == wfv1.WorkflowActionFailed &&
+				a.Status.Reason == wfv1.WorkflowActionReasonInvalidAction
+		})
 }
 
 func (s *WorkflowActionSuite) TestActionOnMissingWorkflow() {

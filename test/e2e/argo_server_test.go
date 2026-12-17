@@ -2272,13 +2272,14 @@ spec:
 	})
 
 	s.Run("Retry", func() {
-		s.e().PUT("/api/v1/archived-workflows/{uid}/retry", failedUID).
+		j := s.e().PUT("/api/v1/archived-workflows/{uid}/retry", failedUID).
 			WithBytes([]byte(`{"namespace": "argo"}`)).
 			Expect().
 			Status(200).
-			JSON().
-			Path("$.metadata.name").
-			NotNull()
+			JSON()
+		j.Path("$.metadata.name").IsEqual(failedName)
+		// the workflow that was recreated, not the archived one
+		j.Path("$.metadata.uid").NotEqual(string(failedUID))
 		s.e().PUT("/api/v1/archived-workflows/{uid}/retry", failedUID).
 			WithBytes([]byte(`{"namespace": "argo"}`)).
 			Expect().
