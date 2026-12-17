@@ -3489,9 +3489,9 @@ cron-parser@^4.9.0:
     luxon "^3.2.1"
 
 cronstrue@^3.0.0:
-  version "3.69.0"
-  resolved "https://registry.yarnpkg.com/cronstrue/-/cronstrue-3.69.0.tgz#b3e63c178c99b0557207ce6afda5e2c22aa61609"
-  integrity sha512-zn3jLjOzRZFiFRJTZpHqAoipzFDHo5VzvU3bUnfuh5DeKGk6LHzjYwyAoIz42FC4X/vi7C/26UDRrg1k588Xcg==
+  version "3.70.0"
+  resolved "https://registry.yarnpkg.com/cronstrue/-/cronstrue-3.70.0.tgz#103396b953fc49afbca9e21043333645860c5139"
+  integrity sha512-CiV9/3LTXco7UBsKzB3aRuNRlrVUUwesmx1oNejPdYkFkqWbiRc3oElOKGlXMFk1qNwp0hWdudV31tb+BE/mbA==
 
 cross-spawn@^6.0.0:
   version "6.0.5"
@@ -9437,9 +9437,9 @@ warning@^4.0.1, warning@^4.0.2:
     loose-envify "^1.0.0"
 
 watchpack@^2.6.4, watchpack@^2.8.0:
-  version "2.8.0"
-  resolved "https://registry.yarnpkg.com/watchpack/-/watchpack-2.8.0.tgz#ec41121ea98c6df5ff491bffefcebc04092d16d4"
-  integrity sha512-4FxpPce9Z1mlqDKSKJDmsFrnlkQnWW41Ne3AnLGV1jQFNgzp4YJOw78Em68PiuWVPIzyc/4NwjU556BImZCT3w==
+  version "2.8.1"
+  resolved "https://registry.yarnpkg.com/watchpack/-/watchpack-2.8.1.tgz#4df4b519da93a1ba4f6c1d4ad1b7bcdcf85a4cf7"
+  integrity sha512-mZ6sbis7A4vftGDR/uoFvAveEMnang//rKk2WB0B34GtXt+p6yMS7lx23s7BozLpFRPlvHoLhjgI6CXns7w5Pg==
   dependencies:
     graceful-fs "^4.1.2"
 
@@ -9484,9 +9484,9 @@ webpack-dev-middleware@^8.8.0:
     ws "^8.18.3"
 
 webpack-dev-server@^6.0.0:
-  version "6.4.0"
-  resolved "https://registry.yarnpkg.com/webpack-dev-server/-/webpack-dev-server-6.4.0.tgz#72444e8bbb285a08506a9e8f596b33da98f9f552"
-  integrity sha512-UEaFXSrSUEhWuAxYGTKOQmnuKaZzqP1VHGd7ke7gO2XRdu6CVcl1CxWyGom/E70GCwtNuEOtPkMaAjiTx9wRnw==
+  version "6.4.1"
+  resolved "https://registry.yarnpkg.com/webpack-dev-server/-/webpack-dev-server-6.4.1.tgz#787e0ed794e1f29dfa7b499e234292850f7cfd42"
+  integrity sha512-cycVsA9I8ngkyA53HP3kM9oHnOP6XCxkiiNHNI59IMqfrHjM8Y6FC+8n74fXAeC4uErs5+aZetho7Ii+6MBYvQ==
   dependencies:
     "@types/connect-history-api-fallback" "^1.5.4"
     "@types/express" "^5.0.6"
@@ -9704,9 +9704,9 @@ ws@^7.4.6:
   integrity sha512-rsKI6xDBFVf4r/x8XyChGK04QR/XHroxs/jUcoWvtEZM8TPU/X/uIY9B1CsSzYws9ZJb/6bbBu7dPhFW00CAoA==
 
 ws@^8.18.3, ws@^8.23.1:
-  version "8.23.2"
-  resolved "https://registry.yarnpkg.com/ws/-/ws-8.23.2.tgz#89f3d8190079bc1ee97e093d4c8954feb5df523b"
-  integrity sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==
+  version "8.23.3"
+  resolved "https://registry.yarnpkg.com/ws/-/ws-8.23.3.tgz#de8dc65285510808b1bd50e0378763d41ebfc74a"
+  integrity sha512-ezVYJPCegmCKBHT601xMRCmEkPIfkpOPwDjbAtrqG2JTYl5BlJgC5EUDoHRCq81oSMoqA0Tr0S4pns1xtL+PSg==
 
 wsl-utils@^1.0.0:
   version "1.0.1"
