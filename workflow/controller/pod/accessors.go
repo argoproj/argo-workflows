@@ -37,11 +37,11 @@ func (c *Controller) DeletePod(ctx context.Context, namespace, name string) {
 }
 
 func (c *Controller) DeletePodByUID(ctx context.Context, namespace, name, uid string) {
-	c.queuePodForCleanupByUID(ctx, namespace, name, deletePodByUID, uid)
+	c.queuePodForCleanupByUID(ctx, namespace, name, uid)
 }
 
-func (c *Controller) RemoveFinalizerByUID(ctx context.Context, namespace, name, uid string) {
-	c.queuePodForCleanupByUID(ctx, namespace, name, removeFinalizer, uid)
+func (c *Controller) RemoveFinalizerByUID(namespace, name, uid string) {
+	c.addPodCleanup(newPodCleanupKeyWithUID(namespace, name, removeFinalizer, uid), 0)
 }
 
 func (c *Controller) RemoveFinalizer(ctx context.Context, namespace, name string) {

@@ -12,7 +12,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/cache"
-	"k8s.io/client-go/util/workqueue"
 
 	argoConfig "github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -66,25 +65,9 @@ func TestPodGCFromPod(t *testing.T) {
 	}
 }
 
-// recordingQueue records the cleanup keys queued, at once or after a delay.
-type recordingQueue struct {
-	workqueue.TypedRateLimitingInterface[string]
-	queued []string
-}
-
-func (q *recordingQueue) AddRateLimited(key string) {
-	q.queued = append(q.queued, key)
-	q.TypedRateLimitingInterface.AddRateLimited(key)
-}
-
-func (q *recordingQueue) AddAfter(key string, duration time.Duration) {
-	q.queued = append(q.queued, key+" after "+duration.String())
-	q.TypedRateLimitingInterface.AddAfter(key, duration)
-}
-
 // newTestController returns a pod controller whose informers hold the workflow, if any, and the pods, and which
 // does not run.
-func newTestController(t *testing.T, wf *unstructured.Unstructured, pods ...*apiv1.Pod) (*Controller, *recordingQueue) {
+func newTestController(t *testing.T, wf *unstructured.Unstructured, pods ...*apiv1.Pod) *Controller {
 	t.Helper()
 	ctx := logging.TestContext(t.Context())
 	wfInformer := cache.NewSharedIndexInformer(&cache.ListWatch{}, &unstructured.Unstructured{}, 0, cache.Indexers{})
@@ -98,10 +81,16 @@ func newTestController(t *testing.T, wf *unstructured.Unstructured, pods ...*api
 		require.NoError(t, c.kubeclientset.(*fake.Clientset).Tracker().Add(pod))
 		require.NoError(t, c.podInformer.GetIndexer().Add(pod))
 	}
-	queue := &recordingQueue{TypedRateLimitingInterface: c.workqueue}
-	c.workqueue = queue
-	t.Cleanup(queue.ShutDown)
-	return c, queue
+	t.Cleanup(c.workqueue.ShutDown)
+	return c
+}
+
+func assertRecheckScheduled(t *testing.T, c *Controller, before time.Time) {
+	t.Helper()
+	req := c.cleanupRequests["test/my-pod/recheckHeldPod"]
+	require.NotNil(t, req)
+	assert.False(t, req.readyAt.Before(before.Add(time.Minute)))
+	assert.False(t, req.readyAt.After(time.Now().Add(time.Minute)))
 }
 
 func completed(wf *unstructured.Unstructured) {
@@ -140,25 +129,23 @@ func deletingPod(phase apiv1.PodPhase, deleted time.Time) *apiv1.Pod {
 }
 
 func TestCommonPodEventDeletingPod(t *testing.T) {
-	held := []string{"test/my-pod/recheckHeldPod after 1m0s"}
-	timed := []string{"test/my-pod/removeFinalizer"}
 	tests := []struct {
 		name     string
 		flagOff  bool
 		workflow *unstructured.Unstructured
 		pod      func(pod *apiv1.Pod)
-		want     []string
+		want     podCleanupAction
 	}{
-		{name: "succeeded pod of a running workflow", workflow: testWorkflow(nil), want: held},
-		{name: "running pod of a running workflow", workflow: testWorkflow(nil), pod: func(pod *apiv1.Pod) { pod.Status.Phase = apiv1.PodRunning }, want: held},
-		{name: "pending pod", workflow: testWorkflow(nil), pod: func(pod *apiv1.Pod) { pod.Status.Phase = apiv1.PodPending }, want: timed},
-		{name: "no workflow", want: timed},
-		{name: "not owned by a workflow", workflow: testWorkflow(nil), pod: func(pod *apiv1.Pod) { pod.OwnerReferences = nil }, want: timed},
-		{name: "workflow replaced by one with the same name", workflow: testWorkflow(func(wf *unstructured.Unstructured) { wf.SetUID("other-uid") }), want: timed},
-		{name: "workflow being deleted", workflow: testWorkflow(func(wf *unstructured.Unstructured) { wf.SetDeletionTimestamp(new(metav1.Now())) }), want: timed},
+		{name: "succeeded pod of a running workflow", workflow: testWorkflow(nil), want: recheckHeldPod},
+		{name: "running pod of a running workflow", workflow: testWorkflow(nil), pod: func(pod *apiv1.Pod) { pod.Status.Phase = apiv1.PodRunning }, want: recheckHeldPod},
+		{name: "pending pod", workflow: testWorkflow(nil), pod: func(pod *apiv1.Pod) { pod.Status.Phase = apiv1.PodPending }, want: removeFinalizer},
+		{name: "no workflow", want: removeFinalizer},
+		{name: "not owned by a workflow", workflow: testWorkflow(nil), pod: func(pod *apiv1.Pod) { pod.OwnerReferences = nil }, want: removeFinalizer},
+		{name: "workflow replaced by one with the same name", workflow: testWorkflow(func(wf *unstructured.Unstructured) { wf.SetUID("other-uid") }), want: removeFinalizer},
+		{name: "workflow being deleted", workflow: testWorkflow(func(wf *unstructured.Unstructured) { wf.SetDeletionTimestamp(new(metav1.Now())) }), want: removeFinalizer},
 		// completed workflows stay in the informer, but are not reconciled any more
-		{name: "completed workflow", workflow: testWorkflow(completed), want: timed},
-		{name: "flag off", flagOff: true, workflow: testWorkflow(nil), want: timed},
+		{name: "completed workflow", workflow: testWorkflow(completed), want: removeFinalizer},
+		{name: "flag off", flagOff: true, workflow: testWorkflow(nil), want: removeFinalizer},
 		{name: "no status finalizer", workflow: testWorkflow(nil), pod: func(pod *apiv1.Pod) { pod.Finalizers = nil }},
 	}
 	for _, tt := range tests {
@@ -168,9 +155,20 @@ func TestCommonPodEventDeletingPod(t *testing.T) {
 			if tt.pod != nil {
 				tt.pod(pod)
 			}
-			c, queue := newTestController(t, tt.workflow)
+			c := newTestController(t, tt.workflow)
+			before := time.Now()
 			c.commonPodEvent(logging.TestContext(t.Context()), pod, true)
-			assert.Equal(t, tt.want, queue.queued)
+			if tt.want == noAction {
+				assert.Empty(t, c.cleanupRequests)
+				return
+			}
+			require.Len(t, c.cleanupRequests, 1)
+			if tt.want == recheckHeldPod {
+				assertRecheckScheduled(t, c, before)
+			} else {
+				assert.True(t, c.TestingCleanupQueued("test/my-pod/removeFinalizer"))
+				assert.Equal(t, 1, c.workqueue.Len())
+			}
 		})
 	}
 }
@@ -197,21 +195,22 @@ func TestRecheckHeldPod(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := logging.TestContext(t.Context())
-			c, queue := newTestController(t, tt.workflow, tt.pod)
+			c := newTestController(t, tt.workflow, tt.pod)
 			c.startedAt = time.Now().Add(-time.Hour)
 			if tt.startedAgo != 0 {
 				c.startedAt = time.Now().Add(-tt.startedAgo)
 			}
-			queue.Add("test/my-pod/recheckHeldPod")
+			c.addPodCleanup("test/my-pod/recheckHeldPod", 0)
+			before := time.Now()
 			require.True(t, c.processNextPodCleanupItem(ctx))
 			pod, err := c.kubeclientset.CoreV1().Pods("test").Get(ctx, "my-pod", metav1.GetOptions{})
 			require.NoError(t, err)
 			if tt.released {
 				assert.NotContains(t, pod.Finalizers, common.FinalizerPodStatus)
-				assert.Empty(t, queue.queued)
+				assert.Empty(t, c.cleanupRequests)
 			} else {
 				assert.Contains(t, pod.Finalizers, common.FinalizerPodStatus)
-				assert.Equal(t, []string{"test/my-pod/recheckHeldPod after 1m0s"}, queue.queued, "not rechecked again")
+				assertRecheckScheduled(t, c, before)
 			}
 		})
 	}
@@ -241,10 +240,10 @@ func TestRecheckHeldPodStopsWhenNoLongerHeld(t *testing.T) {
 			if tt.pod != nil {
 				pods = append(pods, tt.pod)
 			}
-			c, queue := newTestController(t, testWorkflow(nil), pods...)
-			queue.Add("test/my-pod/recheckHeldPod")
+			c := newTestController(t, testWorkflow(nil), pods...)
+			c.addPodCleanup("test/my-pod/recheckHeldPod", 0)
 			require.True(t, c.processNextPodCleanupItem(logging.TestContext(t.Context())))
-			assert.Empty(t, queue.queued, "not rechecked again")
+			assert.Empty(t, c.cleanupRequests, "not rechecked again")
 			for _, action := range c.kubeclientset.(*fake.Clientset).Actions() {
 				assert.NotEqual(t, "patch", action.GetVerb())
 			}

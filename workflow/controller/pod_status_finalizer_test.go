@@ -49,7 +49,7 @@ spec:
 `
 
 // newHeldPodController starts a controller with the flag on until the test ends. Its pod controller rechecks held
-// pods at once, as rate limited items, so that the tests see the rechecks queued and run them.
+// pods at once, so that the tests see the rechecks queued and run them.
 func newHeldPodController(ctx context.Context, t *testing.T, wf *wfv1.Workflow, options ...any) *WorkflowController {
 	t.Helper()
 	t.Setenv(common.EnvVarPodStatusCaptureFinalizer, "true")
@@ -146,7 +146,7 @@ func cleanupKey(pod *apiv1.Pod, action string) string {
 func assertHeld(ctx context.Context, t *testing.T, controller *WorkflowController, pod *apiv1.Pod) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		return controller.PodController.TestingQueueNumRequeues(cleanupKey(pod, "recheckHeldPod")) > 0
+		return controller.PodController.TestingCleanupQueued(cleanupKey(pod, "recheckHeldPod"))
 	}, 5*time.Second, time.Millisecond, "%s is not held for its workflow", pod.Name)
 	require.True(t, controller.PodController.TestingProcessNextItem(ctx))
 	current, err := controller.kubeclientset.CoreV1().Pods("test").Get(ctx, pod.Name, metav1.GetOptions{})
@@ -160,9 +160,9 @@ func assertReleasedBy(ctx context.Context, t *testing.T, controller *WorkflowCon
 	t.Helper()
 	key := cleanupKey(pod, action)
 	require.Eventually(t, func() bool {
-		return controller.PodController.TestingQueueNumRequeues(key) > 0
+		return controller.PodController.TestingCleanupQueued(key)
 	}, 5*time.Second, time.Millisecond, "%s was never queued", key)
-	for controller.PodController.TestingQueueNumRequeues(key) > 0 {
+	for controller.PodController.TestingCleanupQueued(key) {
 		assert.True(t, controller.PodController.TestingProcessNextItem(ctx))
 	}
 	current, err := controller.kubeclientset.CoreV1().Pods("test").Get(ctx, pod.Name, metav1.GetOptions{})
@@ -230,7 +230,7 @@ func TestStatusFinalizerKeptForUnpersistedNode(t *testing.T) {
 			assertHeld(ctx, t, controller2, podB)
 
 			reconcile(ctx, t, controller2) // creates node b again, which adopts pod b
-			assert.Zero(t, controller2.PodController.TestingQueueNumRequeues(cleanupKey(podB, "removeFinalizer")))
+			assert.False(t, controller2.PodController.TestingCleanupQueued(cleanupKey(podB, "removeFinalizer")))
 			wf = reconcile(ctx, t, controller2)
 			assert.Equal(t, wfv1.NodeSucceeded, wf.Status.Nodes.FindByName("my-wf[1].b").Phase)
 			assertReleasedBy(ctx, t, controller2, podB, "labelPodCompleted")

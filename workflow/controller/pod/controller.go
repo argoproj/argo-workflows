@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
@@ -25,7 +26,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/diff"
-	envutil "github.com/argoproj/argo-workflows/v4/util/env"
 	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
@@ -46,7 +46,8 @@ var (
 	keyFunc          = cache.DeletionHandlingMetaNamespaceKeyFunc
 )
 
-type podEventCallback func(pod *apiv1.Pod) error
+// podEventCallback is called for every pod event. oldPod is nil for adds and deletes.
+type podEventCallback func(ctx context.Context, oldPod, newPod *apiv1.Pod) error
 
 // Controller is a controller for pods
 type Controller struct {
@@ -64,6 +65,11 @@ type Controller struct {
 	// from startedAt, whichever is later
 	heldPodTimeout time.Duration
 	startedAt      time.Time
+
+	// cleanupMu protects cleanup requests and their workqueue entries.
+	cleanupMu       sync.Mutex
+	cleanupRequests map[string]*podCleanupRequest
+	cleanupSequence uint64
 }
 
 // NewController creates a pod controller
@@ -80,42 +86,46 @@ func NewController(ctx context.Context, config *argoConfig.Config, restConfig *r
 		restConfig:    restConfig,
 		recheckPeriod: heldPodRecheckPeriod,
 		// the time the workflow waits for a task result, see taskResultReconciliation
-		heldPodTimeout: envutil.LookupEnvDurationOr(ctx, "TASK_RESULT_TIMEOUT_DURATION", 10*time.Minute),
+		heldPodTimeout: common.TaskResultTimeout(ctx),
 		startedAt:      time.Now(),
 	}
 	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
-	podController.podInformer.AddEventHandler(
-		cache.ResourceEventHandlerFuncs{
-			AddFunc: func(obj any) {
-				pod, err := podFromObj(obj)
-				if err != nil {
-					log.WithError(err).Error(ctx, "object from informer wasn't a pod")
-					return
-				}
-				podController.addPodEvent(ctx, pod)
-			},
-			UpdateFunc: func(old, newVal any) {
-				key, err := keyFunc(newVal)
-				if err != nil {
-					return
-				}
-				oldPod, newPod := old.(*apiv1.Pod), newVal.(*apiv1.Pod)
-				if oldPod.ResourceVersion == newPod.ResourceVersion {
-					return
-				}
-				if !significantPodChange(oldPod, newPod) {
-					log.WithField("key", key).Debug(ctx, "insignificant pod change")
-					diff.LogChanges(ctx, oldPod, newPod)
-					return
-				}
-				podController.updatePodEvent(ctx, oldPod, newPod)
-			},
-			DeleteFunc: func(obj any) {
-				podController.deletePodEvent(ctx, obj)
-			},
-		},
-	)
+	podController.podInformer.AddEventHandler(podController.eventHandlers(ctx))
 	return podController
+}
+
+// eventHandlers passes informer events to the callback: adds and deletes with a
+// nil oldPod, and significant updates with the previous and current pod.
+func (c *Controller) eventHandlers(ctx context.Context) cache.ResourceEventHandlerFuncs {
+	return cache.ResourceEventHandlerFuncs{
+		AddFunc: func(obj any) {
+			pod, err := podFromObj(obj)
+			if err != nil {
+				c.log.WithError(err).Error(ctx, "object from informer wasn't a pod")
+				return
+			}
+			c.addPodEvent(ctx, pod)
+		},
+		UpdateFunc: func(old, newVal any) {
+			key, err := keyFunc(newVal)
+			if err != nil {
+				return
+			}
+			oldPod, newPod := old.(*apiv1.Pod), newVal.(*apiv1.Pod)
+			if oldPod.ResourceVersion == newPod.ResourceVersion {
+				return
+			}
+			if !significantPodChange(oldPod, newPod) {
+				c.log.WithField("key", key).Debug(ctx, "insignificant pod change")
+				diff.LogChanges(ctx, oldPod, newPod)
+				return
+			}
+			c.updatePodEvent(ctx, oldPod, newPod)
+		},
+		DeleteFunc: func(obj any) {
+			c.deletePodEvent(ctx, obj)
+		},
+	}
 }
 
 func (c *Controller) HasSynced() func() bool {
@@ -154,49 +164,37 @@ func (c *Controller) GetPodPhaseMetrics(ctx context.Context) map[string]int64 {
 	return result
 }
 
-// Check if owned pod's workflow no longer exists or workflow is in deletion
-func (c *Controller) podOrphaned(ctx context.Context, pod *apiv1.Pod) bool {
-	controllerRef := metav1.GetControllerOf(pod)
-	// Pod had no owner
-	if controllerRef == nil ||
-		controllerRef.Kind != workflow.WorkflowKind {
-		return false
+// ownerWorkflow distinguishes a pod without a workflow owner from one whose
+// owning workflow is missing from the informer.
+func (c *Controller) ownerWorkflow(ctx context.Context, pod *apiv1.Pod) (*metav1.OwnerReference, *unstructured.Unstructured) {
+	ref := metav1.GetControllerOf(pod)
+	if ref == nil || ref.Kind != workflow.WorkflowKind {
+		return nil, nil
 	}
-	wfOwnerKey := fmt.Sprintf("%s/%s", pod.Namespace, controllerRef.Name)
-	ctx, log := c.log.WithFields(logging.Fields{"wfOwnerKey": wfOwnerKey, "namespace": pod.Namespace, "pod": pod.Name}).InContext(ctx)
-	obj, wfExists, err := c.wfInformer.GetIndexer().GetByKey(wfOwnerKey)
+	key := pod.Namespace + "/" + ref.Name
+	obj, exists, err := c.wfInformer.GetIndexer().GetByKey(key)
 	if err != nil {
-		log.Warn(ctx, "failed to get workflow from informer")
+		c.log.WithField("wfOwnerKey", key).WithError(err).Warn(ctx, "failed to get workflow from informer")
+		return ref, nil
 	}
-	if !wfExists {
-		return true
+	if !exists {
+		return ref, nil
 	}
-	un, ok := obj.(*unstructured.Unstructured)
+	wf, ok := obj.(*unstructured.Unstructured)
 	if !ok {
-		log.Warn(ctx, "workflow is not an unstructured")
-		return true
+		c.log.WithField("wfOwnerKey", key).Warn(ctx, "workflow is not an unstructured")
 	}
-	wf, err := util.FromUnstructured(un)
-	if err != nil {
-		log.Warn(ctx, "workflow unstructured can't be converted to a workflow")
-		return true
-	}
-	return wf.DeletionTimestamp != nil
+	return ref, wf
 }
 
-// ownerWorkflowActive reports whether the pod's owning workflow (same UID) is in the informer, not being
-// deleted and not completed, i.e. it will still reconcile this pod. Reads metadata only.
-func (c *Controller) ownerWorkflowActive(pod *apiv1.Pod) bool {
-	controllerRef := metav1.GetControllerOf(pod)
-	if controllerRef == nil || controllerRef.Kind != workflow.WorkflowKind {
-		return false
-	}
-	obj, exists, err := c.wfInformer.GetIndexer().GetByKey(pod.Namespace + "/" + controllerRef.Name)
-	if err != nil || !exists {
-		return false
-	}
-	wf, ok := obj.(metav1.Object)
-	return ok && wf.GetUID() == controllerRef.UID && wf.GetDeletionTimestamp() == nil &&
+func (c *Controller) podOrphaned(ctx context.Context, pod *apiv1.Pod) bool {
+	ref, wf := c.ownerWorkflow(ctx, pod)
+	return ref != nil && (wf == nil || wf.GetDeletionTimestamp() != nil)
+}
+
+func (c *Controller) ownerWorkflowActive(ctx context.Context, pod *apiv1.Pod) bool {
+	ref, wf := c.ownerWorkflow(ctx, pod)
+	return wf != nil && wf.GetUID() == ref.UID && wf.GetDeletionTimestamp() == nil &&
 		wf.GetLabels()[common.LabelKeyCompleted] != "true"
 }
 
@@ -204,8 +202,8 @@ func (c *Controller) ownerWorkflowActive(pod *apiv1.Pod) bool {
 // workflow is no longer active; or no kubelet finished the pod 2m after its deletionTimestamp, so none is left
 // to report a result; or the workflow still has not taken the result of the finished pod after heldPodTimeout
 // (e.g. its task result never completes).
-func (c *Controller) heldPodReleasable(pod *apiv1.Pod) bool {
-	if !c.ownerWorkflowActive(pod) {
+func (c *Controller) heldPodReleasable(ctx context.Context, pod *apiv1.Pod) bool {
+	if !c.ownerWorkflowActive(ctx, pod) {
 		return true
 	}
 	if !podFinished(pod) {
@@ -263,7 +261,7 @@ func (c *Controller) commonPodEvent(ctx context.Context, pod *apiv1.Pod, deletin
 	switch {
 	case deleting:
 		if hasOurFinalizer(pod.Finalizers) {
-			if os.Getenv(common.EnvVarPodStatusCaptureFinalizer) == "true" && pod.Status.Phase != apiv1.PodPending && c.ownerWorkflowActive(pod) {
+			if os.Getenv(common.EnvVarPodStatusCaptureFinalizer) == "true" && pod.Status.Phase != apiv1.PodPending && c.ownerWorkflowActive(ctx, pod) {
 				// The workflow removes the finalizer once it has persisted the pod's node (persistUpdates ->
 				// queuePodsForCleanup), so a timer here could race that write. A Pending pod has no result to
 				// wait for. recheckHeldPod releases the pod if its workflow is deleted, completed or replaced, if
@@ -303,6 +301,8 @@ func (c *Controller) commonPodEvent(ctx context.Context, pod *apiv1.Pod, deletin
 		}
 		c.log.WithFields(logging.Fields{"action": action, "namespace": pod.Namespace, "podName": pod.Name, "podGC": podGC, "delay": delay}).Info(ctx, "queuing pod delay")
 		switch {
+		case action == deletePod:
+			c.queuePodForCleanupByUIDAfter(ctx, pod.Namespace, pod.Name, string(pod.UID), delay)
 		case delay > 0:
 			c.queuePodForCleanupAfter(ctx, pod.Namespace, pod.Name, action, delay)
 		default:
@@ -312,7 +312,7 @@ func (c *Controller) commonPodEvent(ctx context.Context, pod *apiv1.Pod, deletin
 }
 
 func (c *Controller) addPodEvent(ctx context.Context, pod *apiv1.Pod) {
-	err := c.callBack(pod)
+	err := c.callBack(ctx, nil, pod)
 	if err != nil {
 		c.log.WithField("pod", pod.Name).Warn(ctx, "callback for pod add failed")
 	}
@@ -320,9 +320,9 @@ func (c *Controller) addPodEvent(ctx context.Context, pod *apiv1.Pod) {
 	c.commonPodEvent(ctx, pod, deleting)
 }
 
-func (c *Controller) updatePodEvent(ctx context.Context, _ *apiv1.Pod, newPod *apiv1.Pod) {
+func (c *Controller) updatePodEvent(ctx context.Context, oldPod *apiv1.Pod, newPod *apiv1.Pod) {
 	// This is only called for actual updates, where there are "significant changes"
-	err := c.callBack(newPod)
+	err := c.callBack(ctx, oldPod, newPod)
 	if err != nil {
 		c.log.WithField("pod", newPod.Name).Warn(ctx, "callback for pod update failed")
 	}
@@ -345,7 +345,7 @@ func (c *Controller) deletePodEvent(ctx context.Context, obj any) {
 		}
 	}
 	// enqueue the workflow for the deleted pod
-	err = c.callBack(pod)
+	err = c.callBack(ctx, nil, pod)
 	if err != nil {
 		c.log.WithField("pod", pod.Name).Warn(ctx, "callback for pod delete failed")
 	}

@@ -26,9 +26,57 @@ The actual repository used by a workflow is chosen by the following rules:
 
 ## Security
 
-You should ensure that the credentials provided to your workflow limits access to the artifacts you wish users to be able to access.
+The credentials for an artifact repository are its access boundary.
+The artifact key, including any prefix from `keyFormat`, is not.
+Argo Workflows explicitly allows path traversal, where a key containing "../" may allow users to traverse up the "directory structure".
+This applies to every way an artifact is read or written, including downloads through the Argo Server UI and API.
+Anyone who can use those credentials can reach anything the credentials allow.
 
-Argo-workflows explicitly allows path traversal where a key containing "../" may allow users to traverse up the "directory structure".
+You should ensure that the credentials provided to your workflow limit access to the artifacts you wish users to be able to access.
+
+In `client` [auth mode](argo-server-auth-mode.md), the Argo Server reads the artifact repository's Secret with the user's own bearer token.
+So a user who can download artifacts from a namespace can already read that namespace's artifact repository credentials.
+In `sso` mode, the Argo Server reads the Secret with its own service account, or with the user's mapped service account if [SSO RBAC](argo-server-sso.md#sso-rbac) is enabled.
+
+### Isolating Namespaces
+
+To keep namespaces apart, give each namespace its own artifact repository, with credentials that can't reach other namespaces' objects:
+
+1. Choose a bucket per namespace, or a key prefix per namespace in a shared bucket.
+1. Create credentials that can only access that bucket or prefix, and store them in a Secret in the namespace.
+1. Create an `artifact-repositories` ConfigMap in the namespace that uses those credentials, as described in [Artifact Repository Ref](artifact-repository-ref.md).
+   Add the `workflows.argoproj.io/default-artifact-repository` annotation so that workflows in the namespace use that repository by default.
+   If you use a shared bucket, set `keyFormat` so that keys start with the namespace's prefix.
+
+For example, this AWS S3 policy limits the `team-a` namespace's credentials to its own prefixes in `my-bucket`.
+See [AWS S3 IAM Access](#aws-s3-iam-access) for how to attach a policy.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+      "Resource": [
+        "arn:aws:s3:::my-bucket/team-a/*",
+        "arn:aws:s3:::my-bucket/uploads/team-a/*"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::my-bucket",
+      "Condition": {
+        "StringLike": { "s3:prefix": ["team-a/*", "uploads/team-a/*"] }
+      }
+    }
+  ]
+}
+```
+
+The Argo Server writes [uploads from the UI](#abandoned-upload-cleanup) under `uploads/{namespace}/` regardless of `keyFormat`, so a prefix-scoped policy needs to allow that prefix too.
+A bucket per namespace avoids this.
 
 ### Abandoned Upload Cleanup
 
@@ -100,37 +148,26 @@ aliyun oss lifecycle --method put oss://my-artifact-bucket lifecycle.json
 
 ## Configuring MinIO
 
-You can install MinIO into your cluster via Helm.
-
-First, [install `helm`](https://helm.sh/docs/intro/install/). Then, install MinIO with the below commands:
-
-```bash
-helm repo add minio https://charts.min.io/ # official minio Helm charts
-helm repo update
-helm install argo-artifacts minio/minio --set service.type=LoadBalancer --set fullnameOverride=argo-artifacts
-```
-
-Login to the MinIO UI using a web browser (port 9000) after obtaining the
-external IP using `kubectl`.
+For a test setup, you can install the S3 compatible server that the [quick start](quick-start.md) uses.
+It runs `docker.io/pgsty/silo`, a fork of the MinIO server that keeps the S3 API and the `MINIO_*` settings:
 
 ```bash
-kubectl get service argo-artifacts
+kubectl apply -n argo -k "https://github.com/argoproj/argo-workflows//manifests/quick-start/base/minio?ref=v4.1.5"
 ```
 
-On Minikube:
+This creates:
+
+- a Deployment and a Service named `minio`, with the S3 API on port 9000 and the web console on port 9001
+- a bucket named `my-bucket`
+- a Secret named `my-minio-cred` with the keys `accesskey` and `secretkey`, which you can reference from the [artifact repository configuration](artifact-repository-ref.md)
+
+The server stores data in the container file system and uses the fixed credentials `admin` and `password`, so do not use it for production artifacts.
+
+To open the web console, forward the port and log in with these credentials:
 
 ```bash
-minikube service --url argo-artifacts
+kubectl -n argo port-forward svc/minio 9001:9001
 ```
-
-NOTE: When MinIO is installed via Helm, it generates
-credentials, which you will use to login to the UI:
-Use the commands shown below to see the credentials
-
-- `AccessKey`: `kubectl get secret argo-artifacts -o jsonpath='{.data.accesskey}' | base64 --decode`
-- `SecretKey`: `kubectl get secret argo-artifacts -o jsonpath='{.data.secretkey}' | base64 --decode`
-
-Create a bucket named `my-bucket` from the MinIO UI.
 
 If MinIO is configured to use TLS you need to set the parameter `insecure` to `false`. Additionally, if MinIO is protected by certificates generated by a custom CA, you first need to save the CA certificate in a Kubernetes secret, then set the `caSecret` parameter accordingly. This will allow Argo to correctly verify the server certificate presented by MinIO. For example:
 
@@ -675,6 +712,16 @@ In order for Argo to use your artifact repository, you can configure it as the
 default repository. Edit the workflow-controller config map with the correct
 endpoint and access/secret keys for your repository.
 
+The key format (`keyFormat`, `blobNameFormat` for Azure, `pathFormat` for HDFS) can reference workflow variables.
+If you don't set one, artifacts are stored under `{{workflow.name}}/{{node.taskName}}`.
+For S3, a `keyPrefix` you set goes in front of this default.
+`keyPrefix` is deprecated, so use `keyFormat` instead.
+For Artifactory, the key always starts with the repository URL.
+`{{node.taskName}}` names the attempt: for pod templates it is the pod name, the same value as `{{pod.name}}`, so each attempt gets its own key.
+A key format that uses `{{node.taskName}}` needs a v4.2 or later controller.
+An earlier controller can't resolve `{{node.taskName}}`, so it doesn't create a pod that stores logs or artifacts under that key format, and the node errors with `failed to resolve {{node.taskName}}`.
+If you might roll the controller back to an earlier version, don't use it in any key format, whether in the `workflow-controller-configmap` or in a namespace's `artifact-repositories` configmap.
+
 ### S3 compatible artifact repository bucket (such as AWS, GCS, MinIO, and Alibaba Cloud OSS)
 
 Use the `endpoint` corresponding to your provider:
@@ -759,7 +806,7 @@ data:
   artifactRepository: |
     gcs:
       bucket: my-bucket
-      keyFormat: prefix/in/bucket/{{workflow.name}}/{{pod.name}}     #it should reference workflow variables, such as "{{workflow.name}}/{{pod.name}}"
+      keyFormat: prefix/in/bucket/{{workflow.name}}/{{node.taskName}}     #it should reference workflow variables, such as "{{workflow.name}}/{{node.taskName}}"
       serviceAccountKeySecret:
         name: my-gcs-credentials
         key: serviceAccountKey
@@ -781,7 +828,7 @@ data:
   artifactRepository: |
     azure:
       container: my-container
-      blobNameFormat: prefix/in/container     #optional, it could reference workflow variables, such as "{{workflow.name}}/{{pod.name}}"
+      blobNameFormat: prefix/in/container/{{workflow.name}}/{{node.taskName}}     #it should reference workflow variables, such as "{{workflow.name}}/{{node.taskName}}"
       accountKeySecret:
         name: my-azure-storage-credentials
         key: account-access-key
