@@ -14,4 +14,4 @@ An Argo Server v4.2 or later requires a workflow controller v4.2 or later to per
 Completed WorkflowActions are deleted by the controller after a configurable TTL (`workflowActionTTLSeconds`, default 86400, 24 hours).
 A Set action sets the phase, message or supplied output parameters of a Workflow's suspend nodes, as `argo node set` does; `argo node set` therefore no longer needs `update` on `workflows`.
 Resuming a suspended node with output parameters from the UI is now a single Resume action, and the resume endpoint accepts `outputParameters` alongside `nodeFieldSelector`.
-A Retry action retries a live Workflow, or one that is only in the archive, so the Argo Server no longer needs `delete` on `pods` or `update` on `workflows`, and `kubectl` users can retry.
+A Retry action retries a live Workflow, or one that is only in the archive, so the Argo Server no longer needs `delete` on `pods`, and `kubectl` users can retry.
