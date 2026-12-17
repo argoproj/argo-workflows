@@ -3,6 +3,7 @@ import {test as base} from '@playwright/test';
 import {ConfirmDialog} from '../pages/confirm-dialog';
 import {CronWorkflowPage} from '../pages/cron-workflow-page';
 import {LoginPage} from '../pages/login-page';
+import {WidgetGalleryPanel} from '../pages/widget-gallery-panel';
 import {WorkflowDetailsPage} from '../pages/workflow-details-page';
 import {WorkflowListPage} from '../pages/workflow-list-page';
 import {WorkflowLogsPanel} from '../pages/workflow-logs-panel';
@@ -14,6 +15,7 @@ interface Fixtures {
     confirmDialog: ConfirmDialog;
     cronWorkflowPage: CronWorkflowPage;
     loginPage: LoginPage;
+    widgetGalleryPanel: WidgetGalleryPanel;
     workflowDetailsPage: WorkflowDetailsPage;
     workflowListPage: WorkflowListPage;
     workflowLogsPanel: WorkflowLogsPanel;
@@ -48,6 +50,9 @@ export const test = base.extend<Fixtures>({
     },
     loginPage: async ({page}, use) => {
         await use(new LoginPage(page));
+    },
+    widgetGalleryPanel: async ({page}, use) => {
+        await use(new WidgetGalleryPanel(page));
     },
     workflowDetailsPage: async ({page}, use) => {
         await use(new WorkflowDetailsPage(page));
