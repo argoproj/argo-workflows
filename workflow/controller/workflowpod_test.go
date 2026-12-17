@@ -318,7 +318,7 @@ func TestLookupImageOperationDeadline(t *testing.T) {
 	require.NoError(t, ctx.Err())
 
 	for _, policy := range []apiv1.PullPolicy{"", apiv1.PullIfNotPresent, apiv1.PullNever} {
-		_, err := lookup(policy)
+		_, err = lookup(policy)
 		require.NoError(t, err)
 	}
 
