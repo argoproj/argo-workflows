@@ -185,8 +185,10 @@ func TestRecheckHeldPod(t *testing.T) {
 		{name: "finished pod deleted 9m ago", workflow: testWorkflow(nil), pod: deletingPod(apiv1.PodSucceeded, time.Now().Add(-9*time.Minute))},
 		{name: "finished pod deleted 11m ago", workflow: testWorkflow(nil), pod: deletingPod(apiv1.PodFailed, time.Now().Add(-11*time.Minute)), released: true},
 		{name: "finished pod deleted 11m ago, controller started 9m ago", workflow: testWorkflow(nil), pod: deletingPod(apiv1.PodSucceeded, time.Now().Add(-11*time.Minute)), startedAgo: 9 * time.Minute},
-		{name: "pod failed by PodGC deleted 1m ago", workflow: testWorkflow(nil), pod: withWaitRunning(deletingPod(apiv1.PodFailed, time.Now().Add(-time.Minute)))},
-		{name: "pod failed by PodGC deleted 3m ago", workflow: testWorkflow(nil), pod: withWaitRunning(deletingPod(apiv1.PodFailed, time.Now().Add(-3*time.Minute))), released: true},
+		{name: "pod failed by PodGC with wait running, deleted 1m ago", workflow: testWorkflow(nil), pod: withRunningContainer(common.WaitContainerName, deletingPod(apiv1.PodFailed, time.Now().Add(-time.Minute)))},
+		{name: "pod failed by PodGC with wait running, deleted 3m ago", workflow: testWorkflow(nil), pod: withRunningContainer(common.WaitContainerName, deletingPod(apiv1.PodFailed, time.Now().Add(-3*time.Minute))), released: true},
+		{name: "pod failed by PodGC with supervisor running, deleted 1m ago", workflow: testWorkflow(nil), pod: withRunningContainer(common.SupervisorContainerName, deletingPod(apiv1.PodFailed, time.Now().Add(-time.Minute)))},
+		{name: "pod failed by PodGC with supervisor running, deleted 3m ago", workflow: testWorkflow(nil), pod: withRunningContainer(common.SupervisorContainerName, deletingPod(apiv1.PodFailed, time.Now().Add(-3*time.Minute))), released: true},
 		{name: "running pod deleted 1m ago", workflow: testWorkflow(nil), pod: deletingPod(apiv1.PodRunning, time.Now().Add(-time.Minute))},
 		{name: "running pod deleted 3m ago", workflow: testWorkflow(nil), pod: deletingPod(apiv1.PodRunning, time.Now().Add(-3*time.Minute)), released: true},
 		{name: "completed workflow", workflow: testWorkflow(completed), pod: deletingPod(apiv1.PodSucceeded, time.Now()), released: true},
@@ -251,8 +253,7 @@ func TestRecheckHeldPodStopsWhenNoLongerHeld(t *testing.T) {
 	}
 }
 
-// withWaitRunning reports the pod's wait container as still running.
-func withWaitRunning(pod *apiv1.Pod) *apiv1.Pod {
-	pod.Status.ContainerStatuses = []apiv1.ContainerStatus{{Name: common.WaitContainerName, State: apiv1.ContainerState{Running: &apiv1.ContainerStateRunning{}}}}
+func withRunningContainer(name string, pod *apiv1.Pod) *apiv1.Pod {
+	pod.Status.ContainerStatuses = []apiv1.ContainerStatus{{Name: name, State: apiv1.ContainerState{Running: &apiv1.ContainerStateRunning{}}}}
 	return pod
 }

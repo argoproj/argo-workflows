@@ -206,7 +206,7 @@ func (c *Controller) heldPodReleasable(ctx context.Context, pod *apiv1.Pod) bool
 	if !c.ownerWorkflowActive(ctx, pod) {
 		return true
 	}
-	if !podFinished(pod) {
+	if !kubeletFinished(pod) {
 		return time.Now().After(pod.DeletionTimestamp.Add(2 * time.Minute))
 	}
 	since := pod.DeletionTimestamp.Time
@@ -216,9 +216,9 @@ func (c *Controller) heldPodReleasable(ctx context.Context, pod *apiv1.Pod) bool
 	return time.Now().After(since.Add(c.heldPodTimeout))
 }
 
-// podFinished reports whether the kubelet finished the pod. PodGC marks the pod of a lost node Failed while its
+// kubeletFinished reports whether the kubelet finished the pod. PodGC marks the pod of a lost node Failed while its
 // containers are still reported running.
-func podFinished(pod *apiv1.Pod) bool {
+func kubeletFinished(pod *apiv1.Pod) bool {
 	switch pod.Status.Phase {
 	case apiv1.PodSucceeded:
 		return true
