@@ -717,7 +717,7 @@ func TestNewS3ClientWithDiff(t *testing.T) {
 // white space around them, such as a Secret's final newline.
 func TestKeysTrimmed(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	client, err := NewClient(ctx, ClientOpts{Endpoint: "minio:9000", AccessKey: " key\n", SecretKey: "secret\n", SessionToken: "token\n"})
+	client, err := NewS3Client(ctx, S3ClientOpts{Endpoint: "minio:9000", AccessKey: " key\n", SecretKey: "secret\n", SessionToken: "token\n"})
 	require.NoError(t, err)
 	creds, err := client.(*s3client).minioClient.GetCreds()
 	require.NoError(t, err)
