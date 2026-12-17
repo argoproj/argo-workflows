@@ -22,6 +22,9 @@ type ArgoServerOpts struct {
 	ClientKey  string
 	// certificate authority file path
 	CACert string
+	// UnauthenticatedHint, if non-empty, is appended to Unauthenticated RPC errors
+	// from the Argo Server (e.g. when authenticating with a saved login token).
+	UnauthenticatedHint string
 }
 
 func (o ArgoServerOpts) GetURL() string {

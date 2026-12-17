@@ -1,12 +1,14 @@
 package sso
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"fmt"
+	"html/template"
 	"net/http"
 	"regexp"
 	"strings"
@@ -24,25 +26,20 @@ import (
 	corev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 
 	authcookie "github.com/argoproj/argo-workflows/v4/server/auth/cookie"
-	"github.com/argoproj/argo-workflows/v4/server/auth/sso/clilogin"
 	"github.com/argoproj/argo-workflows/v4/server/auth/types"
+	"github.com/argoproj/argo-workflows/v4/util/auth/clilogin"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	pkgrand "github.com/argoproj/argo-workflows/v4/util/rand"
 )
 
 const (
-	Prefix                              = "Bearer v2:"
-	issuer                              = "argo-server"                // the JWT issuer
+	Prefix                              = clilogin.TokenPrefix
+	Issuer                              = clilogin.TokenIssuer
+	issuer                              = clilogin.TokenIssuer
 	secretName                          = "sso"                        // where we store SSO secret
 	cookieEncryptionPrivateKeySecretKey = "cookieEncryptionPrivateKey" // the key name for the private key in the secret
-	// cliCookiePrefix marks a state cookie that holds a CLI login request rather
-	// than a final redirect path. It can't start a valid redirect path.
-	cliCookiePrefix = "cli."
+	stateCookieLifetime                 = 3 * time.Minute
 )
-
-// Issuer is the `iss` claim of the SSO tokens the Argo Server mints. The
-// `GetUserInfo` response carries it only when the request used such a token.
-const Issuer = issuer
 
 // Copied from https://github.com/oauth2-proxy/oauth2-proxy/blob/ab448cf38e7c1f0740b3cc2448284775e39d9661/pkg/app/redirect/validator.go#L14-L16
 // Used to check final redirects are not susceptible to open redirects.
@@ -302,7 +299,7 @@ func (s *sso) HandleRedirect(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		cookieValue = cliCookiePrefix + encoded
+		cookieValue = clilogin.CookiePrefix + encoded
 	}
 	state, err := pkgrand.String(10)
 	if err != nil {
@@ -313,7 +310,7 @@ func (s *sso) HandleRedirect(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     state,
 		Value:    cookieValue,
-		Expires:  time.Now().Add(clilogin.LoginStateLifetime),
+		Expires:  time.Now().Add(stateCookieLifetime),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.secure,
@@ -418,8 +415,9 @@ func (s *sso) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	s.logger.Debug(r.Context(), "handing oauth2 callback")
 	authcookie.SetAuthCookie(w, value, s.baseHRef, expiry, s.secure)
 
-	if encoded, ok := strings.CutPrefix(cookie.Value, cliCookiePrefix); ok {
-		s.redirectToCLI(w, r, encoded, clilogin.Payload{Token: value, Expiry: expiry})
+	if encoded, ok := strings.CutPrefix(cookie.Value, clilogin.CookiePrefix); ok {
+		user := cmp.Or(argoClaims.Email, argoClaims.PreferredUsername, argoClaims.Name, argoClaims.Subject, "authenticated user")
+		s.confirmCLILogin(w, r, encoded, user, clilogin.Payload{Token: value, Expiry: expiry})
 		return
 	}
 
@@ -430,9 +428,24 @@ func (s *sso) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, finalRedirectURL, http.StatusFound)
 }
 
-// redirectToCLI hands the token to `argo auth login`, encrypted to the key the
-// CLI sent to HandleRedirect.
-func (s *sso) redirectToCLI(w http.ResponseWriter, r *http.Request, encodedRequest string, payload clilogin.Payload) {
+var cliConfirmPage = template.Must(template.New("cliConfirm").Parse(`<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Argo Workflows CLI Login</title>
+<style>
+body { font-family: sans-serif; text-align: center; margin: 4em auto; max-width: 34em; padding: 0 1em; line-height: 1.5; color: #222; }
+code { background: #f3f4f6; padding: 0.15em 0.35em; border-radius: 4px; }
+a.btn { display: inline-block; margin-top: 1.2em; padding: 0.65em 1.4em; background: #0d6efd; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 600; }
+</style></head>
+<body>
+<h1>Log in to the Argo CLI?</h1>
+<p>You are signed in as <strong>{{.User}}</strong>.</p>
+<p>Only continue if you just ran <code>argo auth login</code> on this computer (<code>{{.CallbackHost}}</code>).</p>
+<p><a class="btn" id="cli-confirm" href="{{.Location}}" rel="noreferrer">Log in to Argo CLI</a></p>
+</body></html>`))
+
+// confirmCLILogin shows a confirmation page before sending the encrypted token
+// to the loopback port named in HandleRedirect, so opening a crafted link with
+// an active IdP session cannot silently deliver a token to another local listener.
+func (s *sso) confirmCLILogin(w http.ResponseWriter, r *http.Request, encodedRequest, user string, payload clilogin.Payload) {
 	cliRequest, err := clilogin.DecodeRequest(encodedRequest)
 	if err != nil {
 		s.logger.WithError(err).Error(r.Context(), "failed to decode CLI login request")
@@ -445,7 +458,22 @@ func (s *sso) redirectToCLI(w http.ResponseWriter, r *http.Request, encodedReque
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, location, http.StatusFound)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+	if err := cliConfirmPage.Execute(w, struct {
+		User         string
+		CallbackHost string
+		Location     string
+	}{
+		User:         user,
+		CallbackHost: cliRequest.CallbackHost(),
+		Location:     location,
+	}); err != nil {
+		s.logger.WithError(err).Error(r.Context(), "failed to render CLI confirmation page")
+	}
 }
 
 // isValidFinalRedirectURL checks whether the final redirect URL is safe.

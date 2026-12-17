@@ -39,6 +39,7 @@ kubectl delete secret sso
     The old key will be in the memory the any running Argo Server, and they will therefore accept and user with token encrypted using the old key. Every Argo Server MUST be restarted.
 
 All users will need to log in again. Sorry.
+CLI users who logged in with `argo auth login` also need to run `argo auth login` again.
 
 ## Logout Redirect URL
 
@@ -207,39 +208,46 @@ sso:
 > v4.2 and after
 
 `argo auth login` logs you in to an Argo Server that uses SSO and saves the token for later CLI commands.
-It needs the Argo Server address from `--argo-server` or `ARGO_SERVER`, plus `--argo-base-href` if the server runs under a path.
+It uses the server selected by `--argo-server` (or `ARGO_SERVER`), `--argo-base-href` (or `ARGO_BASE_HREF`), and `--secure` (or `ARGO_SECURE`).
 
 ```bash
 argo auth login --argo-server argo.example.com:443
 ```
 
 The CLI opens your browser at the Argo Server's SSO login page and listens on a random port on `127.0.0.1` for the result.
-After you log in, the Argo Server redirects your browser to that port with the token.
-The Argo Server encrypts the token to an ephemeral key that only the waiting `argo auth login` holds, so the token doesn't appear in plaintext in your browser history.
-The Argo Server only redirects to a plain `http://` loopback IP address with an explicit port, and it keeps no login state, so this works with several Argo Server replicas.
+After you sign in, the Argo Server signs your browser into the UI and shows a confirmation page before sending the token to that port.
+The Argo Server encrypts the token to an ephemeral key that only the waiting `argo auth login` holds, so the token never appears in plaintext in your browser history.
+The Argo Server only delivers tokens to a plain `http://` loopback IP address with an explicit port.
+It stores the pending login request in a 3-minute browser cookie rather than in server memory, so this works across multiple Argo Server replicas, and you must finish logging in before that cookie expires.
 You don't need to register another redirect URL with your identity provider: the login still uses `/oauth2/callback`.
-You must finish logging in within 3 minutes, because the Argo Server's login state expires then.
 
-If your browser runs on a different machine, for example when you use SSH, add `--paste`.
+If your browser runs on a different machine (for example over SSH), or if the Argo Server is older than v4.2, add `--paste`.
 The browser login then ends on the User Info page of the UI.
-Copy the `ARGO_TOKEN` value from that page and paste it at the prompt.
-Add `--no-browser` to print the login URL without trying to open a browser.
-You can also pipe the token to `argo auth login --paste` on stdin.
+Click **Copy to clipboard** on that page and paste at the prompt (either the whole copied block or just the `ARGO_TOKEN` line works).
+Add `--no-browser` to print the login URL without opening a browser.
+You can also pipe the copied text to `argo auth login --paste` on stdin.
 
 The CLI only accepts SSO tokens, which start with `Bearer v2:`, and checks the token with the Argo Server before saving it.
-It saves tokens in `argo/tokens.json` in your user configuration directory (for example `~/.config` on Linux or `~/Library/Application Support` on macOS), with file mode `0600`, keyed by server address and base href.
+It saves tokens in `argo/tokens.json` in your user configuration directory (for example `~/.config` on Linux or `~/Library/Application Support` on macOS), with file mode `0600`, keyed by scheme (`http` or `https`), server address, and base href.
+If you log in with `--secure=false`, pass `--secure=false` (or `ARGO_SECURE=false`) on later commands too so the CLI finds the saved token.
 
-When `ARGO_TOKEN` isn't set, CLI commands for that Argo Server use the saved token.
-`argo auth token` prints it, so other tools that call the Argo Server API can use your SSO identity:
+When connecting to an Argo Server, the CLI chooses credentials in this order:
+
+1. Explicit CLI credential or kubeconfig flags (`--token`, `--username` and `--password`, `--kubeconfig`, `--context`, `--user`, `--cluster`).
+2. The `ARGO_TOKEN` environment variable.
+3. The token saved by `argo auth login` for that server.
+4. Your default `KUBECONFIG`.
+
+`argo auth token` prints the selected credential, so other tools that call the Argo Server API can use your SSO identity:
 
 ```bash
 curl -H "Authorization: $(argo auth token --argo-server argo.example.com:443)" https://argo.example.com/api/v1/userinfo
 ```
 
 The token lasts for [`sessionExpiry`](#sso-login-time).
-After a browser login, the CLI knows when the token expires, then warns you to log in again and falls back to your kubeconfig.
-A pasted token's expiry is unknown to the CLI, so you see an authentication error from the Argo Server when it expires.
-`argo auth logout` deletes the saved token, but the token stays valid on the Argo Server until it expires.
+After a browser login, the CLI records when the token expires and fails with an error asking you to run `argo auth login` again once it does.
+When a pasted token expires (its expiry is unknown to the CLI) or an administrator [revokes tokens](#token-revocation), the CLI hints to run `argo auth login` again when the Argo Server rejects the saved token.
+`argo auth logout` deletes the saved token from your machine, without revoking it on the Argo Server or signing your browser out of the UI.
 
 ## Custom claims
 

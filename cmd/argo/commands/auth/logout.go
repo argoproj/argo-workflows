@@ -14,16 +14,16 @@ func NewLogoutCommand() *cobra.Command {
 		Short: "Delete the token saved by argo auth login",
 		Long: `Delete the token that "argo auth login" saved for the server given by --argo-server, --argo-base-href and --secure.
 
-The token stays valid on the Argo Server until it expires.`,
+The token stays valid on the Argo Server until it expires, and any browser session in the UI stays signed in.`,
 		Example: `# Delete the saved token
   argo auth logout --argo-server argo.example.com:443`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if client.ArgoServerOpts.URL == "" {
-				return fmt.Errorf("argo auth logout needs the Argo Server address: use --argo-server or set ARGO_SERVER")
+			server, err := requireServerKey("logout")
+			if err != nil {
+				return err
 			}
-			server := client.ServerKey()
-			deleted, err := client.DeleteToken(server)
+			deleted, err := client.DeleteToken(cmd.Context(), server)
 			if err != nil {
 				return err
 			}

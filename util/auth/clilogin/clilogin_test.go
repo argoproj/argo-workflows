@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/json"
 	"maps"
 	"net/url"
 	"strings"
@@ -35,6 +36,7 @@ func TestRoundTrip(t *testing.T) {
 	s, err := NewSession()
 	require.NoError(t, err)
 	r := newRequest(t, s, loopback)
+	assert.Equal(t, "127.0.0.1:8085", r.CallbackHost())
 
 	encoded, err := r.Encode()
 	require.NoError(t, err)
@@ -78,6 +80,43 @@ func TestOpenRejectsWrongStateOrKey(t *testing.T) {
 	q.Set(ResponseParamState, other.state)
 	_, err = other.Open(q)
 	require.ErrorContains(t, err, "decrypt")
+}
+
+func TestOpenRejectsDisallowedAlgorithms(t *testing.T) {
+	s, err := NewSession()
+	require.NoError(t, err)
+	plaintext, err := json.Marshal(Payload{Token: secretToken})
+	require.NoError(t, err)
+
+	symKey := make([]byte, 32)
+	_, err = rand.Read(symKey)
+	require.NoError(t, err)
+
+	cases := map[string]struct {
+		alg jose.KeyAlgorithm
+		enc jose.ContentEncryption
+		key any
+	}{
+		"wrong key algorithm (ECDH-ES without KW)": {jose.ECDH_ES, jose.A256GCM, &s.key.PublicKey},
+		"wrong content encryption (A128GCM)":       {jose.ECDH_ES_A256KW, jose.A128GCM, &s.key.PublicKey},
+		"symmetric DIRECT":                         {jose.DIRECT, jose.A256GCM, symKey},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			encrypter, encErr := jose.NewEncrypter(tc.enc, jose.Recipient{Algorithm: tc.alg, Key: tc.key}, nil)
+			require.NoError(t, encErr)
+			obj, encErr := encrypter.Encrypt(plaintext)
+			require.NoError(t, encErr)
+			compact, encErr := obj.CompactSerialize()
+			require.NoError(t, encErr)
+
+			_, openErr := s.Open(url.Values{
+				ResponseParamState: {s.state},
+				ResponseParamToken: {compact},
+			})
+			require.ErrorContains(t, openErr, "failed to parse token")
+		})
+	}
 }
 
 func TestParseRequestNotCLI(t *testing.T) {

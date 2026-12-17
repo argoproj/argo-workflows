@@ -49,15 +49,16 @@ func (h httpClient) NewSyncServiceClient(_ context.Context) (syncpkg.SyncService
 
 func newHTTP1Client(ctx context.Context, opts ArgoServerOpts, auth string, proxy func(*http.Request) (*url.URL, error)) (context.Context, Client, error) {
 	facade, err := http1.NewFacade(http1.FacadeConfig{
-		BaseURL:            opts.GetURL(),
-		Authorization:      auth,
-		InsecureSkipVerify: opts.InsecureSkipVerify,
-		Headers:            opts.Headers,
-		HTTPClient:         opts.HTTP1Client,
-		Proxy:              proxy,
-		ClientCert:         opts.ClientCert,
-		ClientKey:          opts.ClientKey,
-		CACert:             opts.CACert,
+		BaseURL:             opts.GetURL(),
+		Authorization:       auth,
+		InsecureSkipVerify:  opts.InsecureSkipVerify,
+		Headers:             opts.Headers,
+		HTTPClient:          opts.HTTP1Client,
+		Proxy:               proxy,
+		ClientCert:          opts.ClientCert,
+		ClientKey:           opts.ClientKey,
+		CACert:              opts.CACert,
+		UnauthenticatedHint: opts.UnauthenticatedHint,
 	})
 	if err != nil {
 		return nil, nil, err

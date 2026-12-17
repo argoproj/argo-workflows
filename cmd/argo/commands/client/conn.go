@@ -19,6 +19,8 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
+const savedTokenUnauthenticatedHint = "run 'argo auth login' again, or 'argo auth logout' to delete the saved token"
+
 var (
 	ArgoServerOpts = apiclient.ArgoServerOpts{}
 	instanceID     string
@@ -58,25 +60,50 @@ func AddAPIClientFlagsToCmd(cmd *cobra.Command) {
 	cmd.PersistentFlags().BoolVarP(&ArgoServerOpts.InsecureSkipVerify, "insecure-skip-verify", "k", os.Getenv("ARGO_INSECURE_SKIP_VERIFY") == "true", "If true, the Argo Server's certificate will not be checked for validity. This will make your HTTPS connections insecure. Defaults to the ARGO_INSECURE_SKIP_VERIFY environment variable.")
 }
 
+// ExplicitCertificateAuthority returns any --certificate-authority path passed on the CLI.
+func ExplicitCertificateAuthority() string {
+	return overrides.ClusterInfo.CertificateAuthority
+}
+
+// ExplicitClientCertAndKey returns any --client-certificate and --client-key paths passed on the CLI.
+func ExplicitClientCertAndKey() (string, string) {
+	return overrides.AuthInfo.ClientCertificate, overrides.AuthInfo.ClientKey
+}
+
+// ExplicitProxyURL returns any --proxy-url passed on the CLI.
+func ExplicitProxyURL() string {
+	return overrides.ClusterInfo.ProxyURL
+}
+
 func NewAPIClient(ctx context.Context) (context.Context, apiclient.Client, error) {
-	return newAPIClient(ctx, func() string {
-		authString, err := GetAuthString(ctx)
+	var (
+		resolvedAuth   string
+		fromSavedToken bool
+	)
+	if !Offline && (ArgoServerOpts.HTTP1 || ArgoServerOpts.URL != "") &&
+		(overrides.AuthInfo.ClientCertificate == "") == (overrides.AuthInfo.ClientKey == "") {
+		var err error
+		resolvedAuth, fromSavedToken, err = getAuthString(ctx)
 		if err != nil {
 			logger := logging.RequireLoggerFromContext(ctx)
 			logger.WithError(err).Error(ctx, "Failed to get auth string")
 			os.Exit(1)
 		}
-		return authString
-	})
+	}
+	hint := ""
+	if fromSavedToken {
+		hint = savedTokenUnauthenticatedHint
+	}
+	return newAPIClient(ctx, func() string { return resolvedAuth }, hint)
 }
 
 // NewAPIClientWithAuth is like NewAPIClient, but authenticates with authString
 // instead of looking it up, e.g. to check a token before saving it.
 func NewAPIClientWithAuth(ctx context.Context, authString string) (context.Context, apiclient.Client, error) {
-	return newAPIClient(ctx, func() string { return authString })
+	return newAPIClient(ctx, func() string { return authString }, "")
 }
 
-func newAPIClient(ctx context.Context, authSupplier func() string) (context.Context, apiclient.Client, error) {
+func newAPIClient(ctx context.Context, authSupplier func() string, unauthenticatedHint string) (context.Context, apiclient.Client, error) {
 	// Reuse the explicit kubectl client certificate flags in server mode.
 	ArgoServerOpts.ClientCert = overrides.AuthInfo.ClientCertificate
 	ArgoServerOpts.ClientKey = overrides.AuthInfo.ClientKey
@@ -93,9 +120,11 @@ func newAPIClient(ctx context.Context, authSupplier func() string) (context.Cont
 		}
 		proxy = http.ProxyURL(proxyURL)
 	}
+	serverOpts := ArgoServerOpts
+	serverOpts.UnauthenticatedHint = unauthenticatedHint
 	return apiclient.NewClientFromOptsWithContext(ctx,
 		apiclient.Opts{
-			ArgoServerOpts:       ArgoServerOpts,
+			ArgoServerOpts:       serverOpts,
 			InstanceID:           instanceID,
 			AuthSupplier:         authSupplier,
 			ClientConfigSupplier: GetConfig,
@@ -125,32 +154,56 @@ func Namespace(ctx context.Context) string {
 	return namespace
 }
 
-func GetAuthString(ctx context.Context) (string, error) {
-	token, ok := os.LookupEnv("ARGO_TOKEN")
-	if ok {
-		return token, nil
+// hasExplicitKubeAuth reports whether the caller passed explicit kubectl
+// credential or context flags that should take precedence over a saved token.
+// Note: root.go mirrors ARGO_TOKEN into overrides.AuthInfo.Token when --token
+// was not passed on the command line, so token overrides are compared against
+// ARGO_TOKEN first.
+func hasExplicitKubeAuth(envToken string, hasEnvToken bool) bool {
+	if overrides.AuthInfo.Token != "" && (!hasEnvToken || overrides.AuthInfo.Token != envToken) {
+		return true
 	}
-	if ArgoServerOpts.URL != "" {
-		stored, err := LoadToken(ServerKey())
-		if err != nil {
-			return "", err
+	return explicitPath != "" ||
+		overrides.CurrentContext != "" ||
+		overrides.Context.AuthInfo != "" ||
+		overrides.Context.Cluster != "" ||
+		overrides.AuthInfo.Username != "" ||
+		overrides.AuthInfo.Password != ""
+}
+
+func GetAuthString(ctx context.Context) (string, error) {
+	authString, _, err := getAuthString(ctx)
+	return authString, err
+}
+
+func getAuthString(ctx context.Context) (string, bool, error) {
+	envToken, hasEnvToken := os.LookupEnv("ARGO_TOKEN")
+	if !hasExplicitKubeAuth(envToken, hasEnvToken) {
+		if hasEnvToken {
+			return envToken, false, nil
 		}
-		if stored != nil {
-			if !stored.Expired(time.Now()) {
-				return stored.Token, nil
+		if ArgoServerOpts.URL != "" {
+			server := ServerKey()
+			stored, err := LoadToken(server)
+			if err != nil {
+				logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "Failed to read saved tokens; falling back to kubeconfig")
+			} else if stored != nil {
+				if stored.Expired(time.Now()) {
+					return "", false, fmt.Errorf("the token saved by 'argo auth login' for %s has expired: run 'argo auth login' again, or 'argo auth logout' to delete it", server)
+				}
+				return stored.Token, true, nil
 			}
-			logging.RequireLoggerFromContext(ctx).Warn(ctx, "The token saved by `argo auth login` has expired. Run `argo auth login` again.")
 		}
 	}
 	restConfig, err := GetConfig().ClientConfig()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	version := argo.GetVersion()
 	restConfig = restclient.AddUserAgent(restConfig, fmt.Sprintf("argo-workflows/%s argo-cli", version.Version))
 	authString, err := kubeconfig.GetAuthString(ctx, restConfig, explicitPath)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return authString, nil
+	return authString, false, nil
 }

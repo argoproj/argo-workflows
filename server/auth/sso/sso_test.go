@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -24,8 +26,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/argoproj/argo-workflows/v4/server/auth/sso/clilogin"
 	"github.com/argoproj/argo-workflows/v4/server/auth/types"
+	"github.com/argoproj/argo-workflows/v4/util/auth/clilogin"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
@@ -402,7 +404,7 @@ func TestHandleRedirectStoresCLIRequest(t *testing.T) {
 	require.Equal(t, http.StatusFound, w.Code)
 	cookies := w.Result().Cookies()
 	require.Len(t, cookies, 1)
-	encoded, ok := strings.CutPrefix(cookies[0].Value, cliCookiePrefix)
+	encoded, ok := strings.CutPrefix(cookies[0].Value, clilogin.CookiePrefix)
 	require.True(t, ok, "state cookie should hold the CLI request")
 	request, err := clilogin.DecodeRequest(encoded)
 	require.NoError(t, err)
@@ -434,7 +436,7 @@ func TestHandleRedirectWithoutCLIRequest(t *testing.T) {
 	assert.Equal(t, "/workflows", cookies[0].Value)
 }
 
-func TestRedirectToCLI(t *testing.T) {
+func TestConfirmCLILogin(t *testing.T) {
 	s := newConfiguredTestSso(t)
 	session, err := clilogin.NewSession()
 	require.NoError(t, err)
@@ -445,10 +447,23 @@ func TestRedirectToCLI(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	expiry := time.Now().Add(time.Hour)
-	s.redirectToCLI(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oauth2/callback", nil), encoded, clilogin.Payload{Token: Prefix + "abc", Expiry: expiry})
+	s.confirmCLILogin(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oauth2/callback", nil), encoded, "alice@example.com", clilogin.Payload{Token: Prefix + "abc", Expiry: expiry})
 
-	require.Equal(t, http.StatusFound, w.Code)
-	location, err := url.Parse(w.Header().Get("Location"))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Empty(t, w.Header().Get("Location"), "must require confirmation instead of redirecting automatically")
+	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	assert.Equal(t, "DENY", w.Header().Get("X-Frame-Options"))
+	assert.Contains(t, w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'")
+
+	body := w.Body.String()
+	assert.NotContains(t, body, "ZgotmplZ")
+	assert.Contains(t, body, "alice@example.com")
+	assert.Contains(t, body, "127.0.0.1:8085")
+	assert.NotContains(t, body, Prefix+"abc", "token must be encrypted in the confirmation link")
+
+	match := regexp.MustCompile(`id="cli-confirm" href="([^"]+)"`).FindStringSubmatch(body)
+	require.Len(t, match, 2)
+	location, err := url.Parse(html.UnescapeString(match[1]))
 	require.NoError(t, err)
 	assert.Equal(t, "127.0.0.1:8085", location.Host)
 	payload, err := session.Open(location.Query())
@@ -457,13 +472,13 @@ func TestRedirectToCLI(t *testing.T) {
 	assert.True(t, expiry.Equal(payload.Expiry))
 }
 
-func TestRedirectToCLIRejectsTamperedRequest(t *testing.T) {
+func TestConfirmCLILoginRejectsTamperedRequest(t *testing.T) {
 	s := newConfiguredTestSso(t)
 	tampered, err := (&clilogin.Request{RedirectURL: "http://evil.example.com:1/", State: strings.Repeat("a", 32), Key: "{}"}).Encode()
 	require.NoError(t, err)
 
 	w := httptest.NewRecorder()
-	s.redirectToCLI(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oauth2/callback", nil), tampered, clilogin.Payload{Token: "t"})
+	s.confirmCLILogin(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oauth2/callback", nil), tampered, "alice@example.com", clilogin.Payload{Token: "t"})
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Empty(t, w.Header().Get("Location"))

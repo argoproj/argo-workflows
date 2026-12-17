@@ -4,9 +4,11 @@ import (
 	"context"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	clusterworkflowtmplpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/clusterworkflowtemplate"
 	cronworkflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/cronworkflow"
@@ -79,12 +81,55 @@ func newClientConn(opts ArgoServerOpts) (*grpc.ClientConn, error) {
 	conn, err := grpc.NewClient(opts.URL,
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(MaxClientGRPCMessageSize)),
 		creds,
-		grpc.WithUnaryInterceptor(grpcutil.GetVersionHeaderClientUnaryInterceptor),
+		grpc.WithChainUnaryInterceptor(
+			grpcutil.GetVersionHeaderClientUnaryInterceptor,
+			unauthenticatedHintUnaryClientInterceptor(opts.UnauthenticatedHint),
+		),
+		grpc.WithStreamInterceptor(unauthenticatedHintStreamClientInterceptor(opts.UnauthenticatedHint)),
 	)
 	if err != nil {
 		return nil, err
 	}
 	return conn, nil
+}
+
+func annotateUnauthenticated(err error, hint string) error {
+	if hint == "" || err == nil {
+		return err
+	}
+	s, ok := status.FromError(err)
+	if !ok || s.Code() != codes.Unauthenticated {
+		return err
+	}
+	return status.Errorf(codes.Unauthenticated, "%s (%s)", s.Message(), hint)
+}
+
+func unauthenticatedHintUnaryClientInterceptor(hint string) grpc.UnaryClientInterceptor {
+	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		return annotateUnauthenticated(invoker(ctx, method, req, reply, cc, opts...), hint)
+	}
+}
+
+type hintedClientStream struct {
+	grpc.ClientStream
+	hint string
+}
+
+func (s *hintedClientStream) RecvMsg(m any) error {
+	return annotateUnauthenticated(s.ClientStream.RecvMsg(m), s.hint)
+}
+
+func unauthenticatedHintStreamClientInterceptor(hint string) grpc.StreamClientInterceptor {
+	return func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		stream, err := streamer(ctx, desc, cc, method, opts...)
+		if err != nil {
+			return nil, annotateUnauthenticated(err, hint)
+		}
+		if hint == "" {
+			return stream, nil
+		}
+		return &hintedClientStream{ClientStream: stream, hint: hint}, nil
+	}
 }
 
 func newContext(ctx context.Context, auth string) context.Context {

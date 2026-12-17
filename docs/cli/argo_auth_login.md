@@ -7,14 +7,15 @@ Log in to an Argo Server that uses SSO
 Log in to an Argo Server that uses SSO, and save the token for later commands.
 
 By default, the CLI opens your browser at the Argo Server's SSO login page and listens on a loopback port for the result.
-The Argo Server encrypts the token to a key that only this command holds.
-The login must finish within 3 minutes, because the Argo Server's login state expires then.
+After you sign in and confirm CLI access in the browser, the Argo Server sends the token encrypted to a key that only this command holds.
+This also signs your browser into the Argo UI.
+The login must finish within 3 minutes, before the login state cookie expires.
 
-With --paste, the browser login ends on the User Info page of the UI instead, and you paste the token from that page.
-Use --paste when your browser runs on a different machine, for example over SSH, and add --no-browser to only print the login URL.
+With --paste, the browser login ends on the User Info page of the UI instead, where you can click "Copy to clipboard" and paste at the prompt.
+Use --paste when your browser runs on a different machine, for example over SSH, or with an Argo Server older than v4.2, and add --no-browser to only print the login URL.
 
-The CLI saves the token for the server given by --argo-server, --argo-base-href and --secure.
-Later commands for that server use the saved token when ARGO_TOKEN isn't set.
+The CLI saves the token for the server given by --argo-server, --argo-base-href and --secure, so pass the same flags on later commands.
+Later commands for that server use the saved token when neither explicit credential/kubeconfig flags (--token, --username, --password, --kubeconfig, --context, --user, --cluster) nor ARGO_TOKEN are set.
 "argo auth token" prints it, so other tools can use it too.
 
 ```
@@ -40,7 +41,6 @@ argo auth login [flags]
   -h, --help[=true|false]         help for login
       --no-browser[=true|false]   Print the login URL without opening a browser
       --paste[=true|false]        Paste the token from the UI instead of receiving it on a loopback port
-      --timeout duration          How long to wait for the browser login to finish, at most 3m (default 3m0s)
 ```
 
 ### Options inherited from parent commands

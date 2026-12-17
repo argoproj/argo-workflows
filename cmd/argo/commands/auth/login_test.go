@@ -3,25 +3,59 @@ package auth
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 
 	"github.com/argoproj/argo-workflows/v4/cmd/argo/commands/client"
+	"github.com/argoproj/argo-workflows/v4/pkg/apiclient"
 	infopkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/info"
-	"github.com/argoproj/argo-workflows/v4/server/auth/sso"
-	"github.com/argoproj/argo-workflows/v4/server/auth/sso/clilogin"
+	"github.com/argoproj/argo-workflows/v4/util/auth/clilogin"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
+// newRedirectTestServer returns an httptest.Server whose /oauth2/redirect
+// behaves like a v4.2+ SSO Argo Server so preflightCLILogin succeeds.
+func newRedirectTestServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/oauth2/redirect" {
+			http.NotFound(w, r)
+			return
+		}
+		req, err := clilogin.ParseRequest(r.URL.Query())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		val := "/"
+		if req != nil {
+			enc, encErr := req.Encode()
+			if !assert.NoError(t, encErr) {
+				http.Error(w, encErr.Error(), http.StatusInternalServerError)
+				return
+			}
+			val = clilogin.CookiePrefix + enc
+		}
+		http.SetCookie(w, &http.Cookie{Name: "teststate0", Value: val, HttpOnly: true})
+		http.Redirect(w, r, "https://idp.example.com/auth?state=teststate0", http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 // fakeServerBrowser stands in for the browser and the Argo Server: it runs the
-// server's half of the handoff and follows the redirect to the CLI.
+// server's half of the handoff and delivers the callback to the CLI.
 func fakeServerBrowser(t *testing.T, tamper func(url.Values)) func(context.Context, string) {
 	t.Helper()
 	return func(ctx context.Context, loginURL string) {
@@ -33,9 +67,6 @@ func fakeServerBrowser(t *testing.T, tamper func(url.Values)) func(context.Conte
 		require.NotNil(t, request)
 		location, err := request.Seal(clilogin.Payload{Token: "Bearer v2:abc", Expiry: time.Now().Add(time.Hour)})
 		require.NoError(t, err)
-		// The browser outlives browserLogin, which returns as soon as it has the
-		// token, so don't cancel its requests with the login's context, and wait
-		// for it before the test ends.
 		ctx = context.WithoutCancel(ctx)
 		done := make(chan struct{})
 		t.Cleanup(func() { <-done })
@@ -68,46 +99,107 @@ func stubBrowser(t *testing.T, f func(context.Context, string)) {
 	t.Cleanup(func() { openBrowser = original })
 }
 
+func useTestConfigHome(t *testing.T, opts apiclient.ArgoServerOpts) {
+	t.Helper()
+	cfgHome := t.TempDir()
+	t.Setenv("HOME", cfgHome)
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	t.Setenv("AppData", cfgHome)
+	original := client.ArgoServerOpts
+	client.ArgoServerOpts = opts
+	t.Cleanup(func() { client.ArgoServerOpts = original })
+}
+
 func TestBrowserLogin(t *testing.T) {
+	srv := newRedirectTestServer(t)
 	stubBrowser(t, fakeServerBrowser(t, nil))
 	var stderr bytes.Buffer
-	payload, err := browserLogin(logging.TestContext(t.Context()), "https://argo.example.com", true, 10*time.Second, &stderr)
+	payload, err := browserLogin(logging.TestContext(t.Context()), srv.URL, true, 10*time.Second, &stderr)
 	require.NoError(t, err)
 	assert.Equal(t, "Bearer v2:abc", payload.Token)
 	assert.False(t, payload.Expiry.IsZero())
-	assert.Contains(t, stderr.String(), "https://argo.example.com/oauth2/redirect?")
+	assert.Contains(t, stderr.String(), srv.URL+"/oauth2/redirect?")
 }
 
 func TestBrowserLoginIgnoresForgedCallback(t *testing.T) {
+	srv := newRedirectTestServer(t)
 	stubBrowser(t, fakeServerBrowser(t, func(q url.Values) { q.Set(clilogin.ResponseParamState, "forged") }))
 	var stderr bytes.Buffer
-	payload, err := browserLogin(logging.TestContext(t.Context()), "https://argo.example.com", true, 10*time.Second, &stderr)
+	payload, err := browserLogin(logging.TestContext(t.Context()), srv.URL, true, 10*time.Second, &stderr)
 	require.NoError(t, err)
 	assert.Equal(t, "Bearer v2:abc", payload.Token)
 	assert.Contains(t, stderr.String(), "Ignored a login callback")
 }
 
 func TestBrowserLoginTimeout(t *testing.T) {
+	srv := newRedirectTestServer(t)
 	stubBrowser(t, func(context.Context, string) {})
-	_, err := browserLogin(logging.TestContext(t.Context()), "https://argo.example.com", true, 50*time.Millisecond, &bytes.Buffer{})
+	_, err := browserLogin(logging.TestContext(t.Context()), srv.URL, true, 50*time.Millisecond, &bytes.Buffer{})
 	require.ErrorContains(t, err, "--paste")
+	require.ErrorContains(t, err, "v4.2+")
+}
+
+func TestBrowserLoginPreflightRejectsUnsupportedServers(t *testing.T) {
+	stubBrowser(t, func(context.Context, string) {
+		t.Fatal("the browser must not open when preflight fails")
+	})
+
+	t.Run("server without SSO (HTTP 501)", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotImplemented)
+		}))
+		t.Cleanup(srv.Close)
+
+		_, err := browserLogin(logging.TestContext(t.Context()), srv.URL, true, 10*time.Second, io.Discard)
+		require.ErrorContains(t, err, "does not have SSO enabled")
+		require.ErrorContains(t, err, "--auth-mode=sso")
+	})
+
+	t.Run("older Argo Server that ignores cli_* parameters", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.SetCookie(w, &http.Cookie{Name: "oldstate12", Value: "/", HttpOnly: true})
+			http.Redirect(w, r, "https://idp.example.com/auth?state=oldstate12", http.StatusFound)
+		}))
+		t.Cleanup(srv.Close)
+
+		_, err := browserLogin(logging.TestContext(t.Context()), srv.URL, true, 10*time.Second, io.Discard)
+		require.ErrorContains(t, err, "v4.2+")
+		require.ErrorContains(t, err, "--paste")
+	})
 }
 
 func TestPasteLogin(t *testing.T) {
-	original := client.ArgoServerOpts
-	t.Cleanup(func() { client.ArgoServerOpts = original })
-	client.ArgoServerOpts.Path = "/argo/"
+	useTestConfigHome(t, apiclient.ArgoServerOpts{Path: "/argo/"})
 	stubBrowser(t, func(context.Context, string) {
 		t.Fatal("the browser must not open with --no-browser")
 	})
 
-	var stderr bytes.Buffer
-	stdin := strings.NewReader("export ARGO_TOKEN='Bearer v2:abc'\n")
-	payload, err := pasteLogin(logging.TestContext(t.Context()), "https://argo.example.com/argo", false, stdin, &stderr)
-	require.NoError(t, err)
-	assert.Equal(t, "Bearer v2:abc", payload.Token)
-	assert.True(t, payload.Expiry.IsZero())
-	assert.Contains(t, stderr.String(), "https://argo.example.com/argo/oauth2/redirect?redirect=%2Fargo%2Fuserinfo")
+	t.Run("single export line", func(t *testing.T) {
+		var stderr bytes.Buffer
+		stdin := strings.NewReader("export ARGO_TOKEN='Bearer v2:abc'\n")
+		payload, err := pasteLogin(logging.TestContext(t.Context()), "https://argo.example.com/argo", false, stdin, &stderr)
+		require.NoError(t, err)
+		assert.Equal(t, "Bearer v2:abc", payload.Token)
+		assert.True(t, payload.Expiry.IsZero())
+		assert.Contains(t, stderr.String(), "https://argo.example.com/argo/oauth2/redirect?redirect=%2Fargo%2Fuserinfo")
+	})
+
+	t.Run("full User Info Copy to clipboard snippet", func(t *testing.T) {
+		// Exact format copied by ui/src/userinfo/cli-help.tsx.
+		snippet := `export ARGO_SERVER='localhost:8080'
+export ARGO_HTTP1=true
+export ARGO_SECURE=false
+export ARGO_BASE_HREF=
+export ARGO_TOKEN='Bearer v2:copied-from-ui'
+export ARGO_NAMESPACE=argo ;# or whatever your namespace is
+export KUBECONFIG=/dev/null ;# recommended
+
+# check it works:
+argo list`
+		payload, err := pasteLogin(logging.TestContext(t.Context()), "https://argo.example.com/argo", false, strings.NewReader(snippet), io.Discard)
+		require.NoError(t, err)
+		assert.Equal(t, "Bearer v2:copied-from-ui", payload.Token)
+	})
 }
 
 func TestPasteLoginEmpty(t *testing.T) {
@@ -124,6 +216,9 @@ func TestNormalizeToken(t *testing.T) {
 		"ARGO_TOKEN=\"Bearer v2:abc\"":        "Bearer v2:abc",
 		"export ARGO_TOKEN='Bearer v2:abc'":   "Bearer v2:abc",
 		"export ARGO_TOKEN='Bearer v2:abc'\r": "Bearer v2:abc",
+		"export ARGO_SERVER='x'\nexport ARGO_TOKEN='Bearer v2:abc'": "Bearer v2:abc",
+		"Bearer eyJhbGciOi.k8s.token":                               "Bearer eyJhbGciOi.k8s.token",
+		"Basic YWRtaW46cGFzcw==":                                    "Basic YWRtaW46cGFzcw==",
 	} {
 		t.Run(input, func(t *testing.T) {
 			got, err := normalizeToken(input)
@@ -131,7 +226,16 @@ func TestNormalizeToken(t *testing.T) {
 			assert.Equal(t, want, got)
 		})
 	}
-	for _, input := range []string{"", "   ", "''", "not a token", "bad", "Bearer bad", "Bearer eyJhbGciOi.k8s.token", "Basic YWRtaW46cGFzcw=="} {
+	for _, input := range []string{
+		"",
+		"   ",
+		"''",
+		"export ARGO_TOKEN=''",
+		"not a token",
+		"Bearer ",
+		"Bearer has spaces",
+		"export ARGO_SERVER='localhost:8080'",
+	} {
 		t.Run("rejects "+input, func(t *testing.T) {
 			_, err := normalizeToken(input)
 			require.Error(t, err)
@@ -148,37 +252,131 @@ func get(ctx context.Context, u string) (*http.Response, error) {
 }
 
 func TestCheckTokenRejectsNonSSOTokens(t *testing.T) {
-	// A non-SSO token would pass as the server's identity on a server that
-	// also allows the `server` auth mode, so it's rejected before any request.
 	for _, token := range []string{"Bearer bad", "Bearer eyJhbGciOi.k8s.token", "Basic YWRtaW46cGFzcw=="} {
 		_, err := checkToken(logging.TestContext(t.Context()), token)
-		require.ErrorContains(t, err, "isn't an Argo Server SSO token")
+		require.ErrorContains(t, err, `isn't an Argo Server SSO token, which starts with "Bearer v2:"`)
 	}
 }
 
-func TestLoginTimeoutLimitedToLoginState(t *testing.T) {
-	original := client.ArgoServerOpts
-	t.Cleanup(func() { client.ArgoServerOpts = original })
-	client.ArgoServerOpts.URL = "argo.example.com:443"
-	stubBrowser(t, func(context.Context, string) {
-		t.Fatal("the login must not start with an invalid --timeout")
+func TestLoginCommandHasNoTimeoutFlag(t *testing.T) {
+	assert.Nil(t, NewLoginCommand().Flags().Lookup("timeout"))
+}
+
+func TestLoginCommandNeverSavesRejectedToken(t *testing.T) {
+	var userInfoHandler http.HandlerFunc
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		userInfoHandler(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	useTestConfigHome(t, apiclient.ArgoServerOpts{
+		URL:    strings.TrimPrefix(srv.URL, "http://"),
+		Secure: false,
+		HTTP1:  true,
 	})
-	for _, timeout := range []string{"0s", "-1m", "3m1s", "10m"} {
-		t.Run(timeout, func(t *testing.T) {
-			cmd := NewLoginCommand()
-			cmd.SetArgs([]string{"--timeout", timeout})
-			cmd.SetOut(io.Discard)
-			cmd.SetErr(io.Discard)
-			require.ErrorContains(t, cmd.ExecuteContext(logging.TestContext(t.Context())), "--timeout")
-		})
+	runPasteLogin := func(t *testing.T, input string) (string, error) {
+		t.Helper()
+		cmd := NewLoginCommand()
+		cmd.SetArgs([]string{"--paste", "--no-browser"})
+		cmd.SetIn(strings.NewReader(input))
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(io.Discard)
+		err := cmd.ExecuteContext(logging.TestContext(t.Context()))
+		return out.String(), err
 	}
-	assert.Equal(t, clilogin.LoginStateLifetime.String(), NewLoginCommand().Flags().Lookup("timeout").DefValue)
+
+	t.Run("non-SSO token is rejected before hitting server and not saved", func(t *testing.T) {
+		userInfoHandler = func(w http.ResponseWriter, r *http.Request) {
+			t.Fatal("server must not be called for non-SSO token")
+		}
+		_, err := runPasteLogin(t, "Bearer eyJhbGciOi.k8s.token\n")
+		require.ErrorContains(t, err, "isn't an Argo Server SSO token")
+		stored, loadErr := client.LoadToken(client.ServerKey())
+		require.NoError(t, loadErr)
+		assert.Nil(t, stored)
+	})
+
+	t.Run("server-rejected SSO token is not saved", func(t *testing.T) {
+		userInfoHandler = func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": int(codes.Unauthenticated), "message": "token revoked"})
+		}
+		_, err := runPasteLogin(t, "Bearer v2:revoked\n")
+		require.ErrorContains(t, err, "the Argo Server rejected the token")
+		stored, loadErr := client.LoadToken(client.ServerKey())
+		require.NoError(t, loadErr)
+		assert.Nil(t, stored)
+	})
+
+	t.Run("server-mode empty userinfo is not saved", func(t *testing.T) {
+		userInfoHandler = func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+		}
+		_, err := runPasteLogin(t, "Bearer v2:unverified\n")
+		require.ErrorContains(t, err, "didn't accept the token as an SSO login")
+		stored, loadErr := client.LoadToken(client.ServerKey())
+		require.NoError(t, loadErr)
+		assert.Nil(t, stored)
+	})
+
+	t.Run("accepted SSO token is saved", func(t *testing.T) {
+		userInfoHandler = func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "Bearer v2:valid-token", r.Header.Get("Authorization"))
+			_ = json.NewEncoder(w).Encode(map[string]any{"issuer": clilogin.TokenIssuer, "email": "alice@example.com"})
+		}
+		out, err := runPasteLogin(t, "Bearer v2:valid-token\n")
+		require.NoError(t, err)
+		assert.Contains(t, out, "alice@example.com")
+		stored, loadErr := client.LoadToken(client.ServerKey())
+		require.NoError(t, loadErr)
+		require.NotNil(t, stored)
+		assert.Equal(t, "Bearer v2:valid-token", stored.Token)
+	})
+}
+
+func TestLogoutCommand(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+
+	t.Run("requires --argo-server", func(t *testing.T) {
+		useTestConfigHome(t, apiclient.ArgoServerOpts{})
+		cmd := NewLogoutCommand()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		require.ErrorContains(t, cmd.ExecuteContext(ctx), "--argo-server")
+	})
+
+	t.Run("deletes saved token and reports when none is saved", func(t *testing.T) {
+		useTestConfigHome(t, apiclient.ArgoServerOpts{URL: "argo.example.com:443", Secure: true})
+		require.NoError(t, client.SaveToken(ctx, client.ServerKey(), client.StoredToken{Token: "Bearer v2:abc"}))
+
+		cmd := NewLogoutCommand()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.ExecuteContext(ctx))
+		assert.Contains(t, out.String(), "Deleted the saved token for https://argo.example.com:443")
+
+		stored, err := client.LoadToken(client.ServerKey())
+		require.NoError(t, err)
+		assert.Nil(t, stored)
+
+		out.Reset()
+		cmd = NewLogoutCommand()
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.ExecuteContext(ctx))
+		assert.Contains(t, out.String(), "No saved token for https://argo.example.com:443")
+
+		// Verify the config dir had no leftover temp files.
+		dir, err := os.UserConfigDir()
+		require.NoError(t, err)
+		entries, err := os.ReadDir(dir + "/argo")
+		require.NoError(t, err)
+		assert.Len(t, entries, 1)
+	})
 }
 
 func TestSSOUser(t *testing.T) {
 	t.Run("server-only Argo Server", func(t *testing.T) {
-		// Without SSO, the Argo Server answers `Bearer v2:bad` in `server` mode
-		// with an empty response, so the token must not be saved.
 		_, err := ssoUser(&infopkg.GetUserInfoResponse{})
 		require.ErrorContains(t, err, "didn't accept the token as an SSO login")
 	})
@@ -187,12 +385,12 @@ func TestSSOUser(t *testing.T) {
 		require.ErrorContains(t, err, "didn't accept the token as an SSO login")
 	})
 	t.Run("SSO token", func(t *testing.T) {
-		user, err := ssoUser(&infopkg.GetUserInfoResponse{Issuer: sso.Issuer, Subject: "alice", Email: "alice@example.com"})
+		user, err := ssoUser(&infopkg.GetUserInfoResponse{Issuer: clilogin.TokenIssuer, Subject: "alice", Email: "alice@example.com"})
 		require.NoError(t, err)
 		assert.Equal(t, "alice@example.com", user)
 	})
 	t.Run("SSO token without names", func(t *testing.T) {
-		user, err := ssoUser(&infopkg.GetUserInfoResponse{Issuer: sso.Issuer})
+		user, err := ssoUser(&infopkg.GetUserInfoResponse{Issuer: clilogin.TokenIssuer})
 		require.NoError(t, err)
 		assert.Equal(t, "unknown user", user)
 	})

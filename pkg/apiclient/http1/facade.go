@@ -23,24 +23,26 @@ import (
 // Facade provides a adapter from GRPC interface, but uses HTTP to send the messages.
 // Errors are extracted from message body and returned as GRPC status errors.
 type Facade struct {
-	baseURL       string
-	authorization string
-	headers       []string
-	httpClient    *http.Client
-	proxy         func(*http.Request) (*url.URL, error)
-	tlsConfig     *cryptotls.Config
+	baseURL             string
+	authorization       string
+	headers             []string
+	httpClient          *http.Client
+	proxy               func(*http.Request) (*url.URL, error)
+	tlsConfig           *cryptotls.Config
+	unauthenticatedHint string
 }
 
 type FacadeConfig struct {
-	BaseURL            string
-	Authorization      string
-	InsecureSkipVerify bool
-	Headers            []string
-	HTTPClient         *http.Client
-	Proxy              func(*http.Request) (*url.URL, error)
-	ClientCert         string
-	ClientKey          string
-	CACert             string
+	BaseURL             string
+	Authorization       string
+	InsecureSkipVerify  bool
+	Headers             []string
+	HTTPClient          *http.Client
+	Proxy               func(*http.Request) (*url.URL, error)
+	ClientCert          string
+	ClientKey           string
+	CACert              string
+	UnauthenticatedHint string
 }
 
 func NewFacade(config FacadeConfig) (Facade, error) {
@@ -53,12 +55,13 @@ func NewFacade(config FacadeConfig) (Facade, error) {
 		}
 	}
 	return Facade{
-		baseURL:       config.BaseURL,
-		authorization: config.Authorization,
-		headers:       config.Headers,
-		httpClient:    config.HTTPClient,
-		proxy:         config.Proxy,
-		tlsConfig:     tlsConfig,
+		baseURL:             config.BaseURL,
+		authorization:       config.Authorization,
+		headers:             config.Headers,
+		httpClient:          config.HTTPClient,
+		proxy:               config.Proxy,
+		tlsConfig:           tlsConfig,
+		unauthenticatedHint: config.UnauthenticatedHint,
 	}, nil
 }
 
@@ -112,7 +115,7 @@ func (h Facade) EventStreamReader(ctx context.Context, in any, path string) (*bu
 	if err != nil {
 		return nil, err
 	}
-	err = errFromResponse(resp)
+	err = h.errFromResponse(resp)
 	if err != nil {
 		resp.Body.Close()
 		return nil, err
@@ -154,7 +157,7 @@ func (h Facade) do(ctx context.Context, in any, out any, method string, path str
 		return err
 	}
 	defer resp.Body.Close()
-	err = errFromResponse(resp)
+	err = h.errFromResponse(resp)
 	if err != nil {
 		return err
 	}
@@ -196,7 +199,7 @@ func (h Facade) url(method, path string, in any) (*url.URL, error) {
 	return url.Parse(h.baseURL + path + "?" + query.Encode())
 }
 
-func errFromResponse(r *http.Response) error {
+func (h Facade) errFromResponse(r *http.Response) error {
 	if r.StatusCode == http.StatusOK {
 		return nil
 	}
@@ -205,6 +208,9 @@ func errFromResponse(r *http.Response) error {
 		Message string     `json:"message"`
 	}{}
 	if err := json.NewDecoder(r.Body).Decode(x); err == nil {
+		if x.Code == codes.Unauthenticated && h.unauthenticatedHint != "" {
+			return status.Errorf(x.Code, "%s (%s)", x.Message, h.unauthenticatedHint)
+		}
 		return status.Error(x.Code, x.Message)
 	}
 	return status.Error(codes.Internal, fmt.Sprintf(": %v", r))

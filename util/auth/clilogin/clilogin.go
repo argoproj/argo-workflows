@@ -3,10 +3,11 @@
 //
 // The CLI listens on a loopback port and opens the browser at
 // /oauth2/redirect with three extra query parameters: the loopback URL, a
-// random state, and an ephemeral P-256 public key. After the usual OIDC login,
-// /oauth2/callback redirects the browser to the loopback URL with the state and
-// the Argo token encrypted to that key. The server keeps no state, and the
-// token never appears in plaintext in the browser's history.
+// random state, and an ephemeral P-256 public key. The Argo Server keeps that
+// pending request in a short-lived browser cookie rather than in server memory.
+// After the OIDC login, /oauth2/callback shows a confirmation page whose link
+// delivers the state and the Argo token, encrypted to the CLI's key, to the
+// loopback URL. The token never appears in plaintext in the browser's history.
 package clilogin
 
 import (
@@ -24,6 +25,19 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
+
+	pkgrand "github.com/argoproj/argo-workflows/v4/util/rand"
+)
+
+const (
+	// TokenPrefix starts every SSO token the Argo Server mints.
+	TokenPrefix = "Bearer v2:"
+	// TokenIssuer is the `iss` claim of the SSO tokens the Argo Server mints.
+	// The `GetUserInfo` response carries it only when the request used such a token.
+	TokenIssuer = "argo-server"
+	// CookiePrefix marks an OAuth state cookie that holds an encoded CLI login
+	// request rather than a UI redirect path. It cannot start a valid redirect path.
+	CookiePrefix = "cli."
 )
 
 // Query parameters the CLI adds to /oauth2/redirect.
@@ -33,15 +47,11 @@ const (
 	ParamKey      = "cli_key"
 )
 
-// Query parameters the server adds to the loopback redirect.
+// Query parameters the server adds to the loopback callback URL.
 const (
 	ResponseParamState = "state"
 	ResponseParamToken = "token"
 )
-
-// LoginStateLifetime is how long the Argo Server keeps the state cookie for an
-// SSO login, so a login must finish within it.
-const LoginStateLifetime = 3 * time.Minute
 
 const (
 	keyAlgorithm      = jose.ECDH_ES_A256KW
@@ -120,6 +130,15 @@ func ValidateRedirectURL(raw string) error {
 	return nil
 }
 
+// CallbackHost returns the host:port of the validated redirect URL.
+func (r *Request) CallbackHost() string {
+	u, err := url.Parse(r.RedirectURL)
+	if err != nil {
+		return ""
+	}
+	return u.Host
+}
+
 func (r *Request) publicKey() (*ecdsa.PublicKey, error) {
 	var jwk jose.JSONWebKey
 	if err := jwk.UnmarshalJSON([]byte(r.Key)); err != nil {
@@ -158,7 +177,7 @@ func DecodeRequest(s string) (*Request, error) {
 }
 
 // Seal encrypts p to the request's key and returns the loopback URL to
-// redirect the browser to.
+// deliver the result to.
 func (r *Request) Seal(p Payload) (string, error) {
 	key, err := r.publicKey()
 	if err != nil {
@@ -203,11 +222,11 @@ func NewSession() (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
+	state, err := pkgrand.String(32)
+	if err != nil {
 		return nil, err
 	}
-	return &Session{key: key, state: base64.RawURLEncoding.EncodeToString(b)}, nil
+	return &Session{key: key, state: state}, nil
 }
 
 // Params returns the /oauth2/redirect query parameters for this session.

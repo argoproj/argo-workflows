@@ -5,12 +5,16 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,7 +27,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/argoproj/argo-workflows/v4/server/auth/sso"
-	"github.com/argoproj/argo-workflows/v4/server/auth/sso/clilogin"
+	"github.com/argoproj/argo-workflows/v4/util/auth/clilogin"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
@@ -164,6 +168,8 @@ func (b *fakeBrowser) visit(ctx context.Context, u string) (*page, error) {
 	return &page{URL: resp.Request.URL, Status: resp.StatusCode, Body: string(body)}, err
 }
 
+var confirmLinkRE = regexp.MustCompile(`id="cli-confirm" href="([^"]+)"`)
+
 func TestSSOBrowserLoginEndToEnd(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	idp := newFakeIDP(t)
@@ -175,26 +181,68 @@ func TestSSOBrowserLoginEndToEnd(t *testing.T) {
 	stubBrowser(t, func(ctx context.Context, loginURL string) {
 		go func() {
 			defer close(done)
-			p, err := b.visit(context.WithoutCancel(ctx), loginURL)
+			visitCtx := context.WithoutCancel(ctx)
+			confirmPage, err := b.visit(visitCtx, loginURL)
+			if !assert.NoError(t, err) {
+				return
+			}
+			// OIDC callback stops at the confirmation page on the Argo Server first.
+			assert.Equal(t, http.StatusOK, confirmPage.Status)
+			assert.Equal(t, strings.TrimPrefix(argoServer.URL, "http://"), confirmPage.URL.Host)
+			assert.Contains(t, confirmPage.Body, "Log in to the Argo CLI?")
+			assert.Contains(t, confirmPage.Body, "alice@example.com")
+
+			match := confirmLinkRE.FindStringSubmatch(confirmPage.Body)
+			if !assert.Len(t, match, 2, "confirmation page should contain the CLI callback link") {
+				return
+			}
+			finalPage, err := b.visit(visitCtx, html.UnescapeString(match[1]))
 			if assert.NoError(t, err) {
-				assert.Equal(t, http.StatusOK, p.Status)
-				assert.Equal(t, "127.0.0.1", p.URL.Hostname(), "the browser should end on the CLI's loopback page")
-				assert.NotEqual(t, strings.TrimPrefix(argoServer.URL, "http://"), p.URL.Host, "the browser should leave the Argo Server")
-				assert.Contains(t, p.Body, "You're logged in")
+				assert.Equal(t, http.StatusOK, finalPage.Status)
+				assert.Equal(t, "127.0.0.1", finalPage.URL.Hostname(), "clicking confirm should reach the CLI's loopback page")
+				assert.Contains(t, finalPage.Body, "You're logged in")
 			}
 		}()
 	})
 
 	payload, err := browserLogin(ctx, argoServer.URL, true, 30*time.Second, io.Discard)
 	require.NoError(t, err)
-	require.True(t, strings.HasPrefix(payload.Token, sso.Prefix))
+	require.True(t, strings.HasPrefix(payload.Token, clilogin.TokenPrefix))
 	assert.WithinDuration(t, time.Now().Add(10*time.Hour), payload.Expiry, time.Minute)
 
 	claims, err := ssoIf.Authorize(payload.Token)
 	require.NoError(t, err, "the Argo Server should accept the token the CLI received")
-	assert.Equal(t, sso.Issuer, claims.Issuer, "GetUserInfo reports this issuer, which checkToken requires")
+	assert.Equal(t, clilogin.TokenIssuer, claims.Issuer, "GetUserInfo reports this issuer, which checkToken requires")
 	assert.Equal(t, "alice@example.com", claims.Email)
 	assert.Equal(t, []string{"data-eng"}, claims.Groups)
+}
+
+func TestSSOLoginDoesNotDeliverTokenWithoutConfirmation(t *testing.T) {
+	idp := newFakeIDP(t)
+	argoServer, _ := newSSOArgoServer(t, idp)
+
+	var hits atomic.Int32
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	localSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+	}), ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = localSrv.Serve(listener) }()
+	t.Cleanup(func() { _ = localSrv.Close() })
+
+	session, err := clilogin.NewSession()
+	require.NoError(t, err)
+	params, err := session.Params(strings.ReplaceAll("http://ADDR/callback", "ADDR", listener.Addr().String()))
+	require.NoError(t, err)
+
+	// Opening a crafted /oauth2/redirect link with an active IdP session stops on
+	// the confirmation page without hitting the local listener.
+	b := newFakeBrowser(t)
+	p, err := b.visit(t.Context(), argoServer.URL+"/oauth2/redirect?"+params.Encode())
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, p.Status)
+	assert.Contains(t, p.Body, "Log in to the Argo CLI?")
+	assert.Zero(t, hits.Load(), "loopback port must not receive the token until the user confirms")
 }
 
 func TestSSOPasteLoginEndToEnd(t *testing.T) {
@@ -209,7 +257,6 @@ func TestSSOPasteLoginEndToEnd(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "/userinfo", p.URL.Path, "the browser should end on the User Info page")
 		assert.Equal(t, "UI /userinfo", p.Body)
-		// The User Info page shows the authorization cookie as an export line.
 		u, err := url.Parse(argoServer.URL)
 		require.NoError(t, err)
 		var token string
@@ -220,7 +267,8 @@ func TestSSOPasteLoginEndToEnd(t *testing.T) {
 		}
 		require.NotEmpty(t, token)
 		go func() {
-			_, _ = io.WriteString(typist, "export ARGO_TOKEN='"+token+"'\n")
+			// Match the multi-line block copied by ui/src/userinfo/cli-help.tsx.
+			_, _ = io.WriteString(typist, "export ARGO_SERVER='localhost:2746'\nexport ARGO_TOKEN='"+token+"'\nargo list")
 			_ = typist.Close()
 		}()
 	})

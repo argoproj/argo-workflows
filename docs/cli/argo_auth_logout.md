@@ -6,7 +6,7 @@ Delete the token saved by argo auth login
 
 Delete the token that "argo auth login" saved for the server given by --argo-server, --argo-base-href and --secure.
 
-The token stays valid on the Argo Server until it expires.
+The token stays valid on the Argo Server until it expires, and any browser session in the UI stays signed in.
 
 ```
 argo auth logout [flags]

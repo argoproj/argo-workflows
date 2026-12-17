@@ -1,6 +1,8 @@
 package client
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/executor/osspecific"
 )
 
 // StoredToken is an Argo Server token saved by `argo auth login`.
@@ -38,52 +43,40 @@ func ServerKey() string {
 	return strings.TrimSuffix(ArgoServerOpts.GetURL(), "/")
 }
 
-func readTokenStore() (map[string]StoredToken, string, error) {
-	path, err := tokenStorePath()
-	if err != nil {
-		return nil, "", err
-	}
+func readTokenStoreAt(path string) (map[string]StoredToken, error) {
 	tokens := map[string]StoredToken{}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return tokens, path, nil
+		return tokens, nil
 	}
 	if err != nil {
-		return nil, path, err
+		return nil, err
 	}
 	if err := json.Unmarshal(data, &tokens); err != nil {
-		return nil, path, fmt.Errorf("failed to read saved tokens from %s: %w", path, err)
+		return nil, fmt.Errorf("failed to read saved tokens from %s: %w", path, err)
 	}
-	return tokens, path, nil
+	return tokens, nil
 }
 
 func writeTokenStore(path string, tokens map[string]StoredToken) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(tokens, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tokens-*.json")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	// CreateTemp creates the file with mode 0600.
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return osspecific.WriteFileAtomic(dir, filepath.Base(path), bytes.NewReader(data), 0o600)
 }
 
 // LoadToken returns the saved token for server, or nil if there isn't one.
 func LoadToken(server string) (*StoredToken, error) {
-	tokens, _, err := readTokenStore()
+	path, err := tokenStorePath()
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := readTokenStoreAt(path)
 	if err != nil {
 		return nil, err
 	}
@@ -94,21 +87,38 @@ func LoadToken(server string) (*StoredToken, error) {
 	return &t, nil
 }
 
-// SaveToken saves the token for server, replacing any previous one.
-func SaveToken(server string, t StoredToken) error {
-	tokens, path, err := readTokenStore()
+// SaveToken saves the token for server, replacing any previous one. If an
+// existing store file is corrupt or unreadable, it warns and overwrites it so
+// `argo auth login` can repair the file.
+func SaveToken(ctx context.Context, server string, t StoredToken) error {
+	path, err := tokenStorePath()
 	if err != nil {
 		return err
+	}
+	tokens, err := readTokenStoreAt(path)
+	if err != nil {
+		logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "Replacing unreadable saved token store")
+		tokens = map[string]StoredToken{}
 	}
 	tokens[server] = t
 	return writeTokenStore(path, tokens)
 }
 
-// DeleteToken removes the saved token for server and reports whether there was one.
-func DeleteToken(server string) (bool, error) {
-	tokens, path, err := readTokenStore()
+// DeleteToken removes the saved token for server and reports whether there was
+// one. If an existing store file is corrupt or unreadable, it removes the file
+// so `argo auth logout` can repair it.
+func DeleteToken(ctx context.Context, server string) (bool, error) {
+	path, err := tokenStorePath()
 	if err != nil {
 		return false, err
+	}
+	tokens, err := readTokenStoreAt(path)
+	if err != nil {
+		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+			return false, err
+		}
+		logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "Removed unreadable saved token store")
+		return false, nil
 	}
 	if _, ok := tokens[server]; !ok {
 		return false, nil
