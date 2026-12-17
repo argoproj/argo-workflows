@@ -559,9 +559,10 @@ manifests/quick-start-mysql.yaml: /dev/null
 manifests/quick-start-postgres.yaml: /dev/null
 	kubectl kustomize --load-restrictor=LoadRestrictionsNone manifests/quick-start/postgres | ./hack/manifests/auto-gen-msg.sh > manifests/quick-start-postgres.yaml
 
+# Only pin our own images: ":latest" also appears in CRD field descriptions and in the controller's images config.
 dist/manifests/%: manifests/%
 	@mkdir -p dist/manifests
-	sed 's/:latest/:$(VERSION)/' manifests/$* > $@
+	sed 's|\(image: quay\.io/argoproj/[^:]*\):latest|\1:$(VERSION)|' manifests/$* > $@
 
 # lint/test/etc
 
