@@ -307,6 +307,7 @@ The same applies to roles that could only `get` and `update` `workflows`, which 
 The UI no longer uses the set endpoint: it resumes a suspended node with its output parameters through the resume endpoint, in one request.
 An older Argo Server ignores the output parameters in that request and resumes the node without them, so finish upgrading every Argo Server replica before anyone resumes such a node from the new UI.
 If you roll back, do it for every replica and then reload any open UI pages before resuming such a node.
+The older UI and `argo node set` use the old set endpoint, so also restore `update` on `workflows` to any role you removed it from.
 Without an Argo Server, the credentials the `argo` CLI runs with need `create`, `get` and `watch` on `workflowactions` for `argo stop`, `argo terminate`, `argo suspend`, `argo resume` and `argo node set`.
 That includes a workflow step that runs one of these commands under its pod's service account.
 Roles that use a resource wildcard in the `argoproj.io` group silently gain the ability to create actions.
