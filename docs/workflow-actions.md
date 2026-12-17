@@ -175,6 +175,7 @@ Pending actions are applied in `creationTimestamp` order; actions created within
 
 The controller deletes actions after they reach a terminal phase, once the TTL configured by `workflowActionTTLSeconds` in the [workflow controller ConfigMap](workflow-controller-configmap.md) expires.
 The default is 86400 (24 hours).
+Until then anyone who can read `workflowactions` in the namespace can see what an action asked for, including its message and output parameters, even if it failed.
 
 ## RBAC
 
@@ -190,6 +191,7 @@ The bundled aggregate cluster roles grant `workflowactions` access alongside the
 
 To allow some actions but not others, use a [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) — no webhook or policy engine required.
 A Set can complete a suspended node, as a Resume or Stop with a `nodeFieldSelector` does, and supply its output parameters, so a policy that restricts `Resume` or `Stop`, for example to control who approves a suspend step, must restrict `Set` too.
+A Resume can supply output parameters as well, so a policy that controls who supplies them must restrict both `Set` and a Resume that has them, which the expression `object.spec.action != 'Resume' || !has(object.spec.resume) || !has(object.spec.resume.outputParameters)` rejects.
 A Retry can change the Workflow's parameters, and can recreate an archived Workflow in the action's namespace for anyone who knows its UID, without `create` or `update` on `workflows`.
 If that matters, restrict `Retry`, or only retries that do one of these, with one of these expressions in the policy below:
 

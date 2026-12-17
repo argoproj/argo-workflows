@@ -300,8 +300,10 @@ In `client` auth mode the action is created with the caller's identity, and with
 Roles used to retry need the same three verbs; they no longer need `update` on `workflows` or `delete` on `pods`, nor `create` on `workflows` to retry an archived Workflow.
 The bundled Argo Server roles have therefore lost `delete` on `pods`: anything else you run with the Argo Server's service account that relied on it needs its own role.
 They keep `update` on `workflows`, because the Argo Server requires it of anyone who updates a database synchronization limit; keep it in your own roles that are used for that.
-The same applies to roles that could only `get` and `update` `workflows`, which was enough for the set endpoint (`argo node set`): it now needs `create`, `get` and `watch` on `workflowactions` instead.
+The same applies to roles that could only `get` and `update` `workflows`, which was enough for the set endpoint (`argo node set`): it now needs `create`, `get` and `watch` on `workflowactions` instead of `update` on `workflows`.
 The UI no longer uses the set endpoint: it resumes a suspended node with its output parameters through the resume endpoint, in one request.
+An older Argo Server ignores the output parameters in that request and resumes the node without them, so finish upgrading every Argo Server replica before anyone resumes such a node from the new UI.
+If you roll back, do it for every replica and then reload any open UI pages before resuming such a node.
 Without an Argo Server, the credentials the `argo` CLI runs with need `create`, `get` and `watch` on `workflowactions` for `argo stop`, `argo terminate`, `argo suspend`, `argo resume`, `argo node set` and `argo retry`.
 That includes a workflow step that runs one of these commands under its pod's service account.
 Roles that use a resource wildcard in the `argoproj.io` group silently gain the ability to create actions.
