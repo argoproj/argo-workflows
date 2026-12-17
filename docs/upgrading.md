@@ -299,7 +299,8 @@ If you maintain your own RBAC rather than using the bundled roles: the workflow 
 In `client` auth mode the action is created with the caller's identity, and with SSO or header RBAC with the service account the caller maps to, so roles bound to those users or service accounts that could `patch` `workflows` need `create`, `get` and `watch` on `workflowactions` too, or the stop, terminate, suspend and resume endpoints fail with a permission error.
 The same applies to roles that could only `get` and `update` `workflows`, which was enough for the set endpoint (`argo node set`): it now needs `create`, `get` and `watch` on `workflowactions` instead of `update` on `workflows`.
 The UI no longer uses the set endpoint: it resumes a suspended node with its output parameters through the resume endpoint, in one request.
-An older Argo Server ignores the output parameters in that request and resumes the node without them, so finish upgrading every Argo Server replica before anyone resumes such a node from the new UI, and reload open UI pages if you roll back.
+An older Argo Server ignores the output parameters in that request and resumes the node without them, so finish upgrading every Argo Server replica before anyone resumes such a node from the new UI.
+If you roll back, do it for every replica and then reload any open UI pages before resuming such a node.
 Without an Argo Server, the credentials the `argo` CLI runs with need `create`, `get` and `watch` on `workflowactions` for `argo stop`, `argo terminate`, `argo suspend`, `argo resume` and `argo node set`.
 That includes a workflow step that runs one of these commands under its pod's service account.
 Roles that use a resource wildcard in the `argoproj.io` group silently gain the ability to create actions.
