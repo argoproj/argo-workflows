@@ -279,7 +279,7 @@ Previously the controller kept using the last known limit until it restarted.
 
 ### Release signatures use the Sigstore bundle format
 
-Release images and the CLI checksums are now signed in two formats: the Sigstore bundle format, which is the default in cosign v3, and the format that earlier releases use.
+Release images and the CLI checksums now have signatures in two formats: the Sigstore bundle format, which is the default in cosign v3, and the format that earlier releases use.
 The signing key is the same for both.
 
 The earlier format is deprecated, and that includes the `argo-workflows-cli-checksums.sig` release asset.

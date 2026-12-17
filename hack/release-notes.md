@@ -8,7 +8,7 @@ Check the [upgrading guide](https://argo-workflows.readthedocs.io/en/$docs_versi
 
 ## Signatures
 
-The images and the CLI checksums are signed with [cosign](https://docs.sigstore.dev/cosign/) in two formats: the Sigstore bundle format and the older format, which is deprecated. If you verify signatures, including with an admission controller, switch to the Sigstore bundle format. See [verify the signatures](https://argo-workflows.readthedocs.io/en/$docs_version/installation/#verify-the-signatures).
+Argo Workflows signs the images and the CLI checksums with [cosign](https://docs.sigstore.dev/cosign/) in two formats: the Sigstore bundle format, and an older format that is deprecated. If you verify signatures, including with an admission controller, use the Sigstore bundle format. See [verify the signatures](https://argo-workflows.readthedocs.io/en/$docs_version/installation/#verify-the-signatures).
 
 ## Installation
 
