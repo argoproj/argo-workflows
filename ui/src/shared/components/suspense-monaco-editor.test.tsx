@@ -1,6 +1,9 @@
 import {render, screen} from '@testing-library/react';
 import * as React from 'react';
 
+// Share one React between this file and the modules loaded in jest.isolateModules
+// below: since Jest 27 isolateModules no longer reuses already-loaded modules.
+jest.mock('react', () => jest.requireActual('react'));
 jest.mock('react-monaco-editor', () => ({
     __esModule: true,
     default: ({theme}: {theme: string}) => <div data-testid='monaco' data-theme={theme} />
