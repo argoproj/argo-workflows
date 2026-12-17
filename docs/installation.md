@@ -86,8 +86,7 @@ You can install Argo Workflows using the community maintained [Helm charts](http
 Argo Workflows signs its release images and the CLI checksums with [cosign](https://docs.sigstore.dev/cosign/).
 The public key is the `argo-workflows-cosign.pub` asset of each release.
 
-The signatures are in two formats: the Sigstore bundle format, and an older format that is deprecated.
-These commands need cosign v3 or later, and verify the Sigstore bundle format.
+These commands need cosign v3 or later.
 Replace `v4.2.0` with the release you chose:
 
 ```bash
