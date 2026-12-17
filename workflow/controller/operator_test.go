@@ -4307,11 +4307,12 @@ func TestValidReferenceMode(t *testing.T) {
 	woc.operate(ctx)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 
-	// Change stored Workflow Spec
+	// Change stored Workflow Spec: Strict derives it from the template again
 	woc.wf.Status.StoredWorkflowSpec.Entrypoint = "different"
 	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
 	woc.operate(ctx)
-	assert.Equal(t, wfv1.WorkflowError, woc.wf.Status.Phase)
+	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+	assert.Equal(t, "whalesay-template", woc.wf.Status.StoredWorkflowSpec.Entrypoint)
 }
 
 func TestReferenceModeBlocksDisallowedFields(t *testing.T) {
