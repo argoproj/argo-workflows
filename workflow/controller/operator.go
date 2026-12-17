@@ -423,7 +423,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			// must not complete and start its dependants.
 			woc.taskSetResultReconciliation(reconcileCtx)
 		}
-		woc.exportCompletedNodes(ctx)
+		woc.exportCompletedNodes(ctx, woc.preExecutionNodeStatuses)
 		woc.finishMergedTaskSetNodes(ctx)
 
 		if podReconcErr != nil {
@@ -2715,22 +2715,25 @@ func (woc *wfOperationCtx) emitNodeMetrics(ctx context.Context, node *wfv1.NodeS
 	}
 }
 
-// exportCompletedNodes exports the globalName outputs of the nodes found
-// fulfilled since the last operation (pods by pod reconciliation, HTTP and
-// plugin nodes by mergeTaskSetResults), in the
-// order they finished, before any template of this operation is processed:
+// exportCompletedNodes exports the globalName outputs of the nodes fulfilled
+// since before was taken, in the order they finished. operate passes the nodes
+// as they were at the start of the operation, for those completed since the
+// last one (pods by pod reconciliation, HTTP and plugin nodes by
+// mergeTaskSetResults); a WorkflowAction passes the nodes as they were before
+// it. Both run before any template of this operation is processed:
 // a template substitutes the workflow's globals when it is processed, so a
 // task it dispatches in this operation must see them. handleNodeFulfilled
 // finishes these nodes later, without exporting them again.
-func (woc *wfOperationCtx) exportCompletedNodes(ctx context.Context) {
+func (woc *wfOperationCtx) exportCompletedNodes(ctx context.Context, before wfv1.Nodes) {
 	var completed []wfv1.NodeStatus
 	for _, node := range woc.wf.Status.Nodes {
-		if prev, ok := woc.preExecutionNodeStatuses[node.ID]; ok && !prev.Phase.Fulfilled(prev.TaskResultSynced) && node.Phase.Fulfilled(node.TaskResultSynced) {
+		if prev, ok := before[node.ID]; ok && !prev.Phase.Fulfilled(prev.TaskResultSynced) && node.Phase.Fulfilled(node.TaskResultSynced) {
 			completed = append(completed, node)
 		}
 	}
-	// FinishedAt has second precision; nodes that finished in the same
-	// second are ordered by name.
+	// Nodes that finished at the same time are ordered by name: a pod's
+	// FinishedAt has second precision, and an action gives every node it
+	// completes the same one.
 	slices.SortFunc(completed, func(a, b wfv1.NodeStatus) int {
 		return cmp.Or(a.FinishedAt.Compare(b.FinishedAt.Time), strings.Compare(a.Name, b.Name))
 	})
