@@ -1925,6 +1925,71 @@ func TestActionReconciliationSetOutputs(t *testing.T) {
 	assert.Equal(t, "true", woc.wf.Status.Outputs.Parameters[0].Value.String())
 }
 
+// The outputs of a node that an action completes are exported as it is applied, so that they don't
+// replace what a later action in the same reconcile exports under the same global name.
+func TestActionReconciliationGlobalOutputsInActionOrder(t *testing.T) {
+	const selectA, selectB = "displayName=a", "displayName=b"
+	first, second := map[string]string{"p": "first"}, map[string]string{"p": "second"}
+	for name, completeA := range map[string]func(*wfv1.WorkflowAction){
+		"Set": func(a *wfv1.WorkflowAction) {
+			a.Spec.Action = wfv1.ActionTypeSet
+			a.Spec.Set = &wfv1.SetAction{NodeFieldSelector: selectA, Phase: wfv1.NodeSucceeded, OutputParameters: first}
+		},
+		"Resume": func(a *wfv1.WorkflowAction) {
+			a.Spec.Action = wfv1.ActionTypeResume
+			a.Spec.Resume = &wfv1.ResumeAction{NodeFieldSelector: selectA, OutputParameters: first}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: global-order
+  namespace: argo
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      steps:
+        - - {name: a, template: approve}
+          - {name: b, template: approve}
+    - name: approve
+      suspend: {}
+      outputs:
+        parameters:
+          - {name: p, globalName: g, valueFrom: {supplied: {}}}
+          - {name: unset, globalName: unset-g, valueFrom: {supplied: {}, default: none}}
+`)
+			cancel, controller := newController(ctx, wf)
+			defer cancel()
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+			woc.operate(ctx)
+
+			older := newTestAction("older", "global-order", wfv1.ActionTypeSet, completeA)
+			newer := newTestAction("newer", "global-order", wfv1.ActionTypeSet, func(a *wfv1.WorkflowAction) {
+				a.CreationTimestamp = metav1.Now()
+				a.Spec.Set = &wfv1.SetAction{NodeFieldSelector: selectB, OutputParameters: second}
+			})
+			cancel2, controller2 := newController(ctx, woc.wf, older, newer)
+			defer cancel2()
+			woc = newWorkflowOperationCtx(ctx, woc.wf, controller2)
+			woc.operate(ctx)
+
+			require.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller2, "older").Status.Phase, getTestAction(t, controller2, "older").Status.Message)
+			require.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller2, "newer").Status.Phase, getTestAction(t, controller2, "newer").Status.Message)
+			require.Equal(t, wfv1.NodeSucceeded, woc.wf.Status.Nodes.FindByDisplayName("a").Phase)
+			require.Equal(t, wfv1.NodeRunning, woc.wf.Status.Nodes.FindByDisplayName("b").Phase)
+			got := map[string]string{}
+			for _, p := range woc.wf.Status.Outputs.Parameters {
+				got[p.Name] = p.GetValue()
+			}
+			assert.Equal(t, map[string]string{"g": "second", "unset-g": ""}, got)
+		})
+	}
+}
+
 func TestActionReconciliationSetInvalid(t *testing.T) {
 	// The fake clientset runs no CRD validation, as a client that bypasses admission would not
 	// either: the controller must reject what the rules would, rather than apply it. The rules
