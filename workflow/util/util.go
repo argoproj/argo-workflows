@@ -591,6 +591,9 @@ func ApplyResume(ctx context.Context, wf *wfv1.Workflow, uiMsg string) (bool, er
 		workflowUpdated = true
 	}
 
+	// one time for every node: the controller exports their outputs in FinishedAt order, then by name,
+	// and the order of this loop is random
+	finishedAt := metav1.Time{Time: time.Now().UTC()}
 	// To resume a workflow with a suspended node we simply mark the node as Successful
 	for nodeID, node := range wf.Status.Nodes {
 		if node.IsActiveSuspendNode() {
@@ -610,7 +613,7 @@ func ApplyResume(ctx context.Context, wf *wfv1.Workflow, uiMsg string) (bool, er
 				msg = node.Message + "; " + uiMsg
 			}
 			node.Message = msg
-			node.FinishedAt = metav1.Time{Time: time.Now().UTC()}
+			node.FinishedAt = finishedAt
 			wf.Status.Nodes.Set(ctx, nodeID, node)
 			workflowUpdated = true
 		}
@@ -627,6 +630,8 @@ func ApplySuspendedNodeSetOperation(ctx context.Context, wf *wfv1.Workflow, node
 		return false, err
 	}
 	nodeUpdated := false
+	// one time for every node, as in ApplyResume
+	finishedAt := metav1.Time{Time: time.Now().UTC()}
 	for nodeID, node := range wf.Status.Nodes {
 		if node.IsActiveSuspendNode() {
 			if SelectorMatchesNode(selector, node) {
@@ -634,7 +639,7 @@ func ApplySuspendedNodeSetOperation(ctx context.Context, wf *wfv1.Workflow, node
 				if values.Phase != "" {
 					node.Phase = values.Phase
 					if values.Phase.Fulfilled(node.TaskResultSynced) {
-						node.FinishedAt = metav1.Time{Time: time.Now().UTC()}
+						node.FinishedAt = finishedAt
 					}
 					nodeUpdated = true
 				}

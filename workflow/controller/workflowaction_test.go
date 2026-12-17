@@ -1990,6 +1990,73 @@ spec:
 	}
 }
 
+// An action that completes several nodes exporting the same globalName must pick the same one every
+// time, though it visits them in random order: the last by name, as they all finish together.
+func TestActionReconciliationGlobalOutputsOfNodesCompletedTogether(t *testing.T) {
+	const selector = "templateName=approve"
+	for name, completeAll := range map[string]func(*wfv1.WorkflowAction){
+		"ResumeWorkflow": func(a *wfv1.WorkflowAction) {
+			a.Spec.Action = wfv1.ActionTypeResume
+		},
+		"ResumeNodes": func(a *wfv1.WorkflowAction) {
+			a.Spec.Action = wfv1.ActionTypeResume
+			a.Spec.Resume = &wfv1.ResumeAction{NodeFieldSelector: selector}
+		},
+		"Set": func(a *wfv1.WorkflowAction) {
+			a.Spec.Action = wfv1.ActionTypeSet
+			a.Spec.Set = &wfv1.SetAction{NodeFieldSelector: selector, Phase: wfv1.NodeSucceeded}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: global-together
+  namespace: argo
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      steps:
+        - - {name: a, template: approve, withSequence: {count: "10"}}
+    - name: approve
+      suspend: {}
+      outputs:
+        parameters:
+          - {name: p, globalName: g, valueFrom: {supplied: {}}}
+`)
+			cancel, controller := newController(ctx, wf)
+			defer cancel()
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+			woc.operate(ctx)
+
+			// supply each node its own value, as an earlier Set without a phase would
+			supplied := 0
+			for id, node := range woc.wf.Status.Nodes {
+				if node.Type == wfv1.NodeTypeSuspend {
+					node.Outputs.Parameters[0].Value = wfv1.AnyStringPtr(node.DisplayName)
+					node.Outputs.Parameters[0].ValueFrom = nil
+					woc.wf.Status.Nodes.Set(ctx, id, node)
+					supplied++
+				}
+			}
+			require.Equal(t, 10, supplied)
+
+			cancel2, controller2 := newController(ctx, woc.wf, newTestAction("all", "global-together", wfv1.ActionTypeSet, completeAll))
+			defer cancel2()
+			woc = newWorkflowOperationCtx(ctx, woc.wf, controller2)
+			woc.operate(ctx)
+
+			status := getTestAction(t, controller2, "all").Status
+			require.Equal(t, wfv1.WorkflowActionSucceeded, status.Phase, status.Message)
+			require.Len(t, woc.wf.Status.Outputs.Parameters, 1)
+			assert.Equal(t, "a(9:9)", woc.wf.Status.Outputs.Parameters[0].GetValue())
+		})
+	}
+}
+
 func TestActionReconciliationSetInvalid(t *testing.T) {
 	// The fake clientset runs no CRD validation, as a client that bypasses admission would not
 	// either: the controller must reject what the rules would, rather than apply it. The rules

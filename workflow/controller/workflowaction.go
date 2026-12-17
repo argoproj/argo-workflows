@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -420,7 +419,7 @@ func (woc *wfOperationCtx) applyAction(ctx context.Context, a *wfv1.WorkflowActi
 		}
 		before := woc.wf.Status.Nodes
 		woc.commitWorkflowCopy(wfCopy)
-		woc.exportNodesCompletedByAction(ctx, before)
+		woc.exportCompletedNodes(ctx, before)
 		woc.execWf.Spec.Suspend = nil
 		if changed {
 			woc.disarmStartSuspended()
@@ -466,23 +465,12 @@ func (woc *wfOperationCtx) applyNodeSet(ctx context.Context, a *wfv1.WorkflowAct
 		// setExecWorkflow built the global scope; refresh it so pods created later in this
 		// reconcile see them as workflow.outputs.parameters.*
 		woc.setGlobalOutputParameters()
-		woc.exportNodesCompletedByAction(ctx, before)
+		// export now, not with the nodes operate finds completed once every action is applied:
+		// that would replace what a later action exported under the same globalName
+		woc.exportCompletedNodes(ctx, before)
 		woc.copyActorLabels(a)
 	}
 	return changed, nil
-}
-
-// exportNodesCompletedByAction exports the globalName outputs of the nodes an action completed, given
-// the nodes as they were before it. Left to exportCompletedNodes, which runs after every action is
-// applied, they would replace what a later action exported under the same name.
-func (woc *wfOperationCtx) exportNodesCompletedByAction(ctx context.Context, before wfv1.Nodes) {
-	for _, id := range slices.Sorted(maps.Keys(before)) {
-		prev := before[id]
-		node, ok := woc.wf.Status.Nodes[id]
-		if ok && !prev.Phase.Fulfilled(prev.TaskResultSynced) && node.Phase.Fulfilled(node.TaskResultSynced) {
-			woc.exportNodeOutputs(ctx, &node)
-		}
-	}
 }
 
 // commitWorkflowCopy replaces the in-memory workflow with a successfully mutated copy. Unless a
