@@ -1114,3 +1114,45 @@ func TestWfHookParallelismBackpressureTimeout(t *testing.T) {
 	assert.Equal(t, wfv1.NodeSucceeded, hookNode.Phase)
 	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
 }
+
+// TestWfHookParallelismBackpressureDeadline verifies that a hook node which ends
+// while it is still held back — failed here because the workflow passed its
+// activeDeadlineSeconds before a parallelism slot freed up — does not get a
+// duration measured from the zero time: the node never ran, so it started when it
+// ended, and its duration (and the duration metric prepareMetricScope records for
+// its template) is 0 rather than the time since the zero time (#17511).
+func TestWfHookParallelismBackpressureDeadline(t *testing.T) {
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/hooks/wf-hook-parallelism-backpressure-deadline.yaml")
+
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	// The hook is held back with its clock unset, as in the other back-pressure
+	// tests.
+	hookNode := woc.wf.Status.Nodes.FindByDisplayName("running-hook-parallelism-deadline.hooks.running")
+	require.NotNil(t, hookNode, "the held-back hook must be preserved as a pending node")
+	assert.Equal(t, wfv1.NodePending, hookNode.Phase)
+	assert.True(t, hookNode.StartedAt.IsZero())
+
+	// The workflow passes its activeDeadlineSeconds while the hook is still held
+	// back: rewind its start, so the deadline fires on the next operation.
+	woc.wf.Status.StartedAt = metav1.Time{Time: woc.wf.Status.StartedAt.Add(-10 * time.Minute)}
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+
+	require.Equal(t, wfv1.WorkflowFailed, woc.wf.Status.Phase, "the workflow must fail once its deadline has passed")
+	hookNode = woc.wf.Status.Nodes.FindByDisplayName("running-hook-parallelism-deadline.hooks.running")
+	require.NotNil(t, hookNode)
+	assert.Equal(t, wfv1.NodeFailed, hookNode.Phase)
+	assert.Equal(t, common.DeadlineExceededMessage, hookNode.Message)
+
+	// The node never ran, so it must not have a duration measured from the zero
+	// time: it started when it ended.
+	require.False(t, hookNode.StartedAt.IsZero(), "a node that ends while held back must still have a start time")
+	assert.Equal(t, hookNode.StartedAt, hookNode.FinishedAt, "a node that never started starts when it ends")
+	assert.Less(t, hookNode.GetDuration(), time.Minute, "the duration must be 0, not the time since the zero time")
+}

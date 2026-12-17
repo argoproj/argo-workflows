@@ -3281,6 +3281,13 @@ func (woc *wfOperationCtx) markNodePhase(ctx context.Context, nodeName string, p
 	}
 	if node.Fulfilled() && node.FinishedAt.IsZero() {
 		node.FinishedAt = metav1.Time{Time: time.Now().UTC()}
+		// A node that never started — one recorded while back-pressure held its
+		// dispatch back and then ended without ever running, e.g. failed at the
+		// workflow's deadline (#17511) — would otherwise have its duration
+		// measured from the zero time: it started when it ended.
+		if node.StartedAt.IsZero() {
+			node.StartedAt = node.FinishedAt
+		}
 		woc.log.WithFields(logging.Fields{"node": node.ID, "finishedAt": node.FinishedAt}).Info(ctx, "node finished")
 		woc.updated = true
 	}
