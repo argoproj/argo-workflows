@@ -850,6 +850,54 @@ func (sm *Manager) ReleaseAll(ctx context.Context, wf *wfv1.Workflow) bool {
 	return true
 }
 
+// ReleaseEndedNodes releases the template-level locks held by nodes of wf
+// that have ended and whose task results have arrived. The operator releases
+// such a lock when it re-enters the node, but it does not re-enter nodes below
+// a fulfilled DAG or steps node, and a shutdown fails a DAG while its pods
+// still run.
+func (sm *Manager) ReleaseEndedNodes(ctx context.Context, wf *wfv1.Workflow) {
+	if wf.Status.Synchronization == nil {
+		return
+	}
+
+	sm.lock.Lock()
+	defer sm.lock.Unlock()
+
+	ended := func(holderKey string) bool {
+		nodeID, ok := strings.CutPrefix(holderKey, getHolderKey(wf, "")+"/")
+		if !ok {
+			return false
+		}
+		node, err := wf.Status.Nodes.Get(nodeID)
+		return err == nil && node.Phase.Fulfilled(node.TaskResultSynced)
+	}
+	release := func(holderKey, lockName string, status wfv1.SynchronizationAction) {
+		if lock, ok := sm.syncLockMap[lockName]; ok {
+			lock.release(ctx, holderKey)
+		}
+		status.LockReleased(holderKey, lockName)
+		sm.log.WithFields(logging.Fields{"holderKey": holderKey, "lock": lockName}).Info(ctx, "Released lock of ended node")
+	}
+
+	if semaphores := wf.Status.Synchronization.Semaphore; semaphores != nil {
+		// LockReleased rewrites the holdings in place, so iterate over copies.
+		for _, holding := range slices.Clone(semaphores.Holding) {
+			for _, holderKey := range slices.Clone(holding.Holders) {
+				if ended(holderKey) {
+					release(holderKey, holding.Semaphore, semaphores)
+				}
+			}
+		}
+	}
+	if mutexes := wf.Status.Synchronization.Mutex; mutexes != nil {
+		for _, holding := range slices.Clone(mutexes.Holding) {
+			if ended(holding.Holder) {
+				release(holding.Holder, holding.Mutex, mutexes)
+			}
+		}
+	}
+}
+
 func ensureInit(wf *wfv1.Workflow, lockType wfv1.SynchronizationType) {
 	if wf.Status.Synchronization == nil {
 		wf.Status.Synchronization = &wfv1.SynchronizationStatus{}

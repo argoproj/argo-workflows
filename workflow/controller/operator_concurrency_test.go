@@ -19,6 +19,7 @@ import (
 	argoErr "github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/sync"
 )
 
@@ -1358,4 +1359,82 @@ spec:
 	node, err = woc.wf.Status.Nodes.Get(woc.wf.NodeID(wf.Name))
 	require.NoError(t, err)
 	assert.Equal(t, "Pod failed", node.Message, "still, on the next reconcile")
+}
+
+// TestStoppedWorkflowReleasesLockWhenPodEnds checks that a template-level lock
+// held by a retried pod below a DAG is released when its pod ends after a
+// Stop, while the exit handler still runs. The Stop fails every DAG at once,
+// before the stopped pod's task result arrives, so the operator never
+// re-enters the pod's node to release its lock.
+func TestStoppedWorkflowReleasesLockWhenPodEnds(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx)
+	defer cancel()
+	controller.syncManager, _ = sync.NewLockManager(ctx, controller.kubeclientset, controller.namespace, nil, getSyncLimitFunc(ctx, controller.kubeclientset), func(string) {}, workflowExistenceFunc, false)
+	var cm apiv1.ConfigMap
+	wfv1.MustUnmarshal(configMap, &cm)
+	_, err := controller.kubeclientset.CoreV1().ConfigMaps("default").Create(ctx, &cm, metav1.CreateOptions{})
+	require.NoError(t, err)
+	wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: stopped-holder
+  namespace: default
+spec:
+  entrypoint: main
+  onExit: exit
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - {name: build, template: build}
+  - name: build
+    retryStrategy: {limit: 2}
+    synchronization:
+      semaphores:
+      - configMapKeyRef: {name: my-config, key: template}
+    container: {image: busybox, command: [sleep, "600"]}
+  - name: exit
+    container: {image: busybox, command: ["true"]}
+`)
+	wf, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
+	require.NoError(t, err)
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	makePodsPhase(ctx, woc, apiv1.PodRunning)
+	pod, err := woc.wf.GetNodeByName("stopped-holder.build(0)")
+	require.NoError(t, err)
+	injectPlaceholderTaskResult(ctx, t, woc, pod.ID)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	require.Len(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, 1, "the pod holds the semaphore while it runs")
+
+	woc.wf.Spec.Shutdown = wfv1.ShutdownStrategyStop
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	require.Len(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, 1, "the stopped pod still saves its outputs")
+
+	setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if node.ID == pod.ID {
+			return apiv1.PodFailed
+		}
+		return apiv1.PodPending
+	})
+	result, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults("default").Get(ctx, pod.ID, metav1.GetOptions{})
+	require.NoError(t, err)
+	result.Labels[common.LabelKeyReportOutputsCompleted] = "true"
+	_, err = controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults("default").Update(ctx, result, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, controller.taskResultInformer.GetIndexer().Update(result))
+	for range 2 {
+		woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+		woc.operate(ctx)
+	}
+
+	exit, err := woc.wf.GetNodeByName("stopped-holder.onExit")
+	require.NoError(t, err)
+	require.Equal(t, wfv1.NodePending, exit.Phase)
+	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+	assert.Empty(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, "the ended pod releases the semaphore before the exit handler ends")
 }
