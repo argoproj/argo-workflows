@@ -23,8 +23,8 @@ schema = 3
     version = "v1.31.0"
     hash = "sha256-uuwHAnfMwVGGRsO8N0RcDw6p0Bxsvok9VVicCTCSbd0="
   [mod."cloud.google.com/go/storage"]
-    version = "v1.71.1"
-    hash = "sha256-8khI/HMtLXDznQcZxwYXsQAIcDlUMPflONGCFHjHod8="
+    version = "v1.72.0"
+    hash = "sha256-g6FALlpHJk0zHAFp8bZUlfAXbf5Kqbkeo1sSCfyimvY="
   [mod."dario.cat/mergo"]
     version = "v1.0.2"
     hash = "sha256-p6jdiHlLEfZES8vJnDywG4aVzIe16p0CU6iglglIweA="
