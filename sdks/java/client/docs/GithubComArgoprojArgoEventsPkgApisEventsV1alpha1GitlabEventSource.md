@@ -15,7 +15,7 @@ Name | Type | Description | Notes
 **gitlabBaseURL** | **String** |  |  [optional]
 **groups** | **List&lt;String&gt;** |  |  [optional]
 **metadata** | **Map&lt;String, String&gt;** |  |  [optional]
-**projectID** | **String** |  |  [optional]
+**projectID** | **String** | Deprecated: use Projects instead. Will be unsupported in v 1.7 |  [optional]
 **projects** | **List&lt;String&gt;** |  |  [optional]
 **secretToken** | [**io.kubernetes.client.openapi.models.V1SecretKeySelector**](io.kubernetes.client.openapi.models.V1SecretKeySelector.md) |  |  [optional]
 **webhook** | [**GithubComArgoprojArgoEventsPkgApisEventsV1alpha1WebhookContext**](GithubComArgoprojArgoEventsPkgApisEventsV1alpha1WebhookContext.md) |  |  [optional]
