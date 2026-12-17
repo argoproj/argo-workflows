@@ -92,6 +92,9 @@ export function SubmitWorkflowPanel(props: Props) {
         }));
     }, [templates]);
 
+    const declaredNames = new Set([...workflowParameters, ...parameters].map(p => p.name));
+    const invalidName = Object.keys(extraParameters).find(name => name.includes('=') || declaredNames.has(name));
+
     async function submit() {
         setIsSubmitting(true);
         try {
@@ -154,6 +157,11 @@ export function SubmitWorkflowPanel(props: Props) {
                 <div style={{marginBottom: 25}}>
                     <label>Add a parameter</label>
                     <KeyValueEditor keyValues={extraParameters} onChange={setExtraParameters} allowEmptyValue />
+                    {invalidName && (
+                        <div role='alert' className='argo-form-row__error-msg'>
+                            {invalidName.includes('=') ? 'Parameter names cannot contain =.' : `Parameter "${invalidName}" is already declared. Use the field above.`}
+                        </div>
+                    )}
                 </div>
                 {props.workflowArtifacts && props.workflowArtifacts.length > 0 && (
                     <div key='artifacts' style={{marginBottom: 25}}>
@@ -179,7 +187,7 @@ export function SubmitWorkflowPanel(props: Props) {
                     <TagsInput tags={labels} onChange={setLabels} />
                 </div>
                 <div key='submit'>
-                    <button onClick={submit} className='argo-button argo-button--base' disabled={isSubmitting || uploadingArtifacts.size > 0}>
+                    <button onClick={submit} className='argo-button argo-button--base' disabled={isSubmitting || uploadingArtifacts.size > 0 || !!invalidName}>
                         <i className='fa fa-plus' /> {isSubmitting ? 'Loading...' : uploadingArtifacts.size > 0 ? 'Uploading...' : 'Submit'}
                     </button>
                 </div>

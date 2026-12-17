@@ -85,6 +85,27 @@ describe('SubmitWorkflowPanel arbitrary parameters', () => {
         expect(submit).toHaveBeenCalledWith('WorkflowTemplate', 'example-template', 'argo', expect.objectContaining({parameters: ['report=second']}));
     });
 
+    it('rejects ambiguous parameter assignments, including after an entrypoint change', () => {
+        const {submit} = renderPanel([{name: 'project', default: 'initial'}], [{name: 'main', inputs: {parameters: [{name: 'format', default: 'csv'}]}}]);
+        const button = screen.getByRole('button', {name: 'Submit'});
+        for (const name of ['project', 'report=other']) {
+            addParameter(name, 'ambiguous');
+            expect(screen.getByRole('alert')).toBeInTheDocument();
+            expect(button).toBeDisabled();
+            fireEvent.click(screen.getByRole('button', {name: `Remove ${name}`}));
+            expect(button).toBeEnabled();
+        }
+        addParameter('format', 'json');
+        expect(button).toBeEnabled();
+        fireEvent.click(document.querySelector('.select__value') as HTMLElement);
+        fireEvent.click(screen.getByText('main'));
+        expect(button).toBeDisabled();
+        fireEvent.click(button);
+        expect(submit).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', {name: 'Remove format'}));
+        expect(button).toBeEnabled();
+    });
+
     it('adds an empty value once on Enter and resets the input', () => {
         const {submit} = renderPanel();
         enterParameter('blank', '');
