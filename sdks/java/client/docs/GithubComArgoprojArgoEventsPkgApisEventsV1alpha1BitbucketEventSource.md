@@ -12,10 +12,10 @@ Name | Type | Description | Notes
 **events** | **List&lt;String&gt;** | Events this webhook is subscribed to. |  [optional]
 **filter** | [**GithubComArgoprojArgoEventsPkgApisEventsV1alpha1EventSourceFilter**](GithubComArgoprojArgoEventsPkgApisEventsV1alpha1EventSourceFilter.md) |  |  [optional]
 **metadata** | **Map&lt;String, String&gt;** |  |  [optional]
-**owner** | **String** |  |  [optional]
-**projectKey** | **String** |  |  [optional]
+**owner** | **String** | Deprecated: use Repositories instead. Will be unsupported in v1.9 |  [optional]
+**projectKey** | **String** | Deprecated: use Repositories instead. Will be unsupported in v1.9 |  [optional]
 **repositories** | [**List&lt;GithubComArgoprojArgoEventsPkgApisEventsV1alpha1BitbucketRepository&gt;**](GithubComArgoprojArgoEventsPkgApisEventsV1alpha1BitbucketRepository.md) |  |  [optional]
-**repositorySlug** | **String** |  |  [optional]
+**repositorySlug** | **String** | Deprecated: use Repositories instead. Will be unsupported in v1.9 |  [optional]
 **webhook** | [**GithubComArgoprojArgoEventsPkgApisEventsV1alpha1WebhookContext**](GithubComArgoprojArgoEventsPkgApisEventsV1alpha1WebhookContext.md) |  |  [optional]
 
 
