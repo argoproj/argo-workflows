@@ -113,6 +113,10 @@ type Config struct {
 	// Workflow retention by number of workflows
 	RetentionPolicy *RetentionPolicy `json:"retentionPolicy,omitempty"`
 
+	// WorkflowActionTTLSeconds is how long, in seconds, a WorkflowAction is retained after it reaches a
+	// terminal phase before the controller deletes it. Defaults to 86400 (24 hours). 0 deletes immediately.
+	WorkflowActionTTLSeconds *int64 `json:"workflowActionTTLSeconds,omitempty"`
+
 	// NavColor is an ui navigation bar background color
 	NavColor string `json:"navColor,omitempty"`
 
@@ -385,6 +389,14 @@ func (c Config) GetPodGCDeleteDelayDuration() time.Duration {
 	return c.PodGCDeleteDelayDuration.Duration
 }
 
+// GetWorkflowActionTTL returns the TTL for terminal WorkflowActions, defaulting to 24h
+func (c Config) GetWorkflowActionTTL() time.Duration {
+	if c.WorkflowActionTTLSeconds == nil {
+		return 24 * time.Hour
+	}
+	return time.Duration(*c.WorkflowActionTTLSeconds) * time.Second
+}
+
 func (c Config) ValidateProtocol(inputProtocol string, allowedProtocol []string) error {
 	if slices.Contains(allowedProtocol, inputProtocol) {
 		return nil
@@ -458,7 +470,7 @@ func (c DBConfig) ConnectionTimeout() time.Duration {
 
 // DBReconnectConfig contains database reconnect settings
 type DBReconnectConfig struct {
-	// MaxRetries defines how many connection attempts should be made before we give up. Default: 5
+	// MaxRetries defines how many times a database operation retries connecting after a network error before it fails. A later operation tries to reconnect again. Default: 5
 	MaxRetries int `json:"maxRetries"`
 	// BaseDelaySeconds delays retries by this amount multiplied by the retryMultiple, capped to `maxDelaySeconds`. Default: 0 (100ms)
 	BaseDelaySeconds int `json:"baseDelaySeconds"`

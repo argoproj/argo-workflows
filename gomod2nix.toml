@@ -8,8 +8,8 @@ schema = 3
     version = "v0.123.0"
     hash = "sha256-OjuvlqYrGvoUiXO/5ALbMxHvXRlrhDjLby1BN/nuhAw="
   [mod."cloud.google.com/go/auth"]
-    version = "v0.24.4"
-    hash = "sha256-xPaQx2k2lvwtAqRt5Rmu5tVNf8plB3GkWFImu5IscAI="
+    version = "v0.24.7"
+    hash = "sha256-nZScQDQuhk5TCClvldhAmzYthoundyhZQQ2EOdp1FNs="
   [mod."cloud.google.com/go/auth/oauth2adapt"]
     version = "v0.3.1"
     hash = "sha256-HS/G9mPwDeSa4qxe6H2yoJUdIm4/aUuqYypmK3cYXCc="
@@ -23,8 +23,8 @@ schema = 3
     version = "v1.31.0"
     hash = "sha256-uuwHAnfMwVGGRsO8N0RcDw6p0Bxsvok9VVicCTCSbd0="
   [mod."cloud.google.com/go/storage"]
-    version = "v1.71.1"
-    hash = "sha256-8khI/HMtLXDznQcZxwYXsQAIcDlUMPflONGCFHjHod8="
+    version = "v1.72.0"
+    hash = "sha256-g6FALlpHJk0zHAFp8bZUlfAXbf5Kqbkeo1sSCfyimvY="
   [mod."dario.cat/mergo"]
     version = "v1.0.2"
     hash = "sha256-p6jdiHlLEfZES8vJnDywG4aVzIe16p0CU6iglglIweA="
@@ -104,8 +104,8 @@ schema = 3
     version = "v3.0.2+incompatible"
     hash = "sha256-tGYo4iifYkG0EOOBix+O/utWhrzzT2Zk+jcnZZ06ZPk="
   [mod."github.com/aliyun/credentials-go"]
-    version = "v1.4.14"
-    hash = "sha256-n+7kR268ah8TwDs/lrxGwWjEkfGd78udIYl+vl6cs8g="
+    version = "v1.4.15"
+    hash = "sha256-fLS31ga/MEgWzm8Y+98yq2MRhqpMaXGPQvtkwkmXqd0="
   [mod."github.com/andybalholm/brotli"]
     version = "v1.3.0"
     hash = "sha256-nOM6tzHZYnMSNxcKOGUa3nspb75OX+OSfGx8szQY6w0="
@@ -125,44 +125,44 @@ schema = 3
     version = "v2.0.3+incompatible"
     hash = "sha256-NLQtom5/csYWGUq3IMds0OI69S+/VDalAYccExFJ7Qc="
   [mod."github.com/aws/aws-sdk-go-v2"]
-    version = "v1.49.1"
-    hash = "sha256-igNKS+TS6KkaO/xZ2jCNvs6s5hexh1f9LhgsGpS6uls="
+    version = "v1.51.0"
+    hash = "sha256-Bw6fXzmzqJ0VwEhIsGcL7FxRYjuJISxR7oAtUre1d8k="
   [mod."github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"]
     version = "v1.7.29"
     hash = "sha256-oKFda/W6XGYwNix+Ux1Be5kolVwoMHs+xY6vrkLBKD4="
   [mod."github.com/aws/aws-sdk-go-v2/config"]
-    version = "v1.33.30"
-    hash = "sha256-uRdxvw3rQTrWXcXMjqwquI/ZYW5Kc8ZsMhne7W4zwHw="
+    version = "v1.34.1"
+    hash = "sha256-DubkBRmS9eX3Le+/ycVaL84ufbMfTrsUCvkkYJAvw38="
   [mod."github.com/aws/aws-sdk-go-v2/credentials"]
-    version = "v1.21.11"
-    hash = "sha256-OhVyac5xw/9Hd+YnvdARVWH/JMOCbcaZ2f9SnTw+cY0="
+    version = "v1.22.1"
+    hash = "sha256-RwfihxWoFXtv8tadotomoNAqXCq7+7MfsDv2ufs2CpU="
   [mod."github.com/aws/aws-sdk-go-v2/feature/ec2/imds"]
-    version = "v1.20.13"
-    hash = "sha256-Dk4hX4+OmvNW80ML/R0Vt+Kn6zzZNVl8o3KYxskm8qQ="
+    version = "v1.20.15"
+    hash = "sha256-rkZcUgqVTWpzXO4uPkPq4NAeIRerqw2jOCzJni6ZVj0="
   [mod."github.com/aws/aws-sdk-go-v2/feature/rds/auth"]
-    version = "v1.7.16"
-    hash = "sha256-t5a44hs+9a00BhF72CrWLIWKtV/a1b95IjuXHAWFe6w="
+    version = "v1.7.18"
+    hash = "sha256-o3rD1Mqvu86fcaruqatF9bGDu2zjFsx2YIlg6r4wxp0="
   [mod."github.com/aws/aws-sdk-go-v2/internal/configsources"]
-    version = "v1.5.16"
-    hash = "sha256-tTu3KAcpavcI1pCTU7K/XlORmRUsRFpUekfiFuvkxd8="
+    version = "v1.5.18"
+    hash = "sha256-+Wycaygmc3C7pfnyj56qhqyp40yCF5RAYQz1d/3Lw7k="
   [mod."github.com/aws/aws-sdk-go-v2/internal/endpoints/v2"]
-    version = "v2.8.16"
-    hash = "sha256-hN1FwCIqH/o6xCyPlO7g0fvU2wYU2+yHws8wlE+ZH5I="
+    version = "v2.8.18"
+    hash = "sha256-Qhljie1BrX3hfRzgfJ9YmCiB3a5JZWrVBhj1gb4LkIY="
   [mod."github.com/aws/aws-sdk-go-v2/internal/v4a"]
-    version = "v1.5.16"
-    hash = "sha256-bBaB+zogunHLq4N7xXAXTN+sGwr/k1hXBF37mnX96aY="
+    version = "v1.5.18"
+    hash = "sha256-G2kygUj/C70XUdXOwkgAwQZv+Z4tbktuI7qE8pyI8Sw="
   [mod."github.com/aws/aws-sdk-go-v2/service/dynamodb"]
     version = "v1.74.4"
     hash = "sha256-1l6Sl+KkH1bhYI0FEc41vC6JFcK7KYVh4uiboVx1zz8="
   [mod."github.com/aws/aws-sdk-go-v2/service/ecr"]
-    version = "v1.55.3"
-    hash = "sha256-J9v9A2bMBTPM0K/aHM3TrS0nBkuTNFVQyqtnc1ZwE7w="
+    version = "v1.67.6"
+    hash = "sha256-2uen4ICm5Dn49y+DkiLWX0sZydH3gm5HBr/SqN4+kok="
   [mod."github.com/aws/aws-sdk-go-v2/service/ecrpublic"]
-    version = "v1.38.10"
-    hash = "sha256-uJtfhtkG4pfehKHyc2dsqafvt6fKMnMgMe/uPemJrPY="
+    version = "v1.47.12"
+    hash = "sha256-FJvyTSpkcveanvOIE/5LhSk1rCrbwMWEiRAFFGsJHdY="
   [mod."github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding"]
-    version = "v1.13.28"
-    hash = "sha256-TEpp/jbx8L3SSHMkx/m+t5RWSBJD51aWSiQJU9dI+44="
+    version = "v1.13.30"
+    hash = "sha256-Wszmn84FJtzJYs+DkdkWpW9qcM5WMBS6KERBqaytURU="
   [mod."github.com/aws/aws-sdk-go-v2/service/internal/checksum"]
     version = "v1.11.16"
     hash = "sha256-febsN8B4IrG50GmP58WrWcSh+ksC/Fc1LPHWnl83Zvw="
@@ -170,8 +170,8 @@ schema = 3
     version = "v1.13.15"
     hash = "sha256-TamQvnnujgTc3X0PBNKxjjYLYrAHNkVc1+qkxTxUC4I="
   [mod."github.com/aws/aws-sdk-go-v2/service/internal/presigned-url"]
-    version = "v1.14.16"
-    hash = "sha256-yKxSFPkuhuDYwQnrbHYuURGGx7ji9gPZmUDwnwyiBRs="
+    version = "v1.14.18"
+    hash = "sha256-dXH7g5SxpefzD6fMgZtc7nUzMNnbHrfVXWEGmX1fpsA="
   [mod."github.com/aws/aws-sdk-go-v2/service/internal/s3shared"]
     version = "v1.20.15"
     hash = "sha256-8PA3nQq/+iGsAg0/Km0+nIsHLGI0EyGAfNE55sTLhtU="
@@ -179,8 +179,8 @@ schema = 3
     version = "v1.117.1"
     hash = "sha256-+D/jzM6zTEvPG5LU423ljGdW74W+Y3qXOcTXBJUY4Uc="
   [mod."github.com/aws/aws-sdk-go-v2/service/signin"]
-    version = "v1.15.0"
-    hash = "sha256-vEEZpZzMW5N7tKA8LbPYbeBLpxDxbLS/OzwCMDLfmOA="
+    version = "v1.16.1"
+    hash = "sha256-HcxbEFJKnxY9FpnQKh8b7ap40APSwxZPdYhggM68RlI="
   [mod."github.com/aws/aws-sdk-go-v2/service/sns"]
     version = "v1.48.3"
     hash = "sha256-w8ZvQCCPtztEeOR9ySjdaLB8PoHOEaGEw0ttS7GDFu8="
@@ -188,20 +188,20 @@ schema = 3
     version = "v1.53.3"
     hash = "sha256-xiAbke6Qmm1uQUNaAqg4d+tyJJt0JtYkwXzTobjYtrE="
   [mod."github.com/aws/aws-sdk-go-v2/service/sso"]
-    version = "v1.40.0"
-    hash = "sha256-N81m9QXnblLkcpF1U4Dz7HRBUchunPwg5EqMgLxxMoo="
+    version = "v1.41.1"
+    hash = "sha256-Lc2vNizKjngpp9N0Ooqq+WTmvKWQ7p8D9SVHWCP5li0="
   [mod."github.com/aws/aws-sdk-go-v2/service/ssooidc"]
-    version = "v1.45.0"
-    hash = "sha256-BhKUnw9utO3p3m+kUtfpRoKjlEiSpLiDEPx3dCEHIk4="
+    version = "v1.46.1"
+    hash = "sha256-SizglLwOWQLFyE+mjid4GAXek63ck+oKtgwRGha02bQ="
   [mod."github.com/aws/aws-sdk-go-v2/service/sts"]
-    version = "v1.56.1"
-    hash = "sha256-2STLYc/5i3dgtH6XAwW7NIO6T0la9kdOFH1H3Tv7HFA="
+    version = "v1.57.1"
+    hash = "sha256-F8NMpWvGngVRQV5v84I4ecImFx8UILBWwYfLF740EMA="
   [mod."github.com/aws/smithy-go"]
-    version = "v1.29.0"
-    hash = "sha256-drniufNju12iiRaHv4mg+e7O06kqe3g5dZpl13/mDxw="
+    version = "v1.31.0"
+    hash = "sha256-bZT/uoorIHbC89Ur1mYE4KYDY+qvlDPpy8M3Z8v2LCU="
   [mod."github.com/awslabs/amazon-ecr-credential-helper/ecr-login"]
-    version = "v0.12.0"
-    hash = "sha256-PHoHWGX9RVkAQNQF2fz5Hv4JEaGBvLhcuUwlu5IQjU0="
+    version = "v0.13.0"
+    hash = "sha256-XZlfceoL3SBBPVLaXsvflqTNWuo2A2/F1+ptgO75WIM="
   [mod."github.com/beorn7/perks"]
     version = "v1.0.1"
     hash = "sha256-h75GUqfwJKngCJQVE5Ao5wnO3cfKD9lSIteoLp/3xJ4="
@@ -272,11 +272,11 @@ schema = 3
     version = "v0.6.0"
     hash = "sha256-gr4tL+qz4jKyAtl8LINcxMSanztdt+pybj1T+2ulQv4="
   [mod."github.com/docker/cli"]
-    version = "v29.7.2+incompatible"
-    hash = "sha256-OMcAhxCt+LtgBU/UNkmXFJZP4aJx4vrL/UaoEc7TjBE="
+    version = "v29.10.1+incompatible"
+    hash = "sha256-3kDnOeVE1DSIyMHdi9EYy/P1D3UUzwbqtRf4EoRYyoo="
   [mod."github.com/docker/docker-credential-helpers"]
-    version = "v0.9.5"
-    hash = "sha256-7fm66H8bvqjiEssTy/oiAMmQd7T15aVS+EANrw+4H4U="
+    version = "v0.9.13"
+    hash = "sha256-25Eo3lTfm6XkinvYViArOHZw1bpE2Fhs996HyQwaiYo="
   [mod."github.com/docker/go-connections"]
     version = "v0.8.2"
     hash = "sha256-Fp4ekXeNvPSgym+22GClOH+htjKfqt5GK/aQLWQKFws="
@@ -299,8 +299,8 @@ schema = 3
     version = "v1.18.1"
     hash = "sha256-hGDKddjLj+5dn2woHtXKUdd49/3xdsqnhx7VEdCu1m4="
   [mod."github.com/envoyproxy/go-control-plane/envoy"]
-    version = "v1.39.1-0.20260819172001-e6e3fd93e4be"
-    hash = "sha256-fWNJbgFgNfX5HMyJxq2VQQyvWIeAZu/5FlMW/qusupI="
+    version = "v1.40.1-0.20261014170222-9c4befd3c419"
+    hash = "sha256-tMdOeSa0hHuZS2Tw3XuCB1NBv2GWdzvGsaf/NLj8Cak="
   [mod."github.com/envoyproxy/protoc-gen-validate"]
     version = "v1.3.3"
     hash = "sha256-NsI6A4CBVTpAq4gsmv66sMx0gvY0J0kF/t9zbtlRLr4="
@@ -335,8 +335,8 @@ schema = 3
     version = "v2.9.1"
     hash = "sha256-lwx/RvW1pEXTezGAZRjAXEtDymE+pfBn7HOTpDdkF9o="
   [mod."github.com/gaganhr94/docker-credential-acr"]
-    version = "v1.0.2"
-    hash = "sha256-tn1WA/K0Yyzb7ABP9tF6p59euljQunFSmu9PPT7znxs="
+    version = "v1.0.3"
+    hash = "sha256-AD5cJru5/IUOHLZ26E0IDy0K7rhRQH+cUj4L8a8wjOs="
   [mod."github.com/gavv/httpexpect/v2"]
     version = "v2.17.0"
     hash = "sha256-R6vRhw3Qhy5Q6P3UXX1G2z5eiNpauvexLHfqyqD5008="
@@ -350,8 +350,8 @@ schema = 3
     version = "v5.9.2"
     hash = "sha256-VW8mfdLjvAuiooR2WV7P0IoOosAvtDZvFWcGQJJVSSY="
   [mod."github.com/go-git/go-git/v5"]
-    version = "v5.19.4"
-    hash = "sha256-MZPROuNCV3z0G3oOXRuzjcVAoHbUcaYJcTTjmWbpPoU="
+    version = "v5.19.5"
+    hash = "sha256-jvf11K3dscem4O2rWerAcN2kGm88NH0v4pb00d6pMFc="
   [mod."github.com/go-jose/go-jose/v4"]
     version = "v4.1.9"
     hash = "sha256-dZlIU0b5enp6Y6Rq+X5Gby0ylNHwfrilBzp/Cct9Cns="
@@ -365,11 +365,11 @@ schema = 3
     version = "v1.3.0"
     hash = "sha256-tF8t3VcV71jQ4jbPL91BwR59AKDpUAFV1waIKzkXJu8="
   [mod."github.com/go-openapi/jsonpointer"]
-    version = "v1.0.3"
-    hash = "sha256-S23gBcFTcp8qz/6eRBtIakY6wOivCNcEyISp3EwdJm8="
+    version = "v1.0.4"
+    hash = "sha256-mSKJpSJsBTxu1GkSumiE9D5t2rlBSpKx3LGn6keKVGo="
   [mod."github.com/go-openapi/jsonreference"]
-    version = "v1.0.3"
-    hash = "sha256-50z6EJ4vivQBJtJYj/PX2+947WQL6CSyUYWqjQHRgio="
+    version = "v1.0.4"
+    hash = "sha256-TWOmVwGOLlowbQxLoVcbAfoen4uCMCjpksyNKoKKfM0="
   [mod."github.com/go-openapi/swag"]
     version = "v0.29.2"
     hash = "sha256-irSMBMl09cLihVKo7RvQYuKWaL3Y1CLEGXemLiRonrs="
@@ -446,8 +446,8 @@ schema = 3
     version = "v0.22.1"
     hash = "sha256-uo7PstupArFJ7LVXRS9xrLV4c/TkQVQnIxSSZPaz2D4="
   [mod."github.com/google/go-containerregistry/pkg/authn/k8schain"]
-    version = "v0.0.0-20260416183851-f80cb9a75083"
-    hash = "sha256-B3OgLdfW6kXmcSYqdniUgLrSz8v5VgV8ccybyAIHs2c="
+    version = "v0.0.0-20261215225833-d5958cf0b42a"
+    hash = "sha256-cFS6ETlEkQxzB1BEP7vx3Ls9QhlkVWm4xY8DhnVutyk="
   [mod."github.com/google/go-containerregistry/pkg/authn/kubernetes"]
     version = "v0.0.0-20250521000321-4eb8c4d84ef0"
     hash = "sha256-VbAngxn71qJIazVNJJ6nNIjRXQpRYMnw4ObKh1FtT70="
@@ -461,11 +461,11 @@ schema = 3
     version = "v1.6.0"
     hash = "sha256-VWl9sqUzdOuhW0KzQlv0gwwUQClYkmZwSydHG2sALYw="
   [mod."github.com/googleapis/enterprise-certificate-proxy"]
-    version = "v0.3.25"
-    hash = "sha256-p94MFelVwsok72otGKkATyLLUvGkh1PcFHZJL6xt5S0="
+    version = "v0.3.26"
+    hash = "sha256-Zl9G06IlfN8KSyOvDoeUxqgudFCGvtL0tFER0wfKoIw="
   [mod."github.com/googleapis/gax-go/v2"]
-    version = "v2.27.0"
-    hash = "sha256-QeAIji8DHk227kAw/L0mgkTCXzTy+b7SXht1Ba3Vkl4="
+    version = "v2.27.1"
+    hash = "sha256-S9KeMLm7/qY2/QfnlCxYZW0cj8flDpnzObq28wk7FOA="
   [mod."github.com/gorilla/handlers"]
     version = "v1.5.2"
     hash = "sha256-2WQeVCe7vQg+8MpNLMhOGsRdbrcWLpbtUhUX8mbiQrs="
@@ -491,8 +491,8 @@ schema = 3
     version = "v1.1.0"
     hash = "sha256-XWlYH0c8IcxAwQTnIi6WYqq44nOKUylSWxWO/vi+8pE="
   [mod."github.com/itchyny/gojq"]
-    version = "v0.12.20"
-    hash = "sha256-Hg1q7xfzRzscehGkm4+N8j6ssaCrGuG9GbB2SlOhXg8="
+    version = "v0.12.21"
+    hash = "sha256-Kvp+QRe1Bl8cAgmweqyCP3Ydjah5tCmH2VoN9/yqHrA="
   [mod."github.com/itchyny/timefmt-go"]
     version = "v0.1.9"
     hash = "sha256-ZD5qV48zyE3KbTj0OzzvBzLo+FVw6omO/8/cPUDNI/o="
@@ -542,8 +542,8 @@ schema = 3
     version = "v1.2.0"
     hash = "sha256-Ta7ZOmyX8gG5tzWbY2oES70EJPfI90U7CIJS9EAce0s="
   [mod."github.com/klauspost/compress"]
-    version = "v1.20.5"
-    hash = "sha256-F+7R/K9y3md95FX3UxavK0pz8aFJp67zRKqNeMMCths="
+    version = "v1.21.0"
+    hash = "sha256-jd7Ho+UfY24Nx2/FYOTi9lejwp7QBQSR8WdRqiFnW/U="
   [mod."github.com/klauspost/cpuid/v2"]
     version = "v2.4.0"
     hash = "sha256-nvTeRVxDekVNLd25aJ2NslBnG7nT25ewoSTk3iW5Xok="
@@ -551,8 +551,8 @@ schema = 3
     version = "v1.3.0"
     hash = "sha256-RsS/MDJbVzVB+i74whqABgwZJWMw+AutF6HhJBVgbag="
   [mod."github.com/klauspost/pgzip"]
-    version = "v1.3.0"
-    hash = "sha256-F6pCaASPReNIX9W7PZrDoV9QPcWMS/Y7C/evwputO6g="
+    version = "v1.3.1"
+    hash = "sha256-WYbNfE4FzMboCysVB5XVZun7NAXzV5GI/2Jb0MeLN3I="
   [mod."github.com/kylelemons/godebug"]
     version = "v1.1.0"
     hash = "sha256-DJ0re9mGqZb6PROQI8NPC0JVyDHdZ/y4uehNH7MbczY="
@@ -779,8 +779,8 @@ schema = 3
     version = "v1.21.0"
     hash = "sha256-A9A8i7HH/ge4j3hw7G++HNj8BjhhpZKvxHhfY+QAxkI="
   [mod."github.com/spiffe/go-spiffe/v2"]
-    version = "v2.8.1"
-    hash = "sha256-9rVvr5oguOnMBZYFv06cg/DuOUNxKAD+qO/Y85AXf0g="
+    version = "v2.8.2"
+    hash = "sha256-VhSU6FADEdD+KZNweCSEj+gdC3+7oMfFINheavP1k24="
   [mod."github.com/stretchr/objx"]
     version = "v0.5.3"
     hash = "sha256-4s8d7MdRKq4r7QjkIFCdwjKehc6Hi5mS4xuZ2v2QYR8="
@@ -941,14 +941,14 @@ schema = 3
     version = "v4.0.0"
     hash = "sha256-QW79npXNAVF7ASc5myWf8i9uVzDHe52YJXuch3wwCDg="
   [mod."golang.org/x/crypto"]
-    version = "v0.61.0"
-    hash = "sha256-VVBxzXw1XWn4/DnX40pFzu9nOnY02Kji77yJ8M73PQA="
+    version = "v0.62.0"
+    hash = "sha256-77NeNrSgUghzKlElXEpgjG0x0kmFu3jKMzvAUWUJOeo="
   [mod."golang.org/x/exp"]
     version = "v0.0.0-20261113113407-e3970619a1a4"
     hash = "sha256-btWDqS61EdzIUTy0RjgbhGv8vh0Vrc/EsXVxu7gTyu8="
   [mod."golang.org/x/net"]
-    version = "v0.64.0"
-    hash = "sha256-UGTFxH0Z1PCu4ZB2OEBjfA7ZYeZZhatxOOxVjeWdnRo="
+    version = "v0.65.0"
+    hash = "sha256-4ExAxFF8Q/kKUc05FPRBy9I6O1SgojSi5qfrXAs+aSM="
   [mod."golang.org/x/oauth2"]
     version = "v0.38.0"
     hash = "sha256-cYUQdmagDGC4lkqukAdSNQXJoIlknqMKsSFiFhRRxrs="
@@ -968,20 +968,20 @@ schema = 3
     version = "v0.16.0"
     hash = "sha256-OvekWcaTHMs5n3Img4EmYaORRgSmybBS+tObSnPqftY="
   [mod."google.golang.org/api"]
-    version = "v0.317.0"
-    hash = "sha256-jAjgmeQnpwEPA935d1EiRzmLmQHGD3Bb9JUNCGDtBZI="
+    version = "v0.319.0"
+    hash = "sha256-6i8qEZNSEnXllc5xdjfsES/M+Hd8yrrMOqn7KtHTYqg="
   [mod."google.golang.org/genproto"]
-    version = "v0.0.0-20261012220534-4341edf3f941"
-    hash = "sha256-wQ9vIu89aXy9/x6M15m9gY4euMKo99GIX64M6vmRjhM="
+    version = "v0.0.0-20261123191846-1e707ab9fbc2"
+    hash = "sha256-PRWLHicmBVEsKML70Ndhbig3G7eHRsXMVRo0v/ZRjQo="
   [mod."google.golang.org/genproto/googleapis/api"]
-    version = "v0.0.0-20261208174415-ec42e8b014cb"
-    hash = "sha256-uw4PrdZUaExDOubJZqt/iH6p2U/mFOVaCUQZJ+ZDO/8="
+    version = "v0.0.0-20261214173527-5f09e1c32006"
+    hash = "sha256-M+gqcfql9AkAfTq8FsmRzBP9x/qO8Pvu3/zHqabvJ1Q="
   [mod."google.golang.org/genproto/googleapis/rpc"]
-    version = "v0.0.0-20261202194610-22e8acf14972"
+    version = "v0.0.0-20261208174415-ec42e8b014cb"
     hash = "sha256-qBJJ3Go2HqyEE+jp6FMafhXbMBbA/PIXvbdROnLPAYA="
   [mod."google.golang.org/grpc"]
-    version = "v1.85.1"
-    hash = "sha256-cbKlePRKBLLSvMjJh6jGc+Inm8JElFoRY9NTnPk0mK4="
+    version = "v1.86.0"
+    hash = "sha256-HO2vyiTYgs6TZLMZDzgAtXvvpuWMnZ7POYnV+1A8neo="
   [mod."google.golang.org/protobuf"]
     version = "v1.36.12"
     hash = "sha256-MKd0AdkWEe2A79mGPzOY5I76nMqTsGJKQNPJOKyOwkQ="
@@ -998,14 +998,14 @@ schema = 3
     version = "v0.1.2"
     hash = "sha256-ATVL9yEmgYbkJ1DkltDGRn/auGAjqGOfjQyBYyUo8s8="
   [mod."k8s.io/api"]
-    version = "v0.37.2"
-    hash = "sha256-i6yUt2ea/tA4RgYBOM7LZXtuoDhOyk//iIsRJfTOWh8="
+    version = "v0.37.3"
+    hash = "sha256-gzWe9t3hZ/geJk9/FQ3ejcLGzCmHr7VsN6F7WudFnE4="
   [mod."k8s.io/apiextensions-apiserver"]
     version = "v0.37.2"
     hash = "sha256-r8gJx7uCXkj4XrwYfv+SWrGOm9YyiQNB/NvrcFX1j44="
   [mod."k8s.io/apimachinery"]
-    version = "v0.37.2"
-    hash = "sha256-EU424OtsjCflnxuUCHAKsGFJyjfV5J9H4mvVAP7z95I="
+    version = "v0.37.3"
+    hash = "sha256-yQSo4cXMLoQpyApQqbZOyvp905KEYwJbQ62ARlKjj0U="
   [mod."k8s.io/apiserver"]
     version = "v0.37.2"
     hash = "sha256-vBRohlpRq+FS4xLNeS9t5GtU+tcOT+oN+nP2zwq1Gf8="
@@ -1013,8 +1013,8 @@ schema = 3
     version = "v0.37.2"
     hash = "sha256-cU0zbnGhVmPIh9My4N5g3Q3vuxekdGYPFasu8kEny2k="
   [mod."k8s.io/client-go"]
-    version = "v0.37.2"
-    hash = "sha256-IxzLsEgGilnqzn+WTR9z/r96V/RLhXTQkJLC3Oa59IM="
+    version = "v0.37.3"
+    hash = "sha256-V1L9m7nOWQBbsz0HTTGOWdo7GWIPMq1lOZAxmtsPJJ8="
   [mod."k8s.io/component-base"]
     version = "v0.37.2"
     hash = "sha256-0mjJ+OPt8OprUiAkvIulWY52DrRyYzMVdArZMk1GzAE="
@@ -1037,8 +1037,8 @@ schema = 3
     version = "v0.37.2"
     hash = "sha256-iIeYIRJrWO1j92JnaWC8L/00KsDUzVFToG5bQlz7nxU="
   [mod."k8s.io/streaming"]
-    version = "v0.37.2"
-    hash = "sha256-4W7hLvTbWk+BRaWELOO04dRFIFZASmQ8Z412jlJeZcA="
+    version = "v0.37.3"
+    hash = "sha256-lFmKObsHspTOG0qJ18B/GD98sN8BxpGYSnuODqf5Epo="
   [mod."k8s.io/utils"]
     version = "v0.0.0-20261209134722-0fdc4ec4e9cd"
     hash = "sha256-DeG/RipeDuYgdFfNo6zg1vWjX54P552V/YTouASIZdM="

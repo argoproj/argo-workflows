@@ -342,8 +342,19 @@ type WorkflowSpec struct {
 	// ArtifactRepositoryRef specifies the configMap name and key containing the artifact repository config.
 	ArtifactRepositoryRef *ArtifactRepositoryRef `json:"artifactRepositoryRef,omitempty" protobuf:"bytes,8,opt,name=artifactRepositoryRef"`
 
-	// Suspend will suspend the workflow and prevent execution of any future steps in the workflow
+	// Suspend will suspend the workflow and prevent execution of any future steps in it.
+	// Setting it on a started Workflow is deprecated: suspend or resume a running Workflow with a
+	// WorkflowAction instead. Setting it at creation time still works and is not deprecated, but
+	// startSuspended is preferred for that. It is still honored for now, and the controller keeps
+	// it in sync with status.suspended.
 	Suspend *bool `json:"suspend,omitempty" protobuf:"bytes,9,opt,name=suspend"`
+
+	// StartSuspended creates the workflow in the suspended state. It is honored exactly once, when
+	// the workflow is first reconciled, before anything has run; changing it on a started workflow
+	// has no effect, and retrying the workflow sets it to false. Resume the workflow with a
+	// WorkflowAction. Setting it to false overrides a true from workflowDefaults or a
+	// WorkflowTemplate.
+	StartSuspended *bool `json:"startSuspended,omitempty" protobuf:"varint,48,opt,name=startSuspended"`
 
 	// NodeSelector is a selector which will result in all pods of the workflow
 	// to be scheduled on the selected node(s). This is able to be overridden by
@@ -435,7 +446,9 @@ type WorkflowSpec struct {
 	// Metrics are a list of metrics emitted from this Workflow
 	Metrics *Metrics `json:"metrics,omitempty" protobuf:"bytes,32,opt,name=metrics"`
 
-	// Shutdown will shutdown the workflow according to its ShutdownStrategy
+	// Shutdown will shutdown the workflow according to its ShutdownStrategy.
+	// Setting it is deprecated: stop or terminate a Workflow with a WorkflowAction instead. It is
+	// still honored for now, unless status.shutdown is set.
 	Shutdown ShutdownStrategy `json:"shutdown,omitempty" protobuf:"bytes,33,opt,name=shutdown,casttype=ShutdownStrategy"`
 
 	// WorkflowTemplateRef holds a reference to a WorkflowTemplate for execution
@@ -697,6 +710,16 @@ func (p ParallelSteps) OpenAPISchemaType() []string {
 }
 
 func (p ParallelSteps) OpenAPISchemaFormat() string { return "" }
+
+// SuspendRequested reports whether spec.suspend is set.
+func (wfs *WorkflowSpec) SuspendRequested() bool {
+	return wfs.Suspend != nil && *wfs.Suspend
+}
+
+// StartSuspendedRequested reports whether spec.startSuspended is set.
+func (wfs *WorkflowSpec) StartSuspendedRequested() bool {
+	return wfs.StartSuspended != nil && *wfs.StartSuspended
+}
 
 func (wfs *WorkflowSpec) HasPodSpecPatch() bool {
 	return wfs.PodSpecPatch != ""
@@ -2268,6 +2291,20 @@ type WorkflowStatus struct {
 
 	// TaskResultsCompletionStatus tracks task result completion status (mapped by node ID). Used to prevent premature archiving and garbage collection.
 	TaskResultsCompletionStatus map[string]bool `json:"taskResultsCompletionStatus,omitempty" protobuf:"bytes,20,opt,name=taskResultsCompletionStatus"`
+
+	// Shutdown is the shutdown strategy the controller accepted from a Stop or Terminate
+	// WorkflowAction. When set it supersedes spec.shutdown.
+	Shutdown ShutdownStrategy `json:"shutdown,omitempty" protobuf:"bytes,21,opt,name=shutdown,casttype=ShutdownStrategy"`
+
+	// AppliedActions records the UIDs of WorkflowActions whose effects have been persisted on this
+	// workflow but whose own status may not have been written yet (a write-ahead record for crash
+	// recovery). Entries are pruned once the action's status is recorded.
+	AppliedActions []string `json:"appliedActions,omitempty" protobuf:"bytes,22,rep,name=appliedActions"`
+
+	// Suspended is the workflow-level suspension state the controller accepted from
+	// spec.startSuspended or a Suspend WorkflowAction. The deprecated spec.suspend also suspends
+	// the workflow when its value is true; the workflow is suspended if either is in effect.
+	Suspended bool `json:"suspended,omitempty" protobuf:"varint,23,opt,name=suspended"`
 }
 
 // MarkTaskResultIncomplete sets either the task results completion field
@@ -2748,6 +2785,15 @@ func (n NodeStatus) Fulfilled() bool {
 
 func (in *WorkflowStatus) AnyActiveSuspendNode() bool {
 	return in.Nodes.Any(func(node NodeStatus) bool { return node.IsActiveSuspendNode() })
+}
+
+// EffectiveShutdown returns the shutdown strategy in force: the controller-accepted
+// status.shutdown when set, otherwise the (deprecated for runtime use) spec.shutdown.
+func (w *Workflow) EffectiveShutdown() ShutdownStrategy {
+	if w.Status.Shutdown.Enabled() {
+		return w.Status.Shutdown
+	}
+	return w.Spec.Shutdown
 }
 
 func (in *WorkflowStatus) GetDuration() time.Duration {
