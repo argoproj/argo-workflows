@@ -62,10 +62,10 @@ export class WorkflowTemplatePage {
     }
 
     /**
-     * Submits a workflow from the template into the suite's namespace, taking
-     * the submit panel's other defaults.
+     * Submits a workflow into the suite's namespace, optionally adding a
+     * parameter that the template does not declare.
      */
-    async submit(): Promise<void> {
+    async submit(extra?: {name: string; value: string}): Promise<void> {
         await this.operation('Submit').click();
         await expect(this.panel.getByRole('heading', {name: 'Submit Workflow'})).toBeVisible();
         if (this.clusterScoped) {
@@ -77,6 +77,11 @@ export class WorkflowTemplatePage {
             await expect(namespace).not.toHaveValue('');
             await namespace.fill(NAMESPACE);
             await expect(namespace).toHaveValue(NAMESPACE);
+        }
+        if (extra) {
+            await this.panel.getByPlaceholder('Name...', {exact: true}).fill(extra.name);
+            await this.panel.getByPlaceholder('Value...', {exact: true}).fill(extra.value);
+            await this.panel.getByRole('button', {name: 'Add', exact: true}).click();
         }
         await this.panel.getByRole('button', {name: 'Submit'}).click();
     }

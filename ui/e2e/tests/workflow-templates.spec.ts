@@ -26,6 +26,19 @@ for (const {kind, clusterScoped, label} of KINDS) {
             await expect(workflowTemplatePage.specParameter('message')).toHaveText(TEMPLATE_MESSAGE);
         });
 
+        test(`submits a ${kind} with an undeclared parameter`, async ({api, workflowTemplatePage, workflowDetailsPage}) => {
+            const template = await api.createWorkflowTemplate(echoWorkflowTemplate(clusterScoped), clusterScoped);
+            const extra = {name: 'report', value: 'year=2026'};
+
+            await workflowTemplatePage.goto(template);
+            await workflowTemplatePage.submit(extra);
+
+            const name = await workflowDetailsPage.currentWorkflowName();
+            api.track(name);
+            const workflow = await api.getWorkflow(name);
+            expect(workflow.spec.arguments.parameters).toContainEqual(expect.objectContaining(extra));
+        });
+
         test(`submits a workflow from a ${kind} and it runs to completion`, async ({api, workflowTemplatePage, workflowDetailsPage}) => {
             const template = await api.createWorkflowTemplate(echoWorkflowTemplate(clusterScoped), clusterScoped);
 
