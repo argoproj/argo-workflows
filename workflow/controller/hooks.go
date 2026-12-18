@@ -52,9 +52,11 @@ func (woc *wfOperationCtx) executeWfLifeCycleHook(ctx context.Context, tmplCtx *
 			}
 			if err != nil {
 				if isThrottleErr(err) {
-					// Back-pressure (parallelism, rate limit, operation deadline), not a
-					// failure: hold this hook back so the workflow stays Running and the
-					// hook is retried once a slot frees up, as template-level hooks do
+					// Back-pressure (parallelism, rate limit, operation deadline) is
+					// not a failure: hold this hook back so the workflow stays Running
+					// and the hook is retried once a slot frees up, and record it as a
+					// Pending node below so its trigger survives even if its expression
+					// no longer matches by then. Template-level hooks record no node
 					// (hookHandler.ignoreThrottle). Sibling hooks are still driven. See #17511.
 					woc.log.WithError(err).WithField("lifeCycleHook", hookName).Debug(ctx, "workflow level hook held back; will retry")
 					heldBack = true

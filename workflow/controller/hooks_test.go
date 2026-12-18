@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -1155,4 +1156,135 @@ func TestWfHookParallelismBackpressureDeadline(t *testing.T) {
 	require.False(t, hookNode.StartedAt.IsZero(), "a node that ends while held back must still have a start time")
 	assert.Equal(t, hookNode.StartedAt, hookNode.FinishedAt, "a node that never started starts when it ends")
 	assert.Less(t, hookNode.GetDuration(), time.Minute, "the duration must be 0, not the time since the zero time")
+}
+
+// TestWfHookParallelismBackpressureOperationDeadline verifies that a hook held
+// back by back-pressure keeps the workflow waiting for it even after the entry
+// node has finished and every hook that ran is done: if the operation then runs
+// out of time (the operation deadline is a throttle error too), the held-back
+// hook is what keeps the workflow from ending Succeeded with it left Pending
+// forever — the loss #17511 is about.
+func TestWfHookParallelismBackpressureOperationDeadline(t *testing.T) {
+	wf := wfv1.MustUnmarshalWorkflow(`
+metadata:
+  name: running-hook-parallelism-op-deadline
+  namespace: argo
+spec:
+  parallelism: 1
+  entrypoint: main
+  hooks:
+    first:
+      expression: workflow.status == "Running"
+      template: notify
+    second:
+      expression: workflow.status == "Running"
+      template: notify
+  templates:
+    - name: main
+      steps:
+        - - name: work
+            template: work
+    - name: work
+      container:
+        image: argoproj/argosay:v2
+    - name: notify
+      container:
+        image: argoproj/argosay:v2
+`)
+
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	// work finishes: the entry node ends and one hook takes the free slot.
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+
+	// That hook ends, and the operation runs out of time before the other hook
+	// is dispatched: only the held-back hook keeps the workflow waiting.
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.deadline = time.Now().Add(-time.Minute)
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, "a held-back hook keeps the workflow running")
+
+	// The next operations run the held-back hook.
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	for _, name := range []string{"running-hook-parallelism-op-deadline.hooks.first", "running-hook-parallelism-op-deadline.hooks.second"} {
+		hookNode := woc.wf.Status.Nodes.FindByDisplayName(name)
+		require.NotNil(t, hookNode)
+		assert.Equal(t, wfv1.NodeSucceeded, hookNode.Phase, name)
+	}
+	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
+}
+
+// TestWfHookParallelismBackpressureRealtimeMetric verifies that a held-back hook
+// still registers its template's realtime metrics once it runs. A node recorded
+// while back-pressure held the hook back was created by an earlier operation, so
+// without the zero-started-at case in emitNodeMetrics the metric that an
+// unthrottled hook registers would be skipped for it (#17511).
+func TestWfHookParallelismBackpressureRealtimeMetric(t *testing.T) {
+	wf := wfv1.MustUnmarshalWorkflow(`
+metadata:
+  name: running-hook-parallelism-metric
+  namespace: argo
+spec:
+  parallelism: 1
+  entrypoint: main
+  hooks:
+    running:
+      expression: workflow.status == "Running"
+      template: notify
+  templates:
+    - name: main
+      steps:
+        - - name: work
+            template: work
+    - name: work
+      container:
+        image: argoproj/argosay:v2
+    - name: notify
+      metrics:
+        prometheus:
+          - name: held_back_hook_duration
+            help: Duration of a held-back hook
+            labels:
+              - key: hook
+                value: running
+            gauge:
+              realtime: true
+              value: "{{duration}}"
+      container:
+        image: argoproj/argosay:v2
+`)
+
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	// The hook is held back by the business pod's parallelism slot, with its
+	// node recorded by this operation.
+	hookNode := woc.wf.Status.Nodes.FindByDisplayName("running-hook-parallelism-metric.hooks.running")
+	require.NotNil(t, hookNode, "the held-back hook must be preserved as a pending node")
+	assert.Equal(t, wfv1.NodePending, hookNode.Phase)
+
+	// work finishes and frees the slot, so the held-back hook runs.
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+
+	attrs := attribute.NewSet(attribute.String("hook", "running"))
+	_, err := testExporter.GetFloat64GaugeValue(ctx, "held_back_hook_duration", &attrs)
+	require.NoError(t, err, "the held-back hook must register its realtime metric once it runs")
 }

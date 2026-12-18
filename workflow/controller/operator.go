@@ -2723,7 +2723,10 @@ func (woc *wfOperationCtx) emitNodeMetrics(ctx context.Context, node *wfv1.NodeS
 	if node == nil || tmpl.Metrics == nil {
 		return
 	}
-	if _, ok := woc.preExecutionNodeStatuses[node.ID]; !ok {
+	// Register for a node this operation created, and for one that was created
+	// earlier with its clock still unset — a node recorded while back-pressure
+	// held its dispatch back (#17511), which starts in this operation.
+	if prev, ok := woc.preExecutionNodeStatuses[node.ID]; !ok || prev.StartedAt.IsZero() {
 		localScope, realTimeScope := woc.prepareMetricScope(node)
 		woc.computeMetrics(ctx, tmpl.Metrics.Prometheus, localScope, realTimeScope, true)
 	}
