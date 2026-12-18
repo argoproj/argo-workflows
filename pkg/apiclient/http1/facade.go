@@ -23,26 +23,24 @@ import (
 // Facade provides a adapter from GRPC interface, but uses HTTP to send the messages.
 // Errors are extracted from message body and returned as GRPC status errors.
 type Facade struct {
-	baseURL             string
-	authorization       string
-	headers             []string
-	httpClient          *http.Client
-	proxy               func(*http.Request) (*url.URL, error)
-	tlsConfig           *cryptotls.Config
-	unauthenticatedHint string
+	baseURL       string
+	authorization string
+	headers       []string
+	httpClient    *http.Client
+	proxy         func(*http.Request) (*url.URL, error)
+	tlsConfig     *cryptotls.Config
 }
 
 type FacadeConfig struct {
-	BaseURL             string
-	Authorization       string
-	InsecureSkipVerify  bool
-	Headers             []string
-	HTTPClient          *http.Client
-	Proxy               func(*http.Request) (*url.URL, error)
-	ClientCert          string
-	ClientKey           string
-	CACert              string
-	UnauthenticatedHint string
+	BaseURL            string
+	Authorization      string
+	InsecureSkipVerify bool
+	Headers            []string
+	HTTPClient         *http.Client
+	Proxy              func(*http.Request) (*url.URL, error)
+	ClientCert         string
+	ClientKey          string
+	CACert             string
 }
 
 func NewFacade(config FacadeConfig) (Facade, error) {
@@ -55,13 +53,38 @@ func NewFacade(config FacadeConfig) (Facade, error) {
 		}
 	}
 	return Facade{
-		baseURL:             config.BaseURL,
-		authorization:       config.Authorization,
-		headers:             config.Headers,
-		httpClient:          config.HTTPClient,
-		proxy:               config.Proxy,
-		tlsConfig:           tlsConfig,
-		unauthenticatedHint: config.UnauthenticatedHint,
+		baseURL:       config.BaseURL,
+		authorization: config.Authorization,
+		headers:       config.Headers,
+		httpClient:    config.HTTPClient,
+		proxy:         config.Proxy,
+		tlsConfig:     tlsConfig,
+	}, nil
+}
+
+// NewHTTPClient builds an *http.Client using the same TLS, proxy, and custom
+// HTTPClient settings as Facade.
+func NewHTTPClient(config FacadeConfig, disableKeepAlives bool, checkRedirect func(*http.Request, []*http.Request) error) (*http.Client, error) {
+	if config.HTTPClient != nil {
+		c := *config.HTTPClient
+		c.CheckRedirect = checkRedirect
+		return &c, nil
+	}
+	tlsConfig, err := tls.GetClientTLSConfig(config.ClientCert, config.ClientKey, config.CACert, config.InsecureSkipVerify)
+	if err != nil {
+		return nil, err
+	}
+	proxy := config.Proxy
+	if proxy == nil {
+		proxy = http.ProxyFromEnvironment
+	}
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:             proxy,
+			TLSClientConfig:   tlsConfig,
+			DisableKeepAlives: disableKeepAlives,
+		},
+		CheckRedirect: checkRedirect,
 	}, nil
 }
 
@@ -99,7 +122,7 @@ func (h Facade) EventStreamReader(ctx context.Context, in any, path string) (*bu
 	if err != nil {
 		return nil, err
 	}
-	headers, err := parseHeaders(h.headers)
+	headers, err := ParseHeaders(h.headers)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +164,7 @@ func (h Facade) do(ctx context.Context, in any, out any, method string, path str
 	if err != nil {
 		return err
 	}
-	headers, err := parseHeaders(h.headers)
+	headers, err := ParseHeaders(h.headers)
 	if err != nil {
 		return err
 	}
@@ -208,15 +231,13 @@ func (h Facade) errFromResponse(r *http.Response) error {
 		Message string     `json:"message"`
 	}{}
 	if err := json.NewDecoder(r.Body).Decode(x); err == nil {
-		if x.Code == codes.Unauthenticated && h.unauthenticatedHint != "" {
-			return status.Errorf(x.Code, "%s (%s)", x.Message, h.unauthenticatedHint)
-		}
 		return status.Error(x.Code, x.Message)
 	}
 	return status.Error(codes.Internal, fmt.Sprintf(": %v", r))
 }
 
-func parseHeaders(headerStrings []string) (http.Header, error) {
+// ParseHeaders parses colon-separated "Key: Value" header strings.
+func ParseHeaders(headerStrings []string) (http.Header, error) {
 	headers := http.Header{}
 	for _, kv := range headerStrings {
 		key, value, found := strings.Cut(kv, ":")

@@ -72,7 +72,7 @@ You will then need to set:
 
 	ARGO_NAMESPACE=argo
 
-And:
+And either log in with SSO ('argo auth login') or set:
 
 	ARGO_TOKEN='Bearer ******' ;# Should always start with "Bearer " or "Basic ".
 
@@ -185,5 +185,19 @@ If your server is behind an ingress with a path (running "argo server --base-hre
 		}
 	})
 
+	wrapSavedTokenHint(command)
+
 	return command
+}
+
+func wrapSavedTokenHint(cmd *cobra.Command) {
+	if cmd.RunE != nil {
+		orig := cmd.RunE
+		cmd.RunE = func(c *cobra.Command, args []string) error {
+			return client.WithSavedTokenHint(orig(c, args))
+		}
+	}
+	for _, sub := range cmd.Commands() {
+		wrapSavedTokenHint(sub)
+	}
 }

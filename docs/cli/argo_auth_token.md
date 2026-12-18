@@ -2,6 +2,10 @@
 
 Print the auth token
 
+### Synopsis
+
+Print the auth token used to connect to the Argo Server, including any token saved by 'argo auth login'.
+
 ```
 argo auth token [flags]
 ```

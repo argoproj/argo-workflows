@@ -23,7 +23,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/cmd/argo/commands/client"
 	infopkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/info"
 	"github.com/argoproj/argo-workflows/v4/util/auth/clilogin"
-	"github.com/argoproj/argo-workflows/v4/util/tls"
 )
 
 const loginSuccessPage = `<!DOCTYPE html>
@@ -33,8 +32,6 @@ const loginSuccessPage = `<!DOCTYPE html>
 </body></html>`
 
 const (
-	// defaultLoginTimeout matches the Argo Server's 3-minute login state cookie.
-	defaultLoginTimeout = 3 * time.Minute
 	// tokenCheckTimeout bounds the call that checks a token before it is saved.
 	tokenCheckTimeout = 30 * time.Second
 	// preflightTimeout bounds the preflight check on /oauth2/redirect.
@@ -65,16 +62,20 @@ func NewLoginCommand() *cobra.Command {
 By default, the CLI opens your browser at the Argo Server's SSO login page and listens on a loopback port for the result.
 After you sign in and confirm CLI access in the browser, the Argo Server sends the token encrypted to a key that only this command holds.
 This also signs your browser into the Argo UI.
-The login must finish within 3 minutes, before the login state cookie expires.
+The login must finish within 3 minutes (including clicking to confirm in your browser), before both the CLI and the login state cookie time out.
 
 With --paste, the browser login ends on the User Info page of the UI instead, where you can click "Copy to clipboard" and paste at the prompt.
 Use --paste when your browser runs on a different machine, for example over SSH, or with an Argo Server older than v4.2, and add --no-browser to only print the login URL.
 
 The CLI saves the token for the server given by --argo-server, --argo-base-href and --secure, so pass the same flags on later commands.
+If you don't have a kubeconfig, also set ARGO_NAMESPACE (or pass -n/--namespace) on later commands.
 Later commands for that server use the saved token when neither explicit credential/kubeconfig flags (--token, --username, --password, --kubeconfig, --context, --user, --cluster) nor ARGO_TOKEN are set.
 "argo auth token" prints it, so other tools can use it too.`,
 		Example: `# Log in with your browser
   argo auth login --argo-server argo.example.com:443
+
+# Run a command without a kubeconfig
+  KUBECONFIG=/dev/null ARGO_NAMESPACE=argo argo list --argo-server argo.example.com:443
 
 # Log in from a machine without a browser
   argo auth login --argo-server argo.example.com:443 --paste --no-browser
@@ -92,7 +93,7 @@ Later commands for that server use the saved token when neither explicit credent
 			if paste {
 				payload, err = pasteLogin(ctx, server, !noBrowser, cmd.InOrStdin(), cmd.ErrOrStderr())
 			} else {
-				payload, err = browserLogin(ctx, server, !noBrowser, defaultLoginTimeout, cmd.ErrOrStderr())
+				payload, err = browserLogin(ctx, server, !noBrowser, clilogin.LoginTimeout, cmd.ErrOrStderr())
 			}
 			if err != nil {
 				return err
@@ -124,12 +125,12 @@ func checkToken(ctx context.Context, token string) (string, error) {
 	if !strings.HasPrefix(token, clilogin.TokenPrefix) {
 		return "", fmt.Errorf("that isn't an Argo Server SSO token, which starts with %q", clilogin.TokenPrefix)
 	}
-	ctx, cancel := context.WithTimeout(ctx, tokenCheckTimeout)
-	defer cancel()
 	ctx, apiClient, err := client.NewAPIClientWithAuth(ctx, token)
 	if err != nil {
 		return "", err
 	}
+	ctx, cancel := context.WithTimeout(ctx, tokenCheckTimeout)
+	defer cancel()
 	infoClient, err := apiClient.NewInfoServiceClient()
 	if err != nil {
 		return "", err
@@ -228,7 +229,9 @@ func browserLogin(ctx context.Context, server string, launch bool, timeout time.
 // SSO enabled and recognizes the CLI handoff parameters before opening a browser
 // and waiting on the loopback port.
 func preflightCLILogin(ctx context.Context, loginURL string) error {
-	httpClient, err := newLoginHTTPClient()
+	httpClient, headers, err := client.NewHTTPClient(func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	})
 	if err != nil {
 		return err
 	}
@@ -238,13 +241,7 @@ func preflightCLILogin(ctx context.Context, loginURL string) error {
 	if err != nil {
 		return err
 	}
-	for _, kv := range client.ArgoServerOpts.Headers {
-		key, value, found := strings.Cut(kv, ":")
-		if !found || key == "" {
-			return fmt.Errorf("additional headers must be colon(:)-separated: %s", kv)
-		}
-		req.Header.Add(key, strings.TrimSpace(value))
-	}
+	req.Header = headers
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to reach the Argo Server: %w", err)
@@ -265,10 +262,10 @@ func preflightCLILogin(ctx context.Context, loginURL string) error {
 		// Pre-v4.2 Argo Servers ignore cli_* parameters, set the OAuth state
 		// cookie to baseHRef instead of "cli.<request>", and redirect to the IdP
 		// with state=<cookie name>.
-		if loc, parseErr := url.Parse(resp.Header.Get("Location")); parseErr == nil {
+		if loc, locErr := resp.Location(); locErr == nil {
 			if oauthState := loc.Query().Get("state"); oauthState != "" {
 				for _, c := range resp.Cookies() {
-					if c.Name == oauthState && !strings.HasPrefix(c.Value, clilogin.CookiePrefix) {
+					if c.Name == oauthState && !clilogin.IsCookieValue(c.Value) {
 						return errors.New("the Argo Server ignored the CLI login parameters (requires Argo Workflows v4.2+): use 'argo auth login --paste' instead")
 					}
 				}
@@ -276,47 +273,6 @@ func preflightCLILogin(ctx context.Context, loginURL string) error {
 		}
 	}
 	return nil
-}
-
-func newLoginHTTPClient() (*http.Client, error) {
-	if client.ArgoServerOpts.HTTP1Client != nil {
-		c := *client.ArgoServerOpts.HTTP1Client
-		c.CheckRedirect = func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}
-		return &c, nil
-	}
-	clientCert, clientKey := client.ExplicitClientCertAndKey()
-	if (clientCert == "") != (clientKey == "") {
-		return nil, errors.New("--client-certificate and --client-key must be provided together")
-	}
-	tlsConfig, err := tls.GetClientTLSConfig(
-		clientCert,
-		clientKey,
-		client.ExplicitCertificateAuthority(),
-		client.ArgoServerOpts.InsecureSkipVerify,
-	)
-	if err != nil {
-		return nil, err
-	}
-	proxy := http.ProxyFromEnvironment
-	if rawProxy := client.ExplicitProxyURL(); rawProxy != "" {
-		proxyURL, parseErr := url.Parse(rawProxy)
-		if parseErr != nil {
-			return nil, parseErr
-		}
-		proxy = http.ProxyURL(proxyURL)
-	}
-	return &http.Client{
-		Transport: &http.Transport{
-			Proxy:             proxy,
-			TLSClientConfig:   tlsConfig,
-			DisableKeepAlives: true,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}, nil
 }
 
 // pasteLogin sends you to the UI's User Info page, then reads the token you paste.
@@ -340,9 +296,21 @@ func cutArgoTokenAssignment(line string) (string, bool) {
 	return strings.CutPrefix(line, "ARGO_TOKEN=")
 }
 
-// isIgnorableSnippetLine reports whether line is surrounding boilerplate from
-// the UI's "Copy to clipboard" snippet rather than the token itself.
-func isIgnorableSnippetLine(line string) bool {
+// looksLikeEnvAssignment reports whether line is a shell variable assignment
+// (such as "export ARGO_SERVER='...'" or "KUBECONFIG=/dev/null") rather than a bare token.
+func looksLikeEnvAssignment(line string) bool {
+	s := strings.TrimSpace(line)
+	s = strings.TrimSpace(strings.TrimPrefix(s, "export "))
+	name, _, ok := strings.Cut(s, "=")
+	if !ok || name == "" {
+		return false
+	}
+	return !strings.ContainsAny(name, " \t:")
+}
+
+// isIgnorableLine reports whether a pasted line should be skipped while waiting
+// for an ARGO_TOKEN= line or a bare token.
+func isIgnorableLine(line string) bool {
 	s := strings.TrimSpace(line)
 	if s == "" || strings.HasPrefix(s, "#") {
 		return true
@@ -350,33 +318,14 @@ func isIgnorableSnippetLine(line string) bool {
 	if _, isToken := cutArgoTokenAssignment(s); isToken {
 		return false
 	}
-	s = strings.TrimSpace(strings.TrimPrefix(s, "export "))
-	for _, prefix := range []string{
-		"ARGO_SERVER=",
-		"ARGO_HTTP1=",
-		"ARGO_SECURE=",
-		"ARGO_BASE_HREF=",
-		"ARGO_NAMESPACE=",
-		"ARGO_INSECURE_SKIP_VERIFY=",
-		"ARGO_INSTANCEID=",
-		"KUBECONFIG=",
-	} {
-		if strings.HasPrefix(s, prefix) {
-			return true
-		}
-	}
-	return false
+	return looksLikeEnvAssignment(s)
 }
 
-// normalizeToken accepts either a single token/export line or the multi-line
-// snippet copied by the UI's User Info "Copy to clipboard" button, with or
-// without quotes and the `Bearer ` prefix.
+// normalizeToken accepts an SSO token or an ARGO_TOKEN= line copied by the UI's
+// User Info "Copy to clipboard" button, with or without quotes and `Bearer `.
 func normalizeToken(s string) (string, error) {
-	for line := range strings.SplitSeq(s, "\n") {
-		if after, ok := cutArgoTokenAssignment(strings.TrimSpace(line)); ok {
-			s = after
-			break
-		}
+	if after, ok := cutArgoTokenAssignment(strings.TrimSpace(s)); ok {
+		s = after
 	}
 	s = strings.TrimSpace(s)
 	s = strings.Trim(s, `'"`)
@@ -387,7 +336,10 @@ func normalizeToken(s string) (string, error) {
 	if !strings.HasPrefix(s, "Bearer ") && !strings.HasPrefix(s, "Basic ") {
 		s = "Bearer " + s
 	}
-	rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(s, "Bearer "), "Basic "))
+	if !strings.HasPrefix(s, clilogin.TokenPrefix) {
+		return "", fmt.Errorf("that isn't an Argo Server SSO token, which starts with %q", clilogin.TokenPrefix)
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(s, clilogin.TokenPrefix))
 	if rest == "" || strings.ContainsAny(rest, " \t\r\n") {
 		return "", errors.New("that doesn't look like an Argo token")
 	}
@@ -402,17 +354,20 @@ func readSecret(stdin io.Reader, stderr io.Writer) (string, error) {
 	if !ok || !term.IsTerminal(int(f.Fd())) {
 		scanner := bufio.NewScanner(io.LimitReader(stdin, maxPastedBytes))
 		scanner.Buffer(make([]byte, 4096), maxPastedBytes)
+		var fallback string
 		for scanner.Scan() {
 			line := scanner.Text()
-			if isIgnorableSnippetLine(line) {
-				continue
+			if _, isToken := cutArgoTokenAssignment(line); isToken {
+				return line, nil
 			}
-			return line, nil
+			if fallback == "" && !isIgnorableLine(line) {
+				fallback = line
+			}
 		}
 		if err := scanner.Err(); err != nil {
 			return "", fmt.Errorf("failed to read the token: %w", err)
 		}
-		return "", nil
+		return fallback, nil
 	}
 	return readSecretTerminal(f, stderr)
 }
@@ -430,7 +385,7 @@ func readSecretTerminal(f *os.File, stderr io.Writer) (string, error) {
 	for {
 		n, err := f.Read(buf)
 		if err != nil {
-			if errors.Is(err, io.EOF) && len(line) > 0 && !isIgnorableSnippetLine(string(line)) {
+			if errors.Is(err, io.EOF) && len(line) > 0 && !isIgnorableLine(string(line)) {
 				_, _ = fmt.Fprint(stderr, "\r\n")
 				return string(line), nil
 			}
@@ -441,7 +396,7 @@ func readSecretTerminal(f *os.File, stderr io.Writer) (string, error) {
 			case '\r', '\n':
 				s := string(line)
 				line = line[:0]
-				if isIgnorableSnippetLine(s) {
+				if isIgnorableLine(s) {
 					continue
 				}
 				drainTerminalInput(f)
@@ -456,7 +411,7 @@ func readSecretTerminal(f *os.File, stderr io.Writer) (string, error) {
 					return "", nil
 				}
 				s := string(line)
-				if !isIgnorableSnippetLine(s) {
+				if !isIgnorableLine(s) {
 					_, _ = fmt.Fprint(stderr, "\r\n")
 					return s, nil
 				}

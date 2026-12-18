@@ -172,3 +172,36 @@ func TestParseRequestRejects(t *testing.T) {
 func TestValidateRedirectURLIPv6(t *testing.T) {
 	require.NoError(t, ValidateRedirectURL("http://[::1]:8085/callback"))
 }
+
+func TestCookieEncodingAndWorstCaseSize(t *testing.T) {
+	s, err := NewSession()
+	require.NoError(t, err)
+	params, err := s.Params(loopback)
+	require.NoError(t, err)
+	req, err := ParseRequest(params)
+	require.NoError(t, err)
+
+	// Craft worst-case parameter lengths with HTML-escaped characters (<, >, &)
+	// to verify EncodeCookie still fits comfortably under the 4096-byte cookie limit.
+	req.State = strings.Repeat("<", maxParamLength)
+	req.RedirectURL = "http://127.0.0.1:8085/" + strings.Repeat("a", maxParamLength-len("http://127.0.0.1:8085/"))
+	cookieVal, err := req.EncodeCookie()
+	require.NoError(t, err)
+	assert.True(t, IsCookieValue(cookieVal))
+	assert.Less(t, len(cookieVal), 4096)
+
+	decoded, isCLI, err := DecodeCookie(cookieVal)
+	require.NoError(t, err)
+	assert.True(t, isCLI)
+	assert.Equal(t, req, decoded)
+
+	_, isCLI, err = DecodeCookie("/workflows")
+	require.NoError(t, err)
+	assert.False(t, isCLI)
+	assert.False(t, IsCookieValue("/workflows"))
+}
+
+func TestValidateOrderDeterministic(t *testing.T) {
+	err := (&Request{}).Validate()
+	require.ErrorContains(t, err, ParamRedirect+" is required")
+}

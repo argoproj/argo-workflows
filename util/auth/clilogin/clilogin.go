@@ -11,6 +11,7 @@
 package clilogin
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -22,6 +23,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
@@ -38,6 +40,9 @@ const (
 	// CookiePrefix marks an OAuth state cookie that holds an encoded CLI login
 	// request rather than a UI redirect path. It cannot start a valid redirect path.
 	CookiePrefix = "cli."
+	// LoginTimeout is how long the Argo Server's login state cookie lives and how
+	// long the CLI waits for the browser login to finish.
+	LoginTimeout = 3 * time.Minute
 )
 
 // Query parameters the CLI adds to /oauth2/redirect.
@@ -90,12 +95,19 @@ func ParseRequest(q url.Values) (*Request, error) {
 
 // Validate checks that the request is safe to act on.
 func (r *Request) Validate() error {
-	for name, v := range map[string]string{ParamRedirect: r.RedirectURL, ParamState: r.State, ParamKey: r.Key} {
-		if v == "" {
-			return fmt.Errorf("%s is required", name)
+	for _, p := range []struct {
+		name string
+		val  string
+	}{
+		{ParamRedirect, r.RedirectURL},
+		{ParamState, r.State},
+		{ParamKey, r.Key},
+	} {
+		if p.val == "" {
+			return fmt.Errorf("%s is required", p.name)
 		}
-		if len(v) > maxParamLength {
-			return fmt.Errorf("%s is longer than %d characters", name, maxParamLength)
+		if len(p.val) > maxParamLength {
+			return fmt.Errorf("%s is longer than %d characters", p.name, maxParamLength)
 		}
 	}
 	if len(r.State) < minStateLength {
@@ -153,11 +165,38 @@ func (r *Request) publicKey() (*ecdsa.PublicKey, error) {
 
 // Encode serializes the request for storage in a cookie.
 func (r *Request) Encode() (string, error) {
-	b, err := json.Marshal(r)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	// Disable HTML escaping so <, >, and & aren't expanded 6x and push the cookie past 4KB.
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(r); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(bytes.TrimSuffix(buf.Bytes(), []byte("\n"))), nil
+}
+
+// EncodeCookie serializes the request with CookiePrefix for storage in the OAuth state cookie.
+func (r *Request) EncodeCookie() (string, error) {
+	encoded, err := r.Encode()
 	if err != nil {
 		return "", err
 	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+	return CookiePrefix + encoded, nil
+}
+
+// IsCookieValue reports whether an OAuth state cookie value carries a CLI login request.
+func IsCookieValue(value string) bool {
+	return strings.HasPrefix(value, CookiePrefix)
+}
+
+// DecodeCookie reverses EncodeCookie. It returns nil, false, nil when value is not a CLI login cookie.
+func DecodeCookie(value string) (*Request, bool, error) {
+	encoded, ok := strings.CutPrefix(value, CookiePrefix)
+	if !ok {
+		return nil, false, nil
+	}
+	r, err := DecodeRequest(encoded)
+	return r, true, err
 }
 
 // DecodeRequest reverses Encode and re-validates the request.

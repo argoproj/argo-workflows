@@ -9,12 +9,13 @@ Log in to an Argo Server that uses SSO, and save the token for later commands.
 By default, the CLI opens your browser at the Argo Server's SSO login page and listens on a loopback port for the result.
 After you sign in and confirm CLI access in the browser, the Argo Server sends the token encrypted to a key that only this command holds.
 This also signs your browser into the Argo UI.
-The login must finish within 3 minutes, before the login state cookie expires.
+The login must finish within 3 minutes (including clicking to confirm in your browser), before both the CLI and the login state cookie time out.
 
 With --paste, the browser login ends on the User Info page of the UI instead, where you can click "Copy to clipboard" and paste at the prompt.
 Use --paste when your browser runs on a different machine, for example over SSH, or with an Argo Server older than v4.2, and add --no-browser to only print the login URL.
 
 The CLI saves the token for the server given by --argo-server, --argo-base-href and --secure, so pass the same flags on later commands.
+If you don't have a kubeconfig, also set ARGO_NAMESPACE (or pass -n/--namespace) on later commands.
 Later commands for that server use the saved token when neither explicit credential/kubeconfig flags (--token, --username, --password, --kubeconfig, --context, --user, --cluster) nor ARGO_TOKEN are set.
 "argo auth token" prints it, so other tools can use it too.
 
@@ -27,6 +28,9 @@ argo auth login [flags]
 ```
 # Log in with your browser
   argo auth login --argo-server argo.example.com:443
+
+# Run a command without a kubeconfig
+  KUBECONFIG=/dev/null ARGO_NAMESPACE=argo argo list --argo-server argo.example.com:443
 
 # Log in from a machine without a browser
   argo auth login --argo-server argo.example.com:443 --paste --no-browser

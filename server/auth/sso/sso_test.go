@@ -442,12 +442,10 @@ func TestConfirmCLILogin(t *testing.T) {
 	require.NoError(t, err)
 	request, err := clilogin.ParseRequest(cliLoginQuery(t, session, "http://127.0.0.1:8085/callback"))
 	require.NoError(t, err)
-	encoded, err := request.Encode()
-	require.NoError(t, err)
 
 	w := httptest.NewRecorder()
 	expiry := time.Now().Add(time.Hour)
-	s.confirmCLILogin(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oauth2/callback", nil), encoded, "alice@example.com", clilogin.Payload{Token: Prefix + "abc", Expiry: expiry})
+	s.confirmCLILogin(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oauth2/callback", nil), request, "alice@example.com", clilogin.Payload{Token: Prefix + "abc", Expiry: expiry})
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Empty(t, w.Header().Get("Location"), "must require confirmation instead of redirecting automatically")
@@ -474,12 +472,16 @@ func TestConfirmCLILogin(t *testing.T) {
 
 func TestConfirmCLILoginRejectsTamperedRequest(t *testing.T) {
 	s := newConfiguredTestSso(t)
-	tampered, err := (&clilogin.Request{RedirectURL: "http://evil.example.com:1/", State: strings.Repeat("a", 32), Key: "{}"}).Encode()
+	tampered, err := (&clilogin.Request{RedirectURL: "http://evil.example.com:1/", State: strings.Repeat("a", 32), Key: "{}"}).EncodeCookie()
 	require.NoError(t, err)
 
-	w := httptest.NewRecorder()
-	s.confirmCLILogin(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oauth2/callback", nil), tampered, "alice@example.com", clilogin.Payload{Token: "t"})
+	_, isCLI, err := clilogin.DecodeCookie(tampered)
+	require.True(t, isCLI)
+	require.Error(t, err)
 
-	assert.Equal(t, http.StatusBadRequest, w.Code)
+	w := httptest.NewRecorder()
+	s.confirmCLILogin(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oauth2/callback", nil), &clilogin.Request{RedirectURL: "http://evil.example.com:1/", State: strings.Repeat("a", 32), Key: "{}"}, "alice@example.com", clilogin.Payload{Token: "t"})
+
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Empty(t, w.Header().Get("Location"))
 }

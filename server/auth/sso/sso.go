@@ -34,11 +34,9 @@ import (
 
 const (
 	Prefix                              = clilogin.TokenPrefix
-	Issuer                              = clilogin.TokenIssuer
 	issuer                              = clilogin.TokenIssuer
 	secretName                          = "sso"                        // where we store SSO secret
 	cookieEncryptionPrivateKeySecretKey = "cookieEncryptionPrivateKey" // the key name for the private key in the secret
-	stateCookieLifetime                 = 3 * time.Minute
 )
 
 // Copied from https://github.com/oauth2-proxy/oauth2-proxy/blob/ab448cf38e7c1f0740b3cc2448284775e39d9661/pkg/app/redirect/validator.go#L14-L16
@@ -293,13 +291,13 @@ func (s *sso) HandleRedirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cliRequest != nil {
-		encoded, encodeErr := cliRequest.Encode()
+		encoded, encodeErr := cliRequest.EncodeCookie()
 		if encodeErr != nil {
 			s.logger.WithError(encodeErr).Error(r.Context(), "failed to encode CLI login request")
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		cookieValue = clilogin.CookiePrefix + encoded
+		cookieValue = encoded
 	}
 	state, err := pkgrand.String(10)
 	if err != nil {
@@ -310,7 +308,7 @@ func (s *sso) HandleRedirect(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     state,
 		Value:    cookieValue,
-		Expires:  time.Now().Add(stateCookieLifetime),
+		Expires:  time.Now().Add(clilogin.LoginTimeout),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.secure,
@@ -415,9 +413,14 @@ func (s *sso) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	s.logger.Debug(r.Context(), "handing oauth2 callback")
 	authcookie.SetAuthCookie(w, value, s.baseHRef, expiry, s.secure)
 
-	if encoded, ok := strings.CutPrefix(cookie.Value, clilogin.CookiePrefix); ok {
+	if cliRequest, isCLI, err := clilogin.DecodeCookie(cookie.Value); isCLI {
+		if err != nil {
+			s.logger.WithError(err).Error(r.Context(), "failed to decode CLI login request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		user := cmp.Or(argoClaims.Email, argoClaims.PreferredUsername, argoClaims.Name, argoClaims.Subject, "authenticated user")
-		s.confirmCLILogin(w, r, encoded, user, clilogin.Payload{Token: value, Expiry: expiry})
+		s.confirmCLILogin(w, r, cliRequest, user, clilogin.Payload{Token: value, Expiry: expiry})
 		return
 	}
 
@@ -445,13 +448,7 @@ a.btn { display: inline-block; margin-top: 1.2em; padding: 0.65em 1.4em; backgro
 // confirmCLILogin shows a confirmation page before sending the encrypted token
 // to the loopback port named in HandleRedirect, so opening a crafted link with
 // an active IdP session cannot silently deliver a token to another local listener.
-func (s *sso) confirmCLILogin(w http.ResponseWriter, r *http.Request, encodedRequest, user string, payload clilogin.Payload) {
-	cliRequest, err := clilogin.DecodeRequest(encodedRequest)
-	if err != nil {
-		s.logger.WithError(err).Error(r.Context(), "failed to decode CLI login request")
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
+func (s *sso) confirmCLILogin(w http.ResponseWriter, r *http.Request, cliRequest *clilogin.Request, user string, payload clilogin.Payload) {
 	location, err := cliRequest.Seal(payload)
 	if err != nil {
 		s.logger.WithError(err).Error(r.Context(), "failed to encrypt token for the CLI")

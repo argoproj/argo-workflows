@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -176,14 +177,14 @@ func TestSSOBrowserLoginEndToEnd(t *testing.T) {
 	argoServer, ssoIf := newSSOArgoServer(t, idp)
 
 	b := newFakeBrowser(t)
-	done := make(chan struct{})
-	t.Cleanup(func() { <-done })
+	var wg sync.WaitGroup
+	t.Cleanup(wg.Wait)
 	stubBrowser(t, func(ctx context.Context, loginURL string) {
-		go func() {
-			defer close(done)
+		wg.Go(func() {
 			visitCtx := context.WithoutCancel(ctx)
 			confirmPage, err := b.visit(visitCtx, loginURL)
-			if !assert.NoError(t, err) {
+			if err != nil {
+				t.Error(err)
 				return
 			}
 			// OIDC callback stops at the confirmation page on the Argo Server first.
@@ -202,7 +203,7 @@ func TestSSOBrowserLoginEndToEnd(t *testing.T) {
 				assert.Equal(t, "127.0.0.1", finalPage.URL.Hostname(), "clicking confirm should reach the CLI's loopback page")
 				assert.Contains(t, finalPage.Body, "You're logged in")
 			}
-		}()
+		})
 	})
 
 	payload, err := browserLogin(ctx, argoServer.URL, true, 30*time.Second, io.Discard)
@@ -215,6 +216,19 @@ func TestSSOBrowserLoginEndToEnd(t *testing.T) {
 	assert.Equal(t, clilogin.TokenIssuer, claims.Issuer, "GetUserInfo reports this issuer, which checkToken requires")
 	assert.Equal(t, "alice@example.com", claims.Email)
 	assert.Equal(t, []string{"data-eng"}, claims.Groups)
+
+	// Browser CLI login also signs the browser into the UI via the authorization cookie.
+	u, err := url.Parse(argoServer.URL)
+	require.NoError(t, err)
+	var uiCookie string
+	for _, c := range b.Jar.Cookies(u) {
+		if c.Name == "authorization" {
+			uiCookie = c.Value
+		}
+	}
+	require.NotEmpty(t, uiCookie, "CLI login should also set the UI authorization cookie")
+	_, err = ssoIf.Authorize(uiCookie)
+	require.NoError(t, err)
 }
 
 func TestSSOLoginDoesNotDeliverTokenWithoutConfirmation(t *testing.T) {

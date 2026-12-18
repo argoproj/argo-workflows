@@ -28,13 +28,13 @@ func ptyOpenFiles(t *testing.T) (*os.File, *os.File) {
 }
 
 // waitForRawMode waits until readSecretTerminal has placed tty into raw mode
-// before writing large pastes, because macOS canonical mode blocks writes over
-// 1024 bytes.
+// (ICANON and ECHO disabled) before writing large pastes, because macOS
+// canonical mode blocks writes over 1024 bytes.
 func waitForRawMode(t *testing.T, tty *os.File) {
 	t.Helper()
 	require.Eventually(t, func() bool {
 		termios, err := getTermios(int(tty.Fd()))
-		return err == nil && termios.Lflag&unix.ICANON == 0
+		return err == nil && termios.Lflag&(unix.ICANON|unix.ECHO) == 0
 	}, 2*time.Second, time.Millisecond)
 }
 
@@ -64,6 +64,12 @@ func TestReadSecretTerminalLongLineWithoutEcho(t *testing.T) {
 	require.NoError(t, res.err)
 	assert.Equal(t, longToken, res.val)
 	assert.Equal(t, "\r\n", stderr.String())
+
+	// Verify the PTY master received no echoed token bytes.
+	require.NoError(t, unix.SetNonblock(int(ptmx.Fd()), true))
+	var echoed [64]byte
+	n, readErr := ptmx.Read(echoed[:])
+	assert.Zero(t, n, "expected no echoed bytes on PTY master, got %q (err=%v)", string(echoed[:n]), readErr)
 }
 
 func TestReadSecretTerminalMultiLineSnippetDrainsTrailingLines(t *testing.T) {

@@ -92,13 +92,6 @@ func unsetArgoToken(t *testing.T) {
 	require.NoError(t, os.Unsetenv("ARGO_TOKEN"))
 }
 
-func TestServerKey(t *testing.T) {
-	useTempTokenStore(t)
-	assert.Equal(t, "https://argo.example.com:443/argo", ServerKey())
-	ArgoServerOpts.Secure = false
-	assert.Equal(t, "http://argo.example.com:443/argo", ServerKey())
-}
-
 func TestTokenStoreRoundTrip(t *testing.T) {
 	path := useTempTokenStore(t)
 	ctx := logging.TestContext(t.Context())
@@ -236,6 +229,66 @@ func TestGetAuthStringPrecedence(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "Bearer alt-kube-token", authString)
 	})
+
+	t.Run("explicit --cluster beats saved token", func(t *testing.T) {
+		unsetArgoToken(t)
+		overrides = clientcmd.ConfigOverrides{}
+		overrides.Context.Cluster = "test"
+		authString, err := GetAuthString(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "Bearer kube-token", authString)
+	})
+
+	t.Run("explicit --username or --password beats saved token", func(t *testing.T) {
+		unsetArgoToken(t)
+		basicKC := filepath.Join(t.TempDir(), "basic-kubeconfig")
+		require.NoError(t, os.WriteFile(basicKC, []byte("apiVersion: v1\nkind: Config\nclusters:\n- name: test\n  cluster:\n    server: https://127.0.0.1:6443\nusers:\n- name: basic\n  user: {}\ncontexts:\n- name: default\n  context:\n    cluster: test\n    user: basic\ncurrent-context: default\n"), 0o600))
+		t.Setenv("KUBECONFIG", basicKC)
+
+		overrides = clientcmd.ConfigOverrides{}
+		overrides.AuthInfo.Username = "alice"
+		overrides.AuthInfo.Password = "secret"
+		authString, err := GetAuthString(ctx)
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(authString, "Basic "))
+
+		// Either flag alone also bypasses the saved token.
+		overrides = clientcmd.ConfigOverrides{}
+		overrides.AuthInfo.Username = "alice"
+		authString, err = GetAuthString(ctx)
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(authString, "Basic "))
+
+		overrides = clientcmd.ConfigOverrides{}
+		overrides.AuthInfo.Password = "secret"
+		_, err = GetAuthString(ctx)
+		require.Error(t, err)
+	})
+
+	t.Run("ARGO_TOKEN beats explicit kubeconfig flags without double Bearer", func(t *testing.T) {
+		t.Setenv("ARGO_TOKEN", "Bearer v2:env-token")
+		for name, setup := range map[string]func(){
+			"--kubeconfig": func() { explicitPath = kcPath },
+			"--context":    func() { overrides.CurrentContext = "alt" },
+			"--user":       func() { overrides.Context.AuthInfo = "alt-user" },
+			"--cluster":    func() { overrides.Context.Cluster = "test" },
+			"--username":   func() { overrides.AuthInfo.Username = "alice" },
+			"--password":   func() { overrides.AuthInfo.Password = "secret" },
+		} {
+			t.Run(name, func(t *testing.T) {
+				overrides = clientcmd.ConfigOverrides{}
+				explicitPath = ""
+				// root.go mirrors ARGO_TOKEN into overrides.AuthInfo.Token.
+				overrides.AuthInfo.Token = "Bearer v2:env-token"
+				setup()
+				t.Cleanup(func() { explicitPath = "" })
+
+				authString, err := GetAuthString(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, "Bearer v2:env-token", authString)
+			})
+		}
+	})
 }
 
 func TestGetAuthStringExpiredStoredTokenErrors(t *testing.T) {
@@ -329,7 +382,12 @@ func TestNewAPIClientHintsOnRejectedSavedToken(t *testing.T) {
 		infoClient, err := apiClient.NewInfoServiceClient()
 		require.NoError(t, err)
 		_, err = infoClient.GetUserInfo(rpcCtx, &infopkg.GetUserInfoRequest{})
+		err = WithSavedTokenHint(err)
 		require.Equal(t, codes.Unauthenticated, status.Code(err))
+		require.ErrorContains(t, err, "argo auth login")
+
+		// Non-gRPC 401 errors (such as argo cp) also receive the hint.
+		err = WithSavedTokenHint(errors.New("request failed 401 Unauthorized"))
 		require.ErrorContains(t, err, "argo auth login")
 
 		// Explicit --token should not claim a saved login token failed.
@@ -339,6 +397,7 @@ func TestNewAPIClientHintsOnRejectedSavedToken(t *testing.T) {
 		infoClient, err = apiClient.NewInfoServiceClient()
 		require.NoError(t, err)
 		_, err = infoClient.GetUserInfo(rpcCtx, &infopkg.GetUserInfoRequest{})
+		err = WithSavedTokenHint(err)
 		require.Equal(t, codes.Unauthenticated, status.Code(err))
 		assert.NotContains(t, err.Error(), "argo auth login")
 	})
@@ -368,13 +427,46 @@ func TestNewAPIClientHintsOnRejectedSavedToken(t *testing.T) {
 		infoClient, err := apiClient.NewInfoServiceClient()
 		require.NoError(t, err)
 		_, err = infoClient.GetUserInfo(rpcCtx, &infopkg.GetUserInfoRequest{})
+		err = WithSavedTokenHint(err)
 		require.Equal(t, codes.Unauthenticated, status.Code(err))
 		require.ErrorContains(t, err, "argo auth login")
 
 		stream, err := apiClient.NewWorkflowServiceClient(rpcCtx).WatchWorkflows(rpcCtx, &workflowpkg.WatchWorkflowsRequest{})
 		require.NoError(t, err)
 		_, err = stream.Recv()
+		err = WithSavedTokenHint(err)
 		require.Equal(t, codes.Unauthenticated, status.Code(err))
 		require.ErrorContains(t, err, "argo auth login")
+	})
+}
+
+func TestNewHTTPClientSharesTLSAndProxyConfig(t *testing.T) {
+	useTempTokenStore(t)
+
+	t.Run("requires paired client certificate and key", func(t *testing.T) {
+		overrides = clientcmd.ConfigOverrides{}
+		overrides.AuthInfo.ClientCertificate = "/nonexistent.crt"
+		_, _, err := NewHTTPClient(nil)
+		require.ErrorContains(t, err, "--client-certificate and --client-key")
+	})
+
+	t.Run("uses explicit proxy URL", func(t *testing.T) {
+		overrides = clientcmd.ConfigOverrides{}
+		var proxied bool
+		proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			proxied = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(proxySrv.Close)
+		overrides.ClusterInfo.ProxyURL = proxySrv.URL
+
+		httpClient, _, err := NewHTTPClient(nil)
+		require.NoError(t, err)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://argo.example.com/oauth2/redirect", nil)
+		require.NoError(t, err)
+		resp, err := httpClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.True(t, proxied)
 	})
 }
