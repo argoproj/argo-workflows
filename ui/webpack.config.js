@@ -5,6 +5,7 @@ const CopyWebpackPlugin = require('copy-webpack-plugin');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 // const BundleAnalyzerPlugin = require('webpack-bundle-analyzer').BundleAnalyzerPlugin;
 const webpack = require('webpack');
+const path = require('path');
 
 const isProd = process.env.NODE_ENV === 'production';
 const base = process.env.ARGO_BASE_HREF || '/';
@@ -146,5 +147,19 @@ const config = {
         ]
     }
 };
+
+// ARGO_UI_COVERAGE=true adds Istanbul coverage counters to the app, for measuring
+// the Playwright e2e tests' coverage (see e2e/README.md).
+if (process.env.ARGO_UI_COVERAGE === 'true') {
+    // The instrumented code uses syntax esbuild can't lower to the tsconfig target;
+    // this build only runs in the e2e tests' Chromium, so don't lower it as far.
+    config.module.rules.find(rule => rule.loader === 'esbuild-loader').options = {target: 'es2020'};
+    config.module.rules.push({
+        test: /\.tsx?$/,
+        include: path.resolve(__dirname, 'src'),
+        enforce: 'pre',
+        loader: require.resolve('./e2e/instrument-loader')
+    });
+}
 
 module.exports = config;
