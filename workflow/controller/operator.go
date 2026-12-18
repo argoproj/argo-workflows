@@ -3475,6 +3475,14 @@ func (woc *wfOperationCtx) executeContainer(ctx context.Context, nodeName string
 	if pool.Pooled(tmpl) {
 		return woc.executePooled(ctx, node, templateScope, *tmpl.Container, tmpl, orgTmpl, opts)
 	}
+	// A missing pod can leave its node Running during the informer grace
+	// period or terminal with an incomplete task result. Never recreate it.
+	// A later reconcile finishes the attempt when its task result completes
+	// or, if its pod is gone, in the missing-pod check. Only then does the
+	// retry policy apply.
+	if !node.Pending() {
+		return node, nil
+	}
 
 	// Check if the output of this container is referenced elsewhere in the Workflow. If so, make sure to include it during
 	// execution.
