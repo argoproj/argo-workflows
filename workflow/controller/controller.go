@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -49,6 +50,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/env"
 	"github.com/argoproj/argo-workflows/v4/util/errors"
 	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
+	memodb "github.com/argoproj/argo-workflows/v4/util/memo/db"
 	rbacutil "github.com/argoproj/argo-workflows/v4/util/rbac"
 	"github.com/argoproj/argo-workflows/v4/util/retry"
 	utilsqldb "github.com/argoproj/argo-workflows/v4/util/sqldb"
@@ -186,6 +188,10 @@ type WorkflowController struct {
 	throttler                  sync.Throttler
 	workflowKeyLock            syncpkg.KeyLock // used to lock workflows for exclusive modification or access
 	sessionProxy               *utilsqldb.SessionProxy
+	memoizationConfigLock      gosync.Mutex // serializes initialization/reconfiguration, never queries
+	memoizationInitialized     bool
+	memoizationConfig          string
+	memoCacheGCPeriod          time.Duration
 	offloadNodeStatusRepo      sqldb.OffloadNodeStatusRepo
 	hydrator                   hydrator.Interface
 	wfArchive                  sqldb.WorkflowArchive
@@ -211,6 +217,9 @@ type WorkflowController struct {
 	poolHealth dispatch.PoolHealth
 	// hotWorkersAtStart is whether hot workers were enabled when the controller started (recordHotWorkers)
 	hotWorkersAtStart atomic.Int32
+	wfActionInformer  cache.SharedIndexInformer
+	wfActionQueue     workqueue.TypedRateLimitingInterface[string]
+	wfActionGCQueue   workqueue.TypedRateLimitingInterface[string]
 
 	// progressPatchTickDuration defines how often the executor will patch pod annotations if an updated progress is found.
 	// Default is 1m and can be configured using the env var ARGO_PROGRESS_PATCH_TICK_DURATION.
@@ -228,6 +237,10 @@ type WorkflowController struct {
 	// Protected by lastWrittenVersions.mutex so completion/deletion cannot race
 	// with a finishing operation and resurrect its timing record.
 	reconcileTimings map[types.UID]workflowReconcileTiming
+	// outdatedRetries remembers reconciles that were skipped because the workflow
+	// informer had not yet seen the controller's last write, so they run again
+	// after the duty-cycled completion delay once it catches up.
+	outdatedRetries outdatedRetries
 }
 
 const (
@@ -239,11 +252,30 @@ const (
 	configMapResyncPeriod               = 20 * time.Minute
 )
 
+func memoizationGCPeriodFromEnv() (time.Duration, error) {
+	value := os.Getenv("MEMO_CACHE_GC_PERIOD_SECONDS")
+	if value == "" {
+		return 24 * time.Hour, nil
+	}
+	seconds, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || seconds > math.MaxInt64/int64(time.Second) {
+		return 0, fmt.Errorf("MEMO_CACHE_GC_PERIOD_SECONDS must be an integer number of seconds representable as a duration: %q", value)
+	}
+	if seconds <= 0 {
+		return 0, nil
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
 // NewWorkflowController initializes a controller from its clients and startup configuration.
 // COMPLETED_REQUEUE_TIME_MS optionally sets the minimum delay before reconciling a
 // workflow after one of its nodes completes; unset or empty keeps normal rate limiting.
 // A non-positive, malformed or overflowing override returns an error before initialization.
 func NewWorkflowController(ctx context.Context, restConfig *rest.Config, kubeclientset kubernetes.Interface, wfclientset wfclientset.Interface, namespace, managedNamespace, executorImage, executorImagePullPolicy, executorLogFormat, configMap string, executorPlugins bool, workflowLevelExecutorPlugins bool) (*WorkflowController, error) {
+	memoCacheGCPeriod, err := memoizationGCPeriodFromEnv()
+	if err != nil {
+		return nil, err
+	}
 	minCompletionRequeueDelay, err := env.LookupEnvPositiveMilliseconds("COMPLETED_REQUEUE_TIME_MS")
 	if err != nil {
 		return nil, err
@@ -288,6 +320,7 @@ func NewWorkflowController(ctx context.Context, restConfig *rest.Config, kubecli
 		progressFileTickDuration:   env.LookupEnvDurationOr(ctx, common.EnvVarProgressFileTickDuration, 3*time.Second),
 		indexWorkflowSemaphoreKeys: os.Getenv("INDEX_WORKFLOW_SEMAPHORE_KEYS") != "false",
 		cacheGCPeriod:              env.LookupEnvDurationOr(ctx, "CACHE_GC_PERIOD", 0),
+		memoCacheGCPeriod:          memoCacheGCPeriod,
 		semaphoreNotifyDelay:       env.LookupEnvDurationOr(ctx, "SEMAPHORE_NOTIFY_DELAY", time.Second),
 		gcAfterNotHitDuration:      env.LookupEnvDurationOr(ctx, "CACHE_GC_AFTER_NOT_HIT_DURATION", 30*time.Second),
 		artifactGCRetryWindow:      env.LookupEnvDurationOr(ctx, "ARGO_ARTIFACT_GC_RETRY_WINDOW", 60*time.Minute),
@@ -345,6 +378,8 @@ func NewWorkflowController(ctx context.Context, restConfig *rest.Config, kubecli
 	wfc.wfQueue = wfc.metrics.RateLimiterWithBusyWorkers(ctx, &fixedItemIntervalRateLimiter{requeueTime: wfc.requeueTime}, "workflow_queue")
 	wfc.throttler = wfc.newThrottler()
 	wfc.wfArchiveQueue = wfc.metrics.RateLimiterWithBusyWorkers(ctx, workqueue.DefaultTypedControllerRateLimiter[string](), "workflow_archive_queue")
+	wfc.wfActionQueue = wfc.metrics.RateLimiterWithBusyWorkers(ctx, workqueue.DefaultTypedControllerRateLimiter[string](), "workflow_action_queue")
+	wfc.wfActionGCQueue = workqueue.NewTypedRateLimitingQueueWithConfig(workqueue.DefaultTypedControllerRateLimiter[string](), workqueue.TypedRateLimitingQueueConfig[string]{Name: "workflow_action_gc_queue"})
 
 	return &wfc, nil
 }
@@ -432,10 +467,13 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 		os.Exit(1)
 	}
 
+	defer wfc.cacheFactory.SetQueries(ctx, nil)
 	defer wfc.wfQueue.ShutDown()
 	// The archive workers block in Get() until the queue shuts down, so
 	// cancelling their context alone does not release them.
 	defer wfc.wfArchiveQueue.ShutDown()
+	defer wfc.wfActionQueue.ShutDown()
+	defer wfc.wfActionGCQueue.ShutDown()
 
 	logger.WithFields(argo.GetVersion().Fields()).WithFields(logging.Fields{
 		"instanceID":         wfc.Config.InstanceID,
@@ -473,7 +511,8 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 		logger.WithError(err).Error(ctx, "Failed to register pool gauges")
 		os.Exit(1)
 	}
-	err = wfc.addWorkflowInformerHandlers(ctx)
+	wfc.wfActionInformer = wfc.newWorkflowActionInformer(ctx)
+	_, err = wfc.addWorkflowInformerHandlers(ctx)
 	if err != nil {
 		logger.WithError(err).Error(ctx, "Failed to add workflow informer handlers")
 		os.Exit(1)
@@ -509,12 +548,13 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 	go wfc.taskResultInformer.Run(ctx.Done())
 	go wfc.pooledTaskSetInformer.Run(ctx.Done())
 	go wfc.poolPodInformer.Run(ctx.Done())
+	go wfc.wfActionInformer.Run(ctx.Done())
 	wfc.createClusterWorkflowTemplateInformer(ctx)
 	go wfc.runPodController(ctx, podCleanupWorkers)
 
 	// Wait for all involved caches to be synced, before processing items from the queue is started
 	_, syncSpan := wfc.tracing.StartStartupCacheSync(ctx)
-	if !cache.WaitForCacheSync(ctx.Done(), wfc.cachesToSync(nsInformerHasSynced, semaphoreConfigMapInformerHasSynced)...) {
+	if !cache.WaitForCacheSync(ctx.Done(), wfc.cachesToSync(nsInformerHasSynced, semaphoreConfigMapInformerHasSynced, wfc.wfActionInformer.HasSynced)...) {
 		logger.Error(ctx, "Timed out waiting for caches to sync")
 		os.Exit(1)
 	}
@@ -525,6 +565,7 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 	wfc.runPoolController(ctx, poolWorkers)
 	go wfc.workflowGarbageCollector(ctx)
 	go wfc.archivedWorkflowGarbageCollector(ctx)
+	go wfc.memoizationCacheGarbageCollector(ctx)
 
 	go wfc.runGCcontroller(ctx, workflowTTLWorkers)
 	go wfc.runCronController(ctx, cronWorkflowWorkers)
@@ -540,6 +581,12 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 	for range wfArchiveWorkers {
 		go wait.UntilWithContext(archiveCtx, wfc.runArchiveWorker, time.Second)
 	}
+
+	actionCtx, _ := logger.WithField("component", "workflow_action_worker").InContext(ctx)
+	for range 2 {
+		go wait.UntilWithContext(actionCtx, wfc.runActionWorker, time.Second)
+	}
+	go wait.UntilWithContext(actionCtx, wfc.runActionGCWorker, time.Second)
 	if wfc.cacheGCPeriod != 0 {
 		go wait.JitterUntilWithContext(ctx, wfc.syncAllCacheForGC, wfc.cacheGCPeriod, 0.0, true)
 	}
@@ -604,12 +651,16 @@ func (wfc *WorkflowController) createSynchronizationManager(ctx context.Context)
 		return exists
 	}
 
-	syncManager, err := sync.NewLockManager(ctx, wfc.kubeclientset, wfc.namespace, wfc.Config.Synchronization, getSyncLimit, nextWorkflow, workflowExists, true)
+	syncManager, err := sync.NewLockManager(ctx, wfc.kubeclientset, wfc.namespace, wfc.Config.Synchronization, getSyncLimit, nextWorkflow, workflowExists, doesNeedDBConnection(wfc.Config.Synchronization))
 	if err != nil {
 		logging.RequireLoggerFromContext(ctx).WithError(err).Error(ctx, "Failed to create sync lock manager")
 		return
 	}
 	wfc.syncManager = syncManager.WithMetrics(ctx, wfc.metrics)
+}
+
+func doesNeedDBConnection(syncConfig *config.SyncConfig) bool {
+	return syncConfig != nil && (syncConfig.PostgreSQL != nil || syncConfig.MySQL != nil)
 }
 
 // list all running workflows to initialize throttler and syncManager
@@ -990,6 +1041,42 @@ func (wfc *WorkflowController) archivedWorkflowGarbageCollector(ctx context.Cont
 	}
 }
 
+func (wfc *WorkflowController) memoizationCacheGarbageCollector(ctx context.Context) {
+	defer runtimeutil.HandleCrashWithContext(ctx, runtimeutil.PanicHandlers...)
+
+	logger := logging.RequireLoggerFromContext(ctx)
+	logger = logger.WithField("component", "memo_cache_garbage_collector")
+	ctx = logging.WithLogger(ctx, logger)
+
+	if wfc.memoCacheGCPeriod <= 0 || ctx.Err() != nil {
+		return
+	}
+	prune := func() {
+		_ = wfc.cacheFactory.WithQueries(func(queries memodb.MemoizationDB) error {
+			if queries.IsEnabled() {
+				n, err := queries.Prune(ctx)
+				if err != nil {
+					logger.WithError(err).Error(ctx, "Failed to prune memoization cache")
+				} else {
+					logger.WithField("deleted", n).Info(ctx, "Memoization cache GC complete")
+				}
+			}
+			return nil
+		})
+	}
+	prune()
+	ticker := time.NewTicker(wfc.memoCacheGCPeriod)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			prune()
+		}
+	}
+}
+
 func (wfc *WorkflowController) runWorker(ctx context.Context) {
 	defer runtimeutil.HandleCrashWithContext(ctx, runtimeutil.PanicHandlers...)
 
@@ -1015,6 +1102,9 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 	wfc.workflowKeyLock.Lock(key)
 	defer wfc.workflowKeyLock.Unlock(key)
 
+	// This dequeue takes over any earlier skip; if it is skipped too, it marks the
+	// key again below.
+	wfc.outdatedRetries.clearSkipped(key)
 	obj, ok := wfc.getWorkflowByKey(ctx, key)
 	if !ok {
 		return true
@@ -1036,12 +1126,17 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 			return true
 		}
 		logger.WithField("key", key).Debug(ctx, "Skipping outdated workflow event")
+		// The rate-limited retry is the fallback if the informer never delivers the update.
 		wfc.wfQueue.AddRateLimited(key)
+		wfc.skipOutdated(ctx, key)
 		return true
 	}
 
 	if !reconciliationNeeded(un) {
 		logger.WithField("key", key).Debug(ctx, "Won't process Workflow since it's completed")
+		// The action binder enqueues a workflow it saw as incomplete; if it completed in the
+		// meantime, operate() never runs and nothing else would settle those actions.
+		wfc.settlePendingActions(ctx, un, wfv1.WorkflowActionReasonWorkflowCompleted)
 		return true
 	}
 
@@ -1061,20 +1156,52 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 	// Check the parallelism limit before building the operation context: newWorkflowOperationCtx
 	// deep-copies the entire Workflow, and for a workflow that is postponed that copy is discarded
 	// immediately. Only read from wf on this path, never mutate it.
-	shutdownStrategy := wf.Spec.Shutdown
+	// A Terminate must never be postponed, whether it arrived via the (deprecated for runtime
+	// use) spec.shutdown, the controller-accepted status.shutdown, or a still-pending
+	// Terminate WorkflowAction that operate() has yet to drain.
+	pendingActions := wfc.pendingActionsForKey(key)
+	terminating := wf.EffectiveShutdown() == wfv1.ShutdownStrategyTerminate || hasPendingTerminate(pendingActions, wf.UID)
 
 	// A Running workflow must never be postponed, even if the throttler no longer admits
 	// it (e.g. it was removed when an archive attempt failed mid-flight): skipping
 	// reconciliation would orphan its pods (#14123).
-	if (!shutdownStrategy.Enabled() || shutdownStrategy != wfv1.ShutdownStrategyTerminate) && !wfc.throttler.Admit(key) && wf.Status.Phase != wfv1.WorkflowRunning {
+	if !terminating && !wfc.throttler.Admit(key) && wf.Status.Phase != wfv1.WorkflowRunning {
 		logger.WithFields(logging.Fields{"workflow": wf.Name, "namespace": wf.Namespace, "key": key}).
 			Info(ctx, "Workflow processing has been postponed due to max parallelism limit")
-		if wf.Status.Phase == wfv1.WorkflowUnknown {
+		if wf.Status.Phase == wfv1.WorkflowUnknown || len(pendingActions) > 0 {
 			// Only this branch mutates and persists the workflow, so only it needs the deep copy.
-			// It runs once per workflow, the first time that workflow is postponed.
+			// It runs the first time a workflow is postponed, and whenever WorkflowActions are
+			// pending against a postponed workflow: those cannot wait for admission (a Suspend
+			// or Stop of a queued workflow is a normal request), so they are drained here, on
+			// the same queue key as operate() and therefore serialized with it. Nothing else
+			// runs, so no pods are created for the postponed workflow.
 			woc := newWorkflowOperationCtx(ctx, wf, wfc)
 			ctx = logging.WithLogger(ctx, woc.log)
-			ctx = woc.markWorkflowPhase(ctx, wfv1.WorkflowPending, "Workflow processing has been postponed because too many workflows are already running")
+			// Hydrate as the admitted path does: a retried workflow keeps its nodes, which may be
+			// offloaded, and persisting an unhydrated workflow after a conflict would drop them.
+			if err = wfc.hydrator.Hydrate(ctx, woc.wf); err != nil {
+				woc.log.WithError(err).Error(ctx, "hydration failed")
+				ctx = woc.markWorkflowError(ctx, err)
+				woc.persistUpdates(ctx)
+				return true
+			}
+			// Resolve execWf as operate() does: startSuspended may come from a
+			// workflowTemplateRef or the controller's workflowDefaults, and this may be the
+			// reconcile that moves the workflow out of Unknown, so the one-time validation and
+			// workflowMetadata update must happen here too. On failure, persist what it recorded
+			// and stop, as operate() does; a workflow it marked completed leaves the informer's
+			// filter, which releases its throttler entry.
+			ctx, err = woc.setExecWorkflow(ctx)
+			if err != nil {
+				woc.log.WithError(err).Error(ctx, "Unable to set ExecWorkflow")
+				woc.persistUpdates(ctx)
+				return true
+			}
+			woc.suspendReconciliation(ctx)
+			woc.actionReconciliation(ctx)
+			if wf.Status.Phase == wfv1.WorkflowUnknown {
+				ctx = woc.markWorkflowPhase(ctx, wfv1.WorkflowPending, "Workflow processing has been postponed because too many workflows are already running")
+			}
 			woc.persistUpdates(ctx)
 		}
 		return true
@@ -1204,6 +1331,20 @@ func (wfc *WorkflowController) getWorkflowByKey(ctx context.Context, key string)
 	return obj, true
 }
 
+// workflowFromInformerObj returns the workflow an informer event carries. A
+// delete delivered after a watch gap arrives as a cache.DeletedFinalStateUnknown
+// holding the last known state, so unwrap that rather than asserting the type.
+func workflowFromInformerObj(obj any) (*unstructured.Unstructured, bool) {
+	switch x := obj.(type) {
+	case *unstructured.Unstructured:
+		return x, true
+	case cache.DeletedFinalStateUnknown:
+		un, ok := x.Obj.(*unstructured.Unstructured)
+		return un, ok
+	}
+	return nil, false
+}
+
 func reconciliationNeeded(wf metav1.Object) bool {
 	return wf.GetLabels()[common.LabelKeyCompleted] != "true" || slices.Contains(wf.GetFinalizers(), common.FinalizerArtifactGC)
 }
@@ -1232,13 +1373,33 @@ func (wfc *WorkflowController) enqueueWfFromPodLabel(ctx context.Context, oldPod
 func (wfc *WorkflowController) tweakListRequestListOptions(options *metav1.ListOptions) {
 	labelSelector := labels.NewSelector().
 		Add(util.InstanceIDRequirement(wfc.Config.InstanceID))
-	options.LabelSelector = labelSelector.String()
-	// `ResourceVersion=0` does not honor the `limit` in API calls, which results in making significant List calls
-	// without `limit`. For details, see https://github.com/argoproj/argo-workflows/pull/11343
-	// Check if ResourceVersion is "0" and reset it to empty string to ensure proper pagination behavior
+	tweakListOptions(labelSelector.String(), options)
+}
+
+// tweakListOptions applies the list-option adjustments every controller informer needs: the
+// label selector, and a reset of `ResourceVersion=0`, which does not honor the `limit` in API
+// calls and results in significant List calls without `limit` (and can miss watch events).
+// For details, see https://github.com/argoproj/argo-workflows/pull/11343
+func tweakListOptions(labelSelector string, options *metav1.ListOptions) {
+	options.LabelSelector = labelSelector
 	if options.ResourceVersion == "0" {
 		options.ResourceVersion = ""
 	}
+}
+
+// newFilteredInformer builds one of the controller's secondary informers (task results, actions)
+// from a generated NewFiltered*Informer constructor: filtered by labelSelector with the standard
+// list-option tweaks, resyncing every 20 minutes, with managedFields stripped from the cache.
+func (wfc *WorkflowController) newFilteredInformer(ctx context.Context, what, labelSelector string,
+	newInformer func(namespace string, resync time.Duration, tweak func(*metav1.ListOptions)) cache.SharedIndexInformer,
+) cache.SharedIndexInformer {
+	logging.RequireLoggerFromContext(ctx).WithField("labelSelector", labelSelector).Info(ctx, "Watching "+what)
+	informer := newInformer(wfc.GetManagedNamespace(), 20*time.Minute, func(options *metav1.ListOptions) {
+		tweakListOptions(labelSelector, options)
+	})
+	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
+	informer.SetTransform(informerutil.StripManagedFields)
+	return informer
 }
 
 func (wfc *WorkflowController) tweakWatchRequestListOptions(options *metav1.ListOptions) {
@@ -1343,20 +1504,34 @@ func (wfc *WorkflowController) recordWorkflowCompleted(wf metav1.Object) {
 	}
 }
 
-func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) error {
+// addWorkflowInformerHandlers registers the workflow informer's handlers. It
+// returns the registration of the handler that enqueues workflows, whose
+// HasSynced reports when the informer's initial adds have reached the queue.
+func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) (cache.ResourceEventHandlerRegistration, error) {
 	logger := logging.RequireLoggerFromContext(ctx)
-	_, err := wfc.wfInformer.AddEventHandler(
+	queueHandler, err := wfc.wfInformer.AddEventHandler(
 		cache.FilteringResourceEventHandler{
 			// FilterFunc is called for every operation affecting the
 			// informer cache and can be used to reject things from
 			// the cache. When they are rejected (this returns false)
 			// they will be deleted.
 			FilterFunc: func(obj any) bool {
-				un, ok := obj.(*unstructured.Unstructured)
+				un, ok := workflowFromInformerObj(obj)
 				if !ok {
 					logger.WithField("obj", obj).Warn(ctx, "Workflow FilterFunc: is not an unstructured")
 					return false
 				}
+				// A delete delivered after a watch gap arrives as a
+				// cache.DeletedFinalStateUnknown tombstone holding the last
+				// known state, which workflowFromInformerObj unwraps. That is
+				// the whole fix for #14750: a tombstone for a running workflow
+				// now passes this filter on its own merits, so DeleteFunc runs
+				// and releases the throttler slot.
+				//
+				// A completed workflow is deliberately still rejected here. It
+				// already went through DeleteFunc when it completed, because
+				// FilteringResourceEventHandler.OnUpdate calls OnDelete(old)
+				// as the filter flips true->false, so its slot is long gone.
 				needed := reconciliationNeeded(un)
 				if !needed {
 					wfc.recordWorkflowCompleted(un)
@@ -1385,7 +1560,7 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 					}
 					key, err := cache.MetaNamespaceKeyFunc(newObj)
 					if err == nil {
-						wfc.wfQueue.AddRateLimited(key)
+						wfc.enqueueWorkflowUpdate(ctx, key, newWf)
 						priority, creation := getWfPriority(newObj)
 						wfc.throttler.Add(key, priority, creation)
 					}
@@ -1396,10 +1571,18 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 					// IndexerInformer uses a delta queue, therefore for deletes we have to use this
 					// key function.
 
+					// obj may be a cache.DeletedFinalStateUnknown tombstone, so
+					// unwrap it rather than asserting the type (#14750).
+					un, ok := workflowFromInformerObj(obj)
+					if !ok {
+						logger.WithField("obj", obj).Warn(ctx, "Workflow DeleteFunc: is not an unstructured")
+						return
+					}
+
 					// Remove finalizers from Pods if they exist before deletion
 					pods := wfc.kubeclientset.CoreV1().Pods(wfc.GetManagedNamespace())
 					podList, err := pods.List(ctx, metav1.ListOptions{
-						LabelSelector: fmt.Sprintf("%s=%s", common.LabelKeyWorkflow, obj.(*unstructured.Unstructured).GetName()),
+						LabelSelector: fmt.Sprintf("%s=%s", common.LabelKeyWorkflow, un.GetName()),
 					})
 					if err != nil {
 						logger.WithError(err).Error(ctx, "Failed to list pods")
@@ -1412,19 +1595,20 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 
 					key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(obj)
 					if err == nil {
-						wfc.releaseAllWorkflowLocks(ctx, obj)
+						wfc.releaseAllWorkflowLocks(ctx, un)
 						// no need to add to the queue - this workflow is done
 						wfc.throttler.Remove(key)
 					}
-					wfc.recordWorkflowCompleted(obj.(*unstructured.Unstructured))
+					wfc.recordWorkflowCompleted(un)
 					// Called too when the workflow completes, which the filter then rejects.
-					wfc.pooledTaskSetsGone.forget(obj.(*unstructured.Unstructured).GetUID())
+					wfc.pooledTaskSetsGone.forget(un.GetUID())
+					wfc.settleDroppedWorkflowActions(ctx, un)
 				},
 			},
 		},
 	)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, err = wfc.wfInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj any) bool {
@@ -1457,26 +1641,19 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 		},
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, err = wfc.wfInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		DeleteFunc: func(obj any) {
-			var wf *unstructured.Unstructured
-			switch x := obj.(type) {
-			case *unstructured.Unstructured:
-				wf = x
-			case cache.DeletedFinalStateUnknown:
-				wf, _ = x.Obj.(*unstructured.Unstructured)
-			}
-			if wf != nil {
+			if wf, ok := workflowFromInformerObj(obj); ok {
 				wfc.metrics.DeleteRealtimeMetricsForWfUID(string(wf.GetUID()))
 			}
 		},
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return queueHandler, nil
 }
 
 func (wfc *WorkflowController) archiveWorkflowAux(ctx context.Context, obj any) error {
@@ -1672,16 +1849,23 @@ func (wfc *WorkflowController) getMetricsServerConfig() *telemetry.MetricsConfig
 	return &metricsConfig
 }
 
-func (wfc *WorkflowController) releaseAllWorkflowLocks(ctx context.Context, obj any) {
-	un, ok := obj.(*unstructured.Unstructured)
+// releaseAllWorkflowLocks takes the unwrapped workflow rather than the raw
+// informer object. It used to assert the type itself and warn-and-return on
+// anything else (#3504, for the tombstone case in #3503), which meant that on
+// a tombstone it logged and never called ReleaseAll -- semaphore and mutex
+// holders then waited for CheckWorkflowExistence to clean up instead.
+func (wfc *WorkflowController) releaseAllWorkflowLocks(ctx context.Context, un *unstructured.Unstructured) {
 	logger := logging.RequireLoggerFromContext(ctx)
-	if !ok {
-		logger.WithField("key", obj).Warn(ctx, "Key in index is not an unstructured")
+	if un == nil {
+		// workflowFromInformerObj reports ok for a typed nil, and the type
+		// assertion this used to do rejected it. Keep that guard rather than
+		// trading a warn-and-return for a panic in the controller.
+		logger.Warn(ctx, "Workflow to release locks for is nil")
 		return
 	}
 	wf, err := util.FromUnstructured(un)
 	if err != nil {
-		logger.WithField("key", obj).Warn(ctx, "Invalid workflow object")
+		logger.WithField("key", un).Warn(ctx, "Invalid workflow object")
 		return
 	}
 	if wf.Status.Synchronization != nil {

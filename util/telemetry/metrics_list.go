@@ -544,9 +544,14 @@ var InstrumentWorkersBusyCount = BuiltinInstrument{
 
 var InstrumentWorkflowCompletionRequeueDelay = BuiltinInstrument{
 	name:        "workflow_completion_requeue_delay",
-	description: "A histogram of computed completion-triggered workflow requeue delays",
+	description: "A histogram of computed workflow requeue delays for node completions and outdated-reconcile retries",
 	unit:        "s",
 	instType:    Float64Histogram,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribRequeueTrigger,
+		},
+	},
 	defaultBuckets: []float64{
 		0.001000,
 		0.010000,
@@ -591,6 +596,24 @@ var InstrumentWorkflowReconcileUtilization = BuiltinInstrument{
 		0.750000,
 		0.900000,
 		1.000000,
+	},
+}
+
+var InstrumentWorkflowactionsProcessedTotal = BuiltinInstrument{
+	name:        "workflowactions_processed_total",
+	description: "A counter of the total number of WorkflowActions processed by the controller",
+	unit:        "{workflowaction}",
+	instType:    Int64Counter,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribWorkflowActionType,
+		},
+		{
+			name: AttribWorkflowActionOutcome,
+		},
+		{
+			name: AttribWorkflowNamespace,
+		},
 	},
 }
 

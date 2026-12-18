@@ -29,7 +29,7 @@ This document outlines environment variables that can be used to customize behav
 | `CACHE_GC_PERIOD`                        | `time.Duration`     | `0s`                                                                                        | How often to perform memoization cache GC, which is disabled by default and can be enabled by providing a non-zero duration.                                                                                                                                             |
 | `CACHE_GC_AFTER_NOT_HIT_DURATION`        | `time.Duration`     | `30s`                                                                                       | When a memoization cache has not been hit after this duration, it will be deleted.                                                                                                                                                                                       |
 | `COMPLETED_REQUEUE_DUTY_CYCLE_PERCENT`   | `int`               | `20`                                                                                        | Target percentage of one worker's time for each workflow when completion-triggered scheduling is enabled; an integer from 1 to 100 ([details](#completed_requeue_duty_cycle_percent)).                                                                                   |
-| `COMPLETED_REQUEUE_TIME_MS`              | `int`               | `DEFAULT_REQUEUE_TIME`                                                                      | Prototype minimum delay in milliseconds before reconciling after a pod, HTTP or executor-plugin node completes ([details](#completed_requeue_time_ms)).                                                                                     |
+| `COMPLETED_REQUEUE_TIME_MS`              | `int`               | `DEFAULT_REQUEUE_TIME`                                                                      | Prototype minimum delay in milliseconds before reconciling after a pod, HTTP or executor-plugin node completes, and before retrying a reconcile skipped as outdated ([details](#completed_requeue_time_ms)).                                |
 | `CRON_SYNC_PERIOD`                       | `time.Duration`     | `10s`                                                                                       | How often to sync cron workflows.                                                                                                                                                                                                                                        |
 | `DEFAULT_REQUEUE_TIME`                   | `time.Duration`     | `10s`                                                                                       | The re-queue time for the rate limiter of the workflow queue.                                                                                                                                                                                                            |
 | `DISABLE_MAX_RECURSION`                  | `bool`              | `false`                                                                                     | Set to true to disable the recursion preventer, which will stop a workflow running which has called into a child template 100 times                                                                                                                                      |
@@ -44,6 +44,7 @@ This document outlines environment variables that can be used to customize behav
 | `LEADER_ELECTION_RENEW_DEADLINE`         | `time.Duration`     | `10s`                                                                                       | The duration that the acting master will retry refreshing leadership before giving up.                                                                                                                                                                                   |
 | `LEADER_ELECTION_RETRY_PERIOD`           | `time.Duration`     | `5s`                                                                                        | The duration that the leader election clients should wait between tries of actions.                                                                                                                                                                                      |
 | `MAX_OPERATION_TIME`                     | `time.Duration`     | `30s`                                                                                       | The maximum time a workflow operation is allowed to run for before re-queuing the workflow onto the work queue.                                                                                                                                                          |
+| `MEMO_CACHE_GC_PERIOD_SECONDS`           | `int`               | `86400`                                                                                     | Interval in seconds between SQL cache pruning runs, after an initial prune on leader startup. Set to `0` or a negative integer to disable all pruning; expired entries still produce cache misses. Invalid or overflowing values fail controller construction. |
 | `OFFLOAD_NODE_STATUS_TTL`                | `time.Duration`     | `5m`                                                                                        | The TTL to delete the offloaded node status. Currently only used for testing.                                                                                                                                                                                            |
 | `OPERATION_DURATION_METRIC_BUCKET_COUNT` | `int`               | `6`                                                                                         | The number of buckets to collect the metric for the operation duration.                                                                                                                                                                                                  |
 | `POD_NAMES`                              | `string`            | `v2`                                                                                        | Whether to have pod names contain the template name (v2) or be the node id (v1) - should be set the same for Argo Server.                                                                                                                                                |
@@ -104,8 +105,8 @@ spec:
 
 ### COMPLETED_REQUEUE_TIME_MS
 
-This opt-in prototype sets the minimum delay before reconciling a workflow after a node completes.
-It applies to pod nodes, and to HTTP and executor-plugin nodes whose results arrive through a [WorkflowTaskSet](http-template.md#argo-agent-rbac).
+This opt-in prototype sets the minimum delay before reconciling a workflow after a node completes, and before retrying a reconcile skipped as outdated.
+The completion delay applies to pod nodes, and to HTTP and executor-plugin nodes whose results arrive through a [WorkflowTaskSet](http-template.md#argo-agent-rbac).
 A pod node completes when its pod reaches `Failed`, or when its pod reaches `Succeeded` and its WorkflowTaskResult reports its outputs as complete.
 For a `Succeeded` pod these arrive as separate events, so usually only the second one uses the completion delay.
 The controller only uses the completion delay for a change it sees happen.
@@ -115,6 +116,7 @@ If the pod disappears before finishing, for example because someone deleted it, 
 Use it for short nodes that spend longer waiting for reconciliation than running.
 Specify a positive integer number of milliseconds: for example, `250` for 250 milliseconds or `1000` for one second.
 `DEFAULT_REQUEUE_TIME` caps the completion delay and remains the delay for all other updates, such as pods starting or progress reported before outputs are complete.
+The exception is a reconcile retried after it was skipped as outdated.
 Leave the setting unset or empty to keep normal rate limiting.
 The controller fails to start if the value is zero, negative, not an integer, or too large to represent as an internal duration.
 
@@ -132,7 +134,9 @@ env:
 
 This is a completion scheduling delay, not a minimum interval between all reconciliations: other events may enqueue a workflow sooner.
 The [per-workflow duty cycle](#completed_requeue_duty_cycle_percent) increases the delay for workflows with expensive reconciliations.
-Gains may vary under load: if the workflow informer is behind the controller's last write, the controller rejects the reconcile as outdated and waits the full `DEFAULT_REQUEUE_TIME` before retrying.
+If the workflow informer has not yet seen the controller's last write, the controller skips the reconcile as outdated.
+When the informer catches up, the controller schedules the reconcile again after the same duty-cycled completion delay; the `DEFAULT_REQUEUE_TIME` retry queued at the skip still runs it if that comes first.
+This applies to every reconcile skipped as outdated, not only one that follows a node completion.
 
 ### COMPLETED_REQUEUE_DUTY_CYCLE_PERCENT
 
