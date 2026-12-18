@@ -15,17 +15,19 @@ import (
 // not turn a deleted pod into an implicit retry, with or without a retry policy.
 func TestDeletedRunningPodDoesNotRestart(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		retry bool
-		dag   bool
+		name         string
+		retry        bool
+		dag          bool
+		containerSet bool
 	}{
 		{name: "steps-without-retry"},
 		{name: "steps-with-retry", retry: true},
 		{name: "dag-without-retry", dag: true},
 		{name: "dag-with-retry", retry: true, dag: true},
+		{name: "container-set", containerSet: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("RECENTLY_STARTED_POD_DURATION", "0s")
+			t.Setenv("RECENTLY_STARTED_POD_DURATION", "") // Use the default informer grace period.
 			ctx := logging.TestContext(t.Context())
 			wf := wfv1.MustUnmarshalWorkflow(`
 apiVersion: argoproj.io/v1alpha1
@@ -54,6 +56,14 @@ spec:
 				wf.Spec.Templates[0].Steps = nil
 				wf.Spec.Templates[0].DAG = &wfv1.DAGTemplate{Tasks: []wfv1.DAGTask{{Name: "run", Template: "work"}}}
 			}
+			if tc.containerSet {
+				work := &wf.Spec.Templates[1]
+				work.Container.Name = "main"
+				work.ContainerSet = &wfv1.ContainerSetTemplate{
+					Containers: []wfv1.ContainerNode{{Container: *work.Container}},
+				}
+				work.Container = nil
+			}
 			if tc.retry {
 				wf.Spec.Templates[1].RetryStrategy = &wfv1.RetryStrategy{RetryPolicy: wfv1.RetryPolicyOnError}
 			}
@@ -66,7 +76,17 @@ spec:
 			nodeID := woc.nodeID(&pods.Items[0])
 			makePodsPhase(ctx, woc, apiv1.PodRunning, r4IncompleteTaskResult(ctx, t))
 			woc = r4Operate(t, ctx, controller, woc.wf)
+			require.Equal(t, wfv1.NodeRunning, woc.wf.Status.Nodes[nodeID].Phase)
 			deletePods(ctx, woc)
+
+			woc = r4Operate(t, ctx, controller, woc.wf)
+			pods, err = listPods(ctx, woc)
+			require.NoError(t, err)
+			require.Empty(t, pods.Items, "must not recreate a running attempt during the grace period")
+			require.Equal(t, wfv1.NodeRunning, woc.wf.Status.Nodes[nodeID].Phase)
+
+			// Expire the grace period without sleeping.
+			t.Setenv("RECENTLY_STARTED_POD_DURATION", "0s")
 			woc = r4Operate(t, ctx, controller, woc.wf)
 			pods, err = listPods(ctx, woc)
 			require.NoError(t, err)
@@ -75,6 +95,11 @@ spec:
 			assert.Equal(t, wfv1.NodeError, node.Phase)
 			assert.Equal(t, "pod deleted", node.Message)
 			assert.False(t, node.Fulfilled())
+			if tc.containerSet {
+				child, err := woc.wf.GetNodeByName(node.Name + ".main")
+				require.NoError(t, err)
+				assert.Equal(t, wfv1.NodeError, child.Phase)
+			}
 
 			// Allow the existing missing-pod reconciliation to finish the attempt.
 			woc = r4Operate(t, ctx, controller, woc.wf)
