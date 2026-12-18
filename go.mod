@@ -17,7 +17,7 @@ require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/argoproj/argo-events v1.9.14
 	github.com/argoproj/pkg v0.13.7-0.20250123033407-65f2d4777bfd
-	github.com/aws/aws-sdk-go-v2/config v1.34.1
+	github.com/aws/aws-sdk-go-v2/config v1.34.2
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.2
 	github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.18
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.2
