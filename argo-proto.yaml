@@ -10,11 +10,11 @@ dependencies:
       api:
         owner: kubernetes
         name: api
-        ref: v0.37.2
+        ref: v0.38.0
       apimachinery:
         owner: kubernetes
         name: apimachinery
-        ref: v0.37.2
+        ref: v0.38.0
   googleapis:
     owner: googleapis
     name: googleapis

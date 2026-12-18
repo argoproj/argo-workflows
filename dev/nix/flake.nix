@@ -37,7 +37,7 @@
             # renovate: datasource=go depName=sigs.k8s.io/controller-tools
             controllerTools = "0.23.0";
             # renovate: datasource=go depName=k8s.io/code-generator
-            codeGenerator = "0.37.2";
+            codeGenerator = "0.38.0";
             # renovate: datasource=go depName=google.golang.org/protobuf
             protocGenGo = "1.36.12";
             # renovate: datasource=go depName=google.golang.org/grpc/cmd/protoc-gen-go-grpc
