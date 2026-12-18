@@ -49,10 +49,11 @@ jobs:
       pull-requests: write # sticky comment + not-ready label
       contents: read # checkout of the default branch (scripts, OWNERS, template)
       actions: read # job/step conclusions for the feature check
+      issues: read # contributor table: without it, search hides issues and `is:issue` queries count PRs instead
     steps:
       - name: Harden the runner (Audit all outbound calls)
         if: ${{ vars.disable_harden_runner != 'true' }}
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -73,7 +74,7 @@ jobs:
 
       - name: Upsert sticky comment
         if: steps.assess.outputs.should_comment == 'true' && env.DRY_RUN != 'true'
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: pr-readiness-bot
           number_force: ${{ steps.assess.outputs.pr_number }}
