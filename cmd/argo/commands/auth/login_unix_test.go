@@ -66,10 +66,10 @@ func TestReadSecretTerminalLongLineWithoutEcho(t *testing.T) {
 	assert.Equal(t, "\r\n", stderr.String())
 
 	// Verify the PTY master received no echoed token bytes.
-	require.NoError(t, unix.SetNonblock(int(ptmx.Fd()), true))
-	var echoed [64]byte
-	n, readErr := ptmx.Read(echoed[:])
-	assert.Zero(t, n, "expected no echoed bytes on PTY master, got %q (err=%v)", string(echoed[:n]), readErr)
+	pollFds := []unix.PollFd{{Fd: int32(ptmx.Fd()), Events: unix.POLLIN}}
+	ready, pollErr := unix.Poll(pollFds, 20)
+	require.NoError(t, pollErr)
+	assert.Zero(t, ready, "expected no echoed bytes on PTY master (revents=%#x)", pollFds[0].Revents)
 }
 
 func TestReadSecretTerminalMultiLineSnippetDrainsTrailingLines(t *testing.T) {
