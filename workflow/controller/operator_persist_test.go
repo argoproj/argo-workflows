@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+	policyv1 "k8s.io/api/policy/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/errors"
 	"github.com/argoproj/argo-workflows/v4/persist/sqldb/mocks"
+	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
@@ -397,7 +399,12 @@ func TestPhaseCounterOnPDBCleanupFailure(t *testing.T) {
 
 		// A later reconcile re-marks the already-Succeeded workflow while cleanup
 		// fails: the phase itself does not change, but the persisted phase becomes
-		// Error, which must be counted.
+		// Error, which must be counted. Completion deleted the PDB, so recreate it, owned
+		// by the workflow, for cleanup to reach the failing delete.
+		_, err := controller.kubeclientset.PolicyV1().PodDisruptionBudgets(wf.Namespace).Create(ctx, &policyv1.PodDisruptionBudget{
+			ObjectMeta: metav1.ObjectMeta{Name: wf.Name, OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(wf, wfv1.SchemeGroupVersion.WithKind(workflow.WorkflowKind))}},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
 		failPDBDelete(controller)
 
 		stored, err := wfcset.Get(ctx, wf.Name, metav1.GetOptions{})
