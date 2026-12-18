@@ -982,22 +982,23 @@ func TestForceDeleteWorkflowPreconditions(t *testing.T) {
 				DeleteOptions: k8sproto.DeleteOptionsFrom(&metav1.DeleteOptions{Preconditions: preconditions}),
 			})
 			assert.Equal(t, wf.ResourceVersion, *preconditions.ResourceVersion, "request options must not be mutated")
-			if tc.mismatch {
+			switch {
+			case tc.mismatch:
 				assert.Equal(t, codes.AlreadyExists, status.Code(err))
 				for _, action := range client.Actions() {
 					assert.False(t, action.Matches("patch", "workflows"))
 					assert.False(t, action.Matches("delete", "workflows"))
 				}
-			} else if tc.replaceBeforePatch {
+			case tc.replaceBeforePatch:
 				require.Error(t, err)
 				for _, action := range client.Actions() {
 					assert.False(t, action.Matches("delete", "workflows"))
 				}
-				replacement, err := wfClient.Get(ctx, name, metav1.GetOptions{})
-				require.NoError(t, err)
+				replacement, getErr := wfClient.Get(ctx, name, metav1.GetOptions{})
+				require.NoError(t, getErr)
 				assert.Equal(t, ktypes.UID("replacement-uid"), replacement.UID)
 				assert.Equal(t, []string{"test/finalizer"}, replacement.Finalizers)
-			} else {
+			default:
 				require.NoError(t, err)
 				assert.True(t, client.Actions()[len(client.Actions())-1].Matches("delete", "workflows"))
 			}
