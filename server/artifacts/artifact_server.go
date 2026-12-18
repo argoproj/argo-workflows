@@ -366,18 +366,22 @@ func (a *ArtifactServer) GetArtifactFile(w http.ResponseWriter, r *http.Request)
 			"artifactName": artifactName,
 		}).Info(ctx, "Get artifact file")
 
+		// Authorize in the URL's namespace before reading the archive, so a caller without
+		// access cannot tell which UIDs exist, or in which namespace.
+		err = a.validateAccess(ctx, &wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{Namespace: namespace}})
+		if err != nil {
+			a.unauthorizedError(w)
+			return
+		}
+
 		wf, err = a.wfArchive.GetWorkflow(ctx, uid, "", "")
 		if err != nil {
 			a.serverInternalError(ctx, err, w)
 			return
 		}
-		if wf == nil {
+		// A UID archived in another namespace gets the same answer as an unknown one.
+		if wf == nil || wf.GetNamespace() != namespace {
 			a.httpFromError(ctx, argoerrors.New(argoerrors.CodeNotFound, "workflow not yet archived"), w)
-			return
-		}
-		// check that the namespace passed in matches this workflow's namespace
-		if wf.GetNamespace() != namespace {
-			a.httpBadRequestError(w)
 			return
 		}
 
@@ -544,14 +548,13 @@ func (a *ArtifactServer) getArtifact(w http.ResponseWriter, r *http.Request, isI
 }
 
 func (a *ArtifactServer) GetOutputArtifactByUID(w http.ResponseWriter, r *http.Request) {
-	a.getArtifactByUID(w, r, false)
+	a.getArtifactByUID(w, r, false) //nolint:contextcheck
 }
 
 func (a *ArtifactServer) GetInputArtifactByUID(w http.ResponseWriter, r *http.Request) {
-	a.getArtifactByUID(w, r, true)
+	a.getArtifactByUID(w, r, true) //nolint:contextcheck
 }
 
-//nolint:contextcheck
 func (a *ArtifactServer) getArtifactByUID(w http.ResponseWriter, r *http.Request, isInput bool) {
 	requestPath := strings.SplitN(r.URL.Path, "/", 5)
 	if len(requestPath) != 5 {
@@ -562,18 +565,29 @@ func (a *ArtifactServer) getArtifactByUID(w http.ResponseWriter, r *http.Request
 	nodeID := requestPath[3]
 	artifactName := requestPath[4]
 
-	// We need to know the namespace before we can do gate keeping
-	ctx := r.Context()
-	ctx = logging.WithLogger(ctx, a.logger)
+	// Authenticate before reading the archive, so an unauthenticated caller can neither
+	// learn whether a UID exists nor make the server query the archive.
+	ctx, err := a.gateKeeping(r, types.NamespaceHolder(""))
+	if err != nil {
+		a.unauthorizedError(w)
+		return
+	}
 	wf, err := a.wfArchive.GetWorkflow(ctx, uid, "", "")
 	if err != nil {
 		a.httpFromError(ctx, err, w)
 		return
 	}
 	if wf == nil {
+		// Authorize before answering not found, as GetArchivedWorkflow does, so a caller
+		// who cannot get workflows cluster-wide cannot tell which UIDs exist.
+		if err = a.validateAccess(ctx, &wfv1.Workflow{}); err != nil {
+			a.unauthorizedError(w)
+			return
+		}
 		a.httpFromError(ctx, argoerrors.New(argoerrors.CodeNotFound, "workflow not yet archived"), w)
 		return
 	}
+	// Gate-keep again now the namespace is known, so namespace-delegated RBAC applies
 	ctx, err = a.gateKeeping(r, types.NamespaceHolder(wf.GetNamespace()))
 	if err != nil {
 		a.unauthorizedError(w)
