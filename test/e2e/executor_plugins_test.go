@@ -75,7 +75,7 @@ func (s *ExecutorPluginsSuite) TestTemplateExecutor() {
 				}, agent.SecurityContext)
 			}
 		}).
-		ExpectWorkflowTaskSet(func(t *testing.T, wfts *wfv1.WorkflowTaskSet) {
+		ExpectWorkflowTaskSet(func(t *assert.CollectT, wfts *wfv1.WorkflowTaskSet) {
 			assert.NotNil(t, wfts)
 			assert.Empty(t, wfts.Spec.Tasks)
 			assert.Empty(t, wfts.Status.Nodes)
@@ -91,7 +91,7 @@ func (s *ExecutorPluginsSuite) TestCompressedTemplateExecutor_WorkflowTaskSetIsP
 		WaitForWorkflow(fixtures.ToBeSucceeded).
 		Then().
 		ExpectWorkflowCompressed().
-		ExpectWorkflowTaskSet(func(t *testing.T, wfts *wfv1.WorkflowTaskSet) {
+		ExpectWorkflowTaskSet(func(t *assert.CollectT, wfts *wfv1.WorkflowTaskSet) {
 			assert.NotNil(t, wfts)
 			assert.Empty(t, wfts.Status.Nodes)
 			assert.Empty(t, wfts.Spec.Tasks)
@@ -123,7 +123,7 @@ func (s *ExecutorPluginsSuite) TestWorkflowLevelTemplateExecutor() {
 			}
 			assert.ElementsMatch(t, []string{"workflow-level-hello-executor-plugin", "main"}, containerNames)
 		}).
-		ExpectWorkflowTaskSet(func(t *testing.T, wfts *wfv1.WorkflowTaskSet) {
+		ExpectWorkflowTaskSet(func(t *assert.CollectT, wfts *wfv1.WorkflowTaskSet) {
 			assert.NotNil(t, wfts)
 			assert.Empty(t, wfts.Status.Nodes)
 			assert.Empty(t, wfts.Spec.Tasks)

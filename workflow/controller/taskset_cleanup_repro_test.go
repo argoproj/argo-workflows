@@ -1,11 +1,9 @@
 package controller
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -15,7 +13,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	kwait "k8s.io/apimachinery/pkg/util/wait"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/argoproj/argo-workflows/v4/persist/sqldb/mocks"
@@ -153,11 +150,11 @@ spec:
 	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
 }
 
-// Covers #17878: the completing reconcile removes the taskset's entries and
-// then fails to update the workflow. The removed entries must be put back —
-// the agent runs each node once, so a lost result would leave its node pending
-// forever — and the next reconcile must re-merge them and complete.
-func TestTaskSetEntriesRestoredWhenWorkflowUpdateFails(t *testing.T) {
+// Covers #17878: the completing reconcile fails to update the workflow. The
+// task set is untouched — its finished entries are removed only after a
+// successful update — and the next reconcile re-merges the result and
+// completes.
+func TestTaskSetUntouchedWhenWorkflowUpdateFails(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wf := wfv1.MustUnmarshalWorkflow(`
 metadata:
@@ -195,7 +192,7 @@ spec:
 	require.NotNil(t, component)
 	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{component.ID: {Phase: wfv1.NodeSucceeded}})
 
-	// Fail the workflow update that follows the taskset cleanup.
+	// Fail the workflow update the completing reconcile saves.
 	failing := true
 	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
 		if failing {
@@ -207,28 +204,18 @@ spec:
 	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
 	woc.operate(ctx)
 
-	// The update failed, so the workflow is still running on the API and the
-	// component's task and result must have been restored.
+	// The update failed, so nothing was persisted and the task set is
+	// untouched: the component's task and result remain for the next
+	// reconcile to merge.
 	ts, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	assert.Len(t, ts.Spec.Tasks, 1, "restored taskset lost its remaining task")
-	assert.Len(t, ts.Status.Nodes, 1, "restored taskset lost the reported result")
-	assert.Equal(t, "false", ts.Labels[common.LabelKeyCompleted])
+	assert.Len(t, ts.Spec.Tasks, 1, "the component's task was removed before its completion was persisted")
+	assert.Len(t, ts.Status.Nodes, 1, "the component's result was removed before its completion was persisted")
+	assert.NotEqual(t, "true", ts.Labels[common.LabelKeyCompleted])
 
 	stored, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, wfv1.WorkflowRunning, stored.Status.Phase)
-
-	// Wait for the informer to see the restored result, then reconcile the
-	// stored (unmerged) workflow: it re-merges the result and completes.
-	require.NoError(t, kwait.PollUntilContextTimeout(ctx, 20*time.Millisecond, 5*time.Second, true, func(context.Context) (bool, error) {
-		obj, exists, getErr := controller.wfTaskSetInformer.Informer().GetIndexer().GetByKey(wf.Namespace + "/" + wf.Name)
-		if getErr != nil || !exists {
-			return false, getErr
-		}
-		_, found := obj.(*wfv1.WorkflowTaskSet).Status.Nodes[component.ID]
-		return found, nil
-	}), "task set informer never saw the restored result")
 
 	failing = false
 	woc = newWorkflowOperationCtx(ctx, stored.DeepCopy(), controller)
@@ -242,11 +229,9 @@ spec:
 	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
 }
 
-// When the failed workflow update is a conflict, the re-apply can still
-// succeed. The removed entries must only be restored when the update is truly
-// lost: restoring before recovery would leave a persisted completed workflow
-// with taskset entries that no later reconcile cleans up.
-func TestTaskSetEntriesStayRemovedWhenConflictRecovers(t *testing.T) {
+// When the completing update is a conflict, the re-apply can still succeed —
+// and the entries are removed after that persisted update, not before it.
+func TestTaskSetEntriesRemovedAfterConflictRecovers(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wf := wfv1.MustUnmarshalWorkflow(`
 metadata:
@@ -307,11 +292,11 @@ spec:
 	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
 }
 
-// Same losing-exit rule on the size-limit path: when the completing update is
-// rejected as too large but the terminal-Error fallback persist goes through,
-// the removed entries must stay removed — a terminal workflow is never
-// reconciled again, so restored entries would linger uncleaned.
-func TestTaskSetEntriesStayRemovedWhenSizeErrPersistSucceeds(t *testing.T) {
+// The same rule on the size-limit path: when the completing update is rejected
+// as too large but the terminal-Error fallback persist goes through, the
+// entries are removed after it — a terminal workflow is never reconciled
+// again, so nothing else would clean them up.
+func TestTaskSetEntriesRemovedAfterSizeErrPersist(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wf := wfv1.MustUnmarshalWorkflow(`
 metadata:
@@ -367,15 +352,15 @@ spec:
 
 	ts, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	assert.Empty(t, ts.Status.Nodes, "status nodes restored after a terminal workflow persisted")
-	assert.Empty(t, ts.Spec.Tasks, "spec tasks restored after a terminal workflow persisted")
+	assert.Empty(t, ts.Status.Nodes, "status nodes left after a terminal workflow persisted")
+	assert.Empty(t, ts.Spec.Tasks, "spec tasks left after a terminal workflow persisted")
 	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
 }
 
 // When the terminal-Error fallback persist fails too, nothing persisted: the
-// workflow is still running on the API, so the removed entries must be put
-// back for the next reconcile to re-merge.
-func TestTaskSetEntriesRestoredWhenSizeErrPersistFails(t *testing.T) {
+// workflow is still running on the API, so the task set is untouched for the
+// next reconcile to merge the results again.
+func TestTaskSetUntouchedWhenSizeErrPersistFails(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wf := wfv1.MustUnmarshalWorkflow(`
 metadata:
@@ -426,16 +411,17 @@ spec:
 
 	ts, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	assert.Len(t, ts.Spec.Tasks, 1, "restored taskset lost its remaining task")
-	assert.Len(t, ts.Status.Nodes, 1, "restored taskset lost the reported result")
-	assert.Equal(t, "false", ts.Labels[common.LabelKeyCompleted])
+	assert.Len(t, ts.Spec.Tasks, 1, "the component's task was removed before its completion was persisted")
+	assert.Len(t, ts.Status.Nodes, 1, "the component's result was removed before its completion was persisted")
+	assert.NotEqual(t, "true", ts.Labels[common.LabelKeyCompleted])
 }
 
 // A successful fallback update does not guarantee a terminal workflow: while a
 // task result is still syncing, markWorkflowPhase refuses the completed
 // transition, so the persisted workflow stays Running and reconciles again.
-// The removed entries must be restored for that next reconcile to re-merge.
-func TestTaskSetEntriesRestoredWhenSizeErrPersistIsNonterminal(t *testing.T) {
+// The entries stay — they still hold a result the workflow has not persisted —
+// for that next save to remove once it saves the completions.
+func TestTaskSetEntriesKeptWhenSizeErrPersistIsNonterminal(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wf := wfv1.MustUnmarshalWorkflow(`
 metadata:
@@ -496,16 +482,15 @@ spec:
 
 	ts, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	assert.Len(t, ts.Spec.Tasks, 1, "restored taskset lost its remaining task")
-	assert.Len(t, ts.Status.Nodes, 1, "restored taskset lost the reported result")
-	assert.Equal(t, "false", ts.Labels[common.LabelKeyCompleted])
+	assert.Len(t, ts.Spec.Tasks, 1, "the component's task was removed while the workflow keeps reconciling")
+	assert.Len(t, ts.Status.Nodes, 1, "the component's result was removed while the workflow keeps reconciling")
+	assert.NotEqual(t, "true", ts.Labels[common.LabelKeyCompleted])
 }
 
-// A merge patch replaces every supplied member, so restoring the whole
-// pre-removal snapshot would roll back a result the agent reported for a
-// still-running task after the snapshot was taken. Only the entries the
-// cleanup removed may be put back.
-func TestTaskSetRestoreKeepsNewerResults(t *testing.T) {
+// A failed removal while the workflow still runs is retried by the next save:
+// the delete patch is rebuilt from every fulfilled node, so the entries a
+// save failed to remove are removed once a later update succeeds.
+func TestTaskSetRemovalRetriedByNextSave(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wf := wfv1.MustUnmarshalWorkflow(`
 metadata:
@@ -542,20 +527,11 @@ spec:
 		slow.ID:   {Phase: wfv1.NodeRunning},
 	})
 
-	// Fail the workflow update that follows the taskset cleanup, and write the
-	// slow task's success while the update is failing — the agent reports it
-	// between the taskset snapshot and the restore. Clientset calls inside a
-	// reactor deadlock on the fake's lock, so write to the tracker directly.
+	// Fail the reconcile's taskset patches — both the unfinished tasks' write
+	// and the removal after the update.
 	failing := true
-	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("patch", "workflowtasksets", func(k8stesting.Action) (bool, runtime.Object, error) {
 		if failing {
-			tracker := controller.wfclientset.(*fakewfclientset.Clientset).Tracker()
-			gvr := wfv1.SchemeGroupVersion.WithResource("workflowtasksets")
-			obj, getErr := tracker.Get(gvr, wf.Namespace, wf.Name)
-			require.NoError(t, getErr)
-			taskSet := obj.(*wfv1.WorkflowTaskSet).DeepCopy()
-			taskSet.Status.Nodes[slow.ID] = wfv1.NodeResult{Phase: wfv1.NodeSucceeded}
-			require.NoError(t, tracker.Update(gvr, taskSet, wf.Namespace))
 			return true, nil, apierr.NewInternalError(fmt.Errorf("connection reset by peer"))
 		}
 		return false, nil, nil
@@ -563,11 +539,89 @@ spec:
 
 	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
 	woc.operate(ctx)
+	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+	failing = false
+
+	// The removal failed, so the finished driver's entries are still there.
+	ts, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Contains(t, ts.Spec.Tasks, driver.ID)
+	assert.Contains(t, ts.Status.Nodes, driver.ID)
+
+	// The next save rebuilds the delete set and removes them.
+	stored, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	woc = newWorkflowOperationCtx(ctx, stored.DeepCopy(), controller)
+	woc.operate(ctx)
+	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+
+	ts, err = controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.NotContains(t, ts.Spec.Tasks, driver.ID, "the failed removal was not retried")
+	assert.NotContains(t, ts.Status.Nodes, driver.ID, "the failed removal was not retried")
+	assert.Contains(t, ts.Spec.Tasks, slow.ID, "the running task was removed")
+	assert.Contains(t, ts.Status.Nodes, slow.ID, "the running task's result was removed")
+}
+
+// A fulfilled workflow is never reconciled again, so the removal in its last
+// save retries transient errors: after a transient failure the same operation
+// still leaves a clean, completed-labeled task set.
+func TestTaskSetRemovalRetriedOnTransientError(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(`
+metadata:
+  name: http-chain
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: driver
+        template: http
+      - name: component
+        template: http
+        depends: driver
+  - name: http
+    http:
+      url: https://example.com
+`)
+	cancel, controller := newController(ctx, wf, defaultServiceAccount)
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
+	require.NotNil(t, driver)
+	r4SetPodsPhase(t, ctx, woc, apiv1.PodRunning, func(pod *apiv1.Pod) bool { return pod.Name == woc.getAgentPodName() })
+
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{driver.ID: {Phase: wfv1.NodeSucceeded}})
+	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
+	woc.operate(ctx)
+	component := woc.wf.Status.Nodes.FindByDisplayName("component")
+	require.NotNil(t, component)
+	r4ReportTaskSet(ctx, t, woc, map[string]wfv1.NodeResult{component.ID: {Phase: wfv1.NodeSucceeded}})
+
+	// Fail the first removal patch with a transient error; the fulfilled
+	// workflow's removal must retry it.
+	patches := 0
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("patch", "workflowtasksets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		patches++
+		if patches == 1 {
+			return true, nil, apierr.NewInternalError(fmt.Errorf("connection reset by peer"))
+		}
+		return false, nil, nil
+	})
+
+	woc = newWorkflowOperationCtx(ctx, woc.wf.DeepCopy(), controller)
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
+	assert.Greater(t, patches, 1, "the transient failure was not retried")
 
 	ts, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, wfv1.NodeSucceeded, ts.Status.Nodes[driver.ID].Phase, "removed driver result was not restored")
-	assert.Equal(t, wfv1.NodeSucceeded, ts.Status.Nodes[slow.ID].Phase, "the slow task's newer result was rolled back")
-	assert.Contains(t, ts.Spec.Tasks, driver.ID, "removed driver task was not restored")
-	assert.Contains(t, ts.Spec.Tasks, slow.ID, "running task was removed")
+	assert.Empty(t, ts.Status.Nodes, "status nodes left after completion")
+	assert.Empty(t, ts.Spec.Tasks, "spec tasks left after completion")
+	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
 }
