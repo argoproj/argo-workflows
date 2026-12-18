@@ -2,10 +2,15 @@ package sso
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -13,6 +18,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
+	"github.com/argoproj/argo-workflows/v4/server/auth/types"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
@@ -92,6 +98,123 @@ func TestNewSsoWithIssuerAlias(t *testing.T) {
 	require.NoError(t, err)
 
 }
+
+func TestAuthorizeEncryptedToken(t *testing.T) {
+	ssoObject := newTestSso(t)
+	raw, err := jwt.Encrypted(ssoObject.encrypter).Claims(newTestClaims()).Serialize()
+	require.NoError(t, err)
+
+	claims, err := ssoObject.Authorize(Prefix + raw)
+	require.NoError(t, err)
+	assert.Equal(t, "test-subject", claims.Subject)
+	assert.Equal(t, []string{"test-group"}, claims.Groups)
+
+	// newTestSso builds its own encrypter, so also check the one newSso builds, which HandleCallback uses.
+	t.Run("encrypter from newSso", func(t *testing.T) {
+		fakeClient := fake.NewSimpleClientset(ssoConfigSecret).CoreV1().Secrets(testNamespace)
+		config := Config{
+			Issuer:       "https://test-issuer",
+			ClientID:     getSecretKeySelector("argo-sso-secret", "client-id"),
+			ClientSecret: getSecretKeySelector("argo-sso-secret", "client-secret"),
+			RedirectURL:  "https://dummy",
+		}
+		ssoInterface, err := newSso(logging.TestContext(t.Context()), fakeOidcFactory, config, fakeClient, "/", false)
+		require.NoError(t, err)
+		ssoObject := ssoInterface.(*sso)
+		raw, err := jwt.Encrypted(ssoObject.encrypter).Claims(newTestClaims()).Serialize()
+		require.NoError(t, err)
+
+		claims, err := ssoObject.Authorize(Prefix + raw)
+		require.NoError(t, err)
+		assert.Equal(t, "test-subject", claims.Subject)
+	})
+}
+
+// Tokens from v4.1.x used a nested RS256 JWS inside an RSA-OAEP-256 JWE
+// (and pre-4.1 an RSA-OAEP-256 JWE alone); both must be rejected at parse
+// so that stale cookies force a fresh login rather than a server error.
+func TestAuthorizeLegacyAsymmetricTokenFails(t *testing.T) {
+	ssoObject := newTestSso(t)
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: privateKey}, nil)
+	require.NoError(t, err)
+	encrypterOptions := (&jose.EncrypterOptions{Compression: jose.DEFLATE}).WithContentType("JWT")
+	legacyEncrypter, err := jose.NewEncrypter(jose.A256GCM, jose.Recipient{Algorithm: jose.RSA_OAEP_256, Key: privateKey.Public()}, encrypterOptions)
+	require.NoError(t, err)
+	raw, err := jwt.SignedAndEncrypted(signer, legacyEncrypter).Claims(newTestClaims()).Serialize()
+	require.NoError(t, err)
+
+	claims, err := ssoObject.Authorize(Prefix + raw)
+	require.Error(t, err)
+	assert.Nil(t, claims)
+	assert.ErrorContains(t, err, "failed to parse encrypted token")
+}
+
+func TestAuthorizeTokenEncryptedWithOtherKeyFails(t *testing.T) {
+	ssoObject := newTestSso(t)
+	otherSso := newTestSso(t)
+	raw, err := jwt.Encrypted(otherSso.encrypter).Claims(newTestClaims()).Serialize()
+	require.NoError(t, err)
+
+	claims, err := ssoObject.Authorize(Prefix + raw)
+	require.Error(t, err)
+	assert.Nil(t, claims)
+	assert.ErrorContains(t, err, "failed to decrypt token")
+}
+
+// A large but realistic claims set (long email, many groups) must serialize
+// to a cookie under the 4096-byte browser limit (RFC 6265).
+// https://github.com/argoproj/argo-workflows/issues/16744
+func TestTokenFitsInCookie(t *testing.T) {
+	ssoObject := newTestSso(t)
+	groups := make([]string, 60)
+	for i := range groups {
+		groups[i] = fmt.Sprintf("department-%02d-engineering-owners@example-organization.com", i)
+	}
+	claims := &types.Claims{
+		Claims: jwt.Claims{
+			Issuer:  issuer,
+			Subject: "00u1abcdefghijklmnop5d7",
+			Expiry:  jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
+		},
+		Groups:            groups,
+		Email:             "somebody.with-a-long-name@example-organization.com",
+		EmailVerified:     true,
+		Name:              "Somebody With-A-Long-Name",
+		PreferredUsername: "somebody.with-a-long-name@example-organization.com",
+	}
+	raw, err := jwt.Encrypted(ssoObject.encrypter).Claims(claims).Serialize()
+	require.NoError(t, err)
+	cookie := "authorization=" + Prefix + raw
+	assert.Less(t, len(cookie), 4096)
+
+	roundTripped, err := ssoObject.Authorize(Prefix + raw)
+	require.NoError(t, err)
+	assert.Equal(t, groups, roundTripped.Groups)
+}
+
+func newTestSso(t *testing.T) *sso {
+	t.Helper()
+	encryptionKey := make([]byte, 32)
+	_, err := rand.Read(encryptionKey)
+	require.NoError(t, err)
+	encrypter, err := jose.NewEncrypter(jose.A256GCM, jose.Recipient{Algorithm: jose.DIRECT, Key: encryptionKey}, &jose.EncrypterOptions{Compression: jose.DEFLATE})
+	require.NoError(t, err)
+	return &sso{encryptionKey: encryptionKey, encrypter: encrypter}
+}
+
+func newTestClaims() *types.Claims {
+	return &types.Claims{
+		Claims: jwt.Claims{
+			Issuer:  issuer,
+			Subject: "test-subject",
+			Expiry:  jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		},
+		Groups: []string{"test-group"},
+	}
+}
+
 func TestLoadSsoClientIdFromDifferentSecret(t *testing.T) {
 	clientIDSecret := &apiv1.Secret{
 		ObjectMeta: metav1.ObjectMeta{

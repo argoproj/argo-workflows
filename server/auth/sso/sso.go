@@ -2,9 +2,9 @@ package sso
 
 import (
 	"context"
-	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"fmt"
 	"net/http"
@@ -58,7 +58,7 @@ type sso struct {
 	httpClient        *http.Client
 	baseHRef          string
 	secure            bool
-	privateKey        crypto.PrivateKey
+	encryptionKey     []byte
 	encrypter         jose.Encrypter
 	rbacConfig        *config.RBACConfig
 	expiry            time.Duration
@@ -191,9 +191,17 @@ func newSso(
 		Scopes:       append(c.Scopes, oidc.ScopeOpenID),
 	}
 	idTokenVerifier := provider.Verifier(&oidc.Config{ClientID: config.ClientID})
-	encrypter, err := jose.NewEncrypter(jose.A256GCM, jose.Recipient{Algorithm: jose.RSA_OAEP_256, Key: privateKey.Public()}, &jose.EncrypterOptions{Compression: jose.DEFLATE})
+	// The server both mints and verifies these tokens, so symmetric AEAD is
+	// sufficient: encryption with A256GCM also authenticates, and go-jose v4
+	// only permits encrypt-only JWTs with symmetric algorithms. Asymmetric
+	// encryption needed a nested signature, which pushed the cookie over the
+	// 4KB browser limit (https://github.com/argoproj/argo-workflows/issues/16744).
+	// The AES key is derived from the RSA key already stored in the secret so
+	// that existing installations don't need a secret migration.
+	encryptionKey := sha256.Sum256(x509.MarshalPKCS1PrivateKey(privateKey))
+	encrypter, err := jose.NewEncrypter(jose.A256GCM, jose.Recipient{Algorithm: jose.DIRECT, Key: encryptionKey[:]}, &jose.EncrypterOptions{Compression: jose.DEFLATE})
 	if err != nil {
-		return nil, fmt.Errorf("failed to create JWT encrpytor: %w", err)
+		return nil, fmt.Errorf("failed to create JWT encrypter: %w", err)
 	}
 
 	var filterGroupsRegex []*regexp.Regexp
@@ -220,7 +228,7 @@ func newSso(
 		baseHRef:          baseHRef,
 		httpClient:        httpClient,
 		secure:            secure,
-		privateKey:        privateKey,
+		encryptionKey:     encryptionKey[:],
 		encrypter:         encrypter,
 		rbacConfig:        c.RBAC,
 		expiry:            c.GetSessionExpiry(),
@@ -389,19 +397,19 @@ func isValidFinalRedirectURL(redirect string) bool {
 
 // authorize verifies a bearer token and pulls user information form the claims.
 func (s *sso) Authorize(authorization string) (*types.Claims, error) {
-	tok, err := jwt.ParseEncrypted(strings.TrimPrefix(authorization, Prefix), []jose.KeyAlgorithm{jose.RSA_OAEP_256}, []jose.ContentEncryption{jose.A256GCM})
+	tok, err := jwt.ParseEncrypted(strings.TrimPrefix(authorization, Prefix), []jose.KeyAlgorithm{jose.DIRECT}, []jose.ContentEncryption{jose.A256GCM})
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse encrypted token %v", err)
 	}
+
 	c := &types.Claims{}
-	if err := tok.Claims(s.privateKey, c); err != nil {
-		return nil, fmt.Errorf("failed to parse claims: %v", err)
+	if err := tok.Claims(s.encryptionKey, c); err != nil {
+		return nil, fmt.Errorf("failed to decrypt token: %w", err)
 	}
 
 	if err := c.Validate(jwt.Expected{Issuer: issuer}); err != nil {
 		return nil, fmt.Errorf("failed to validate claims: %v", err)
 	}
-
 	return c, nil
 }
 
