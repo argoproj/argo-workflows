@@ -14,9 +14,6 @@ import {getInitialEntrypoint, getInitialEntrypointParameters, getLabelsFromQuery
 import {Artifact, Parameter, Template} from '../../shared/models';
 import {services} from '../../shared/services';
 
-// Keep in sync with paramOrArtifactNameRegex in workflow/validate/validate.go.
-const parameterNamePattern = /^[-a-zA-Z0-9_]+$/;
-
 interface Props {
     kind: 'ClusterWorkflowTemplate' | 'WorkflowTemplate';
     namespace: string;
@@ -96,7 +93,7 @@ export function SubmitWorkflowPanel(props: Props) {
     }, [templates]);
 
     const declaredNames = new Set([...workflowParameters, ...parameters].map(p => p.name));
-    const invalidName = Object.keys(extraParameters).find(name => !parameterNamePattern.test(name) || declaredNames.has(name));
+    const invalidName = Object.keys(extraParameters).find(name => name.includes('=') || declaredNames.has(name));
 
     async function submit() {
         setIsSubmitting(true);
@@ -164,7 +161,7 @@ export function SubmitWorkflowPanel(props: Props) {
                         <div role='alert' className='argo-form-row__error-msg'>
                             {declaredNames.has(invalidName)
                                 ? `Parameter "${invalidName}" is already declared. Use the field above.`
-                                : `Invalid parameter name "${invalidName}". Use only letters (A-Z, a-z), digits, underscores and hyphens.`}
+                                : `Parameter name "${invalidName}" cannot contain "=".`}
                         </div>
                     )}
                 </div>

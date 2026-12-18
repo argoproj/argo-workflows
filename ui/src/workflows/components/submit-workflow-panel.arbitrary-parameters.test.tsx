@@ -85,7 +85,21 @@ describe('SubmitWorkflowPanel arbitrary parameters', () => {
         expect(submit).toHaveBeenCalledWith('WorkflowTemplate', 'example-template', 'argo', expect.objectContaining({parameters: ['report=second']}));
     });
 
-    it.each(['bad name', 'foo.bar', 'report=other', 'café'])('blocks submission of the invalid parameter name "%s"', name => {
+    it.each(['bad name', 'foo.bar', 'café'])('shows the server validation error for "%s"', async name => {
+        const {submit, navigation} = renderPanel();
+        const message = `Server rejected parameter "${name}"`;
+        submit.mockRejectedValueOnce({message: 'Bad Request', response: {body: {message}}});
+
+        addParameter(name, 'a=b');
+        fireEvent.click(screen.getByRole('button', {name: 'Submit'}));
+
+        expect(submit).toHaveBeenCalledWith('WorkflowTemplate', 'example-template', 'argo', expect.objectContaining({parameters: [`${name}=a=b`]}));
+        expect(await screen.findByText(message, {exact: false})).toBeInTheDocument();
+        expect(navigation.goto).not.toHaveBeenCalled();
+    });
+
+    it('blocks an equals sign in the parameter name and preserves it in the value', () => {
+        const name = 'report=other';
         const {submit} = renderPanel();
         const button = screen.getByRole('button', {name: 'Submit'});
         addParameter(name, 'a=b');
