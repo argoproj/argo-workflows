@@ -476,8 +476,8 @@ schema = 3
     version = "v1.2.0"
     hash = "sha256-XtdBJuUYTXEokPrUetjD6iEqxFTBgyrm1M0X7r+1Uys="
   [mod."github.com/grpc-ecosystem/grpc-gateway/v2"]
-    version = "v2.34.0"
-    hash = "sha256-Eo7qRl7wYawYqaCksQAC0UqztR/DuikFY5hZZlnE158="
+    version = "v2.35.0"
+    hash = "sha256-SxihVdZkcGSdh+adGvKgp6pQiZtdqjevVwb+zbM8k8o="
   [mod."github.com/hashicorp/go-uuid"]
     version = "v1.0.3"
     hash = "sha256-8893qBbaug2yhxElowSrl3PrfhYlQ7cZ71QBgZWqpHE="
