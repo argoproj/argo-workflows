@@ -5,6 +5,14 @@ For the upgrading guide to a specific version of workflows change the documentat
 Breaking changes  typically (sometimes we don't realise they are breaking) have "!" in the commit message, as per
 the [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/#summary).
 
+## Upgrading to v4.0.17
+
+### The `getHostByName` Sprig function is removed from expressions
+
+In v4.0.17 and later, `sprig.getHostByName` is no longer available in expressions, as `sprig.env` and `sprig.expandenv` already were.
+It looked up a host name from whichever process evaluates the expression.
+An expression that calls it no longer evaluates.
+
 ## Upgrading to v4.0.7 and v3.7.16
 
 ### Outputs of skipped and omitted steps and tasks now resolve
