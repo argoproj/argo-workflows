@@ -96,8 +96,8 @@ spec:
 			assert.Equal(t, "pod deleted", node.Message)
 			assert.False(t, node.Fulfilled())
 			if tc.containerSet {
-				child, err := woc.wf.GetNodeByName(node.Name + ".main")
-				require.NoError(t, err)
+				child, childErr := woc.wf.GetNodeByName(node.Name + ".main")
+				require.NoError(t, childErr)
 				assert.Equal(t, wfv1.NodeError, child.Phase)
 			}
 
