@@ -180,6 +180,7 @@ type failedNodeStatus struct {
 	PodName      string      `json:"podName"`
 	TaskName     string      `json:"taskName"`
 	FinishedAt   metav1.Time `json:"finishedAt"`
+	HostNodeName string      `json:"hostNodeName"`
 }
 
 // newWorkflowOperationCtx creates and initializes a new wfOperationCtx object.
@@ -541,6 +542,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 					PodName:      podName,
 					TaskName:     taskName,
 					FinishedAt:   node.FinishedAt,
+					HostNodeName: node.HostNodeName,
 				})
 		}
 	}
