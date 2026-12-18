@@ -26,7 +26,7 @@ argo cp my-wf output-directory ... [flags]
   -h, --help[=true|false]      help for cp
   -n, --namespace string       namespace of workflow
       --node-id string         id of node in workflow
-      --path string            use variables {workflowName}, {nodeId}, {templateName}, {artifactName}, and {namespace} to create a customized path to store the artifacts; example: {workflowName}/{templateName}/{artifactName} (default "{namespace}/{workflowName}/{nodeId}/outputs/{artifactName}")
+      --path string            path inside the output directory to store each artifact in; use variables {workflowName}, {nodeId}, {templateName}, {artifactName}, and {namespace}; each variable must expand to a single path element, and a path that leaves the output directory is an error; example: {workflowName}/{templateName}/{artifactName} (default "{namespace}/{workflowName}/{nodeId}/outputs/{artifactName}")
       --template-name string   name of template in workflow
 ```
 
