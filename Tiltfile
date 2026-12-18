@@ -79,6 +79,9 @@ IMAGE_NS = 'quay.io/argoproj'
 GIT_COMMIT = str(local('git rev-parse HEAD', quiet=True)).strip()
 GIT_TAG = str(local('git describe --exact-match --tags --abbrev=0 2>/dev/null || echo untagged', quiet=True)).strip()
 GIT_TREE_STATE = str(local('[ -z "$(git status --porcelain)" ] && echo clean || echo dirty', quiet=True)).strip()
+# The dev images COPY host-built binaries, so build them for the Docker daemon's
+# architecture (what BuildKit sets TARGETARCH to), not the host's OS.
+ARCH = str(local("docker version -f '{{.Server.Arch}}'", quiet=True)).strip()
 BUILD_ARGS = '--build-arg GIT_COMMIT=%s --build-arg GIT_TAG=%s --build-arg GIT_TREE_STATE=%s' % (GIT_COMMIT, GIT_TAG, GIT_TREE_STATE)
 
 # The argo CRDs are too large for client-side apply (the last-applied
@@ -220,9 +223,14 @@ def k3d_import(images):
     imp = 'k3d image import --mode direct -c %s %s' % (cluster, images)
     return '(%s || (sleep 5 && %s))' % (imp, imp)
 
+# The k3d node runs on the daemon's architecture, and the dev images COPY in
+# binaries built for it, so pin every image build to that platform even when
+# DOCKER_DEFAULT_PLATFORM says otherwise.
+PLATFORM_ARG = '--platform=linux/%s' % ARCH
+
 def k3d_build(ref, target, deps, prebuild=None, canonical=None):
     steps = ([prebuild] if prebuild else []) + [
-        'docker build -f Dockerfile %s --target %s -t $EXPECTED_REF .' % (BUILD_ARGS, target),
+        'docker build -f Dockerfile %s %s --target %s -t $EXPECTED_REF .' % (PLATFORM_ARG, BUILD_ARGS, target),
     ]
     images = '$EXPECTED_REF'
     if canonical:
@@ -256,16 +264,21 @@ else:
     # source lines and locals, and switch the compile to manual trigger mode so an
     # on-save rebuild doesn't recreate the pod out from under a live debug session
     # — Tilt still flags the change; you click to rebuild when you're ready.
+    # Make keys freshness on sources only, so delete each image binary first:
+    # one left over from another platform or an older checkout would otherwise
+    # be reused. The Go build cache keeps the rebuild cheap.
     ctrl_gcflags = " GCFLAGS='all=-N -l'" if debug_controller else ''
     ctrl_trigger = TRIGGER_MODE_MANUAL if debug_controller else TRIGGER_MODE_AUTO
-    local_resource('controller-compile', cmd='make dist/workflow-controller' + ctrl_gcflags,
+    local_resource('controller-compile', cmd='rm -f dist/workflow-controller && make dist/workflow-controller TARGET_PLATFORM=linux/%s' % ARCH + ctrl_gcflags,
         deps=ctrl_src, trigger_mode=ctrl_trigger, labels=['compile'])
     k3d_build(IMAGE_NS + '/workflow-controller', 'workflow-controller-dev',
         ['dist/workflow-controller', 'hack/ssh_known_hosts', 'hack/nsswitch.conf', 'Dockerfile'])
     cli_target = 'argocli-dev'
-    cli_deps = ['dist/argo', 'hack/ssh_known_hosts', 'hack/nsswitch.conf', 'Dockerfile']
-    cli_prebuild = 'make dist/argo STATIC_FILES=false'
-    exec_prebuild = 'make dist/argoexec'
+    # The image gets the Linux build. dist/argo is the host CLI that e2e tests
+    # run, so build it alongside to keep it current with the server.
+    cli_deps = ['dist/argo-linux-%s' % ARCH, 'hack/ssh_known_hosts', 'hack/nsswitch.conf', 'Dockerfile']
+    cli_prebuild = 'rm -f dist/argo-linux-{0} && make dist/argo dist/argo-linux-{0} STATIC_FILES=false'.format(ARCH)
+    exec_prebuild = 'rm -f dist/argoexec && make dist/argoexec TARGET_PLATFORM=linux/%s' % ARCH
     exec_target = 'argoexec-dev'
 
 # The argocli image is needed even without the server: e2e test workflows
@@ -275,18 +288,18 @@ if api:
     if not is_ci:
         cli_gcflags = " GCFLAGS='all=-N -l'" if debug_server else ''
         cli_trigger = TRIGGER_MODE_MANUAL if debug_server else TRIGGER_MODE_AUTO
-        local_resource('cli-compile', cmd='make dist/argo STATIC_FILES=false' + cli_gcflags,
+        local_resource('cli-compile', cmd=cli_prebuild + cli_gcflags,
             deps=cli_src, trigger_mode=cli_trigger, labels=['compile'])
     k3d_build(IMAGE_NS + '/argocli', cli_target, cli_deps, canonical=CLI_CANONICAL)
 else:
     cli_cmd = ' && '.join(([cli_prebuild] if cli_prebuild else []) + [
-        'docker build -f Dockerfile %s --target %s -t %s .' % (BUILD_ARGS, cli_target, CLI_CANONICAL),
+        'docker build -f Dockerfile %s %s --target %s -t %s .' % (PLATFORM_ARG, BUILD_ARGS, cli_target, CLI_CANONICAL),
         k3d_import(CLI_CANONICAL),
     ])
     local_resource('argocli-image', cmd=cli_cmd, deps=cli_deps, labels=['images'])
 
 exec_cmd = ' && '.join(([exec_prebuild] if exec_prebuild else []) + [
-    'docker build -f Dockerfile %s --target %s -t %s/argoexec:latest .' % (BUILD_ARGS, exec_target, IMAGE_NS),
+    'docker build -f Dockerfile %s %s --target %s -t %s/argoexec:latest .' % (PLATFORM_ARG, BUILD_ARGS, exec_target, IMAGE_NS),
     k3d_import('%s/argoexec:latest' % IMAGE_NS),
 ])
 local_resource('argoexec-image', cmd=exec_cmd, deps=exec_src, labels=['images'])

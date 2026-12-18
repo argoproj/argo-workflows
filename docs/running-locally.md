@@ -92,8 +92,11 @@ kubectl create -f examples/hello-world.yaml
 ### Inner loop
 
 When you edit Go source, Tilt recompiles the affected binary on the host, rebuilds its (small) image and recreates the
-pod — typically around ten seconds. UI edits hot-reload via webpack. There is no separate build step to run, and you do
-not need to build the executor image by hand (`make argoexec-image`) — Tilt builds and imports it for you.
+pod — typically around ten seconds.
+Tilt cross-compiles these binaries for Linux on the Docker daemon's architecture, so this also works on macOS.
+`./dist/argo` stays a host binary for the CLI and the E2E tests; the in-cluster server uses `./dist/argo-linux-<arch>`.
+UI edits hot-reload via webpack.
+There is no separate build step to run, and you do not need to build the executor image by hand (`make argoexec-image`) — Tilt builds and imports it for you.
 
 !!! Note "Error `expected 'package', found signal_darwin`"
     You may see this error if symlinks are not configured for your `git` installation.
