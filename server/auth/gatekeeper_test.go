@@ -637,37 +637,46 @@ func TestServer_GetWFClient(t *testing.T) {
 		_, err = g.Context(x(logging.TestContext(t.Context()), "Bearer v2:whatever"))
 		require.EqualError(t, err, "rpc error: code = PermissionDenied desc = not allowed")
 	})
-	t.Run("SSO+RBAC, audit entry names the call and its target", func(t *testing.T) {
-		ssoIf := &ssomocks.Interface{}
-		ssoIf.On("Authorize", mock.Anything, mock.Anything).Return(&authTypes.Claims{Groups: []string{"my-group"}}, nil)
-		ssoIf.On("IsRBACEnabled").Return(true)
-		g, err := NewGatekeeper(Modes{SSO: true}, clients, &rest.Config{Username: "my-username"}, ssoIf, nil, clientForAuthorization, "my-ns", "my-ns", "my-ns", true, resourceCache, time.Minute)
-		require.NoError(t, err)
+	t.Run("SSO, audit entry names the call and its target", func(t *testing.T) {
 		tests := []struct {
-			name       string
-			method     string
-			req        any
-			wantFields logging.Fields
+			name        string
+			rbacEnabled bool
+			method      string
+			req         any
+			wantFields  logging.Fields
 		}{
 			{
-				name:       "stop names the workflow",
-				method:     "/workflow.WorkflowService/StopWorkflow",
-				req:        &workflowpkg.WorkflowStopRequest{Namespace: "user1-ns", Name: "my-wf"},
-				wantFields: logging.Fields{"serviceAccount": "my-sa", "grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"},
+				name:        "RBAC stop names the workflow",
+				rbacEnabled: true,
+				method:      "/workflow.WorkflowService/StopWorkflow",
+				req:         &workflowpkg.WorkflowStopRequest{Namespace: "user1-ns", Name: "my-wf"},
+				wantFields:  logging.Fields{"serviceAccount": "my-sa", "grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"},
 			},
 			{
-				name:       "submit names the template",
-				method:     "/workflow.WorkflowService/SubmitWorkflow",
-				req:        &workflowpkg.WorkflowSubmitRequest{Namespace: "user1-ns", ResourceKind: "WorkflowTemplate", ResourceName: "my-tmpl"},
-				wantFields: logging.Fields{"serviceAccount": "my-sa", "grpcMethod": "/workflow.WorkflowService/SubmitWorkflow", "namespace": "user1-ns", "resourceKind": "WorkflowTemplate", "resourceName": "my-tmpl"},
+				name:        "RBAC submit names the template",
+				rbacEnabled: true,
+				method:      "/workflow.WorkflowService/SubmitWorkflow",
+				req:         &workflowpkg.WorkflowSubmitRequest{Namespace: "user1-ns", ResourceKind: "WorkflowTemplate", ResourceName: "my-tmpl"},
+				wantFields:  logging.Fields{"serviceAccount": "my-sa", "grpcMethod": "/workflow.WorkflowService/SubmitWorkflow", "namespace": "user1-ns", "resourceKind": "WorkflowTemplate", "resourceName": "my-tmpl"},
+			},
+			{
+				name:       "default service account stop names the workflow",
+				method:     "/workflow.WorkflowService/StopWorkflow",
+				req:        &workflowpkg.WorkflowStopRequest{Namespace: "user1-ns", Name: "my-wf"},
+				wantFields: logging.Fields{"grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"},
 			},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
+				ssoIf := &ssomocks.Interface{}
+				ssoIf.On("Authorize", mock.Anything, mock.Anything).Return(&authTypes.Claims{Groups: []string{"my-group"}}, nil)
+				ssoIf.On("IsRBACEnabled").Return(tt.rbacEnabled)
+				g, err := NewGatekeeper(Modes{SSO: true}, clients, &rest.Config{Username: "my-username"}, ssoIf, nil, clientForAuthorization, "my-ns", "my-ns", "my-ns", true, resourceCache, time.Minute)
+				require.NoError(t, err)
 				hook := logging.NewTestHook()
 				ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.Text, hook))
 				ctx = grpc.NewContextWithServerTransportStream(x(ctx, "Bearer v2:whatever"), mockServerTransportStream{method: tt.method})
-				_, err := g.ContextWithRequest(ctx, tt.req)
+				_, err = g.ContextWithRequest(ctx, tt.req)
 				require.NoError(t, err)
 				entry := hook.LastEntry()
 				require.NotNil(t, entry)
