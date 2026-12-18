@@ -166,4 +166,19 @@ var (
 			return we.runAgentTask(ctx)
 		},
 	}
+
+	// ResourceContainerRole is a resource pod's main container: issue the
+	// request, wait for the resource's conditions, save its parameters.
+	// Its layout is unused: it runs no plan and reads none of main's files.
+	ResourceContainerRole = Role{
+		Name:   "resource-container",
+		Layout: LayoutLegacy,
+		StartSpan: func(we *WorkflowExecutor, ctx context.Context) (context.Context, trace.Span) {
+			return we.Tracing.StartRunResourceContainer(ctx, we.WorkflowName(), we.Namespace)
+		},
+		Run: func(ctx, bgCtx context.Context, we *WorkflowExecutor) error {
+			return we.runResourceContainer(ctx, bgCtx)
+		},
+		Finally: []Stage{finalizeResourceOutput},
+	}
 )

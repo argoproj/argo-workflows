@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Write a ProtoMessage() method for every message in a go-to-protobuf
-# generated.proto, as part of `make codegen`.
+# Write a ProtoMessage() method for every message in generated.proto, as part
+# of `make codegen`.
 #
-# The Argo Server API returns these types directly. Its top-level request and
-# response types need this method: the grpc-gateway code passes them to
-# gateway.MessageV2Of and gRPC's codec rejects anything else. Nested types are
-# encoded by their parent's Marshal() and don't need it, but every message gets
-# one to match the file go-to-protobuf v0.35 wrote. v0.36+ no longer writes it.
+# The Argo Server API sends these types as they are, and google.golang.org/protobuf
+# only accepts types that have this method: the grpc-gateway code passes them
+# to gateway.MessageV2Of, and the gRPC codec rejects anything else. Only the
+# types the API sends at the top level need it, since a parent's Marshal()
+# encodes the nested ones, but giving every message one keeps this simple.
 #
 # Usage: hack/gen-protomessage.sh <generated.proto> <output.go>
 set -euo pipefail

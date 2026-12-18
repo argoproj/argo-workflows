@@ -88,9 +88,10 @@ in
       echo "📥 Populating .go/src with dependency source code..."
 
       MODULES=(
-        "sigs.k8s.io/controller-tools@v0.18.0"
+        # renovate: datasource=go depName=sigs.k8s.io/controller-tools
+        "sigs.k8s.io/controller-tools@v0.23.0"
         # renovate: datasource=go depName=k8s.io/code-generator
-        "k8s.io/code-generator@v0.35.4"
+        "k8s.io/code-generator@v0.37.2"
         "k8s.io/kube-openapi@v0.0.0-20260821135717-be32def86098"
       )
 

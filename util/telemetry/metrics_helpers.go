@@ -378,8 +378,11 @@ func (m *Metrics) AddWorkersBusyCount(ctx context.Context, val int64, workerType
 }
 
 // RecordWorkflowCompletionRequeueDelay records a value to the workflow_completion_requeue_delay histogram
-func (m *Metrics) RecordWorkflowCompletionRequeueDelay(ctx context.Context, val float64) {
-	m.Record(ctx, InstrumentWorkflowCompletionRequeueDelay.Name(), val, Attributes{})
+func (m *Metrics) RecordWorkflowCompletionRequeueDelay(ctx context.Context, val float64, requeueTrigger string) {
+	attribs := Attributes{
+		{Name: AttribRequeueTrigger, Value: requeueTrigger},
+	}
+	m.Record(ctx, InstrumentWorkflowCompletionRequeueDelay.Name(), val, attribs)
 }
 
 // ObserveWorkflowCondition observes a value for the workflow_condition gauge
@@ -399,6 +402,16 @@ func (m *Metrics) ObserveWorkflowCondition(ctx context.Context, o metric.Observe
 // RecordWorkflowReconcileUtilization records a value to the workflow_reconcile_utilization histogram
 func (m *Metrics) RecordWorkflowReconcileUtilization(ctx context.Context, val float64) {
 	m.Record(ctx, InstrumentWorkflowReconcileUtilization.Name(), val, Attributes{})
+}
+
+// AddWorkflowactionsProcessedTotal adds a value to the workflowactions_processed_total counter
+func (m *Metrics) AddWorkflowactionsProcessedTotal(ctx context.Context, val int64, workflowActionType string, workflowActionOutcome string, workflowNamespace string) {
+	attribs := Attributes{
+		{Name: AttribWorkflowActionType, Value: workflowActionType},
+		{Name: AttribWorkflowActionOutcome, Value: workflowActionOutcome},
+		{Name: AttribWorkflowNamespace, Value: workflowNamespace},
+	}
+	m.AddInt(ctx, InstrumentWorkflowactionsProcessedTotal.Name(), val, attribs)
 }
 
 // RecordWorkflowtemplateRuntime records a value to the workflowtemplate_runtime histogram
