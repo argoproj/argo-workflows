@@ -85,16 +85,30 @@ describe('SubmitWorkflowPanel arbitrary parameters', () => {
         expect(submit).toHaveBeenCalledWith('WorkflowTemplate', 'example-template', 'argo', expect.objectContaining({parameters: ['report=second']}));
     });
 
+    it.each(['bad name', 'foo.bar', 'report=other', 'café'])('blocks submission of the invalid parameter name "%s"', name => {
+        const {submit} = renderPanel();
+        const button = screen.getByRole('button', {name: 'Submit'});
+        addParameter(name, 'a=b');
+        expect(button).toBeDisabled();
+        expect(screen.getByRole('alert')).toHaveTextContent(name);
+        fireEvent.click(button);
+        expect(submit).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('button', {name: `Remove ${name}`}));
+        addParameter('a-B_9', 'a=b');
+        fireEvent.click(button);
+        expect(submit).toHaveBeenCalledWith('WorkflowTemplate', 'example-template', 'argo', expect.objectContaining({parameters: ['a-B_9=a=b']}));
+    });
+
     it('rejects ambiguous parameter assignments, including after an entrypoint change', () => {
         const {submit} = renderPanel([{name: 'project', default: 'initial'}], [{name: 'main', inputs: {parameters: [{name: 'format', default: 'csv'}]}}]);
         const button = screen.getByRole('button', {name: 'Submit'});
-        for (const name of ['project', 'report=other']) {
-            addParameter(name, 'ambiguous');
-            expect(screen.getByRole('alert')).toBeInTheDocument();
-            expect(button).toBeDisabled();
-            fireEvent.click(screen.getByRole('button', {name: `Remove ${name}`}));
-            expect(button).toBeEnabled();
-        }
+        addParameter('project', 'ambiguous');
+        expect(screen.getByRole('alert')).toHaveTextContent('already declared');
+        expect(button).toBeDisabled();
+        fireEvent.click(screen.getByRole('button', {name: 'Remove project'}));
+        expect(button).toBeEnabled();
+
         addParameter('format', 'json');
         expect(button).toBeEnabled();
         fireEvent.click(document.querySelector('.select__value') as HTMLElement);
