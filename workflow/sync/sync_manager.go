@@ -850,11 +850,7 @@ func (sm *Manager) ReleaseAll(ctx context.Context, wf *wfv1.Workflow) bool {
 	return true
 }
 
-// ReleaseEndedNodes releases the template-level locks held by nodes of wf
-// that have ended and whose task results have arrived. The operator releases
-// such a lock when it re-enters the node, but it does not re-enter nodes below
-// a fulfilled DAG or steps node, and a shutdown fails a DAG while its pods
-// still run.
+// ReleaseEndedNodes releases the template-level locks of the nodes of wf that have ended and whose task results have arrived.
 func (sm *Manager) ReleaseEndedNodes(ctx context.Context, wf *wfv1.Workflow) {
 	if wf.Status.Synchronization == nil {
 		return

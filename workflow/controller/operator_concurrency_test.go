@@ -1364,11 +1364,9 @@ spec:
 	assert.Equal(t, "Pod failed", node.Message, "still, on the next reconcile")
 }
 
-// TestStoppedWorkflowReleasesLockWhenPodEnds checks that a template-level lock
-// held by a retried pod below a DAG is released when its pod ends after a
-// Stop, while the exit handler still runs. The Stop fails every DAG at once,
-// before the stopped pod's task result arrives, so the operator never
-// re-enters the pod's node to release its lock.
+const dagWfWithRetriedTmplSemaphore = "@testdata/operator_concurrency/dag-wf-with-retried-tmpl-semaphore.yaml"
+
+// TestStoppedWorkflowReleasesLockWhenPodEnds checks that a stopped pod below a DAG releases its lock before the exit handler ends.
 func TestStoppedWorkflowReleasesLockWhenPodEnds(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	cancel, controller := newController(ctx)
@@ -1378,29 +1376,7 @@ func TestStoppedWorkflowReleasesLockWhenPodEnds(t *testing.T) {
 	wfv1.MustUnmarshal(configMap, &cm)
 	_, err := controller.kubeclientset.CoreV1().ConfigMaps("default").Create(ctx, &cm, metav1.CreateOptions{})
 	require.NoError(t, err)
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: stopped-holder
-  namespace: default
-spec:
-  entrypoint: main
-  onExit: exit
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - {name: build, template: build}
-  - name: build
-    retryStrategy: {limit: 2}
-    synchronization:
-      semaphores:
-      - configMapKeyRef: {name: my-config, key: template}
-    container: {image: busybox, command: [sleep, "600"]}
-  - name: exit
-    container: {image: busybox, command: ["true"]}
-`)
+	wf := wfv1.MustUnmarshalWorkflow(dagWfWithRetriedTmplSemaphore)
 	wf, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
 	require.NoError(t, err)
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
@@ -1437,10 +1413,11 @@ spec:
 	assert.Empty(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, "the ended pod releases the semaphore before the exit handler ends")
 }
 
-// TestStoppedStepsFanOutReleasesSemaphore runs the steps fan-out of #10844
-// with an exit handler: 20 siblings share a template-level semaphore with a
-// limit of 3. After a Stop, the pods of the 3 holders end while the exit
-// handler pod is Pending, and another workflow then takes the semaphore.
+const stepsFanOutWfWithTmplSemaphore = "@testdata/operator_concurrency/steps-fan-out-wf-with-tmpl-semaphore.yaml"
+
+const bareWfWithTmplSemaphore = "@testdata/operator_concurrency/bare-wf-with-tmpl-semaphore.yaml"
+
+// TestStoppedStepsFanOutReleasesSemaphore checks that the holders of a stopped steps fan-out (#10844) release the semaphore before the exit handler ends.
 func TestStoppedStepsFanOutReleasesSemaphore(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	cancel, controller := newController(ctx, func(c *WorkflowController) {
@@ -1455,55 +1432,7 @@ func TestStoppedStepsFanOutReleasesSemaphore(t *testing.T) {
 		Data:       map[string]string{"test-scale": "3"},
 	}, metav1.CreateOptions{})
 	require.NoError(t, err)
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: stopped-fan-out
-  namespace: default
-spec:
-  entrypoint: entrypoint
-  onExit: exit
-  templates:
-  - name: entrypoint
-    steps:
-    - - name: create-ids
-        template: create-ids
-    - - name: process-one
-        template: process-one
-        arguments:
-          parameters:
-          - {name: id, value: '{{item}}'}
-        withParam: '{{steps.create-ids.outputs.result}}'
-  - name: process-one
-    inputs:
-      parameters:
-      - name: id
-    steps:
-    - - name: process-one-step-1
-        template: process-one-step-1
-        arguments:
-          parameters:
-          - {name: id, value: '{{inputs.parameters.id}}'}
-  - name: create-ids
-    script:
-      image: python:alpine
-      command: [python]
-      source: print(list(range(1, 21)))
-  - name: process-one-step-1
-    inputs:
-      parameters:
-      - name: id
-    synchronization:
-      semaphores:
-      - configMapKeyRef: {name: scale-config, key: test-scale}
-    script:
-      image: python:alpine
-      command: [python]
-      source: import time; time.sleep(60)
-  - name: exit
-    container: {image: busybox, command: ["true"]}
-`)
+	wf := wfv1.MustUnmarshalWorkflow(stepsFanOutWfWithTmplSemaphore)
 	wf, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
 	require.NoError(t, err)
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
@@ -1556,21 +1485,7 @@ spec:
 	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 	assert.Empty(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, "the ended pods release the semaphore before the exit handler ends")
 
-	other := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: other
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    synchronization:
-      semaphores:
-      - configMapKeyRef: {name: scale-config, key: test-scale}
-    container: {image: busybox}
-`)
+	other := wfv1.MustUnmarshalWorkflow(bareWfWithTmplSemaphore)
 	other, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(other.Namespace).Create(ctx, other, metav1.CreateOptions{})
 	require.NoError(t, err)
 	woc = newWorkflowOperationCtx(ctx, other, controller)
@@ -1580,8 +1495,7 @@ spec:
 	assert.Equal(t, []string{"default/other/other"}, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, "another workflow takes the semaphore")
 }
 
-// completeTaskResult marks the task result of nodeID as complete, as the wait
-// container does once it has saved the outputs.
+// completeTaskResult marks the task result of nodeID complete, as the wait container does after it saves the outputs.
 func completeTaskResult(ctx context.Context, t *testing.T, controller *WorkflowController, nodeID string) {
 	t.Helper()
 	result, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults("default").Get(ctx, nodeID, metav1.GetOptions{})
