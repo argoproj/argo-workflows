@@ -43,7 +43,7 @@
             # renovate: datasource=go depName=google.golang.org/grpc/cmd/protoc-gen-go-grpc
             protocGenGoGrpc = "1.6.2";
             # renovate: datasource=go depName=github.com/grpc-ecosystem/grpc-gateway/v2
-            grpcGateway = "2.34.0";
+            grpcGateway = "2.35.0";
             kubeOpenapi = "0.0.0-20260821135717-be32def86098";
             goSwagger = "0.33.1";
             goimports = "0.35.0";
