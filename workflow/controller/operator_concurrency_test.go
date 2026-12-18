@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/record"
 
 	argoErr "github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -1421,12 +1424,7 @@ spec:
 		}
 		return apiv1.PodPending
 	})
-	result, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults("default").Get(ctx, pod.ID, metav1.GetOptions{})
-	require.NoError(t, err)
-	result.Labels[common.LabelKeyReportOutputsCompleted] = "true"
-	_, err = controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults("default").Update(ctx, result, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	require.NoError(t, controller.taskResultInformer.GetIndexer().Update(result))
+	completeTaskResult(ctx, t, controller, pod.ID)
 	for range 2 {
 		woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
 		woc.operate(ctx)
@@ -1437,4 +1435,159 @@ spec:
 	require.Equal(t, wfv1.NodePending, exit.Phase)
 	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 	assert.Empty(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, "the ended pod releases the semaphore before the exit handler ends")
+}
+
+// TestStoppedStepsFanOutReleasesSemaphore runs the steps fan-out of #10844
+// with an exit handler: 20 siblings share a template-level semaphore with a
+// limit of 3. After a Stop, the pods of the 3 holders end while the exit
+// handler pod is Pending, and another workflow then takes the semaphore.
+func TestStoppedStepsFanOutReleasesSemaphore(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, func(c *WorkflowController) {
+		// Drop events: the node events of 20 siblings fill the fake
+		// recorder's 64-event buffer and block the reconcile.
+		c.eventRecorderManager = &testEventRecorderManager{eventRecorder: &record.FakeRecorder{}}
+	})
+	defer cancel()
+	controller.syncManager, _ = sync.NewLockManager(ctx, controller.kubeclientset, controller.namespace, nil, getSyncLimitFunc(ctx, controller.kubeclientset), func(string) {}, workflowExistenceFunc, false)
+	_, err := controller.kubeclientset.CoreV1().ConfigMaps("default").Create(ctx, &apiv1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "scale-config"},
+		Data:       map[string]string{"test-scale": "3"},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: stopped-fan-out
+  namespace: default
+spec:
+  entrypoint: entrypoint
+  onExit: exit
+  templates:
+  - name: entrypoint
+    steps:
+    - - name: create-ids
+        template: create-ids
+    - - name: process-one
+        template: process-one
+        arguments:
+          parameters:
+          - {name: id, value: '{{item}}'}
+        withParam: '{{steps.create-ids.outputs.result}}'
+  - name: process-one
+    inputs:
+      parameters:
+      - name: id
+    steps:
+    - - name: process-one-step-1
+        template: process-one-step-1
+        arguments:
+          parameters:
+          - {name: id, value: '{{inputs.parameters.id}}'}
+  - name: create-ids
+    script:
+      image: python:alpine
+      command: [python]
+      source: print(list(range(1, 21)))
+  - name: process-one-step-1
+    inputs:
+      parameters:
+      - name: id
+    synchronization:
+      semaphores:
+      - configMapKeyRef: {name: scale-config, key: test-scale}
+    script:
+      image: python:alpine
+      command: [python]
+      source: import time; time.sleep(60)
+  - name: exit
+    container: {image: busybox, command: ["true"]}
+`)
+	wf, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
+	require.NoError(t, err)
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	ids := "[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]"
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded, withOutputs(ctx, wfv1.Outputs{Result: &ids}))
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	holders := slices.Clone(woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders)
+	require.Len(t, holders, 3, "3 siblings hold the semaphore, the others wait")
+
+	isStep := func(node *wfv1.NodeStatus) bool { return node.TemplateName == "process-one-step-1" }
+	setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if isStep(node) {
+			return apiv1.PodRunning
+		}
+		return ""
+	})
+	for _, holder := range holders {
+		injectPlaceholderTaskResult(ctx, t, woc, path.Base(holder))
+	}
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+
+	woc.wf.Spec.Shutdown = wfv1.ShutdownStrategyStop
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	require.Len(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, 3, "the stopped pods still save their outputs")
+
+	setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if isStep(node) {
+			return apiv1.PodFailed
+		}
+		if node.TemplateName == "exit" {
+			return apiv1.PodPending
+		}
+		return ""
+	})
+	for _, holder := range holders {
+		completeTaskResult(ctx, t, controller, path.Base(holder))
+	}
+	for range 2 {
+		woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+		woc.operate(ctx)
+	}
+
+	exit, err := woc.wf.GetNodeByName("stopped-fan-out.onExit")
+	require.NoError(t, err)
+	require.Equal(t, wfv1.NodePending, exit.Phase)
+	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+	assert.Empty(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, "the ended pods release the semaphore before the exit handler ends")
+
+	other := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: other
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    synchronization:
+      semaphores:
+      - configMapKeyRef: {name: scale-config, key: test-scale}
+    container: {image: busybox}
+`)
+	other, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(other.Namespace).Create(ctx, other, metav1.CreateOptions{})
+	require.NoError(t, err)
+	woc = newWorkflowOperationCtx(ctx, other, controller)
+	woc.operate(ctx)
+	require.NotNil(t, woc.wf.Status.Synchronization)
+	require.Len(t, woc.wf.Status.Synchronization.Semaphore.Holding, 1)
+	assert.Equal(t, []string{"default/other/other"}, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, "another workflow takes the semaphore")
+}
+
+// completeTaskResult marks the task result of nodeID as complete, as the wait
+// container does once it has saved the outputs.
+func completeTaskResult(ctx context.Context, t *testing.T, controller *WorkflowController, nodeID string) {
+	t.Helper()
+	result, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults("default").Get(ctx, nodeID, metav1.GetOptions{})
+	require.NoError(t, err)
+	result.Labels[common.LabelKeyReportOutputsCompleted] = "true"
+	_, err = controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults("default").Update(ctx, result, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, controller.taskResultInformer.GetIndexer().Update(result))
 }
