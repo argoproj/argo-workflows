@@ -2,6 +2,7 @@ import {mkdirSync, writeFileSync} from 'fs';
 
 import {majorMinor} from '../src/modals/version';
 import {BASE_URL, bearer} from './fixtures/auth';
+import {clearCoverage} from './fixtures/coverage';
 import {AUTH_DIR, STORAGE_STATE} from './paths';
 
 // Seeding modal/version needs the *actual* server version so it matches what the
@@ -41,6 +42,7 @@ async function serverVersion(): Promise<string> {
 // discards a stored value whose type differs from the `null` default. login.spec.ts
 // opts out of this state to cover login itself.
 export default async function globalSetup(): Promise<void> {
+    clearCoverage();
     const url = new URL(BASE_URL);
     const version = await serverVersion();
     const state = {

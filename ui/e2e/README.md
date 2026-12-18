@@ -134,7 +134,7 @@ esbuild). With `E2E_UI_COVERAGE_DIR` set, the `page` fixture collects the
 counters before each `page.goto` and `page.reload`, since a full page load
 starts them again, and at the end of each test. Each worker writes its merged
 coverage to that directory, and `global-teardown.ts` turns it into
-`lcov.info`. To measure it locally:
+`lcov.info`. `global-setup.ts` first removes an earlier run's files from it. To measure it locally:
 
 ```bash
 ARGO_UI_COVERAGE=true make start AUTH_MODE=client   # Tilt's dev server inherits it
