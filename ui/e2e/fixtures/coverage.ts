@@ -1,5 +1,5 @@
 import {randomUUID} from 'crypto';
-import {mkdirSync, writeFileSync} from 'fs';
+import {existsSync, mkdirSync, readdirSync, rmSync, writeFileSync} from 'fs';
 import {join} from 'path';
 import type {Page} from '@playwright/test';
 import {CoverageMapData, createCoverageMap} from 'istanbul-lib-coverage';
@@ -12,8 +12,31 @@ import {CoverageMapData, createCoverageMap} from 'istanbul-lib-coverage';
 const dir = process.env.E2E_UI_COVERAGE_DIR;
 const workerCoverage = createCoverageMap({});
 
+// collect takes the page's counters and sets them back to zero, so a later
+// collection from the same document, such as after a navigation that failed,
+// doesn't count them again.
 async function collect(page: Page) {
-    const coverage = await page.evaluate(() => (window as unknown as {__coverage__?: CoverageMapData}).__coverage__).catch(() => undefined);
+    const coverage = await page
+        .evaluate(() => {
+            const counters = (window as unknown as {__coverage__?: CoverageMapData}).__coverage__;
+            if (!counters) {
+                return undefined;
+            }
+            const taken: CoverageMapData = JSON.parse(JSON.stringify(counters));
+            for (const file of Object.values(counters)) {
+                for (const key of Object.keys(file.s)) {
+                    file.s[key] = 0;
+                }
+                for (const key of Object.keys(file.f)) {
+                    file.f[key] = 0;
+                }
+                for (const branch of Object.values(file.b)) {
+                    branch.fill(0);
+                }
+            }
+            return taken;
+        })
+        .catch(() => undefined);
     if (coverage) {
         workerCoverage.merge(coverage);
     }
@@ -36,6 +59,17 @@ export function trackCoverage(page: Page): () => Promise<void> {
         return reload(...args);
     };
     return () => collect(page);
+}
+
+// clearCoverage removes an earlier run's files from the coverage directory, so the
+// report only has this run's coverage. global-setup calls it before any worker starts.
+export function clearCoverage() {
+    if (!dir || !existsSync(dir)) {
+        return;
+    }
+    for (const file of readdirSync(dir).filter(f => f.endsWith('.json') || f === 'lcov.info')) {
+        rmSync(join(dir, file));
+    }
 }
 
 export function writeWorkerCoverage() {

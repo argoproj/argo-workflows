@@ -149,8 +149,8 @@ const config = {
 };
 
 // ARGO_UI_COVERAGE=true adds Istanbul coverage counters to the app, for measuring
-// the Playwright e2e tests' coverage (see e2e/README.md).
-if (process.env.ARGO_UI_COVERAGE === 'true') {
+// the Playwright e2e tests' coverage (see e2e/README.md). Never in a production build.
+if (process.env.ARGO_UI_COVERAGE === 'true' && !isProd) {
     // The instrumented code uses syntax esbuild can't lower to the tsconfig target;
     // this build only runs in the e2e tests' Chromium, so don't lower it as far.
     config.module.rules.find(rule => rule.loader === 'esbuild-loader').options = {target: 'es2020'};
