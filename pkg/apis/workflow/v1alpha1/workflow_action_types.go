@@ -13,6 +13,7 @@ const (
 	ActionTypeResume    WorkflowActionType = "Resume"
 	ActionTypeStop      WorkflowActionType = "Stop"
 	ActionTypeTerminate WorkflowActionType = "Terminate"
+	ActionTypeSet       WorkflowActionType = "Set"
 )
 
 // WorkflowActionPhase is the lifecycle phase of a WorkflowAction
@@ -61,16 +62,20 @@ type WorkflowActionRef struct {
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable"
 // +kubebuilder:validation:XValidation:rule="!has(self.resume) || self.action == 'Resume'",message="resume parameters require action: Resume"
 // +kubebuilder:validation:XValidation:rule="!has(self.stop) || self.action == 'Stop'",message="stop parameters require action: Stop"
+// +kubebuilder:validation:XValidation:rule="!has(self.set) || self.action == 'Set'",message="set parameters require action: Set"
+// +kubebuilder:validation:XValidation:rule="self.action != 'Set' || has(self.set)",message="action: Set requires set parameters"
 type WorkflowActionSpec struct {
 	// WorkflowRef is the target Workflow
 	WorkflowRef WorkflowActionRef `json:"workflowRef" protobuf:"bytes,1,opt,name=workflowRef"`
 	// Action to perform on the target
-	// +kubebuilder:validation:Enum=Suspend;Resume;Stop;Terminate
+	// +kubebuilder:validation:Enum=Suspend;Resume;Stop;Terminate;Set
 	Action WorkflowActionType `json:"action" protobuf:"bytes,2,opt,name=action,casttype=WorkflowActionType"`
 	// Resume parameters, only for action: Resume
 	Resume *ResumeAction `json:"resume,omitempty" protobuf:"bytes,3,opt,name=resume"`
 	// Stop parameters, only for action: Stop
 	Stop *StopAction `json:"stop,omitempty" protobuf:"bytes,4,opt,name=stop"`
+	// Set parameters, required for action: Set
+	Set *SetAction `json:"set,omitempty" protobuf:"bytes,5,opt,name=set"`
 }
 
 // ResumeAction parameterizes a Resume action
@@ -90,6 +95,23 @@ type StopAction struct {
 	Message string `json:"message,omitempty" protobuf:"bytes,1,opt,name=message"`
 	// NodeFieldSelector selects suspended nodes to fail instead of stopping the whole workflow
 	NodeFieldSelector string `json:"nodeFieldSelector,omitempty" protobuf:"bytes,2,opt,name=nodeFieldSelector"`
+}
+
+// SetAction parameterizes a Set action, which sets the phase, message or supplied output
+// parameters of the active suspend nodes selected by nodeFieldSelector. Without a phase the nodes
+// stay suspended, so outputs and a message can be set ahead of a later Resume.
+// +kubebuilder:validation:XValidation:rule="has(self.phase) || (has(self.message) && size(self.message) > 0) || (has(self.outputParameters) && size(self.outputParameters) > 0)",message="set requires at least one of phase, message or outputParameters"
+type SetAction struct {
+	// NodeFieldSelector selects the suspend nodes to set
+	// +kubebuilder:validation:MinLength=1
+	NodeFieldSelector string `json:"nodeFieldSelector" protobuf:"bytes,1,opt,name=nodeFieldSelector"`
+	// Phase to set the selected nodes to. Empty leaves them suspended.
+	// +kubebuilder:validation:Enum=Succeeded;Failed;Error
+	Phase NodePhase `json:"phase,omitempty" protobuf:"bytes,2,opt,name=phase,casttype=NodePhase"`
+	// Message to set on the selected nodes
+	Message string `json:"message,omitempty" protobuf:"bytes,3,opt,name=message"`
+	// OutputParameters sets supplied (valueFrom.supplied) output parameters of the selected nodes
+	OutputParameters map[string]string `json:"outputParameters,omitempty" protobuf:"bytes,4,rep,name=outputParameters"`
 }
 
 // WorkflowActionStatus is the observed outcome of the action
