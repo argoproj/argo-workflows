@@ -187,6 +187,8 @@ func TestRecheckHeldPod(t *testing.T) {
 		{name: "finished pod deleted 11m ago, controller started 9m ago", workflow: testWorkflow(nil), pod: deletingPod(apiv1.PodSucceeded, time.Now().Add(-11*time.Minute)), startedAgo: 9 * time.Minute},
 		{name: "pod failed by PodGC with wait running, deleted 1m ago", workflow: testWorkflow(nil), pod: withRunningContainer(common.WaitContainerName, deletingPod(apiv1.PodFailed, time.Now().Add(-time.Minute)))},
 		{name: "pod failed by PodGC with wait running, deleted 3m ago", workflow: testWorkflow(nil), pod: withRunningContainer(common.WaitContainerName, deletingPod(apiv1.PodFailed, time.Now().Add(-3*time.Minute))), released: true},
+		{name: "pod failed by PodGC with only main running, deleted 1m ago", workflow: testWorkflow(nil), pod: withRunningContainer(common.MainContainerName, deletingPod(apiv1.PodFailed, time.Now().Add(-time.Minute)))},
+		{name: "pod failed by PodGC with only main running, deleted 3m ago", workflow: testWorkflow(nil), pod: withRunningContainer(common.MainContainerName, deletingPod(apiv1.PodFailed, time.Now().Add(-3*time.Minute))), released: true},
 		{name: "pod failed by PodGC with supervisor running, deleted 1m ago", workflow: testWorkflow(nil), pod: withRunningContainer(common.SupervisorContainerName, deletingPod(apiv1.PodFailed, time.Now().Add(-time.Minute)))},
 		{name: "pod failed by PodGC with supervisor running, deleted 3m ago", workflow: testWorkflow(nil), pod: withRunningContainer(common.SupervisorContainerName, deletingPod(apiv1.PodFailed, time.Now().Add(-3*time.Minute))), released: true},
 		{name: "running pod deleted 1m ago", workflow: testWorkflow(nil), pod: deletingPod(apiv1.PodRunning, time.Now().Add(-time.Minute))},
@@ -214,6 +216,37 @@ func TestRecheckHeldPod(t *testing.T) {
 				assert.Contains(t, pod.Finalizers, common.FinalizerPodStatus)
 				assertRecheckScheduled(t, c, before)
 			}
+		})
+	}
+}
+
+func TestKubeletFinishedFailedPod(t *testing.T) {
+	running := apiv1.ContainerState{Running: &apiv1.ContainerStateRunning{}}
+	terminated := apiv1.ContainerState{Terminated: &apiv1.ContainerStateTerminated{}}
+	for _, tt := range []struct {
+		name     string
+		statuses []apiv1.ContainerStatus
+	}{
+		{"main never started", []apiv1.ContainerStatus{
+			{Name: common.MainContainerName, State: apiv1.ContainerState{Waiting: &apiv1.ContainerStateWaiting{}}},
+		}},
+		{"sidecar still running", []apiv1.ContainerStatus{
+			{Name: common.MainContainerName, State: terminated},
+			{Name: "sidecar", State: running},
+		}},
+		{"wait finished", []apiv1.ContainerStatus{
+			{Name: common.MainContainerName, State: running},
+			{Name: common.WaitContainerName, State: terminated},
+		}},
+		{"supervisor finished", []apiv1.ContainerStatus{
+			{Name: common.SupervisorContainerName, State: terminated},
+			{Name: common.MainContainerName, State: running},
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pod := deletingPod(apiv1.PodFailed, time.Now())
+			pod.Status.ContainerStatuses = tt.statuses
+			assert.True(t, kubeletFinished(pod))
 		})
 	}
 }

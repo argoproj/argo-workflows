@@ -223,12 +223,19 @@ func kubeletFinished(pod *apiv1.Pod) bool {
 	case apiv1.PodSucceeded:
 		return true
 	case apiv1.PodFailed:
+		hasAux, mainRunning := false, false
 		for _, c := range pod.Status.ContainerStatuses {
-			if (c.Name == common.WaitContainerName || c.Name == common.SupervisorContainerName) && c.State.Terminated == nil {
-				return false
+			if common.IsArgoAuxilliary(c.Name) {
+				hasAux = true
+				if c.State.Terminated == nil {
+					return false
+				}
+			} else if c.Name == common.MainContainerName {
+				mainRunning = c.State.Running != nil
 			}
 		}
-		return true
+		// Data and some resource templates run argoexec in main without an auxiliary container.
+		return hasAux || !mainRunning
 	}
 	return false
 }
