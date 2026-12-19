@@ -42,6 +42,11 @@ describe('reducer', () => {
         });
     });
 
+    test.each(['', 'null'])('preserves a cleared draft or explicit null when switching formats (%p)', text => {
+        const edited = reducer<unknown>(testState, setObjectActionCreator<unknown>(text));
+        expect(reducer(edited, {type: 'setLang', payload: 'json'}).serialization).toBe(text);
+    });
+
     test('setLang edited', () => {
         const newState = reducer(
             {
