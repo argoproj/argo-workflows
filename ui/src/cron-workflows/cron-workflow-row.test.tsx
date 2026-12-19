@@ -5,14 +5,14 @@ import {MemoryRouter} from 'react-router-dom';
 import {Condition, CronWorkflow} from '../shared/models';
 import {CronWorkflowRow} from './cron-workflow-row';
 
-function workflow(conditions?: Condition[], suspend = false): CronWorkflow {
+function workflow(conditions?: Condition[], suspend = false, schedules = ['0 * * * *']): CronWorkflow {
     return {
         metadata: {
             name: 'my-cron-workflow',
             namespace: 'default'
         },
         spec: {
-            schedules: ['0 * * * *'],
+            schedules,
             suspend,
             workflowSpec: {}
         },
@@ -35,6 +35,18 @@ function renderRow(cronWorkflow: CronWorkflow) {
 }
 
 describe('CronWorkflowRow', () => {
+    let consoleError: jest.SpyInstance;
+
+    beforeEach(() => {
+        consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        const keyWarnings = consoleError.mock.calls.filter(args => args.some((arg: unknown) => typeof arg === 'string' && arg.includes('unique "key"')));
+        consoleError.mockRestore();
+        expect(keyWarnings).toHaveLength(0);
+    });
+
     it('shows an error icon and condition message for an error condition', () => {
         const {container} = renderRow(
             workflow([
@@ -63,5 +75,12 @@ describe('CronWorkflowRow', () => {
 
         expect(container.querySelector('.fa-pause')).toBeInTheDocument();
         expect(container.querySelector('.status-icon--error')).not.toBeInTheDocument();
+    });
+
+    it('renders each schedule with a unique key', () => {
+        const {container} = renderRow(workflow(undefined, false, ['0 * * * *', '0 12 * * *']));
+
+        expect(container.textContent).toContain('0 * * * *');
+        expect(container.textContent).toContain('0 12 * * *');
     });
 });
