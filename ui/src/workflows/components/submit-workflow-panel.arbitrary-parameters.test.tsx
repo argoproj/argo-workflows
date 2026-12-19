@@ -8,7 +8,13 @@ import {Parameter, Template} from '../../shared/models';
 import {services} from '../../shared/services';
 import {SubmitWorkflowPanel} from './submit-workflow-panel';
 
-function renderPanel(workflowParameters: Parameter[] = [], templates: Template[] = [], kind: 'ClusterWorkflowTemplate' | 'WorkflowTemplate' = 'WorkflowTemplate', search = '') {
+function renderPanel(
+    workflowParameters: Parameter[] = [],
+    templates: Template[] = [],
+    kind: 'ClusterWorkflowTemplate' | 'WorkflowTemplate' = 'WorkflowTemplate',
+    search = '',
+    entrypoint = ''
+) {
     const navigation = {goto: jest.fn()};
     const submit = jest.spyOn(services.workflows, 'submit').mockResolvedValue({metadata: {namespace: 'argo', name: 'submitted-workflow'}} as any);
 
@@ -18,7 +24,7 @@ function renderPanel(workflowParameters: Parameter[] = [], templates: Template[]
                 kind={kind}
                 namespace='argo'
                 name='example-template'
-                entrypoint=''
+                entrypoint={entrypoint}
                 templates={templates}
                 workflowParameters={workflowParameters}
                 history={createMemoryHistory({initialEntries: ['/' + search]})}
@@ -132,6 +138,72 @@ describe('SubmitWorkflowPanel arbitrary parameters', () => {
         expect(submit).not.toHaveBeenCalled();
         fireEvent.click(screen.getByRole('button', {name: 'Remove format'}));
         expect(button).toBeEnabled();
+    });
+
+    const main: Template = {
+        name: 'main',
+        inputs: {
+            parameters: [
+                {name: 'format', default: 'csv'},
+                {name: 'size', default: 'small'}
+            ]
+        }
+    };
+
+    for (const kind of ['WorkflowTemplate', 'ClusterWorkflowTemplate'] as const) {
+        it.each(['', '?entrypoint=main', '?entrypoint=missing'])('blocks duplicate inputs on opening ' + kind + ' with "%s"', search => {
+            const {submit} = renderPanel([], [main], kind, search, 'main');
+            const button = screen.getByRole('button', {name: 'Submit'});
+            addParameter('format', 'json');
+            expect(button).toBeDisabled();
+            expect(screen.getByRole('alert')).toHaveTextContent('already declared');
+            fireEvent.click(screen.getByRole('button', {name: 'Remove format'}));
+            fireEvent.change(screen.getByDisplayValue('csv'), {target: {value: 'json'}});
+            fireEvent.click(button);
+            const parameters = search === '?entrypoint=main' ? ['format=json', 'size=small'] : ['format=json'];
+            expect(submit).toHaveBeenCalledWith(kind, 'example-template', 'argo', expect.objectContaining({entryPoint: 'main', parameters}));
+        });
+    }
+
+    it('leaves untouched inputs of the default entrypoint to the server', () => {
+        const {submit} = renderPanel([], [main], 'WorkflowTemplate', '', 'main');
+        addParameter('custom', 'test');
+        fireEvent.click(screen.getByRole('button', {name: 'Submit'}));
+        expect(submit).toHaveBeenCalledWith('WorkflowTemplate', 'example-template', 'argo', expect.objectContaining({parameters: ['custom=test']}));
+    });
+
+    it('allows clearing a default input without overriding workflow arguments', () => {
+        const {submit} = renderPanel([{name: 'size', value: 'large'}], [main], 'WorkflowTemplate', '', 'main');
+        expect(screen.queryByDisplayValue('small')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByDisplayValue('csv'), {target: {value: ''}});
+        fireEvent.click(screen.getByRole('button', {name: 'Submit'}));
+        expect(submit).toHaveBeenCalledWith('WorkflowTemplate', 'example-template', 'argo', expect.objectContaining({parameters: ['size=large', 'format=']}));
+    });
+
+    it('uses the newly selected inputs without duplicating workflow arguments', () => {
+        const other = {...main, name: 'other'};
+        const {submit} = renderPanel([{name: 'size', value: 'large'}], [main, other], 'WorkflowTemplate', '', 'main');
+        fireEvent.click(document.querySelector('.select__value') as HTMLElement);
+        fireEvent.click(screen.getByText('other'));
+        fireEvent.click(screen.getByRole('button', {name: 'Submit'}));
+        expect(submit).toHaveBeenCalledWith(
+            'WorkflowTemplate',
+            'example-template',
+            'argo',
+            expect.objectContaining({entryPoint: 'other', parameters: ['size=large', 'format=csv']})
+        );
+    });
+
+    it('restores implicit inputs when switching back to the default entrypoint', () => {
+        const {submit} = renderPanel([], [main, {name: 'other'}], 'WorkflowTemplate', '?entrypoint=other', 'main');
+        addParameter('format', 'json');
+        fireEvent.click(document.querySelector('.select__value') as HTMLElement);
+        fireEvent.click(screen.getByText('<default>'));
+        const button = screen.getByRole('button', {name: 'Submit'});
+        expect(button).toBeDisabled();
+        fireEvent.click(screen.getByRole('button', {name: 'Remove format'}));
+        fireEvent.click(button);
+        expect(submit).toHaveBeenCalledWith('WorkflowTemplate', 'example-template', 'argo', expect.objectContaining({entryPoint: null, parameters: []}));
     });
 
     it('adds an empty value once on Enter and resets the input', () => {
