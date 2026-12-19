@@ -7,7 +7,7 @@ Workflow Restrictions allow you to set requirements for all Workflows.
 
 ## Available Restrictions
 
-* `templateReferencing: Strict`: Only process Workflows using `workflowTemplateRef`. You can use this to require usage of WorkflowTemplates, disallowing arbitrary Workflow execution.
+* `templateReferencing: Strict`: Only process Workflows using `workflowTemplateRef`. You can use this to require usage of WorkflowTemplates, disallowing arbitrary Workflow execution. A running Workflow follows changes to its WorkflowTemplate, and errors if the WorkflowTemplate is deleted.
 * `templateReferencing: Secure`: Same as `Strict` _plus_ enforce that a referenced WorkflowTemplate hasn't changed between operations. If a running Workflow's underlying WorkflowTemplate changes, the Workflow will error out.
 
 ## Allowed Workflow Fields Under `templateReferencing`
@@ -35,6 +35,8 @@ The allow-listed fields are:
 * `artifactGC`
 
 All other fields on the submitted `Workflow` spec must be defined on the referenced `WorkflowTemplate` instead.
+
+A parameter in `arguments.parameters` may not set `valueFrom.configMapKeyRef` unless it names the same ConfigMap and key as the `WorkflowTemplate` does for that parameter.
 
 ### Extending the Allow-List
 

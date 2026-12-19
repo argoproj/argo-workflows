@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,9 +9,11 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 func TestWorkflowTemplateRef(t *testing.T) {
@@ -165,6 +168,153 @@ func TestWorkflowTemplateRefValueParamOverwrite(t *testing.T) {
 		assert.Equal(t, wf.Spec.Arguments.Parameters, woc.execWf.Spec.Arguments.Parameters)
 		assert.Equal(t, "config-properties", woc.execWf.Spec.Arguments.Parameters[0].ValueFrom.ConfigMapKeyRef.Name)
 		assert.Equal(t, "message", woc.execWf.Spec.Arguments.Parameters[0].ValueFrom.ConfigMapKeyRef.Key)
+	})
+}
+
+// Under Strict a submitter must not read a ConfigMap the
+// WorkflowTemplate does not give the parameter.
+func TestWorkflowTemplateRefConfigMapParamUnderStrict(t *testing.T) {
+	var cm apiv1.ConfigMap
+	wfv1.MustUnmarshal("@testdata/operator_workflow_template_ref/config-map-message.yaml", &cm)
+	run := func(t *testing.T, wf *wfv1.Workflow, wftmpl *wfv1.WorkflowTemplate, setup ...func(*WorkflowController)) *wfOperationCtx {
+		t.Helper()
+		ctx := logging.TestContext(t.Context())
+		cancel, controller := newController(ctx, wf, wftmpl)
+		t.Cleanup(cancel)
+		require.NoError(t, controller.typedConfigMapInformer.GetIndexer().Add(cm.DeepCopy()))
+		controller.Config.WorkflowRestrictions = &config.WorkflowRestrictions{TemplateReferencing: config.TemplateReferencingStrict}
+		for _, f := range setup {
+			f(controller)
+		}
+		woc := newWorkflowOperationCtx(ctx, wf, controller)
+		woc.operate(ctx)
+		return woc
+	}
+	cmTmpl := func() *wfv1.WorkflowTemplate {
+		wftmpl := wfv1.MustUnmarshalWorkflowTemplate("@testdata/operator_workflow_template_ref/wft-with-value-from-param.yaml")
+		wftmpl.Namespace = cm.Namespace
+		return wftmpl
+	}
+	valueWf := func() *wfv1.Workflow {
+		wf := wfv1.MustUnmarshalWorkflow("@testdata/operator_workflow_template_ref/wf-with-value-param-override.yaml")
+		wf.Namespace = cm.Namespace
+		return wf
+	}
+
+	t.Run("rejects submitter configMapKeyRef", func(t *testing.T) {
+		woc := run(t, wfv1.MustUnmarshalWorkflow("@testdata/operator_workflow_template_ref/wf-with-value-from-param-override.yaml"),
+			wfv1.MustUnmarshalWorkflowTemplate("@testdata/operator_workflow_template_ref/wft-with-value-parameter.yaml"))
+		assert.Equal(t, wfv1.WorkflowError, woc.wf.Status.Phase)
+		assert.Contains(t, woc.wf.Status.Message, "arguments.parameters [message]")
+		assert.NotEqual(t, "message from configmap", woc.globalParams()["workflow.parameters.message"])
+	})
+
+	t.Run("allows template configMapKeyRef", func(t *testing.T) {
+		wf := valueWf()
+		wf.Spec.Arguments = wfv1.Arguments{}
+		woc := run(t, wf, cmTmpl())
+		assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+		assert.Equal(t, "message from configmap", woc.globalParams()["workflow.parameters.message"])
+	})
+
+	t.Run("allows value override of template configMapKeyRef", func(t *testing.T) {
+		woc := run(t, valueWf(), cmTmpl())
+		assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+		assert.Equal(t, "configmap argument overwrite with argument", woc.globalParams()["workflow.parameters.message"])
+	})
+
+	t.Run("allows restating a defaults configMapKeyRef", func(t *testing.T) {
+		wf := valueWf()
+		wf.Spec.Arguments = wfv1.Arguments{Parameters: []wfv1.Parameter{{
+			Name: "fromdefault",
+			ValueFrom: &wfv1.ValueFrom{ConfigMapKeyRef: &apiv1.ConfigMapKeySelector{
+				LocalObjectReference: apiv1.LocalObjectReference{Name: cm.Name}, Key: "message",
+			}},
+		}}}
+		woc := run(t, wf, cmTmpl(), func(controller *WorkflowController) {
+			addNamespaceDefaults(t, controller, cm.Namespace, "my-defaults",
+				"spec:\n  arguments:\n    parameters:\n      - name: fromdefault\n        valueFrom:\n          configMapKeyRef:\n            name: "+cm.Name+"\n            key: message\n")
+		})
+		assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, woc.wf.Status.Message)
+		assert.Equal(t, "message from configmap", woc.globalParams()["workflow.parameters.fromdefault"])
+	})
+}
+
+// The Workflow CRD has no status subresource, so whoever can create or update a Workflow
+// can also write status.storedWorkflowSpec. Under templateReferencing the controller must
+// run what the WorkflowTemplate says, not that field.
+func TestWorkflowTemplateRefForgedStoredSpec(t *testing.T) {
+	wftmpl := wfv1.MustUnmarshalWorkflowTemplate("@testdata/workflow-template-submittable.yaml")
+	run := func(t *testing.T, mode config.TemplateReferencing, wf *wfv1.Workflow) (context.Context, *wfOperationCtx) {
+		t.Helper()
+		ctx := logging.TestContext(t.Context())
+		cancel, controller := newController(ctx, wf, wftmpl)
+		t.Cleanup(cancel)
+		controller.Config.WorkflowRestrictions = &config.WorkflowRestrictions{TemplateReferencing: mode}
+		woc := newWorkflowOperationCtx(ctx, wf, controller)
+		woc.operate(ctx)
+		return ctx, woc
+	}
+	forged := func() *wfv1.Workflow {
+		wf := wfv1.MustUnmarshalWorkflow("@testdata/workflow-template-ref.yaml")
+		wf.Status.StoredWorkflowSpec = &wfv1.WorkflowSpec{
+			Entrypoint:          "whalesay-template",
+			ServiceAccountName:  "forged",
+			WorkflowTemplateRef: wf.Spec.WorkflowTemplateRef,
+			Templates: []wfv1.Template{{
+				Name:      "whalesay-template",
+				Container: &apiv1.Container{Image: "forged", Command: []string{"sh"}},
+			}},
+		}
+		return wf
+	}
+	assertRunsTemplate := func(t *testing.T, ctx context.Context, woc *wfOperationCtx) {
+		t.Helper()
+		assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+		assert.Equal(t, wftmpl.Spec.Templates, woc.wf.Status.StoredWorkflowSpec.Templates)
+		assert.Empty(t, woc.wf.Status.StoredWorkflowSpec.ServiceAccountName)
+		pods, err := listPods(ctx, woc)
+		require.NoError(t, err)
+		require.Len(t, pods.Items, 1)
+		pod := pods.Items[0]
+		assert.NotEqual(t, "forged", pod.Spec.ServiceAccountName)
+		for _, c := range pod.Spec.Containers {
+			if c.Name == common.MainContainerName {
+				assert.Equal(t, "docker/whalesay", c.Image)
+			}
+		}
+	}
+
+	t.Run("Strict runs the template, not a submitted storedWorkflowSpec", func(t *testing.T) {
+		ctx, woc := run(t, config.TemplateReferencingStrict, forged())
+		assertRunsTemplate(t, ctx, woc)
+	})
+
+	t.Run("Secure runs the template when suspend makes the controller re-merge", func(t *testing.T) {
+		wf := forged()
+		suspend := false
+		wf.Spec.Suspend = &suspend
+		ctx, woc := run(t, config.TemplateReferencingSecure, wf)
+		assertRunsTemplate(t, ctx, woc)
+	})
+
+	t.Run("Secure rejects a submitted storedWorkflowSpec", func(t *testing.T) {
+		ctx, woc := run(t, config.TemplateReferencingSecure, forged())
+		assert.Equal(t, wfv1.WorkflowError, woc.wf.Status.Phase)
+		assert.Contains(t, woc.wf.Status.Message, "WorkflowSpec may not change during execution")
+		pods, err := listPods(ctx, woc)
+		require.NoError(t, err)
+		assert.Empty(t, pods.Items)
+	})
+
+	t.Run("Strict keeps the storedWorkflowSpec it wrote without rewriting it", func(t *testing.T) {
+		ctx, woc := run(t, config.TemplateReferencingStrict, wfv1.MustUnmarshalWorkflow("@testdata/workflow-template-ref.yaml"))
+		require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+		stored := woc.wf.Status.StoredWorkflowSpec.DeepCopy()
+		woc = newWorkflowOperationCtx(ctx, woc.wf, woc.controller)
+		require.NoError(t, woc.setStoredWfSpec(ctx))
+		assert.False(t, woc.updated)
+		assert.Equal(t, stored, woc.wf.Status.StoredWorkflowSpec)
 	})
 }
 

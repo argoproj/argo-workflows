@@ -4591,6 +4591,7 @@ func (woc *wfOperationCtx) setStoredWfSpec(ctx context.Context) error {
 	}
 
 	workflowTemplateSpec := woc.wf.Status.StoredWorkflowSpec
+	mustUseReference := woc.controller.Config.WorkflowRestrictions.MustUseReference()
 
 	// Load the spec from WorkflowTemplate in first time.
 	if woc.wf.Status.StoredWorkflowSpec == nil {
@@ -4601,38 +4602,43 @@ func (woc *wfOperationCtx) setStoredWfSpec(ctx context.Context) error {
 		// Join WFT and WfDefault metadata to Workflow metadata.
 		wfutil.JoinWorkflowMetaData(&woc.wf.ObjectMeta, &wfDefault.ObjectMeta)
 		workflowTemplateSpec = wftHolder.GetWorkflowSpec()
+	} else if mustUseReference {
+		// The Workflow CRD has no status subresource, so whoever can create or update the
+		// Workflow can write the stored spec. In reference mode derive it from the template.
+		wftHolder, err := woc.fetchWorkflowSpec(ctx)
+		if err != nil {
+			return err
+		}
+		workflowTemplateSpec = wftHolder.GetWorkflowSpec()
 	}
 	// Update the Entrypoint, ShutdownStrategy and Suspend
-	if woc.needsStoredWfSpecUpdate() {
+	needsUpdate := woc.needsStoredWfSpecUpdate()
+	if needsUpdate || mustUseReference {
 		// In reference mode, sanitize the user spec before merging so that
 		// only allow-listed fields participate in the strategic merge patch.
 		userSpec := &woc.wf.Spec //nolint:forbidigo // not-woc-misuse
-		if woc.controller.Config.WorkflowRestrictions.MustUseReference() {
+		if mustUseReference {
 			userSpec = wfutil.SanitizeUserWorkflowSpec(&woc.wf.Spec) //nolint:forbidigo // not-woc-misuse
+			if err := wfutil.ValidateUserParameterOverrides(userSpec, workflowTemplateSpec, &wfDefault.Spec); err != nil {
+				return err
+			}
 		}
 		// Join workflow, workflow template, and workflow default metadata to workflow spec.
 		mergedWf, err := wfutil.JoinWorkflowSpec(userSpec, workflowTemplateSpec, &wfDefault.Spec)
 		if err != nil {
 			return err
 		}
+		if !needsUpdate {
+			if mergedWf.Spec.String() == woc.wf.Status.StoredWorkflowSpec.String() {
+				return nil
+			}
+			if woc.controller.Config.WorkflowRestrictions.MustNotChangeSpec() {
+				return fmt.Errorf("WorkflowSpec may not change during execution when the controller is set `templateReferencing: Secure`")
+			}
+			woc.log.Info(ctx, "Stored workflow spec does not match the WorkflowTemplate, replacing it")
+		}
 		woc.wf.Status.StoredWorkflowSpec = &mergedWf.Spec
 		woc.updated = true
-	} else if woc.controller.Config.WorkflowRestrictions.MustNotChangeSpec() {
-		wftHolder, err := woc.fetchWorkflowSpec(ctx)
-		if err != nil {
-			return err
-		}
-		userSpec := &woc.wf.Spec //nolint:forbidigo // not-woc-misuse
-		if woc.controller.Config.WorkflowRestrictions.MustUseReference() {
-			userSpec = wfutil.SanitizeUserWorkflowSpec(&woc.wf.Spec) //nolint:forbidigo // not-woc-misuse
-		}
-		mergedWf, err := wfutil.JoinWorkflowSpec(userSpec, wftHolder.GetWorkflowSpec(), &wfDefault.Spec)
-		if err != nil {
-			return err
-		}
-		if mergedWf.Spec.String() != woc.wf.Status.StoredWorkflowSpec.String() {
-			return fmt.Errorf("WorkflowSpec may not change during execution when the controller is set `templateReferencing: Secure`")
-		}
 	}
 	return nil
 }
