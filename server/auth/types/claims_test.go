@@ -178,6 +178,29 @@ func TestUnmarshalJSON(t *testing.T) {
 	}
 }
 
+func TestMarshalEmailVerified(t *testing.T) {
+	for name, test := range map[string]struct {
+		data     string
+		expected bool
+	}{
+		"bool":    {`{"email_verified":true}`, true},
+		"string":  {`{"email_verified":"true"}`, true},
+		"false":   {`{"email_verified":false}`, false},
+		"missing": {`{}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			claims := &Claims{}
+			require.NoError(t, json.Unmarshal([]byte(test.data), claims))
+
+			encoded, err := json.Marshal(claims)
+			require.NoError(t, err)
+			decoded := map[string]any{}
+			require.NoError(t, json.Unmarshal(encoded, &decoded))
+			assert.Equal(t, test.expected, decoded["email_verified"])
+		})
+	}
+}
+
 func TestGetCustomGroup(t *testing.T) {
 	t.Run("NoCustomGroupSet", func(t *testing.T) {
 		claims := &Claims{}

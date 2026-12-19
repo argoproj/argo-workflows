@@ -204,6 +204,22 @@ func TestAuthorizeTokenEncryptedWithOtherKeyFails(t *testing.T) {
 	assert.ErrorContains(t, err, "failed to decrypt token")
 }
 
+// email_verified must survive the encrypted session token.
+// https://github.com/argoproj/argo-workflows/issues/17825
+func TestAuthorizeKeepsEmailVerified(t *testing.T) {
+	ssoObject := newTestSso(t)
+	for _, verified := range []bool{true, false} {
+		claims := newTestClaims()
+		claims.EmailVerified = verified
+		raw, err := jwt.Encrypted(ssoObject.encrypter).Claims(claims).Serialize()
+		require.NoError(t, err)
+
+		roundTripped, err := ssoObject.Authorize(Prefix + raw)
+		require.NoError(t, err)
+		assert.Equal(t, verified, roundTripped.EmailVerified)
+	}
+}
+
 // A large but realistic claims set (long email, many groups) must serialize
 // to a cookie under the 4096-byte browser limit (RFC 6265).
 // https://github.com/argoproj/argo-workflows/issues/16744
