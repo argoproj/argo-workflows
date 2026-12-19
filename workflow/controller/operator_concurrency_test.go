@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,10 +17,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/record"
 
 	argoErr "github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/sync"
 )
 
@@ -1358,4 +1362,146 @@ spec:
 	node, err = woc.wf.Status.Nodes.Get(woc.wf.NodeID(wf.Name))
 	require.NoError(t, err)
 	assert.Equal(t, "Pod failed", node.Message, "still, on the next reconcile")
+}
+
+const dagWfWithRetriedTmplSemaphore = "@testdata/operator_concurrency/dag-wf-with-retried-tmpl-semaphore.yaml"
+
+// TestStoppedWorkflowReleasesLockWhenPodEnds checks that a stopped pod below a DAG releases its lock before the exit handler ends.
+func TestStoppedWorkflowReleasesLockWhenPodEnds(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx)
+	defer cancel()
+	controller.syncManager, _ = sync.NewLockManager(ctx, controller.kubeclientset, controller.namespace, nil, getSyncLimitFunc(ctx, controller.kubeclientset), func(string) {}, workflowExistenceFunc, false)
+	var cm apiv1.ConfigMap
+	wfv1.MustUnmarshal(configMap, &cm)
+	_, err := controller.kubeclientset.CoreV1().ConfigMaps("default").Create(ctx, &cm, metav1.CreateOptions{})
+	require.NoError(t, err)
+	wf := wfv1.MustUnmarshalWorkflow(dagWfWithRetriedTmplSemaphore)
+	wf, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
+	require.NoError(t, err)
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	makePodsPhase(ctx, woc, apiv1.PodRunning)
+	pod, err := woc.wf.GetNodeByName("stopped-holder.build(0)")
+	require.NoError(t, err)
+	injectPlaceholderTaskResult(ctx, t, woc, pod.ID)
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	require.Len(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, 1, "the pod holds the semaphore while it runs")
+
+	woc.wf.Spec.Shutdown = wfv1.ShutdownStrategyStop
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	require.Len(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, 1, "the stopped pod still saves its outputs")
+
+	setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if node.ID == pod.ID {
+			return apiv1.PodFailed
+		}
+		return apiv1.PodPending
+	})
+	completeTaskResult(ctx, t, controller, pod.ID)
+	for range 2 {
+		woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+		woc.operate(ctx)
+	}
+
+	exit, err := woc.wf.GetNodeByName("stopped-holder.onExit")
+	require.NoError(t, err)
+	require.Equal(t, wfv1.NodePending, exit.Phase)
+	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+	assert.Empty(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, "the ended pod releases the semaphore before the exit handler ends")
+}
+
+const stepsFanOutWfWithTmplSemaphore = "@testdata/operator_concurrency/steps-fan-out-wf-with-tmpl-semaphore.yaml"
+
+const bareWfWithTmplSemaphore = "@testdata/operator_concurrency/bare-wf-with-tmpl-semaphore.yaml"
+
+// TestStoppedStepsFanOutReleasesSemaphore checks that the holders of a stopped steps fan-out (#10844) release the semaphore before the exit handler ends.
+func TestStoppedStepsFanOutReleasesSemaphore(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, func(c *WorkflowController) {
+		// Drop events: the node events of 20 siblings fill the fake
+		// recorder's 64-event buffer and block the reconcile.
+		c.eventRecorderManager = &testEventRecorderManager{eventRecorder: &record.FakeRecorder{}}
+	})
+	defer cancel()
+	controller.syncManager, _ = sync.NewLockManager(ctx, controller.kubeclientset, controller.namespace, nil, getSyncLimitFunc(ctx, controller.kubeclientset), func(string) {}, workflowExistenceFunc, false)
+	_, err := controller.kubeclientset.CoreV1().ConfigMaps("default").Create(ctx, &apiv1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "scale-config"},
+		Data:       map[string]string{"test-scale": "3"},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	wf := wfv1.MustUnmarshalWorkflow(stepsFanOutWfWithTmplSemaphore)
+	wf, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
+	require.NoError(t, err)
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	ids := "[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]"
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded, withOutputs(ctx, wfv1.Outputs{Result: &ids}))
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	holders := slices.Clone(woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders)
+	require.Len(t, holders, 3, "3 siblings hold the semaphore, the others wait")
+
+	isStep := func(node *wfv1.NodeStatus) bool { return node.TemplateName == "process-one-step-1" }
+	setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if isStep(node) {
+			return apiv1.PodRunning
+		}
+		return ""
+	})
+	for _, holder := range holders {
+		injectPlaceholderTaskResult(ctx, t, woc, path.Base(holder))
+	}
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+
+	woc.wf.Spec.Shutdown = wfv1.ShutdownStrategyStop
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	require.Len(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, 3, "the stopped pods still save their outputs")
+
+	setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if isStep(node) {
+			return apiv1.PodFailed
+		}
+		if node.TemplateName == "exit" {
+			return apiv1.PodPending
+		}
+		return ""
+	})
+	for _, holder := range holders {
+		completeTaskResult(ctx, t, controller, path.Base(holder))
+	}
+	for range 2 {
+		woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+		woc.operate(ctx)
+	}
+
+	exit, err := woc.wf.GetNodeByName("stopped-fan-out.onExit")
+	require.NoError(t, err)
+	require.Equal(t, wfv1.NodePending, exit.Phase)
+	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+	assert.Empty(t, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, "the ended pods release the semaphore before the exit handler ends")
+
+	other := wfv1.MustUnmarshalWorkflow(bareWfWithTmplSemaphore)
+	other, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(other.Namespace).Create(ctx, other, metav1.CreateOptions{})
+	require.NoError(t, err)
+	woc = newWorkflowOperationCtx(ctx, other, controller)
+	woc.operate(ctx)
+	require.NotNil(t, woc.wf.Status.Synchronization)
+	require.Len(t, woc.wf.Status.Synchronization.Semaphore.Holding, 1)
+	assert.Equal(t, []string{"default/other/other"}, woc.wf.Status.Synchronization.Semaphore.Holding[0].Holders, "another workflow takes the semaphore")
+}
+
+// completeTaskResult marks the task result of nodeID complete, as the wait container does after it saves the outputs.
+func completeTaskResult(ctx context.Context, t *testing.T, controller *WorkflowController, nodeID string) {
+	t.Helper()
+	result, err := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults("default").Get(ctx, nodeID, metav1.GetOptions{})
+	require.NoError(t, err)
+	result.Labels[common.LabelKeyReportOutputsCompleted] = "true"
+	_, err = controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults("default").Update(ctx, result, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, controller.taskResultInformer.GetIndexer().Update(result))
 }
