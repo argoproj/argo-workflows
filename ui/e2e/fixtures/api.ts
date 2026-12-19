@@ -1,6 +1,7 @@
 import {APIRequestContext, APIResponse, expect} from '@playwright/test';
 
 import {bearer, ENV_FACTOR, NAMESPACE} from './auth';
+import {kubectl} from './kubectl';
 import type {TestResource} from './workflows';
 
 // The REST collection each kind of resource lives under, the request-body field
@@ -10,9 +11,21 @@ const KINDS = {
     workflow: {collection: 'workflows', field: 'workflow', namespaced: true},
     workflowTemplate: {collection: 'workflow-templates', field: 'template', namespaced: true},
     clusterWorkflowTemplate: {collection: 'cluster-workflow-templates', field: 'template', namespaced: false},
-    cronWorkflow: {collection: 'cron-workflows', field: 'cronWorkflow', namespaced: true}
+    cronWorkflow: {collection: 'cron-workflows', field: 'cronWorkflow', namespaced: true},
+    eventSource: {collection: 'event-sources', field: 'eventSource', namespaced: true},
+    sensor: {collection: 'sensors', field: 'sensor', namespaced: true}
 } as const;
-export type Kind = keyof typeof KINDS;
+type ApiKind = keyof typeof KINDS;
+
+// Kinds argo-server can list but not create, which the suite therefore manages
+// through the Kubernetes API with kubectl: the apiVersion and kind of their
+// manifests.
+const KUBECTL_KINDS = {
+    workflowEventBinding: {apiVersion: 'argoproj.io/v1alpha1', kind: 'WorkflowEventBinding'}
+} as const;
+type KubectlKind = keyof typeof KUBECTL_KINDS;
+
+export type Kind = ApiKind | KubectlKind;
 
 /** The label the controller sets once it has copied a completed workflow into the archive. */
 const ARCHIVING_STATUS = 'workflows.argoproj.io/workflow-archiving-status';
@@ -66,13 +79,13 @@ export class ApiClient {
     }
 
     /** The API path of `kind`'s collection, or of the resource `name` within it. */
-    private path(kind: Kind, name?: string): string {
+    private path(kind: ApiKind, name?: string): string {
         const {collection, namespaced} = KINDS[kind];
         return ['api/v1', collection, ...(namespaced ? [this.namespace] : []), ...(name ? [name] : [])].join('/');
     }
 
     /** Creates `resource` as a `kind` and returns its server-generated name. */
-    private async create(kind: Kind, resource: TestResource): Promise<string> {
+    private async create(kind: ApiKind, resource: TestResource): Promise<string> {
         const res = await this.request.post(this.path(kind), {headers: this.headers, data: {[KINDS[kind].field]: resource}});
         expect(res.ok(), `create ${kind} failed: ${res.status()} ${await res.text()}`).toBeTruthy();
         const {name, uid} = (await res.json()).metadata;
@@ -92,6 +105,30 @@ export class ApiClient {
 
     async createCronWorkflow(cronWorkflow: TestResource): Promise<string> {
         return this.create('cronWorkflow', cronWorkflow);
+    }
+
+    async createEventSource(eventSource: TestResource): Promise<string> {
+        return this.create('eventSource', eventSource);
+    }
+
+    async createSensor(sensor: TestResource): Promise<string> {
+        return this.create('sensor', sensor);
+    }
+
+    /**
+     * Creates a WorkflowEventBinding with kubectl, as argo-server only lists
+     * them, and returns its generated name.
+     */
+    async createWorkflowEventBinding(binding: TestResource): Promise<string> {
+        return this.kubectlCreate('workflowEventBinding', binding);
+    }
+
+    /** Creates `resource` as a `kind` through the Kubernetes API and returns its generated name. */
+    private async kubectlCreate(kind: KubectlKind, resource: TestResource): Promise<string> {
+        // `create` rather than `apply`, which refuses a manifest with only a generateName.
+        const name = await kubectl(['create', '-n', this.namespace, '-f', '-', '-o', 'jsonpath={.metadata.name}'], JSON.stringify({...KUBECTL_KINDS[kind], ...resource}));
+        this.created.push({kind, name});
+        return name;
     }
 
     /**
@@ -203,7 +240,7 @@ export class ApiClient {
         return res.json();
     }
 
-    private async delete(kind: Kind, name: string): Promise<void> {
+    private async delete(kind: ApiKind, name: string): Promise<void> {
         await checkDeleted(await this.request.delete(this.path(kind, name), {headers: this.headers}), `${kind} ${name}`);
     }
 
@@ -281,6 +318,8 @@ export class ApiClient {
                         return this.deleteWorkflowEverywhere(name, uid);
                     case 'cronWorkflow':
                         return this.deleteCronWorkflowEverywhere(name);
+                    case 'workflowEventBinding':
+                        return kubectl(['delete', '-n', this.namespace, '--ignore-not-found', KUBECTL_KINDS[kind].kind, name]);
                     default:
                         return this.delete(kind, name);
                 }
