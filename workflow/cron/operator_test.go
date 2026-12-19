@@ -193,11 +193,10 @@ func TestRunOutstandingWorkflowsAcrossTimezones(t *testing.T) {
 	assert.True(t, missedExecutionTime.IsZero())
 }
 
-type fakeLister struct{}
+type fakeLister []*v1alpha1.Workflow
 
 func (f fakeLister) List() ([]*v1alpha1.Workflow, error) {
-	// Do nothing
-	return nil, nil
+	return f, nil
 }
 
 var _ util.WorkflowLister = &fakeLister{}
