@@ -1067,6 +1067,49 @@ func TestInvalidResourceWorkflow(t *testing.T) {
 	require.EqualError(t, err, "templates.whalesay.resource.action must be one of: get, create, apply, delete, replace, patch")
 }
 
+func TestResourceAgentModeRejectsTemplateServiceAccount(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	const want = "templates.whalesay.serviceAccountName cannot be used with resource.mode agent: the agent pod uses the workflow's service account"
+	for name, tc := range map[string]struct {
+		mode    string
+		field   string
+		wantErr bool
+	}{
+		"AgentWithServiceAccountName":         {"agent", "serviceAccountName: other", true},
+		"AgentWithExecutorServiceAccountName": {"agent", "executor: {serviceAccountName: other}", true},
+		"AgentWithNeither":                    {"agent", "", false},
+		"PodWithServiceAccountName":           {"pod", "serviceAccountName: other", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wf := unmarshalWf(fmt.Sprintf(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: resource-
+spec:
+  entrypoint: whalesay
+  templates:
+  - name: whalesay
+    %s
+    resource:
+      action: create
+      mode: %s
+      manifest: |
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: whalesay-cm
+`, tc.field, tc.mode))
+			err := Workflow(ctx, wftmplGetter, cwftmplGetter, wf, nil, Opts{})
+			if tc.wantErr {
+				require.EqualError(t, err, want)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 var invalidPodGC = `
 metadata:
   generateName: pod-gc-strategy-unknown-

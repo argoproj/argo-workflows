@@ -11,7 +11,9 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	restclient "k8s.io/client-go/rest"
 
@@ -89,18 +91,21 @@ func NewAgentMainCommand() *cobra.Command {
 		Use: "main",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			ae, process := initAgentExecutor(ctx)
+			ae, re, process := initAgentExecutor(ctx)
 			defer func() {
 				if err := process.Tracing.Shutdown(context.WithoutCancel(ctx)); err != nil {
 					logging.RequireLoggerFromContext(ctx).WithError(err).Error(ctx, "Failed to shutdown tracing")
 				}
 			}()
-			return ae.Agent(ctx)
+			agents, ctx := errgroup.WithContext(ctx)
+			agents.Go(func() error { return ae.Agent(ctx) })
+			agents.Go(func() error { return re.Run(ctx) })
+			return agents.Wait()
 		},
 	}
 }
 
-func initAgentExecutor(ctx context.Context) (*executor.AgentExecutor, *executor.Process) {
+func initAgentExecutor(ctx context.Context) (*executor.AgentExecutor, *executor.ResourceAgentExecutor, *executor.Process) {
 	version := argo.GetVersion()
 	logger := logging.RequireLoggerFromContext(ctx)
 	logger.WithFields(logging.Fields{"version": version.Version}).Info(ctx, "Starting Workflow Executor")
@@ -165,5 +170,9 @@ func initAgentExecutor(ctx context.Context) (*executor.AgentExecutor, *executor.
 	)
 	argoexecex.CheckErr(err)
 
-	return executor.NewAgentExecutor(process, versioned.NewForConfigOrDie(config), workflowName, workflowUID, taskWorkers, requeueTime), process
+	wfClient := versioned.NewForConfigOrDie(config)
+	resourcePaths := executor.TaskPaths{Staging: filepath.Join(common.VarRunArgoPath, "resource-tasks")}
+	return executor.NewAgentExecutor(process, wfClient, workflowName, workflowUID, taskWorkers, requeueTime),
+		executor.NewResourceAgentExecutor(process, resourcePaths, wfClient, dynamic.NewForConfigOrDie(config), workflowName, workflowUID, taskWorkers, requeueTime),
+		process
 }
