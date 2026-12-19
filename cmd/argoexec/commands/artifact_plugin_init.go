@@ -38,23 +38,13 @@ func NewArtifactPluginInitCommand() *cobra.Command {
 			name, args := args[0], args[1:]
 			logger.WithFields(logging.Fields{"name": name, "args": args}).Debug(ctx, "starting command")
 
-			go func() {
-				command, closer, err := startCommand(ctx, name, args, &wfv1.Template{}, containerName, includeScriptOutput)
-				if err != nil {
-					logger.WithError(err).Error(ctx, "failed to start command")
-					return
-				}
-				defer closer()
-				// setup signal handlers
-				signals := make(chan os.Signal, 1)
-				defer close(signals)
-				signal.Notify(signals)
-				defer signal.Reset()
-
-				stopForwarding := forwardSignals(ctx, signals, command.Process.Pid, false)
-				defer stopForwarding()
-			}()
-			err := loadArtifactPlugin(ctx, pluginName)
+			stop, err := startPluginServer(ctx, name, args, containerName, includeScriptOutput)
+			if err != nil {
+				logger.WithError(err).Error(ctx, "failed to start command")
+			} else {
+				defer stop()
+			}
+			err = loadArtifactPlugin(ctx, pluginName)
 			if err != nil {
 				return fmt.Errorf("%w", err)
 			}
@@ -63,6 +53,28 @@ func NewArtifactPluginInitCommand() *cobra.Command {
 	}
 	command.Flags().StringVar(&artifactPlugin, "plugin-name", "", "Artifact plugin name")
 	return &command
+}
+
+// startPluginServer starts the plugin server and forwards signals to it until
+// the returned function is called. It does not wait for the server, which runs
+// for as long as the container does.
+func startPluginServer(ctx context.Context, name string, args []string, containerName string, includeScriptOutput bool) (func(), error) {
+	// Cancelling ctx on SIGTERM must not kill the server: it gets the forwarded
+	// signal instead, so that it can shut down cleanly.
+	command, closer, err := startCommand(context.WithoutCancel(ctx), name, args, &wfv1.Template{}, containerName, includeScriptOutput)
+	if err != nil {
+		return nil, err
+	}
+	go closer()
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals)
+	stopForwarding := forwardSignals(ctx, signals, command.Process.Pid, false)
+	return func() {
+		stopForwarding()
+		// Not signal.Reset, which would also drop the SIGTERM handling of main.
+		signal.Stop(signals)
+	}, nil
 }
 
 func loadArtifactPlugin(ctx context.Context, pluginName wfv1.ArtifactPluginName) error {
