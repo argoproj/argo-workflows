@@ -209,8 +209,8 @@ func isSameWorkflowNodeKeys(firstKey, secondKey string) bool {
 	if len(firstItems) != len(secondItems) {
 		return false
 	}
-	// compare workflow name
-	return firstItems[1] == secondItems[1]
+	// compare workflow namespace and name
+	return workflowKey(firstKey) == workflowKey(secondKey)
 }
 
 // checkAcquire examines if tryAcquire would succeed
