@@ -16,22 +16,25 @@ interface KeyValueEditorProps {
     onChange: (value: KeyValues) => void;
     hide?: (key: string) => boolean;
     source?: string;
+    allowEmptyValue?: boolean;
 }
 
-export function KeyValueEditor({onChange, keyValues = {}, hide, source}: KeyValueEditorProps) {
+export function KeyValueEditor({onChange, keyValues = {}, hide, source, allowEmptyValue}: KeyValueEditorProps) {
     const [name, setName] = useState('');
     const [value, setValue] = useState('');
 
+    const canAdd = !!name && (allowEmptyValue || !!value);
+
     function deleteItem(k: string) {
-        delete keyValues[k];
-        onChange(keyValues);
+        const next = {...keyValues};
+        delete next[k];
+        onChange(next);
     }
     function addItem() {
-        if (!name || !value) {
+        if (!canAdd) {
             return;
         }
-        keyValues[name] = value;
-        onChange(keyValues);
+        onChange({...keyValues, [name]: value});
         setName('');
         setValue('');
     }
@@ -47,7 +50,7 @@ export function KeyValueEditor({onChange, keyValues = {}, hide, source}: KeyValu
                             {source == 'annotations' && [ANNOTATION_DESCRIPTION, ANNOTATION_TITLE].indexOf(k) !== -1 ? <SuspenseReactMarkdownGfm markdown={v} /> : v}
                         </div>
                         <div className='columns small-2'>
-                            <button onClick={() => deleteItem(k)}>
+                            <button type='button' aria-label={`Remove ${k}`} onClick={() => deleteItem(k)}>
                                 <i className='fa fa-times-circle' />
                             </button>
                         </div>
@@ -55,8 +58,9 @@ export function KeyValueEditor({onChange, keyValues = {}, hide, source}: KeyValu
                 ))}
             <div
                 className='row white-box__details-row'
-                onKeyPress={e => {
-                    if (e.key === 'Enter') {
+                onKeyDown={e => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
                         addItem();
                     }
                 }}>
@@ -67,7 +71,7 @@ export function KeyValueEditor({onChange, keyValues = {}, hide, source}: KeyValu
                     <TextInput value={value} onChange={setValue} placeholder='Value...' />
                 </div>
                 <div className='columns small-2'>
-                    <button onClick={() => addItem()}>
+                    <button type='button' aria-label='Add' disabled={!canAdd} onClick={addItem}>
                         <i className='fa fa-plus-circle' />
                     </button>
                 </div>

@@ -4,12 +4,13 @@ import React, {useContext, useEffect, useMemo, useState} from 'react';
 
 import {uiUrl} from '../../shared/base';
 import {ArtifactsInput, ArtifactUploadResponse} from '../../shared/components/artifacts-input';
+import {KeyValueEditor} from '../../shared/components/editors/key-value-editor';
 import {ErrorNotice} from '../../shared/components/error-notice';
 import {getValueFromParameter, ParametersInput} from '../../shared/components/parameters-input';
 import {TagsInput} from '../../shared/components/tags-input/tags-input';
 import {TextInput} from '../../shared/components/text-input';
 import {Context} from '../../shared/context';
-import {getInitialEntrypoint, getInitialEntrypointParameters, getLabelsFromQuery, getWorkflowParametersFromQuery} from '../../shared/get_workflow_params';
+import {getEntrypointFromQuery, getInitialEntrypoint, getInitialEntrypointParameters, getLabelsFromQuery, getWorkflowParametersFromQuery} from '../../shared/get_workflow_params';
 import {Artifact, Parameter, Template} from '../../shared/models';
 import {services} from '../../shared/services';
 
@@ -36,9 +37,19 @@ const defaultTemplate: Template = {
 export function SubmitWorkflowPanel(props: Props) {
     const {navigation} = useContext(Context);
     const [entrypoint, setEntrypoint] = useState(() => getInitialEntrypoint(props.history, props.templates, props.entrypoint, workflowEntrypoint));
-    // Prefill the URL entrypoint's inputs once, when the panel opens. Later template changes must not replace values the user has set.
-    const [parameters, setParameters] = useState<Parameter[]>(() => getInitialEntrypointParameters(props.history, props.templates, props.workflowParameters));
+    const inputsFor = (name: string) => {
+        const inputs = props.templates.find(t => t.name === name)?.inputs?.parameters || [];
+        return inputs.filter(input => !props.workflowParameters.some(p => p.name === input.name));
+    };
+
+    // Show the workflow's own entrypoint inputs, but leave unchanged defaults
+    // to the server. An explicit URL selection keeps its existing prefill.
+    const [implicitInputs, setImplicitInputs] = useState(() => (getEntrypointFromQuery(props.history) === entrypoint ? [] : inputsFor(entrypoint)));
+    const [parameters, setParameters] = useState<Parameter[]>(() =>
+        implicitInputs.length ? implicitInputs : getInitialEntrypointParameters(props.history, props.templates, props.workflowParameters)
+    );
     const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(JSON.parse(JSON.stringify(props.workflowParameters)));
+    const [extraParameters, setExtraParameters] = useState<Record<string, string>>({});
     const [labels, setLabels] = useState(() => getLabelsFromQuery(props.history));
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -90,6 +101,9 @@ export function SubmitWorkflowPanel(props: Props) {
         }));
     }, [templates]);
 
+    const declaredNames = new Set([...workflowParameters, ...parameters].map(p => p.name));
+    const invalidName = Object.keys(extraParameters).find(name => name.includes('=') || declaredNames.has(name));
+
     async function submit() {
         setIsSubmitting(true);
         try {
@@ -99,11 +113,15 @@ export function SubmitWorkflowPanel(props: Props) {
                 return `${name}=${response.key}`;
             });
 
+            const unchangedInputs = new Map(implicitInputs.map(p => [p.name, getValueFromParameter(p)]));
             const submitted = await services.workflows.submit(props.kind, props.name, props.namespace, {
                 entryPoint: entrypoint === workflowEntrypoint ? null : entrypoint,
                 parameters: [
                     ...workflowParameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p)),
-                    ...parameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p))
+                    ...parameters
+                        .filter(p => getValueFromParameter(p) !== undefined && getValueFromParameter(p) !== unchangedInputs.get(p.name))
+                        .map(p => p.name + '=' + getValueFromParameter(p)),
+                    ...Object.entries(extraParameters).map(([name, value]) => `${name}=${value}`)
                 ],
                 labels: labels.join(','),
                 artifacts: artifactOverrides.length > 0 ? artifactOverrides : undefined
@@ -135,23 +153,30 @@ export function SubmitWorkflowPanel(props: Props) {
                         value={entrypoint}
                         options={templateOptions}
                         onChange={selected => {
-                            const selectedTemp = templates.find(t => t.name === selected.value);
+                            const isDefault = selected.value === workflowEntrypoint;
+                            const inputs = inputsFor(isDefault ? props.entrypoint : selected.value);
                             setEntrypoint(selected.value);
-                            setParameters(selectedTemp?.inputs?.parameters || []);
+                            setImplicitInputs(isDefault ? inputs : []);
+                            setParameters(inputs);
                         }}
                     />
                 </div>
-                <div key='parameters' style={{marginBottom: 25}}>
-                    <label>Parameters</label>
-                    {workflowParameters.length > 0 && <ParametersInput parameters={workflowParameters} onChange={setWorkflowParameters} />}
-                    {parameters.length > 0 && <ParametersInput parameters={parameters} onChange={setParameters} />}
-                    {workflowParameters.length === 0 && parameters.length === 0 ? (
-                        <>
-                            <br />
-                            <label>No parameters</label>
-                        </>
-                    ) : (
-                        <></>
+                {(workflowParameters.length > 0 || parameters.length > 0) && (
+                    <div key='parameters' style={{marginBottom: 25}}>
+                        <label>Parameters</label>
+                        {workflowParameters.length > 0 && <ParametersInput parameters={workflowParameters} onChange={setWorkflowParameters} />}
+                        {parameters.length > 0 && <ParametersInput parameters={parameters} onChange={setParameters} />}
+                    </div>
+                )}
+                <div style={{marginBottom: 25}}>
+                    <label>Add a parameter</label>
+                    <KeyValueEditor keyValues={extraParameters} onChange={setExtraParameters} allowEmptyValue />
+                    {invalidName && (
+                        <div role='alert' className='argo-form-row__error-msg'>
+                            {declaredNames.has(invalidName)
+                                ? `Parameter "${invalidName}" is already declared. Use the field above.`
+                                : `Parameter name "${invalidName}" cannot contain "=".`}
+                        </div>
                     )}
                 </div>
                 {props.workflowArtifacts && props.workflowArtifacts.length > 0 && (
@@ -178,7 +203,7 @@ export function SubmitWorkflowPanel(props: Props) {
                     <TagsInput tags={labels} onChange={setLabels} />
                 </div>
                 <div key='submit'>
-                    <button onClick={submit} className='argo-button argo-button--base' disabled={isSubmitting || uploadingArtifacts.size > 0}>
+                    <button onClick={submit} className='argo-button argo-button--base' disabled={isSubmitting || uploadingArtifacts.size > 0 || !!invalidName}>
                         <i className='fa fa-plus' /> {isSubmitting ? 'Loading...' : uploadingArtifacts.size > 0 ? 'Uploading...' : 'Submit'}
                     </button>
                 </div>
