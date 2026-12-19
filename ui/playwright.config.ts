@@ -17,6 +17,7 @@ const html: ReporterDescription = ['html', {open: 'never', outputFolder: `playwr
 export default defineConfig({
     testDir: './e2e/tests',
     globalSetup: require.resolve('./e2e/global-setup'),
+    globalTeardown: require.resolve('./e2e/global-teardown'),
     outputDir: `./test-results${run}`,
     fullyParallel: true,
     forbidOnly: isCI,
