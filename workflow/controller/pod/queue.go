@@ -84,6 +84,10 @@ func (c *Controller) patchPodForCleanup(ctx context.Context, pods typedv1.PodInt
 		return nil
 	}
 
+	return c.patchPodSnapshotForCleanup(ctx, pods, pod, labelPodCompleted)
+}
+
+func (c *Controller) patchPodSnapshotForCleanup(ctx context.Context, pods typedv1.PodInterface, pod *apiv1.Pod, labelPodCompleted bool) error {
 	patch, err := c.getPodCleanupPatch(pod, labelPodCompleted)
 	if err != nil {
 		return err
@@ -92,7 +96,7 @@ func (c *Controller) patchPodForCleanup(ctx context.Context, pods typedv1.PodInt
 		return nil
 	}
 
-	_, err = pods.Patch(ctx, podName, types.MergePatchType, patch, metav1.PatchOptions{})
+	_, err = pods.Patch(ctx, pod.Name, types.MergePatchType, patch, metav1.PatchOptions{})
 	if err != nil && !apierr.IsNotFound(err) {
 		return err
 	}
@@ -254,9 +258,22 @@ func (c *Controller) processNextPodCleanupItem(ctx context.Context) bool {
 			if err != nil && !apierr.IsNotFound(err) {
 				return err
 			}
+		case recheckHeldPod:
+			pod, err := c.GetPod(namespace, podName)
+			if err != nil || pod == nil || pod.DeletionTimestamp == nil || !hasOurFinalizer(pod.Finalizers) {
+				return err
+			}
+			if !c.heldPodReleasable(ctx, pod) {
+				c.queuePodForCleanupAfter(ctx, namespace, podName, recheckHeldPod, c.recheckPeriod)
+				return nil
+			}
+			pods := c.kubeclientset.CoreV1().Pods(namespace)
+			// Use the resource version we checked. If the pod finished in the
+			// meantime, a conflict makes the queue re-evaluate the hold.
+			return c.patchPodSnapshotForCleanup(ctx, pods, pod, false)
 		case removeFinalizer:
 			pods := c.kubeclientset.CoreV1().Pods(namespace)
-			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false, ""); err != nil {
+			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false, types.UID(uid)); err != nil {
 				return err
 			}
 		}

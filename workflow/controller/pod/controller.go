@@ -4,6 +4,7 @@ package pod
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -34,8 +35,9 @@ import (
 )
 
 const (
-	podResyncPeriod    = 30 * time.Minute
-	podPaginationLimit = 500
+	podResyncPeriod      = 30 * time.Minute
+	podPaginationLimit   = 500
+	heldPodRecheckPeriod = time.Minute
 )
 
 var (
@@ -57,6 +59,12 @@ type Controller struct {
 	callBack      podEventCallback
 	log           logging.Logger
 	restConfig    *rest.Config
+	// how often recheckHeldPod looks at a deleting pod held for its workflow
+	recheckPeriod time.Duration
+	// how long a deleting pod that finished is held for its workflow at most, counted from its deletion or
+	// from startedAt, whichever is later
+	heldPodTimeout time.Duration
+	startedAt      time.Time
 
 	// cleanupMu protects cleanup requests and their workqueue entries.
 	cleanupMu       sync.Mutex
@@ -76,6 +84,10 @@ func NewController(ctx context.Context, config *argoConfig.Config, restConfig *r
 		log:           log,
 		callBack:      callback,
 		restConfig:    restConfig,
+		recheckPeriod: heldPodRecheckPeriod,
+		// the time the workflow waits for a task result, see taskResultReconciliation
+		heldPodTimeout: common.TaskResultTimeout(ctx),
+		startedAt:      time.Now(),
 	}
 	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
 	podController.podInformer.AddEventHandler(podController.eventHandlers(ctx))
@@ -152,29 +164,80 @@ func (c *Controller) GetPodPhaseMetrics(ctx context.Context) map[string]int64 {
 	return result
 }
 
-// Check if owned pod's workflow no longer exists or workflow is in deletion
-func (c *Controller) podOrphaned(ctx context.Context, pod *apiv1.Pod) bool {
-	controllerRef := metav1.GetControllerOf(pod)
-	// Pod had no owner
-	if controllerRef == nil ||
-		controllerRef.Kind != workflow.WorkflowKind {
-		return false
+// ownerWorkflow distinguishes a pod without a workflow owner from one whose
+// owning workflow is missing from the informer.
+func (c *Controller) ownerWorkflow(ctx context.Context, pod *apiv1.Pod) (*metav1.OwnerReference, *unstructured.Unstructured) {
+	ref := metav1.GetControllerOf(pod)
+	if ref == nil || ref.Kind != workflow.WorkflowKind {
+		return nil, nil
 	}
-	wfOwnerKey := fmt.Sprintf("%s/%s", pod.Namespace, controllerRef.Name)
-	ctx, log := c.log.WithFields(logging.Fields{"wfOwnerKey": wfOwnerKey, "namespace": pod.Namespace, "pod": pod.Name}).InContext(ctx)
-	obj, wfExists, err := c.wfInformer.GetIndexer().GetByKey(wfOwnerKey)
+	key := pod.Namespace + "/" + ref.Name
+	obj, exists, err := c.wfInformer.GetIndexer().GetByKey(key)
 	if err != nil {
-		log.Warn(ctx, "failed to get workflow from informer")
+		c.log.WithField("wfOwnerKey", key).WithError(err).Warn(ctx, "failed to get workflow from informer")
+		return ref, nil
 	}
-	if !wfExists {
-		return true
+	if !exists {
+		return ref, nil
 	}
-	un, ok := obj.(*unstructured.Unstructured)
+	wf, ok := obj.(*unstructured.Unstructured)
 	if !ok {
-		log.Warn(ctx, "workflow is not an unstructured")
+		c.log.WithField("wfOwnerKey", key).Warn(ctx, "workflow is not an unstructured")
+	}
+	return ref, wf
+}
+
+func (c *Controller) podOrphaned(ctx context.Context, pod *apiv1.Pod) bool {
+	ref, wf := c.ownerWorkflow(ctx, pod)
+	return ref != nil && (wf == nil || wf.GetDeletionTimestamp() != nil)
+}
+
+func (c *Controller) ownerWorkflowActive(ctx context.Context, pod *apiv1.Pod) bool {
+	ref, wf := c.ownerWorkflow(ctx, pod)
+	return wf != nil && wf.GetUID() == ref.UID && wf.GetDeletionTimestamp() == nil &&
+		wf.GetLabels()[common.LabelKeyCompleted] != "true"
+}
+
+// heldPodReleasable reports whether a deleting pod held for its workflow may lose its status finalizer: its
+// workflow is no longer active; or no kubelet finished the pod 2m after its deletionTimestamp, so none is left
+// to report a result; or the workflow still has not taken the result of the finished pod after heldPodTimeout
+// (e.g. its task result never completes).
+func (c *Controller) heldPodReleasable(ctx context.Context, pod *apiv1.Pod) bool {
+	if !c.ownerWorkflowActive(ctx, pod) {
 		return true
 	}
-	return un.GetDeletionTimestamp() != nil
+	if !kubeletFinished(pod) {
+		return time.Now().After(pod.DeletionTimestamp.Add(2 * time.Minute))
+	}
+	since := pod.DeletionTimestamp.Time
+	if c.startedAt.After(since) {
+		since = c.startedAt
+	}
+	return time.Now().After(since.Add(c.heldPodTimeout))
+}
+
+// kubeletFinished reports whether the kubelet finished the pod. PodGC marks the pod of a lost node Failed while its
+// containers are still reported running.
+func kubeletFinished(pod *apiv1.Pod) bool {
+	switch pod.Status.Phase {
+	case apiv1.PodSucceeded:
+		return true
+	case apiv1.PodFailed:
+		hasAux, mainRunning := false, false
+		for _, c := range pod.Status.ContainerStatuses {
+			if common.IsArgoAuxilliary(c.Name) {
+				hasAux = true
+				if c.State.Terminated == nil {
+					return false
+				}
+			} else if c.Name == common.MainContainerName {
+				mainRunning = c.State.Running != nil
+			}
+		}
+		// Data and some resource templates run argoexec in main without an auxiliary container.
+		return hasAux || !mainRunning
+	}
+	return false
 }
 
 func podGCFromPod(pod *apiv1.Pod) wfv1.PodGC {
@@ -205,6 +268,16 @@ func (c *Controller) commonPodEvent(ctx context.Context, pod *apiv1.Pod, deletin
 	switch {
 	case deleting:
 		if hasOurFinalizer(pod.Finalizers) {
+			if os.Getenv(common.EnvVarPodStatusCaptureFinalizer) == "true" && pod.Status.Phase != apiv1.PodPending && c.ownerWorkflowActive(ctx, pod) {
+				// The workflow removes the finalizer once it has persisted the pod's node (persistUpdates ->
+				// queuePodsForCleanup), so a timer here could race that write. A Pending pod has no result to
+				// wait for. recheckHeldPod releases the pod if its workflow is deleted, completed or replaced, if
+				// no kubelet finished it 2m after its deletionTimestamp (e.g. force deleted on an unreachable
+				// node), or if the workflow has not taken its result after heldPodTimeout.
+				c.log.WithFields(logging.Fields{"namespace": pod.Namespace, "podName": pod.Name}).Info(ctx, "Leaving finalizer for the workflow to remove")
+				c.queuePodForCleanupAfter(ctx, pod.Namespace, pod.Name, recheckHeldPod, c.recheckPeriod)
+				return
+			}
 			c.log.WithFields(logging.Fields{"pod.Finalizers": pod.Finalizers}).Info(ctx, "Removing finalizers during a delete")
 			action = removeFinalizer
 			minimumDelay = 2 * time.Minute
