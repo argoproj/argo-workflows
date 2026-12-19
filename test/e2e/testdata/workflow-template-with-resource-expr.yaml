@@ -21,13 +21,12 @@ spec:
           apiVersion: v1
           kind: Pod
           metadata:
-            name: foo
+            generateName: foo-
           spec:
             restartPolicy: Never
             containers:
             - name: 'foo'
-              image: docker/whalesay
-              command: [cowsay]
-              args: ["{{=sprig.replace("bar", "baz", inputs.parameters.strParam)}}"]
+              image: argoproj/argosay:v2
+              args: [echo, "{{=sprig.replace("bar", "baz", inputs.parameters.strParam)}}"]
               ports:
               - containerPort: {{=asInt(inputs.parameters.intParam)}}
