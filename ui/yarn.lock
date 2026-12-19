@@ -3489,9 +3489,9 @@ cron-parser@^4.9.0:
     luxon "^3.2.1"
 
 cronstrue@^3.0.0:
-  version "3.70.0"
-  resolved "https://registry.yarnpkg.com/cronstrue/-/cronstrue-3.70.0.tgz#103396b953fc49afbca9e21043333645860c5139"
-  integrity sha512-CiV9/3LTXco7UBsKzB3aRuNRlrVUUwesmx1oNejPdYkFkqWbiRc3oElOKGlXMFk1qNwp0hWdudV31tb+BE/mbA==
+  version "3.71.0"
+  resolved "https://registry.yarnpkg.com/cronstrue/-/cronstrue-3.71.0.tgz#68fcbbae9e1ea5ee1a4deaa3e1518f1655cb3e0e"
+  integrity sha512-tcpiy342wbrjgXy0l6V5tq/B/H19yoDaCiiWKZfhmkeD2Zp9DrSCP2EEr67le310V8Skwo2PQI7Yat6y5jqMIw==
 
 cross-spawn@^6.0.0:
   version "6.0.5"
