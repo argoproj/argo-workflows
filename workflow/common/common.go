@@ -242,7 +242,8 @@ const (
 	EnvVarPodStatusCaptureFinalizer = "ARGO_POD_STATUS_CAPTURE_FINALIZER"
 	// EnvVarS3UploadThreads is the number of threads for artifact upload through S3. Default: 4.
 	EnvVarS3UploadThreads = "ARTIFACT_S3_UPLOAD_THREADS"
-	// EnvVarS3UploadPartSizeMiB is the size in MiB of the part of a MultiPartUpload. Default: let Minio calculate automatically (16MiB for file <= 156GiB).
+	// EnvVarS3UploadPartSizeMiB is the size in MiB of the part of a MultiPartUpload. Default: computed from the file size (16MiB for file <= 156GiB).
+	// Each upload buffers EnvVarS3UploadThreads × part size in memory in the wait container.
 	EnvVarS3UploadPartSizeMiB = "ARTIFACT_S3_UPLOAD_PART_SIZE_MIB"
 	// EnvAgentTaskWorkers is the number of task workers for the agent pod
 	EnvAgentTaskWorkers = "ARGO_AGENT_TASK_WORKERS"
