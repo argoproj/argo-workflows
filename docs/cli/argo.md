@@ -43,7 +43,7 @@ You will then need to set:
 
 	ARGO_NAMESPACE=argo
 
-And:
+And either log in with SSO ('argo auth login') or set:
 
 	ARGO_TOKEN='Bearer ******' ;# Should always start with "Bearer " or "Basic ".
 
