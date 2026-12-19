@@ -156,6 +156,7 @@ It will marshall back to string - marshalling is not symmetric.
 ### <span id="app-armor-profile-type"></span> AppArmorProfileType
 
 
+
   
 
 
@@ -415,6 +416,7 @@ of a single workflow step, which the executor will use as a default location to 
 ### <span id="azure-data-disk-caching-mode"></span> AzureDataDiskCachingMode
 
 
+
   
 
 
@@ -426,6 +428,7 @@ of a single workflow step, which the executor will use as a default location to 
 
 
 ### <span id="azure-data-disk-kind"></span> AzureDataDiskKind
+
 
 
   
@@ -572,8 +575,8 @@ of a single workflow step, which the executor will use as a default location to 
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| add | [][Capability](#capability)| `[]Capability` |  | | Added capabilities </br>*Optional.*|  |
-| drop | [][Capability](#capability)| `[]Capability` |  | | Removed capabilities </br>*Optional.*|  |
+| add | [][Capability](#capability)| `[]Capability` |  | | add lists the capabilities to add to the container. </br>*Optional.*|  |
+| drop | [][Capability](#capability)| `[]Capability` |  | | drop lists the capabilities to remove from the container. </br>*Optional.*|  |
 
 
 
@@ -612,6 +615,38 @@ Cephfs volumes do not support ownership management or SELinux relabeling.
 | secretFile | string| `string` |  | | secretFile is Optional: SecretFile is the path to key ring for User, default is /etc/ceph/user.secret</br>More info: https://examples.k8s.io/volumes/cephfs/README.md#how-to-use-it </br>*Optional.*|  |
 | secretRef | [LocalObjectReference](#local-object-reference)| `LocalObjectReference` |  | |  |  |
 | user | string| `string` |  | | user is optional: User is the rados user name, default is admin</br>More info: https://examples.k8s.io/volumes/cephfs/README.md#how-to-use-it </br>*Optional.*|  |
+
+
+
+### <span id="cgroup-mount-mode"></span> CgroupMountMode
+
+
+> CgroupMountMode defines how the cgroup filesystem is mounted in a container.
+
+  
+
+
+
+| Name | Type | Go type | Default | Description | Example |
+|------|------|---------| ------- |-------------|---------|
+| CgroupMountMode | string| string | | CgroupMountMode defines how the cgroup filesystem is mounted in a container. |  |
+
+
+
+### <span id="cgroup-options"></span> CgroupOptions
+
+
+  
+
+
+
+> CgroupOptions defines options for cgroup filesystem access.
+
+**Properties**
+
+| Name | Type | Go type | Required | Default | Description | Example |
+|------|------|---------|:--------:| ------- |-------------|---------|
+| mountMode | [CgroupMountMode](#cgroup-mount-mode)| `CgroupMountMode` |  | |  |  |
 
 
 
@@ -675,11 +710,11 @@ filesystem.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | labelSelector | [LabelSelector](#label-selector)| `LabelSelector` |  | |  |  |
-| name | string| `string` |  | | Select a single ClusterTrustBundle by object name.  Mutually-exclusive</br>with signerName and labelSelector. </br>*Optional.*|  |
-| optional | boolean| `bool` |  | | If true, don't block pod startup if the referenced ClusterTrustBundle(s)</br>aren't available.  If using name, then the named ClusterTrustBundle is</br>allowed not to exist.  If using signerName, then the combination of</br>signerName and labelSelector is allowed to match zero</br>ClusterTrustBundles. </br>*Optional.*|  |
-| path | string| `string` |  | | Relative path from the volume root to write the bundle. |  |
-| signerName | string| `string` |  | | Select all ClusterTrustBundles that match this signer name.</br>Mutually-exclusive with name.  The contents of all selected</br>ClusterTrustBundles will be unified and deduplicated. </br>*Optional.*|  |
-| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
+| name | string| `string` |  | | name selects a single ClusterTrustBundle by object name.  Mutually-exclusive</br>with signerName and labelSelector. </br>*Optional.*|  |
+| optional | boolean| `bool` |  | | optional indicates that if true, don't block pod startup if the referenced ClusterTrustBundle(s)</br>aren't available.  If using name, then the named ClusterTrustBundle is</br>allowed not to exist.  If using signerName, then the combination of</br>signerName and labelSelector is allowed to match zero</br>ClusterTrustBundles. </br>*Optional.*|  |
+| path | string| `string` |  | | path is the relative path from the volume root to write the bundle. |  |
+| signerName | string| `string` |  | | signerName selects all ClusterTrustBundles that match this signer name.</br>Mutually-exclusive with name.  The contents of all selected</br>ClusterTrustBundles will be unified and deduplicated. </br>*Optional.*|  |
+| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Beta) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 
 
 
@@ -701,8 +736,8 @@ Keys in the BinaryData field are not currently propagated to container env vars.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| name | string| `string` |  | | Name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
-| optional | boolean| `bool` |  | | Specify whether the ConfigMap must be defined </br>*Optional.*|  |
+| name | string| `string` |  | | name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
+| optional | boolean| `bool` |  | | optional specifies whether the ConfigMap must be defined </br>*Optional.*|  |
 
 
 
@@ -720,9 +755,9 @@ Keys in the BinaryData field are not currently propagated to container env vars.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| key | string| `string` |  | | The key to select from the ConfigMap's Data field.</br>Keys in the BinaryData field are not currently propagated to container env vars. |  |
-| name | string| `string` |  | | Name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
-| optional | boolean| `bool` |  | | Specify whether the ConfigMap or its key must be defined </br>*Optional.*|  |
+| key | string| `string` |  | | key is the key to select from the ConfigMap's Data field.</br>Keys in the BinaryData field are not currently propagated to container env vars. |  |
+| name | string| `string` |  | | name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
+| optional | boolean| `bool` |  | | optional specifies whether the ConfigMap or its key must be defined </br>*Optional.*|  |
 
 
 
@@ -746,7 +781,7 @@ mode.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | items | [][KeyToPath](#key-to-path)| `[]*KeyToPath` |  | | items if unspecified, each key-value pair in the Data field of the referenced</br>ConfigMap will be projected into the volume as a file whose name is the</br>key and content is the value. If specified, the listed keys will be</br>projected into the specified paths, and unlisted keys will not be</br>present. If a key is specified which is not present in the ConfigMap,</br>the volume setup will error unless it is marked optional. Paths must be</br>relative and may not contain the '..' path or start with '..'. </br>*Optional.*|  |
-| name | string| `string` |  | | Name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
+| name | string| `string` |  | | name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
 | optional | boolean| `bool` |  | | optional specify whether the ConfigMap or its keys must be defined </br>*Optional.*|  |
 
 
@@ -770,9 +805,9 @@ ConfigMap volumes support ownership management and SELinux relabeling.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | defaultMode | int32 (formatted integer)| `int32` |  | | defaultMode is optional: mode bits used to set permissions on created files by default.</br>Must be an octal value between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values for mode bits.</br>Defaults to 0644.</br>Directories within the path are not affected by this setting.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
-| defaultUser | int64 (formatted integer)| `int64` |  | | defaultUser is Optional: The owner UID of the created files by default.</br>The defaultUser field is only used as a fallback when the item-level user field is unset.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
+| defaultUser | int64 (formatted integer)| `int64` |  | | defaultUser is Optional: The owner UID of the created files by default.</br>The defaultUser field is only used as a fallback when the item-level user field is unset.</br>(Beta) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 | items | [][KeyToPath](#key-to-path)| `[]*KeyToPath` |  | | items if unspecified, each key-value pair in the Data field of the referenced</br>ConfigMap will be projected into the volume as a file whose name is the</br>key and content is the value. If specified, the listed keys will be</br>projected into the specified paths, and unlisted keys will not be</br>present. If a key is specified which is not present in the ConfigMap,</br>the volume setup will error unless it is marked optional. Paths must be</br>relative and may not contain the '..' path or start with '..'. </br>*Optional.*|  |
-| name | string| `string` |  | | Name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
+| name | string| `string` |  | | name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
 | optional | boolean| `bool` |  | | optional specify whether the ConfigMap or its keys must be defined </br>*Optional.*|  |
 
 
@@ -790,31 +825,32 @@ ConfigMap volumes support ownership management and SELinux relabeling.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| args | []string| `[]string` |  | | Arguments to the entrypoint.</br>The container image's CMD is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
-| command | []string| `[]string` |  | | Entrypoint array. Not executed within a shell.</br>The container image's ENTRYPOINT is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
-| env | [][EnvVar](#env-var)| `[]*EnvVar` |  | | List of environment variables to set in the container.</br>Cannot be updated. </br>*Optional.*|  |
-| envFrom | [][EnvFromSource](#env-from-source)| `[]*EnvFromSource` |  | | List of sources to populate environment variables in the container.</br>The keys defined within a source may consist of any printable ASCII characters except '='.</br>When a key exists in multiple</br>sources, the value associated with the last source will take precedence.</br>Values defined by an Env with a duplicate key will take precedence.</br>Cannot be updated. </br>*Optional.*|  |
-| image | string| `string` |  | | Container image name.</br>More info: https://kubernetes.io/docs/concepts/containers/images</br>This field is optional to allow higher level config management to default or override</br>container images in workload controllers like Deployments and StatefulSets. </br>*Optional.*|  |
+| args | []string| `[]string` |  | | args are the arguments to the entrypoint.</br>The container image's CMD is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
+| command | []string| `[]string` |  | | command is the entrypoint array. Not executed within a shell.</br>The container image's ENTRYPOINT is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
+| env | [][EnvVar](#env-var)| `[]*EnvVar` |  | | env is the list of environment variables to set in the container.</br>Cannot be updated. </br>*Optional.*|  |
+| envFrom | [][EnvFromSource](#env-from-source)| `[]*EnvFromSource` |  | | envFrom is the list of sources to populate environment variables in the container.</br>The keys defined within a source may consist of any printable ASCII characters except '='.</br>When a key exists in multiple</br>sources, the value associated with the last source will take precedence.</br>Values defined by an Env with a duplicate key will take precedence.</br>Cannot be updated. </br>*Optional.*|  |
+| hostCgroupNamespace | boolean| `bool` |  | | hostCgroupNamespace specifies whether the container uses the host's cgroup namespace.</br>If true, the container shares the cgroup namespace with the host, so cgroups</br>other than the container's own cgroup are visible to the container.</br>If false, a new cgroup namespace rooted at the container's own cgroup is created</br>for the container.</br>If unset, the container runtime selects the behavior.</br>Must not be set to true when the pod uses user namespaces (spec.hostUsers is false).</br>Must not be set to true with securityContext.cgroupOptions.mountMode set to ReadWrite,</br>unless securityContext.privileged is true.</br>Must not be set when spec.os.name is windows.</br>The runtime handler must support cgroup namespaces, otherwise the container will</br>fail to start.</br>Cannot be updated. </br>*Optional.*|  |
+| image | string| `string` |  | | image is the container image name.</br>More info: https://kubernetes.io/docs/concepts/containers/images</br>This field is optional to allow higher level config management to default or override</br>container images in workload controllers like Deployments and StatefulSets. </br>*Optional.*|  |
 | imagePullPolicy | [PullPolicy](#pull-policy)| `PullPolicy` |  | |  |  |
 | lifecycle | [Lifecycle](#lifecycle)| `Lifecycle` |  | |  |  |
 | livenessProbe | [Probe](#probe)| `Probe` |  | |  |  |
-| name | string| `string` |  | | Name of the container specified as a DNS_LABEL.</br>Each container in a pod must have a unique name (DNS_LABEL).</br>Cannot be updated. |  |
-| ports | [][ContainerPort](#container-port)| `[]*ContainerPort` |  | | List of ports to expose from the container. Not specifying a port here</br>DOES NOT prevent that port from being exposed. Any port which is</br>listening on the default "0.0.0.0" address inside a container will be</br>accessible from the network.</br>Modifying this array with strategic merge patch may corrupt the data.</br>For more information See https://github.com/kubernetes/kubernetes/issues/108255.</br>Cannot be updated. </br>*Optional.*|  |
+| name | string| `string` |  | | name of the container specified as a DNS_LABEL.</br>Each container in a pod must have a unique name (DNS_LABEL).</br>Cannot be updated. |  |
+| ports | [][ContainerPort](#container-port)| `[]*ContainerPort` |  | | ports is the list of ports to expose from the container. Not specifying a port here</br>DOES NOT prevent that port from being exposed. Any port which is</br>listening on the default "0.0.0.0" address inside a container will be</br>accessible from the network.</br>Modifying this array with strategic merge patch may corrupt the data.</br>For more information See https://github.com/kubernetes/kubernetes/issues/108255.</br>Cannot be updated. </br>*Optional.*|  |
 | readinessProbe | [Probe](#probe)| `Probe` |  | |  |  |
-| resizePolicy | [][ContainerResizePolicy](#container-resize-policy)| `[]*ContainerResizePolicy` |  | | Resources resize policy for the container.</br>This field cannot be set on ephemeral containers. </br>*Optional.*|  |
+| resizePolicy | [][ContainerResizePolicy](#container-resize-policy)| `[]*ContainerResizePolicy` |  | | resizePolicy is the resize policy for the container.</br>This field cannot be set on ephemeral containers. </br>*Optional.*|  |
 | resources | [ResourceRequirements](#resource-requirements)| `ResourceRequirements` |  | |  |  |
 | restartPolicy | [ContainerRestartPolicy](#container-restart-policy)| `ContainerRestartPolicy` |  | |  |  |
-| restartPolicyRules | [][ContainerRestartRule](#container-restart-rule)| `[]*ContainerRestartRule` |  | | Represents a list of rules to be checked to determine if the</br>container should be restarted on exit. The rules are evaluated in</br>order. Once a rule matches a container exit condition, the remaining</br>rules are ignored. If no rule matches the container exit condition,</br>the Container-level restart policy determines the whether the container</br>is restarted or not. Constraints on the rules:</br>At most 20 rules are allowed.</br>Rules can have the same action.</br>Identical rules are not forbidden in validations.</br>When rules are specified, container MUST set RestartPolicy explicitly</br>even it if matches the Pod's RestartPolicy. </br>*Optional.*|  |
+| restartPolicyRules | [][ContainerRestartRule](#container-restart-rule)| `[]*ContainerRestartRule` |  | | restartPolicyRules represents a list of rules to be checked to determine if the</br>container should be restarted on exit. The rules are evaluated in</br>order. Once a rule matches a container exit condition, the remaining</br>rules are ignored. If no rule matches the container exit condition,</br>the Container-level restart policy determines the whether the container</br>is restarted or not. Constraints on the rules:</br>At most 20 rules are allowed.</br>Rules can have the same action.</br>Identical rules are not forbidden in validations.</br>When rules are specified, container MUST set RestartPolicy explicitly</br>even it if matches the Pod's RestartPolicy. </br>*Optional.*|  |
 | securityContext | [SecurityContext](#security-context)| `SecurityContext` |  | |  |  |
 | startupProbe | [Probe](#probe)| `Probe` |  | |  |  |
-| stdin | boolean| `bool` |  | | Whether this container should allocate a buffer for stdin in the container runtime. If this</br>is not set, reads from stdin in the container will always result in EOF.</br>Default is false. </br>*Optional.*|  |
-| stdinOnce | boolean| `bool` |  | | Whether the container runtime should close the stdin channel after it has been opened by</br>a single attach. When stdin is true the stdin stream will remain open across multiple attach</br>sessions. If stdinOnce is set to true, stdin is opened on container start, is empty until the</br>first client attaches to stdin, and then remains open and accepts data until the client disconnects,</br>at which time stdin is closed and remains closed until the container is restarted. If this</br>flag is false, a container processes that reads from stdin will never receive an EOF.</br>Default is false </br>*Optional.*|  |
-| terminationMessagePath | string| `string` |  | | Optional: Path at which the file to which the container's termination message</br>will be written is mounted into the container's filesystem.</br>Message written is intended to be brief final status, such as an assertion failure message.</br>Will be truncated by the node if greater than 4096 bytes. The total message length across</br>all containers will be limited to 12kb.</br>Defaults to /dev/termination-log.</br>Cannot be updated. </br>*Optional.*|  |
+| stdin | boolean| `bool` |  | | stdin indicates whether this container should allocate a buffer for stdin in the container runtime. If this</br>is not set, reads from stdin in the container will always result in EOF.</br>Default is false. </br>*Optional.*|  |
+| stdinOnce | boolean| `bool` |  | | stdinOnce indicates whether the container runtime should close the stdin channel after it has been opened by</br>a single attach. When stdin is true the stdin stream will remain open across multiple attach</br>sessions. If stdinOnce is set to true, stdin is opened on container start, is empty until the</br>first client attaches to stdin, and then remains open and accepts data until the client disconnects,</br>at which time stdin is closed and remains closed until the container is restarted. If this</br>flag is false, a container processes that reads from stdin will never receive an EOF.</br>Default is false </br>*Optional.*|  |
+| terminationMessagePath | string| `string` |  | | terminationMessagePath is the optional path at which the file to which the container's termination message</br>will be written is mounted into the container's filesystem.</br>Message written is intended to be brief final status, such as an assertion failure message.</br>Will be truncated by the node if greater than 4096 bytes. The total message length across</br>all containers will be limited to 12kb.</br>Defaults to /dev/termination-log.</br>Cannot be updated. </br>*Optional.*|  |
 | terminationMessagePolicy | [TerminationMessagePolicy](#termination-message-policy)| `TerminationMessagePolicy` |  | |  |  |
-| tty | boolean| `bool` |  | | Whether this container should allocate a TTY for itself, also requires 'stdin' to be true.</br>Default is false. </br>*Optional.*|  |
+| tty | boolean| `bool` |  | | tty indicates whether this container should allocate a TTY for itself, also requires 'stdin' to be true.</br>Default is false. </br>*Optional.*|  |
 | volumeDevices | [][VolumeDevice](#volume-device)| `[]*VolumeDevice` |  | | volumeDevices is the list of block devices to be used by the container. </br>*Optional.*|  |
-| volumeMounts | [][VolumeMount](#volume-mount)| `[]*VolumeMount` |  | | Pod volumes to mount into the container's filesystem.</br>Cannot be updated. </br>*Optional.*|  |
-| workingDir | string| `string` |  | | Container's working directory.</br>If not specified, the container runtime's default will be used, which</br>might be configured in the container image.</br>Cannot be updated. </br>*Optional.*|  |
+| volumeMounts | [][VolumeMount](#volume-mount)| `[]*VolumeMount` |  | | volumeMounts are the pod volumes to mount into the container's filesystem.</br>Cannot be updated. </br>*Optional.*|  |
+| workingDir | string| `string` |  | | workingDir is the Container's working directory.</br>If not specified, the container runtime's default will be used, which</br>might be configured in the container image.</br>Cannot be updated. </br>*Optional.*|  |
 
 
 
@@ -829,32 +865,33 @@ ConfigMap volumes support ownership management and SELinux relabeling.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| args | []string| `[]string` |  | | Arguments to the entrypoint.</br>The container image's CMD is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
-| command | []string| `[]string` |  | | Entrypoint array. Not executed within a shell.</br>The container image's ENTRYPOINT is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
+| args | []string| `[]string` |  | | args are the arguments to the entrypoint.</br>The container image's CMD is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
+| command | []string| `[]string` |  | | command is the entrypoint array. Not executed within a shell.</br>The container image's ENTRYPOINT is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
 | dependencies | []string| `[]string` |  | |  |  |
-| env | [][EnvVar](#env-var)| `[]*EnvVar` |  | | List of environment variables to set in the container.</br>Cannot be updated. </br>*Optional.*|  |
-| envFrom | [][EnvFromSource](#env-from-source)| `[]*EnvFromSource` |  | | List of sources to populate environment variables in the container.</br>The keys defined within a source may consist of any printable ASCII characters except '='.</br>When a key exists in multiple</br>sources, the value associated with the last source will take precedence.</br>Values defined by an Env with a duplicate key will take precedence.</br>Cannot be updated. </br>*Optional.*|  |
-| image | string| `string` |  | | Container image name.</br>More info: https://kubernetes.io/docs/concepts/containers/images</br>This field is optional to allow higher level config management to default or override</br>container images in workload controllers like Deployments and StatefulSets. </br>*Optional.*|  |
+| env | [][EnvVar](#env-var)| `[]*EnvVar` |  | | env is the list of environment variables to set in the container.</br>Cannot be updated. </br>*Optional.*|  |
+| envFrom | [][EnvFromSource](#env-from-source)| `[]*EnvFromSource` |  | | envFrom is the list of sources to populate environment variables in the container.</br>The keys defined within a source may consist of any printable ASCII characters except '='.</br>When a key exists in multiple</br>sources, the value associated with the last source will take precedence.</br>Values defined by an Env with a duplicate key will take precedence.</br>Cannot be updated. </br>*Optional.*|  |
+| hostCgroupNamespace | boolean| `bool` |  | | hostCgroupNamespace specifies whether the container uses the host's cgroup namespace.</br>If true, the container shares the cgroup namespace with the host, so cgroups</br>other than the container's own cgroup are visible to the container.</br>If false, a new cgroup namespace rooted at the container's own cgroup is created</br>for the container.</br>If unset, the container runtime selects the behavior.</br>Must not be set to true when the pod uses user namespaces (spec.hostUsers is false).</br>Must not be set to true with securityContext.cgroupOptions.mountMode set to ReadWrite,</br>unless securityContext.privileged is true.</br>Must not be set when spec.os.name is windows.</br>The runtime handler must support cgroup namespaces, otherwise the container will</br>fail to start.</br>Cannot be updated. </br>*Optional.*|  |
+| image | string| `string` |  | | image is the container image name.</br>More info: https://kubernetes.io/docs/concepts/containers/images</br>This field is optional to allow higher level config management to default or override</br>container images in workload controllers like Deployments and StatefulSets. </br>*Optional.*|  |
 | imagePullPolicy | [PullPolicy](#pull-policy)| `PullPolicy` |  | |  |  |
 | lifecycle | [Lifecycle](#lifecycle)| `Lifecycle` |  | |  |  |
 | livenessProbe | [Probe](#probe)| `Probe` |  | |  |  |
-| name | string| `string` |  | | Name of the container specified as a DNS_LABEL.</br>Each container in a pod must have a unique name (DNS_LABEL).</br>Cannot be updated. |  |
-| ports | [][ContainerPort](#container-port)| `[]*ContainerPort` |  | | List of ports to expose from the container. Not specifying a port here</br>DOES NOT prevent that port from being exposed. Any port which is</br>listening on the default "0.0.0.0" address inside a container will be</br>accessible from the network.</br>Modifying this array with strategic merge patch may corrupt the data.</br>For more information See https://github.com/kubernetes/kubernetes/issues/108255.</br>Cannot be updated. </br>*Optional.*|  |
+| name | string| `string` |  | | name of the container specified as a DNS_LABEL.</br>Each container in a pod must have a unique name (DNS_LABEL).</br>Cannot be updated. |  |
+| ports | [][ContainerPort](#container-port)| `[]*ContainerPort` |  | | ports is the list of ports to expose from the container. Not specifying a port here</br>DOES NOT prevent that port from being exposed. Any port which is</br>listening on the default "0.0.0.0" address inside a container will be</br>accessible from the network.</br>Modifying this array with strategic merge patch may corrupt the data.</br>For more information See https://github.com/kubernetes/kubernetes/issues/108255.</br>Cannot be updated. </br>*Optional.*|  |
 | readinessProbe | [Probe](#probe)| `Probe` |  | |  |  |
-| resizePolicy | [][ContainerResizePolicy](#container-resize-policy)| `[]*ContainerResizePolicy` |  | | Resources resize policy for the container.</br>This field cannot be set on ephemeral containers. </br>*Optional.*|  |
+| resizePolicy | [][ContainerResizePolicy](#container-resize-policy)| `[]*ContainerResizePolicy` |  | | resizePolicy is the resize policy for the container.</br>This field cannot be set on ephemeral containers. </br>*Optional.*|  |
 | resources | [ResourceRequirements](#resource-requirements)| `ResourceRequirements` |  | |  |  |
 | restartPolicy | [ContainerRestartPolicy](#container-restart-policy)| `ContainerRestartPolicy` |  | |  |  |
-| restartPolicyRules | [][ContainerRestartRule](#container-restart-rule)| `[]*ContainerRestartRule` |  | | Represents a list of rules to be checked to determine if the</br>container should be restarted on exit. The rules are evaluated in</br>order. Once a rule matches a container exit condition, the remaining</br>rules are ignored. If no rule matches the container exit condition,</br>the Container-level restart policy determines the whether the container</br>is restarted or not. Constraints on the rules:</br>At most 20 rules are allowed.</br>Rules can have the same action.</br>Identical rules are not forbidden in validations.</br>When rules are specified, container MUST set RestartPolicy explicitly</br>even it if matches the Pod's RestartPolicy. </br>*Optional.*|  |
+| restartPolicyRules | [][ContainerRestartRule](#container-restart-rule)| `[]*ContainerRestartRule` |  | | restartPolicyRules represents a list of rules to be checked to determine if the</br>container should be restarted on exit. The rules are evaluated in</br>order. Once a rule matches a container exit condition, the remaining</br>rules are ignored. If no rule matches the container exit condition,</br>the Container-level restart policy determines the whether the container</br>is restarted or not. Constraints on the rules:</br>At most 20 rules are allowed.</br>Rules can have the same action.</br>Identical rules are not forbidden in validations.</br>When rules are specified, container MUST set RestartPolicy explicitly</br>even it if matches the Pod's RestartPolicy. </br>*Optional.*|  |
 | securityContext | [SecurityContext](#security-context)| `SecurityContext` |  | |  |  |
 | startupProbe | [Probe](#probe)| `Probe` |  | |  |  |
-| stdin | boolean| `bool` |  | | Whether this container should allocate a buffer for stdin in the container runtime. If this</br>is not set, reads from stdin in the container will always result in EOF.</br>Default is false. </br>*Optional.*|  |
-| stdinOnce | boolean| `bool` |  | | Whether the container runtime should close the stdin channel after it has been opened by</br>a single attach. When stdin is true the stdin stream will remain open across multiple attach</br>sessions. If stdinOnce is set to true, stdin is opened on container start, is empty until the</br>first client attaches to stdin, and then remains open and accepts data until the client disconnects,</br>at which time stdin is closed and remains closed until the container is restarted. If this</br>flag is false, a container processes that reads from stdin will never receive an EOF.</br>Default is false </br>*Optional.*|  |
-| terminationMessagePath | string| `string` |  | | Optional: Path at which the file to which the container's termination message</br>will be written is mounted into the container's filesystem.</br>Message written is intended to be brief final status, such as an assertion failure message.</br>Will be truncated by the node if greater than 4096 bytes. The total message length across</br>all containers will be limited to 12kb.</br>Defaults to /dev/termination-log.</br>Cannot be updated. </br>*Optional.*|  |
+| stdin | boolean| `bool` |  | | stdin indicates whether this container should allocate a buffer for stdin in the container runtime. If this</br>is not set, reads from stdin in the container will always result in EOF.</br>Default is false. </br>*Optional.*|  |
+| stdinOnce | boolean| `bool` |  | | stdinOnce indicates whether the container runtime should close the stdin channel after it has been opened by</br>a single attach. When stdin is true the stdin stream will remain open across multiple attach</br>sessions. If stdinOnce is set to true, stdin is opened on container start, is empty until the</br>first client attaches to stdin, and then remains open and accepts data until the client disconnects,</br>at which time stdin is closed and remains closed until the container is restarted. If this</br>flag is false, a container processes that reads from stdin will never receive an EOF.</br>Default is false </br>*Optional.*|  |
+| terminationMessagePath | string| `string` |  | | terminationMessagePath is the optional path at which the file to which the container's termination message</br>will be written is mounted into the container's filesystem.</br>Message written is intended to be brief final status, such as an assertion failure message.</br>Will be truncated by the node if greater than 4096 bytes. The total message length across</br>all containers will be limited to 12kb.</br>Defaults to /dev/termination-log.</br>Cannot be updated. </br>*Optional.*|  |
 | terminationMessagePolicy | [TerminationMessagePolicy](#termination-message-policy)| `TerminationMessagePolicy` |  | |  |  |
-| tty | boolean| `bool` |  | | Whether this container should allocate a TTY for itself, also requires 'stdin' to be true.</br>Default is false. </br>*Optional.*|  |
+| tty | boolean| `bool` |  | | tty indicates whether this container should allocate a TTY for itself, also requires 'stdin' to be true.</br>Default is false. </br>*Optional.*|  |
 | volumeDevices | [][VolumeDevice](#volume-device)| `[]*VolumeDevice` |  | | volumeDevices is the list of block devices to be used by the container. </br>*Optional.*|  |
-| volumeMounts | [][VolumeMount](#volume-mount)| `[]*VolumeMount` |  | | Pod volumes to mount into the container's filesystem.</br>Cannot be updated. </br>*Optional.*|  |
-| workingDir | string| `string` |  | | Container's working directory.</br>If not specified, the container runtime's default will be used, which</br>might be configured in the container image.</br>Cannot be updated. </br>*Optional.*|  |
+| volumeMounts | [][VolumeMount](#volume-mount)| `[]*VolumeMount` |  | | volumeMounts are the pod volumes to mount into the container's filesystem.</br>Cannot be updated. </br>*Optional.*|  |
+| workingDir | string| `string` |  | | workingDir is the Container's working directory.</br>If not specified, the container runtime's default will be used, which</br>might be configured in the container image.</br>Cannot be updated. </br>*Optional.*|  |
 
 
 
@@ -871,10 +908,10 @@ ConfigMap volumes support ownership management and SELinux relabeling.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| containerPort | int32 (formatted integer)| `int32` |  | | Number of port to expose on the pod's IP address.</br>This must be a valid port number, 0 < x < 65536. |  |
-| hostIP | string| `string` |  | | What host IP to bind the external port to. </br>*Optional.*|  |
-| hostPort | int32 (formatted integer)| `int32` |  | | Number of port to expose on the host.</br>If specified, this must be a valid port number, 0 < x < 65536.</br>If HostNetwork is specified, this must match ContainerPort.</br>Most containers do not need this. </br>*Optional.*|  |
-| name | string| `string` |  | | If specified, this must be an IANA_SVC_NAME and unique within the pod. Each</br>named port in a pod must have a unique name. Name for the port that can be</br>referred to by services. </br>*Optional.*|  |
+| containerPort | int32 (formatted integer)| `int32` |  | | containerPort is the number of port to expose on the pod's IP address.</br>This must be a valid port number, 0 < x < 65536. |  |
+| hostIP | string| `string` |  | | hostIP is the host IP to bind the external port to. </br>*Optional.*|  |
+| hostPort | int32 (formatted integer)| `int32` |  | | hostPort is the number of port to expose on the host.</br>If specified, this must be a valid port number, 0 < x < 65536.</br>If HostNetwork is specified, this must match ContainerPort.</br>Most containers do not need this. </br>*Optional.*|  |
+| name | string| `string` |  | | name is the name of the port. If specified, this must be an IANA_SVC_NAME and unique within the pod. Each</br>named port in a pod must have a unique name. Name for the port that can be</br>referred to by services. </br>*Optional.*|  |
 | protocol | [Protocol](#protocol)| `Protocol` |  | |  |  |
 
 
@@ -961,7 +998,7 @@ for handling an exited container based on its exit codes.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | operator | [ContainerRestartRuleOnExitCodesOperator](#container-restart-rule-on-exit-codes-operator)| `ContainerRestartRuleOnExitCodesOperator` |  | |  |  |
-| values | []int32 (formatted integer)| `[]int32` |  | | Specifies the set of values to check for container exit codes.</br>At most 255 elements are allowed. </br>*Optional.*|  |
+| values | []int32 (formatted integer)| `[]int32` |  | | values specifies the set of values to check for container exit codes.</br>At most 255 elements are allowed. </br>*Optional.*|  |
 
 
 
@@ -1177,7 +1214,7 @@ mode.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| items | [][DownwardAPIVolumeFile](#downward-api-volume-file)| `[]*DownwardAPIVolumeFile` |  | | Items is a list of DownwardAPIVolume file </br>*Optional.*|  |
+| items | [][DownwardAPIVolumeFile](#downward-api-volume-file)| `[]*DownwardAPIVolumeFile` |  | | items is a list of DownwardAPIVolume file </br>*Optional.*|  |
 
 
 
@@ -1196,10 +1233,10 @@ mode.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | fieldRef | [ObjectFieldSelector](#object-field-selector)| `ObjectFieldSelector` |  | |  |  |
-| mode | int32 (formatted integer)| `int32` |  | | Optional: mode bits used to set permissions on this file, must be an octal value</br>between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values for mode bits.</br>If not specified, the volume defaultMode will be used.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
-| path | string| `string` |  | | Required: Path is  the relative path name of the file to be created. Must not be absolute or contain the '..' path. Must be utf-8 encoded. The first item of the relative path must not start with '..' |  |
+| mode | int32 (formatted integer)| `int32` |  | | mode is optional: mode bits used to set permissions on this file, must be an octal value</br>between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values for mode bits.</br>If not specified, the volume defaultMode will be used.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
+| path | string| `string` |  | | path is  the relative path name of the file to be created. Must not be absolute or contain the '..' path. Must be utf-8 encoded. The first item of the relative path must not start with '..' |  |
 | resourceFieldRef | [ResourceFieldSelector](#resource-field-selector)| `ResourceFieldSelector` |  | |  |  |
-| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
+| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Beta) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 
 
 
@@ -1218,9 +1255,9 @@ Downward API volumes support ownership management and SELinux relabeling.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| defaultMode | int32 (formatted integer)| `int32` |  | | Optional: mode bits to use on created files by default. Must be a</br>Optional: mode bits used to set permissions on created files by default.</br>Must be an octal value between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values for mode bits.</br>Defaults to 0644.</br>Directories within the path are not affected by this setting.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
-| defaultUser | int64 (formatted integer)| `int64` |  | | defaultUser is Optional: The owner UID of the created files by default.</br>The defaultUser field is only used as a fallback when the item-level user field is unset.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
-| items | [][DownwardAPIVolumeFile](#downward-api-volume-file)| `[]*DownwardAPIVolumeFile` |  | | Items is a list of downward API volume file </br>*Optional.*|  |
+| defaultMode | int32 (formatted integer)| `int32` |  | | defaultMode is mode bits to use on created files by default. Must be a</br>Optional: mode bits used to set permissions on created files by default.</br>Must be an octal value between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values for mode bits.</br>Defaults to 0644.</br>Directories within the path are not affected by this setting.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
+| defaultUser | int64 (formatted integer)| `int64` |  | | defaultUser is Optional: The owner UID of the created files by default.</br>The defaultUser field is only used as a fallback when the item-level user field is unset.</br>(Beta) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
+| items | [][DownwardAPIVolumeFile](#downward-api-volume-file)| `[]*DownwardAPIVolumeFile` |  | | items is a list of downward API volume file </br>*Optional.*|  |
 
 
 
@@ -1272,7 +1309,7 @@ Empty directory volumes support ownership management and SELinux relabeling.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | configMapRef | [ConfigMapEnvSource](#config-map-env-source)| `ConfigMapEnvSource` |  | |  |  |
-| prefix | string| `string` |  | | Optional text to prepend to the name of each environment variable.</br>May consist of any printable ASCII characters except '='. </br>*Optional.*|  |
+| prefix | string| `string` |  | | prefix is the text to prepend to the name of each environment variable.</br>May consist of any printable ASCII characters except '='. </br>*Optional.*|  |
 | secretRef | [SecretEnvSource](#secret-env-source)| `SecretEnvSource` |  | |  |  |
 
 
@@ -1290,8 +1327,8 @@ Empty directory volumes support ownership management and SELinux relabeling.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| name | string| `string` |  | | Name of the environment variable.</br>May consist of any printable ASCII characters except '='. |  |
-| value | string| `string` |  | | Variable references $(VAR_NAME) are expanded</br>using the previously defined environment variables in the container and</br>any service environment variables. If a variable cannot be resolved,</br>the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e.</br>"$$(VAR_NAME)" will produce the string literal "$(VAR_NAME)".</br>Escaped references will never be expanded, regardless of whether the variable</br>exists or not.</br>Defaults to "". </br>*Optional.*|  |
+| name | string| `string` |  | | name is the name of the environment variable.</br>May consist of any printable ASCII characters except '='. |  |
+| value | string| `string` |  | | value is the value of the environment variable. Variable references $(VAR_NAME) are expanded</br>using the previously defined environment variables in the container and</br>any service environment variables. If a variable cannot be resolved,</br>the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e.</br>"$$(VAR_NAME)" will produce the string literal "$(VAR_NAME)".</br>Escaped references will never be expanded, regardless of whether the variable</br>exists or not.</br>Defaults to "". </br>*Optional.*|  |
 | valueFrom | [EnvVarSource](#env-var-source)| `EnvVarSource` |  | |  |  |
 
 
@@ -1347,7 +1384,7 @@ Empty directory volumes support ownership management and SELinux relabeling.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| command | []string| `[]string` |  | | Command is the command line to execute inside the container, the working directory for the</br>command  is root ('/') in the container's filesystem. The command is simply exec'd, it is</br>not run inside a shell, so traditional shell instructions ('|', etc) won't work. To use</br>a shell, you need to explicitly call out to that shell.</br>Exit status of 0 is treated as live/healthy and non-zero is unhealthy. </br>*Optional.*|  |
+| command | []string| `[]string` |  | | command is the command line to execute inside the container, the working directory for the</br>command  is root ('/') in the container's filesystem. The command is simply exec'd, it is</br>not run inside a shell, so traditional shell instructions ('|', etc) won't work. To use</br>a shell, you need to explicitly call out to that shell.</br>Exit status of 0 is treated as live/healthy and non-zero is unhealthy. </br>*Optional.*|  |
 
 
 
@@ -1458,10 +1495,10 @@ The exact format is defined in sigs.k8s.io/structured-merge-diff
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| key | string| `string` |  | | The key within the env file. An invalid key will prevent the pod from starting.</br>The keys defined within a source may consist of any printable ASCII characters except '='.</br>During Alpha stage of the EnvFiles feature gate, the key size is limited to 128 characters. |  |
-| optional | boolean| `bool` |  | | Specify whether the file or its key must be defined. If the file or key</br>does not exist, then the env var is not published.</br>If optional is set to true and the specified key does not exist,</br>the environment variable will not be set in the Pod's containers.</br>If optional is set to false and the specified key does not exist,</br>an error will be returned during Pod creation. </br>*Optional; Default value: false.*|  |
-| path | string| `string` |  | | The path within the volume from which to select the file.</br>Must be relative and may not contain the '..' path or start with '..'. |  |
-| volumeName | string| `string` |  | | The name of the volume mount containing the env file. |  |
+| key | string| `string` |  | | key is the key within the env file. An invalid key will prevent the pod from starting.</br>The keys defined within a source may consist of any printable ASCII characters except '='.</br>During Alpha stage of the EnvFiles feature gate, the key size is limited to 128 characters. |  |
+| optional | boolean| `bool` |  | | optional specifies whether the file or its key must be defined. If the file or key</br>does not exist, then the env var is not published.</br>If optional is set to true and the specified key does not exist,</br>the environment variable will not be set in the Pod's containers.</br>If optional is set to false and the specified key does not exist,</br>an error will be returned during Pod creation. </br>*Optional; Default value: false.*|  |
+| path | string| `string` |  | | path is the path within the volume from which to select the file.</br>Must be relative and may not contain the '..' path or start with '..'. |  |
+| volumeName | string| `string` |  | | volumeName is the name of the volume mount containing the env file. |  |
 
 
 
@@ -1568,8 +1605,8 @@ PDs support ownership management and SELinux relabeling.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | mode | [GRPCProbeMode](#g-rpc-probe-mode)| `GRPCProbeMode` |  | |  |  |
-| port | int32 (formatted integer)| `int32` |  | | Port number of the gRPC service. Number must be in the range 1 to 65535. |  |
-| service | string| `string` |  | | Service is the name of the service to place in the gRPC HealthCheckRequest</br>(see https://github.com/grpc/grpc/blob/master/doc/health-checking.md).</br>If this is not specified, the default behavior is defined by gRPC. </br>*Optional; Default value: "".*|  |
+| port | int32 (formatted integer)| `int32` |  | | port is the number of the gRPC service. Number must be in the range 1 to 65535. |  |
+| service | string| `string` |  | | service is the name of the service to place in the gRPC HealthCheckRequest</br>(see https://github.com/grpc/grpc/blob/master/doc/health-checking.md).</br>If this is not specified, the default behavior is defined by gRPC. </br>*Optional; Default value: "".*|  |
 
 
 
@@ -1577,6 +1614,7 @@ PDs support ownership management and SELinux relabeling.
 
 
 > GRPCProbeMode describes the connection mode for a gRPC probe.
+
   
 
 
@@ -1656,7 +1694,7 @@ PDs support ownership management and SELinux relabeling.
 > Represents a volume that is populated with the contents of a git repository.
 Git repo volumes do not support ownership management.
 Git repo volumes support SELinux relabeling.
-DEPRECATED: GitRepo is deprecated. To provision a container with a git repo, mount an
+Deprecated: GitRepo is deprecated. To provision a container with a git repo, mount an
 EmptyDir into an InitContainer that clones the repo using git, then mount the EmptyDir
 into the Pod's container.
   
@@ -1814,9 +1852,9 @@ Glusterfs volumes do not support ownership management or SELinux relabeling.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| host | string| `string` |  | | Host name to connect to, defaults to the pod IP. You probably want to set</br>"Host" in httpHeaders instead. </br>*Optional.*|  |
-| httpHeaders | [][HTTPHeader](#http-header)| `[]*HTTPHeader` |  | | Custom headers to set in the request. HTTP allows repeated headers. </br>*Optional.*|  |
-| path | string| `string` |  | | Path to access on the HTTP server. </br>*Optional.*|  |
+| host | string| `string` |  | | host is the host name to connect to, defaults to the pod IP. You probably want to set</br>"Host" in httpHeaders instead. </br>*Optional.*|  |
+| httpHeaders | [][HTTPHeader](#http-header)| `[]*HTTPHeader` |  | | httpHeaders are the custom headers to set in the request. HTTP allows repeated headers. </br>*Optional.*|  |
+| path | string| `string` |  | | path is the path to access on the HTTP server. </br>*Optional.*|  |
 | port | [IntOrString](#int-or-string)| `IntOrString` |  | |  |  |
 | protocol | [HTTPProtocol](#http-protocol)| `HTTPProtocol` |  | |  |  |
 | scheme | [URIScheme](#uri-scheme)| `URIScheme` |  | |  |  |
@@ -1867,6 +1905,7 @@ Glusterfs volumes do not support ownership management or SELinux relabeling.
 
 > HTTPProtocol selects the wire protocol for the HTTP probe,
 independently of the URI scheme.
+
   
 
 
@@ -1930,12 +1969,13 @@ pod's hosts file.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| hostnames | []string| `[]string` |  | | Hostnames for the above IP address. |  |
-| ip | string| `string` |  | | IP address of the host file entry. |  |
+| hostnames | []string| `[]string` |  | | hostnames for the above IP address. |  |
+| ip | string| `string` |  | | ip address of the host file entry. |  |
 
 
 
 ### <span id="host-path-type"></span> HostPathType
+
 
 
   
@@ -1990,7 +2030,7 @@ ISCSI volumes support ownership management and SELinux relabeling.
 | initiatorName | string| `string` |  | | initiatorName is the custom iSCSI Initiator Name.</br>If initiatorName is specified with iscsiInterface simultaneously, new iSCSI interface</br><target portal>:<volume name> will be created for the connection. </br>*Optional.*|  |
 | iqn | string| `string` |  | | iqn is the target iSCSI Qualified Name. |  |
 | iscsiInterface | string| `string` |  | | iscsiInterface is the interface Name that uses an iSCSI transport.</br>Defaults to 'default' (tcp). </br>*Optional; Default value: "default".*|  |
-| lun | int32 (formatted integer)| `int32` |  | | lun represents iSCSI Target Lun number. |  |
+| lun | int32 (formatted integer)| `int32` |  | | lun represents iSCSI Target Lun number. </br>*Optional.*|  |
 | portals | []string| `[]string` |  | | portals is the iSCSI Target Portal List. The portal is either an IP or ip_addr:port if the port</br>is other than default (typically TCP ports 860 and 3260). </br>*Optional.*|  |
 | readOnly | boolean| `bool` |  | | readOnly here will force the ReadOnly setting in VolumeMounts.</br>Defaults to false. </br>*Optional.*|  |
 | secretRef | [LocalObjectReference](#local-object-reference)| `LocalObjectReference` |  | |  |  |
@@ -2012,7 +2052,7 @@ ISCSI volumes support ownership management and SELinux relabeling.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | pullPolicy | [PullPolicy](#pull-policy)| `PullPolicy` |  | |  |  |
-| reference | string| `string` |  | | Required: Image or artifact reference to be used.</br>Behaves in the same way as pod.spec.containers[*].image.</br>Pull secrets will be assembled in the same way as for the container image by looking up node credentials, SA image pull secrets, and pod spec image pull secrets.</br>More info: https://kubernetes.io/docs/concepts/containers/images</br>This field is optional to allow higher level config management to default or override</br>container images in workload controllers like Deployments and StatefulSets. </br>*Optional.*|  |
+| reference | string| `string` |  | | reference is required: Image or artifact reference to be used.</br>Behaves in the same way as pod.spec.containers[*].image.</br>Pull secrets will be assembled in the same way as for the container image by looking up node credentials, SA image pull secrets, and pod spec image pull secrets.</br>More info: https://kubernetes.io/docs/concepts/containers/images</br>This field is optional to allow higher level config management to default or override</br>container images in workload controllers like Deployments and StatefulSets. </br>*Optional.*|  |
 
 
 
@@ -2088,7 +2128,7 @@ The value of Item can be a map, string, bool, or number
 | key | string| `string` |  | | key is the key to project. |  |
 | mode | int32 (formatted integer)| `int32` |  | | mode is Optional: mode bits used to set permissions on this file.</br>Must be an octal value between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values for mode bits.</br>If not specified, the volume defaultMode will be used.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
 | path | string| `string` |  | | path is the relative path of the file to map the key to.</br>May not be an absolute path.</br>May not contain the path element '..'.</br>May not start with the string '..'. |  |
-| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
+| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Beta) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 
 
 
@@ -2241,7 +2281,7 @@ For example, ServiceReferences for admission registration: https://github.com/ku
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| name | string| `string` |  | | Name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
+| name | string| `string` |  | | name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
 
 
 
@@ -2378,6 +2418,7 @@ that the fieldset applies to.
 
 
 > MountPropagationMode describes mount propagation.
+
   
 
 
@@ -2442,7 +2483,7 @@ NFS volumes do not support ownership management or SELinux relabeling.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| preferredDuringSchedulingIgnoredDuringExecution | [][PreferredSchedulingTerm](#preferred-scheduling-term)| `[]*PreferredSchedulingTerm` |  | | The scheduler will prefer to schedule pods to nodes that satisfy</br>the affinity expressions specified by this field, but it may choose</br>a node that violates one or more of the expressions. The node that is</br>most preferred is the one with the greatest sum of weights, i.e.</br>for each node that meets all of the scheduling requirements (resource</br>request, requiredDuringScheduling affinity expressions, etc.),</br>compute a sum by iterating through the elements of this field and adding</br>"weight" to the sum if the node matches the corresponding matchExpressions; the</br>node(s) with the highest sum are the most preferred. </br>*Optional.*|  |
+| preferredDuringSchedulingIgnoredDuringExecution | [][PreferredSchedulingTerm](#preferred-scheduling-term)| `[]*PreferredSchedulingTerm` |  | | preferredDuringSchedulingIgnoredDuringExecution specifies that the scheduler will prefer to schedule pods to nodes that satisfy</br>the affinity expressions specified by this field, but it may choose</br>a node that violates one or more of the expressions. The node that is</br>most preferred is the one with the greatest sum of weights, i.e.</br>for each node that meets all of the scheduling requirements (resource</br>request, requiredDuringScheduling affinity expressions, etc.),</br>compute a sum by iterating through the elements of this field and adding</br>"weight" to the sum if the node matches the corresponding matchExpressions; the</br>node(s) with the highest sum are the most preferred. </br>*Optional.*|  |
 | requiredDuringSchedulingIgnoredDuringExecution | [NodeSelector](#node-selector)| `NodeSelector` |  | |  |  |
 
 
@@ -2494,7 +2535,7 @@ by the node selector terms.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| nodeSelectorTerms | [][NodeSelectorTerm](#node-selector-term)| `[]*NodeSelectorTerm` |  | | Required. A list of node selector terms. The terms are ORed. |  |
+| nodeSelectorTerms | [][NodeSelectorTerm](#node-selector-term)| `[]*NodeSelectorTerm` |  | | nodeSelectorTerms is a list of node selector terms. The terms are ORed.</br>Required. A list of node selector terms. The terms are ORed. |  |
 
 
 
@@ -2503,6 +2544,7 @@ by the node selector terms.
 
 > A node selector operator is the set of operators that can be used in
 a node selector requirement.
+
   
 
 
@@ -2528,9 +2570,9 @@ that relates the key and values.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| key | string| `string` |  | | The label key that the selector applies to. |  |
+| key | string| `string` |  | | key is the label key that the selector applies to. |  |
 | operator | [NodeSelectorOperator](#node-selector-operator)| `NodeSelectorOperator` |  | |  |  |
-| values | []string| `[]string` |  | | An array of string values. If the operator is In or NotIn,</br>the values array must be non-empty. If the operator is Exists or DoesNotExist,</br>the values array must be empty. If the operator is Gt or Lt, the values</br>array must have a single element, which will be interpreted as an integer.</br>This array is replaced during a strategic merge patch. </br>*Optional.*|  |
+| values | []string| `[]string` |  | | values is an array of string values. If the operator is In or NotIn,</br>the values array must be non-empty. If the operator is Exists or DoesNotExist,</br>the values array must be empty. If the operator is Gt or Lt, the values</br>array must have a single element, which will be interpreted as an integer.</br>This array is replaced during a strategic merge patch. </br>*Optional.*|  |
 
 
 
@@ -2550,8 +2592,8 @@ The TopologySelectorTerm type implements a subset of the NodeSelectorTerm.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| matchExpressions | [][NodeSelectorRequirement](#node-selector-requirement)| `[]*NodeSelectorRequirement` |  | | A list of node selector requirements by node's labels. </br>*Optional.*|  |
-| matchFields | [][NodeSelectorRequirement](#node-selector-requirement)| `[]*NodeSelectorRequirement` |  | | A list of node selector requirements by node's fields. </br>*Optional.*|  |
+| matchExpressions | [][NodeSelectorRequirement](#node-selector-requirement)| `[]*NodeSelectorRequirement` |  | | matchExpressions is a list of node selector requirements by node's labels. </br>*Optional.*|  |
+| matchFields | [][NodeSelectorRequirement](#node-selector-requirement)| `[]*NodeSelectorRequirement` |  | | matchFields is a list of node selector requirements by node's fields. </br>*Optional.*|  |
 
 
 
@@ -2666,8 +2708,8 @@ save/load the directory appropriately.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| apiVersion | string| `string` |  | | Version of the schema the FieldPath is written in terms of, defaults to "v1". </br>*Optional.*|  |
-| fieldPath | string| `string` |  | | Path of the field to select in the specified API version. |  |
+| apiVersion | string| `string` |  | | apiVersion is the version of the schema the FieldPath is written in terms of, defaults to "v1". </br>*Optional.*|  |
+| fieldPath | string| `string` |  | | fieldPath is the path of the field to select in the specified API version. |  |
 
 
 
@@ -2770,6 +2812,7 @@ be cluster-scoped, so there is no namespace field.
 ### <span id="persistent-volume-access-mode"></span> PersistentVolumeAccessMode
 
 
+
   
 
 
@@ -2867,6 +2910,7 @@ type of volume that is owned by someone else (the system).
 
 
 > PersistentVolumeMode describes how a volume is intended to be consumed, either Block or Filesystem.
+
   
 
 
@@ -2890,7 +2934,7 @@ type of volume that is owned by someone else (the system).
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| fsType | string| `string` |  | | fsType is the filesystem type to mount.</br>Must be a filesystem type supported by the host operating system.</br>Ex. "ext4", "xfs", "ntfs". Implicitly inferred to be "ext4" if unspecified. |  |
+| fsType | string| `string` |  | | fsType is the filesystem type to mount.</br>Must be a filesystem type supported by the host operating system.</br>Ex. "ext4", "xfs", "ntfs". Implicitly inferred to be "ext4" if unspecified. </br>*Optional.*|  |
 | pdID | string| `string` |  | | pdID is the ID that identifies Photon Controller persistent disk |  |
 
 
@@ -2939,8 +2983,8 @@ type of volume that is owned by someone else (the system).
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| preferredDuringSchedulingIgnoredDuringExecution | [][WeightedPodAffinityTerm](#weighted-pod-affinity-term)| `[]*WeightedPodAffinityTerm` |  | | The scheduler will prefer to schedule pods to nodes that satisfy</br>the affinity expressions specified by this field, but it may choose</br>a node that violates one or more of the expressions. The node that is</br>most preferred is the one with the greatest sum of weights, i.e.</br>for each node that meets all of the scheduling requirements (resource</br>request, requiredDuringScheduling affinity expressions, etc.),</br>compute a sum by iterating through the elements of this field and adding</br>"weight" to the sum if the node has pods which matches the corresponding podAffinityTerm; the</br>node(s) with the highest sum are the most preferred. </br>*Optional.*|  |
-| requiredDuringSchedulingIgnoredDuringExecution | [][PodAffinityTerm](#pod-affinity-term)| `[]*PodAffinityTerm` |  | | If the affinity requirements specified by this field are not met at</br>scheduling time, the pod will not be scheduled onto the node.</br>If the affinity requirements specified by this field cease to be met</br>at some point during pod execution (e.g. due to a pod label update), the</br>system may or may not try to eventually evict the pod from its node.</br>When there are multiple elements, the lists of nodes corresponding to each</br>podAffinityTerm are intersected, i.e. all terms must be satisfied. </br>*Optional.*|  |
+| preferredDuringSchedulingIgnoredDuringExecution | [][WeightedPodAffinityTerm](#weighted-pod-affinity-term)| `[]*WeightedPodAffinityTerm` |  | | preferredDuringSchedulingIgnoredDuringExecution specifies that the scheduler will prefer to schedule pods to nodes that satisfy</br>the affinity expressions specified by this field, but it may choose</br>a node that violates one or more of the expressions. The node that is</br>most preferred is the one with the greatest sum of weights, i.e.</br>for each node that meets all of the scheduling requirements (resource</br>request, requiredDuringScheduling affinity expressions, etc.),</br>compute a sum by iterating through the elements of this field and adding</br>"weight" to the sum if the node has pods which matches the corresponding podAffinityTerm; the</br>node(s) with the highest sum are the most preferred. </br>*Optional.*|  |
+| requiredDuringSchedulingIgnoredDuringExecution | [][PodAffinityTerm](#pod-affinity-term)| `[]*PodAffinityTerm` |  | | requiredDuringSchedulingIgnoredDuringExecution specifies that if the affinity requirements specified by this field are not met at</br>scheduling time, the pod will not be scheduled onto the node.</br>If the affinity requirements specified by this field cease to be met</br>at some point during pod execution (e.g. due to a pod label update), the</br>system may or may not try to eventually evict the pod from its node.</br>When there are multiple elements, the lists of nodes corresponding to each</br>podAffinityTerm are intersected, i.e. all terms must be satisfied. </br>*Optional.*|  |
 
 
 
@@ -2964,11 +3008,11 @@ a pod of the set of pods is running
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | labelSelector | [LabelSelector](#label-selector)| `LabelSelector` |  | |  |  |
-| matchLabelKeys | []string| `[]string` |  | | MatchLabelKeys is a set of pod label keys to select which pods will</br>be taken into consideration. The keys are used to lookup values from the</br>incoming pod labels, those key-value labels are merged with `labelSelector` as `key in (value)`</br>to select the group of existing pods which pods will be taken into consideration</br>for the incoming pod's pod (anti) affinity. Keys that don't exist in the incoming</br>pod labels will be ignored. The default value is empty.</br>The same key is forbidden to exist in both matchLabelKeys and labelSelector.</br>Also, matchLabelKeys cannot be set when labelSelector isn't set.</br>*Optional.*|  |
-| mismatchLabelKeys | []string| `[]string` |  | | MismatchLabelKeys is a set of pod label keys to select which pods will</br>be taken into consideration. The keys are used to lookup values from the</br>incoming pod labels, those key-value labels are merged with `labelSelector` as `key notin (value)`</br>to select the group of existing pods which pods will be taken into consideration</br>for the incoming pod's pod (anti) affinity. Keys that don't exist in the incoming</br>pod labels will be ignored. The default value is empty.</br>The same key is forbidden to exist in both mismatchLabelKeys and labelSelector.</br>Also, mismatchLabelKeys cannot be set when labelSelector isn't set.</br>*Optional.*|  |
+| matchLabelKeys | []string| `[]string` |  | | matchLabelKeys is a set of pod label keys to select which pods will</br>be taken into consideration. The keys are used to lookup values from the</br>incoming pod labels, those key-value labels are merged with `labelSelector` as `key in (value)`</br>to select the group of existing pods which pods will be taken into consideration</br>for the incoming pod's pod (anti) affinity. Keys that don't exist in the incoming</br>pod labels will be ignored. The default value is empty.</br>The same key is forbidden to exist in both matchLabelKeys and labelSelector.</br>Also, matchLabelKeys cannot be set when labelSelector isn't set.</br>*Optional.*|  |
+| mismatchLabelKeys | []string| `[]string` |  | | mismatchLabelKeys is a set of pod label keys to select which pods will</br>be taken into consideration. The keys are used to lookup values from the</br>incoming pod labels, those key-value labels are merged with `labelSelector` as `key notin (value)`</br>to select the group of existing pods which pods will be taken into consideration</br>for the incoming pod's pod (anti) affinity. Keys that don't exist in the incoming</br>pod labels will be ignored. The default value is empty.</br>The same key is forbidden to exist in both mismatchLabelKeys and labelSelector.</br>Also, mismatchLabelKeys cannot be set when labelSelector isn't set.</br>*Optional.*|  |
 | namespaceSelector | [LabelSelector](#label-selector)| `LabelSelector` |  | |  |  |
 | namespaces | []string| `[]string` |  | | namespaces specifies a static list of namespace names that the term applies to.</br>The term is applied to the union of the namespaces listed in this field</br>and the ones selected by namespaceSelector.</br>null or empty namespaces list and null namespaceSelector means "this pod's namespace". </br>*Optional.*|  |
-| topologyKey | string| `string` |  | | This pod should be co-located (affinity) or not co-located (anti-affinity) with the pods matching</br>the labelSelector in the specified namespaces, where co-located is defined as running on a node</br>whose value of the label with key topologyKey matches that of any node on which any of the</br>selected pods is running.</br>Empty topologyKey is not allowed. |  |
+| topologyKey | string| `string` |  | | topologyKey is the key of the node label that the system uses to denote such a topology domain.</br>This pod should be co-located (affinity) or not co-located (anti-affinity) with the pods matching</br>the labelSelector in the specified namespaces, where co-located is defined as running on a node</br>whose value of the label with key topologyKey matches that of any node on which any of the</br>selected pods is running.</br>Empty topologyKey is not allowed. |  |
 
 
 
@@ -2985,8 +3029,8 @@ a pod of the set of pods is running
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| preferredDuringSchedulingIgnoredDuringExecution | [][WeightedPodAffinityTerm](#weighted-pod-affinity-term)| `[]*WeightedPodAffinityTerm` |  | | The scheduler will prefer to schedule pods to nodes that satisfy</br>the anti-affinity expressions specified by this field, but it may choose</br>a node that violates one or more of the expressions. The node that is</br>most preferred is the one with the greatest sum of weights, i.e.</br>for each node that meets all of the scheduling requirements (resource</br>request, requiredDuringScheduling anti-affinity expressions, etc.),</br>compute a sum by iterating through the elements of this field and subtracting</br>"weight" from the sum if the node has pods which matches the corresponding podAffinityTerm; the</br>node(s) with the highest sum are the most preferred. </br>*Optional.*|  |
-| requiredDuringSchedulingIgnoredDuringExecution | [][PodAffinityTerm](#pod-affinity-term)| `[]*PodAffinityTerm` |  | | If the anti-affinity requirements specified by this field are not met at</br>scheduling time, the pod will not be scheduled onto the node.</br>If the anti-affinity requirements specified by this field cease to be met</br>at some point during pod execution (e.g. due to a pod label update), the</br>system may or may not try to eventually evict the pod from its node.</br>When there are multiple elements, the lists of nodes corresponding to each</br>podAffinityTerm are intersected, i.e. all terms must be satisfied. </br>*Optional.*|  |
+| preferredDuringSchedulingIgnoredDuringExecution | [][WeightedPodAffinityTerm](#weighted-pod-affinity-term)| `[]*WeightedPodAffinityTerm` |  | | preferredDuringSchedulingIgnoredDuringExecution specifies that the scheduler will prefer to schedule pods to nodes that satisfy</br>the anti-affinity expressions specified by this field, but it may choose</br>a node that violates one or more of the expressions. The node that is</br>most preferred is the one with the greatest sum of weights, i.e.</br>for each node that meets all of the scheduling requirements (resource</br>request, requiredDuringScheduling anti-affinity expressions, etc.),</br>compute a sum by iterating through the elements of this field and subtracting</br>"weight" from the sum if the node has pods which matches the corresponding podAffinityTerm; the</br>node(s) with the highest sum are the most preferred. </br>*Optional.*|  |
+| requiredDuringSchedulingIgnoredDuringExecution | [][PodAffinityTerm](#pod-affinity-term)| `[]*PodAffinityTerm` |  | | requiredDuringSchedulingIgnoredDuringExecution specifies that if the anti-affinity requirements specified by this field are not met at</br>scheduling time, the pod will not be scheduled onto the node.</br>If the anti-affinity requirements specified by this field cease to be met</br>at some point during pod execution (e.g. due to a pod label update), the</br>system may or may not try to eventually evict the pod from its node.</br>When there are multiple elements, the lists of nodes corresponding to each</br>podAffinityTerm are intersected, i.e. all terms must be satisfied. </br>*Optional.*|  |
 
 
 
@@ -3005,14 +3049,14 @@ pod filesystem.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| certificateChainPath | string| `string` |  | | Write the certificate chain at this path in the projected volume.</br>Most applications should use credentialBundlePath.  When using keyPath</br>and certificateChainPath, your application needs to check that the key</br>and leaf certificate are consistent, because it is possible to read the</br>files mid-rotation.</br>*Optional.*|  |
-| credentialBundlePath | string| `string` |  | | Write the credential bundle at this path in the projected volume.</br>The credential bundle is a single file that contains multiple PEM blocks.</br>The first PEM block is a PRIVATE KEY block, containing a PKCS#8 private</br>key.</br>The remaining blocks are CERTIFICATE blocks, containing the issued</br>certificate chain from the signer (leaf and any intermediates).</br>Using credentialBundlePath lets your Pod's application code make a single</br>atomic read that retrieves a consistent key and certificate chain.  If you</br>project them to separate files, your application code will need to</br>additionally check that the leaf certificate was issued to the key.</br>*Optional.*|  |
-| keyPath | string| `string` |  | | Write the key at this path in the projected volume.</br>Most applications should use credentialBundlePath.  When using keyPath</br>and certificateChainPath, your application needs to check that the key</br>and leaf certificate are consistent, because it is possible to read the</br>files mid-rotation.</br>*Optional.*|  |
-| keyType | string| `string` |  | | The type of keypair Kubelet will generate for the pod.</br>Valid values are "RSA3072", "RSA4096", "ECDSAP256", "ECDSAP384",</br>"ECDSAP521", and "ED25519".|  |
+| certificateChainPath | string| `string` |  | | certificateChainPath is the path to write the certificate chain at this path in the projected volume.</br>Most applications should use credentialBundlePath.  When using keyPath</br>and certificateChainPath, your application needs to check that the key</br>and leaf certificate are consistent, because it is possible to read the</br>files mid-rotation.</br>*Optional.*|  |
+| credentialBundlePath | string| `string` |  | | credentialBundlePath is the path to write the credential bundle at in the projected volume.</br>The credential bundle is a single file that contains multiple PEM blocks.</br>The first PEM block is a PRIVATE KEY block, containing a PKCS#8 private</br>key.</br>The remaining blocks are CERTIFICATE blocks, containing the issued</br>certificate chain from the signer (leaf and any intermediates).</br>Using credentialBundlePath lets your Pod's application code make a single</br>atomic read that retrieves a consistent key and certificate chain.  If you</br>project them to separate files, your application code will need to</br>additionally check that the leaf certificate was issued to the key.</br>*Optional.*|  |
+| keyPath | string| `string` |  | | keyPath is the path to write the key at in the projected volume.</br>Most applications should use credentialBundlePath.  When using keyPath</br>and certificateChainPath, your application needs to check that the key</br>and leaf certificate are consistent, because it is possible to read the</br>files mid-rotation.</br>*Optional.*|  |
+| keyType | string| `string` |  | | keyType is the type of keypair Kubelet will generate for the pod.</br>Valid values are "RSA3072", "RSA4096", "ECDSAP256", "ECDSAP384",</br>"ECDSAP521", "ED25519", "MLDSA44", "MLDSA65", and "MLDSA87".</br>MLDSA key types are only allowed when the PodCertificateMLDSA feature gate is enabled.|  |
 | maxExpirationSeconds | int32 (formatted integer)| `int32` |  | | maxExpirationSeconds is the maximum lifetime permitted for the</br>certificate.</br>Kubelet copies this value verbatim into the PodCertificateRequests it</br>generates for this projection.</br>If omitted, kube-apiserver will set it to 86400(24 hours). kube-apiserver</br>will reject values shorter than 3600 (1 hour).  The maximum allowable</br>value is 7862400 (91 days).</br>The signer implementation is then free to issue a certificate with any</br>lifetime *shorter* than MaxExpirationSeconds, but no shorter than 3600</br>seconds (1 hour).  This constraint is enforced by kube-apiserver.</br>`kubernetes.io` signers will never issue certificates with a lifetime</br>longer than 24 hours.</br>*Optional.*|  |
-| signerName | string| `string` |  | | Kubelet's generated CSRs will be addressed to this signer.|  |
-| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
-| userAnnotations | map of string| `map[string]string` |  | | userAnnotations allow pod authors to pass additional information to</br>the signer implementation.  Kubernetes does not restrict or validate this</br>metadata in any way.</br>These values are copied verbatim into the `spec.unverifiedUserAnnotations` field of</br>the PodCertificateRequest objects that Kubelet creates.</br>Entries are subject to the same validation as object metadata annotations,</br>with the addition that all keys must be domain-prefixed. No restrictions</br>are placed on values, except an overall size limitation on the entire field.</br>Signers should document the keys and values they support. Signers should</br>deny requests that contain keys they do not recognize. |  |
+| signerName | string| `string` |  | | signerName is the name of the signer. Kubelet's generated CSRs will be addressed to this signer.|  |
+| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Beta) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
+| userAnnotations | map of string| `map[string]string` |  | | userAnnotations allow pod authors to pass additional information to</br>the signer implementation.  Kubernetes does not restrict or validate this</br>metadata in any way.</br>These values are copied verbatim into the `spec.unverifiedUserAnnotations` field of</br>the PodCertificateRequest objects that Kubelet creates.</br>Entries are subject to the same validation as object metadata annotations,</br>with the addition that all keys must be domain-prefixed. No restrictions</br>are placed on values, except an overall size limitation on the entire field.</br>Signers should document the keys and values they support. Signers should</br>deny requests that contain keys they do not recognize. </br>*Optional.*|  |
 
 
 
@@ -3021,6 +3065,7 @@ pod filesystem.
 
 > PodFSGroupChangePolicy holds policies that will be used for applying fsGroup to a volume
 when volume is mounted.
+
   
 
 
@@ -3057,9 +3102,9 @@ Pods.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| name | string| `string` |  | | Name uniquely identifies this resource claim inside the pod.</br>This must be a DNS_LABEL. |  |
-| resourceClaimName | string| `string` |  | | ResourceClaimName is the name of a ResourceClaim object in the same</br>namespace as this pod.</br>Exactly one of ResourceClaimName and ResourceClaimTemplateName must</br>be set. |  |
-| resourceClaimTemplateName | string| `string` |  | | ResourceClaimTemplateName is the name of a ResourceClaimTemplate</br>object in the same namespace as this pod.</br>The template will be used to create a new ResourceClaim, which will</br>be bound to this pod. When this pod is deleted, the ResourceClaim</br>will also be deleted. The pod name and resource name, along with a</br>generated component, will be used to form a unique name for the</br>ResourceClaim, which will be recorded in pod.status.resourceClaimStatuses.</br>When the DRAWorkloadResourceClaims feature gate is enabled and the pod</br>belongs to a PodGroup that defines a PodGroupResourceClaim with the same</br>Name and ResourceClaimTemplateName, this PodResourceClaim resolves to the</br>ResourceClaim generated for the PodGroup. All pods in the group that</br>define an equivalent PodResourceClaim matching the</br>PodGroupResourceClaim's Name and ResourceClaimTemplateName share the same</br>generated ResourceClaim. ResourceClaims generated for a PodGroup are</br>owned by the PodGroup and their lifecycles are tied to the PodGroup</br>instead of any individual pod.</br>This field is immutable and no changes will be made to the</br>corresponding ResourceClaim by the control plane after creating the</br>ResourceClaim.</br>Exactly one of ResourceClaimName and ResourceClaimTemplateName must</br>be set. |  |
+| name | string| `string` |  | | name uniquely identifies this resource claim inside the pod.</br>This must be a DNS_LABEL. |  |
+| resourceClaimName | string| `string` |  | | resourceClaimName is the name of a ResourceClaim object in the same</br>namespace as this pod.</br>Exactly one of ResourceClaimName and ResourceClaimTemplateName must</br>be set. |  |
+| resourceClaimTemplateName | string| `string` |  | | resourceClaimTemplateName is the name of a ResourceClaimTemplate</br>object in the same namespace as this pod.</br>The template will be used to create a new ResourceClaim, which will</br>be bound to this pod. When this pod is deleted, the ResourceClaim</br>will also be deleted. The pod name and resource name, along with a</br>generated component, will be used to form a unique name for the</br>ResourceClaim, which will be recorded in pod.status.resourceClaimStatuses.</br>When the DRAWorkloadResourceClaims feature gate is enabled and the pod</br>belongs to a PodGroup that defines a PodGroupResourceClaim with the same</br>Name and ResourceClaimTemplateName, this PodResourceClaim resolves to the</br>ResourceClaim generated for the PodGroup. All pods in the group that</br>define an equivalent PodResourceClaim matching the</br>PodGroupResourceClaim's Name and ResourceClaimTemplateName share the same</br>generated ResourceClaim. ResourceClaims generated for a PodGroup are</br>owned by the PodGroup and their lifecycles are tied to the PodGroup</br>instead of any individual pod.</br>This field is immutable and no changes will be made to the</br>corresponding ResourceClaim by the control plane after creating the</br>ResourceClaim.</br>Exactly one of ResourceClaimName and ResourceClaimTemplateName must</br>be set. |  |
 
 
 
@@ -3093,17 +3138,17 @@ container.securityContext take precedence over field values of PodSecurityContex
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | appArmorProfile | [AppArmorProfile](#app-armor-profile)| `AppArmorProfile` |  | |  |  |
-| fsGroup | int64 (formatted integer)| `int64` |  | | A special supplemental group that applies to all containers in a pod.</br>Some volume types allow the Kubelet to change the ownership of that volume</br>to be owned by the pod:</br>1. The owning GID will be the FSGroup</br>2. The setgid bit is set (new files created in the volume will be owned by FSGroup)</br>3. The permission bits are OR'd with rw-rw----</br>If unset, the Kubelet will not modify the ownership and permissions of any volume.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
+| fsGroup | int64 (formatted integer)| `int64` |  | | fsGroup is a special supplemental group that applies to all containers in a pod.</br>Some volume types allow the Kubelet to change the ownership of that volume</br>to be owned by the pod:</br>1. The owning GID will be the FSGroup</br>2. The setgid bit is set (new files created in the volume will be owned by FSGroup)</br>3. The permission bits are OR'd with rw-rw----</br>If unset, the Kubelet will not modify the ownership and permissions of any volume.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
 | fsGroupChangePolicy | [PodFSGroupChangePolicy](#pod-f-s-group-change-policy)| `PodFSGroupChangePolicy` |  | |  |  |
-| runAsGroup | int64 (formatted integer)| `int64` |  | | The GID to run the entrypoint of the container process.</br>Uses runtime default if unset.</br>May also be set in SecurityContext.  If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence</br>for that container.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
-| runAsNonRoot | boolean| `bool` |  | | Indicates that the container must run as a non-root user.</br>If true, the Kubelet will validate the image at runtime to ensure that it</br>does not run as UID 0 (root) and fail to start the container if it does.</br>If unset or false, no such validation will be performed.</br>May also be set in SecurityContext.  If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence. </br>*Optional.*|  |
-| runAsUser | int64 (formatted integer)| `int64` |  | | The UID to run the entrypoint of the container process.</br>Defaults to user specified in image metadata if unspecified.</br>May also be set in SecurityContext.  If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence</br>for that container.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
+| runAsGroup | int64 (formatted integer)| `int64` |  | | runAsGroup is the GID to run the entrypoint of the container process.</br>Uses runtime default if unset.</br>May also be set in SecurityContext.  If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence</br>for that container.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
+| runAsNonRoot | boolean| `bool` |  | | runAsNonRoot indicates that the container must run as a non-root user.</br>If true, the Kubelet will validate the image at runtime to ensure that it</br>does not run as UID 0 (root) and fail to start the container if it does.</br>If unset or false, no such validation will be performed.</br>May also be set in SecurityContext.  If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence. </br>*Optional.*|  |
+| runAsUser | int64 (formatted integer)| `int64` |  | | runAsUser is the UID to run the entrypoint of the container process.</br>Defaults to user specified in image metadata if unspecified.</br>May also be set in SecurityContext.  If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence</br>for that container.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
 | seLinuxChangePolicy | [PodSELinuxChangePolicy](#pod-s-e-linux-change-policy)| `PodSELinuxChangePolicy` |  | |  |  |
 | seLinuxOptions | [SELinuxOptions](#s-e-linux-options)| `SELinuxOptions` |  | |  |  |
 | seccompProfile | [SeccompProfile](#seccomp-profile)| `SeccompProfile` |  | |  |  |
-| supplementalGroups | []int64 (formatted integer)| `[]int64` |  | | A list of groups applied to the first process run in each container, in</br>addition to the container's primary GID and fsGroup (if specified).  If</br>the SupplementalGroupsPolicy feature is enabled, the</br>supplementalGroupsPolicy field determines whether these are in addition</br>to or instead of any group memberships defined in the container image.</br>If unspecified, no additional groups are added, though group memberships</br>defined in the container image may still be used, depending on the</br>supplementalGroupsPolicy field.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
+| supplementalGroups | []int64 (formatted integer)| `[]int64` |  | | supplementalGroups is a list of groups applied to the first process run in each container, in</br>addition to the container's primary GID and fsGroup (if specified).  If</br>the SupplementalGroupsPolicy feature is enabled, the</br>supplementalGroupsPolicy field determines whether these are in addition</br>to or instead of any group memberships defined in the container image.</br>If unspecified, no additional groups are added, though group memberships</br>defined in the container image may still be used, depending on the</br>supplementalGroupsPolicy field.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
 | supplementalGroupsPolicy | [SupplementalGroupsPolicy](#supplemental-groups-policy)| `SupplementalGroupsPolicy` |  | |  |  |
-| sysctls | [][Sysctl](#sysctl)| `[]*Sysctl` |  | | Sysctls hold a list of namespaced sysctls used for the pod. Pods with unsupported</br>sysctls (by the container runtime) might fail to launch.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
+| sysctls | [][Sysctl](#sysctl)| `[]*Sysctl` |  | | sysctls hold a list of namespaced sysctls used for the pod. Pods with unsupported</br>sysctls (by the container runtime) might fail to launch.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
 | windowsOptions | [WindowsSecurityContextOptions](#windows-security-context-options)| `WindowsSecurityContextOptions` |  | |  |  |
 
 
@@ -3142,7 +3187,7 @@ worker pods, one task at a time per worker pod, instead of a pod per task.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| fsType | string| `string` |  | | fSType represents the filesystem type to mount</br>Must be a filesystem type supported by the host operating system.</br>Ex. "ext4", "xfs". Implicitly inferred to be "ext4" if unspecified. |  |
+| fsType | string| `string` |  | | fsType represents the filesystem type to mount</br>Must be a filesystem type supported by the host operating system.</br>Ex. "ext4", "xfs". Implicitly inferred to be "ext4" if unspecified. </br>*Optional.*|  |
 | readOnly | boolean| `bool` |  | | readOnly defaults to false (read/write). ReadOnly here will force</br>the ReadOnly setting in VolumeMounts. </br>*Optional.*|  |
 | volumeID | string| `string` |  | | volumeID uniquely identifies a Portworx volume |  |
 
@@ -3164,7 +3209,7 @@ worker pods, one task at a time per worker pod, instead of a pod per task.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | preference | [NodeSelectorTerm](#node-selector-term)| `NodeSelectorTerm` |  | |  |  |
-| weight | int32 (formatted integer)| `int32` |  | | Weight associated with matching the corresponding nodeSelectorTerm, in the range 1-100. |  |
+| weight | int32 (formatted integer)| `int32` |  | | weight is the weight associated with matching the corresponding nodeSelectorTerm, in the range 1-100. |  |
 
 
 
@@ -3184,19 +3229,20 @@ alive or ready to receive traffic.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | exec | [ExecAction](#exec-action)| `ExecAction` |  | |  |  |
-| failureThreshold | int32 (formatted integer)| `int32` |  | | Minimum consecutive failures for the probe to be considered failed after having succeeded.</br>Defaults to 3. Minimum value is 1. </br>*Optional.*|  |
+| failureThreshold | int32 (formatted integer)| `int32` |  | | failureThreshold is the minimum consecutive failures for the probe to be considered failed after having succeeded.</br>Defaults to 3. Minimum value is 1. </br>*Optional.*|  |
 | grpc | [GRPCAction](#g-rpc-action)| `GRPCAction` |  | |  |  |
 | httpGet | [HTTPGetAction](#http-get-action)| `HTTPGetAction` |  | |  |  |
-| initialDelaySeconds | int32 (formatted integer)| `int32` |  | | Number of seconds after the container has started before liveness probes are initiated.</br>More info: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle#container-probes </br>*Optional.*|  |
-| periodSeconds | int32 (formatted integer)| `int32` |  | | How often (in seconds) to perform the probe.</br>Default to 10 seconds. Minimum value is 1. </br>*Optional.*|  |
-| successThreshold | int32 (formatted integer)| `int32` |  | | Minimum consecutive successes for the probe to be considered successful after having failed.</br>Defaults to 1. Must be 1 for liveness and startup. Minimum value is 1. </br>*Optional.*|  |
+| initialDelaySeconds | int32 (formatted integer)| `int32` |  | | initialDelaySeconds is the number of seconds after the container has started before liveness probes are initiated.</br>More info: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle#container-probes </br>*Optional.*|  |
+| periodSeconds | int32 (formatted integer)| `int32` |  | | periodSeconds is how often (in seconds) to perform the probe.</br>Default to 10 seconds. Minimum value is 1. </br>*Optional.*|  |
+| successThreshold | int32 (formatted integer)| `int32` |  | | successThreshold is the minimum consecutive successes for the probe to be considered successful after having failed.</br>Defaults to 1. Must be 1 for liveness and startup. Minimum value is 1. </br>*Optional.*|  |
 | tcpSocket | [TCPSocketAction](#tcp-socket-action)| `TCPSocketAction` |  | |  |  |
-| terminationGracePeriodSeconds | int64 (formatted integer)| `int64` |  | | Optional duration in seconds the pod needs to terminate gracefully upon probe failure.</br>The grace period is the duration in seconds after the processes running in the pod are sent</br>a termination signal and the time when the processes are forcibly halted with a kill signal.</br>Set this value longer than the expected cleanup time for your process.</br>If this value is nil, the pod's terminationGracePeriodSeconds will be used. Otherwise, this</br>value overrides the value provided by the pod spec.</br>Value must be non-negative integer. The value zero indicates stop immediately via</br>the kill signal (no opportunity to shut down).</br>This is a beta field and requires enabling ProbeTerminationGracePeriod feature gate.</br>Minimum value is 1. spec.terminationGracePeriodSeconds is used if unset. </br>*Optional.*|  |
-| timeoutSeconds | int32 (formatted integer)| `int32` |  | | Number of seconds after which the probe times out.</br>Defaults to 1 second. Minimum value is 1.</br>More info: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle#container-probes </br>*Optional.*|  |
+| terminationGracePeriodSeconds | int64 (formatted integer)| `int64` |  | | terminationGracePeriodSeconds is the optional duration in seconds the pod needs to terminate gracefully upon probe failure.</br>The grace period is the duration in seconds after the processes running in the pod are sent</br>a termination signal and the time when the processes are forcibly halted with a kill signal.</br>Set this value longer than the expected cleanup time for your process.</br>If this value is nil, the pod's terminationGracePeriodSeconds will be used. Otherwise, this</br>value overrides the value provided by the pod spec.</br>Value must be non-negative integer. The value zero indicates stop immediately via</br>the kill signal (no opportunity to shut down).</br>This is a beta field and requires enabling ProbeTerminationGracePeriod feature gate.</br>Minimum value is 1. spec.terminationGracePeriodSeconds is used if unset. </br>*Optional.*|  |
+| timeoutSeconds | int32 (formatted integer)| `int32` |  | | timeoutSeconds is the number of seconds after which the probe times out.</br>Defaults to 1 second. Minimum value is 1.</br>More info: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle#container-probes </br>*Optional.*|  |
 
 
 
 ### <span id="proc-mount-type"></span> ProcMountType
+
 
 
   
@@ -3237,7 +3283,7 @@ alive or ready to receive traffic.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | defaultMode | int32 (formatted integer)| `int32` |  | | defaultMode are the mode bits used to set permissions on created files by default.</br>Must be an octal value between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values for mode bits.</br>Directories within the path are not affected by this setting.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
-| defaultUser | int64 (formatted integer)| `int64` |  | | defaultUser is Optional: The owner UID of the created files by default.</br>The defaultUser field is only used as a fallback when the item-level user field is unset.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
+| defaultUser | int64 (formatted integer)| `int64` |  | | defaultUser is Optional: The owner UID of the created files by default.</br>The defaultUser field is only used as a fallback when the item-level user field is unset.</br>(Beta) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 | sources | [][VolumeProjection](#volume-projection)| `[]*VolumeProjection` |  | | sources is the list of volume projections. Each entry in this list</br>handles one source. </br>*Optional.*|  |
 
 
@@ -3270,6 +3316,7 @@ alive or ready to receive traffic.
 
 
 > Protocol defines network protocols supported for things like container ports.
+
   
 
 
@@ -3284,6 +3331,7 @@ alive or ready to receive traffic.
 
 
 > PullPolicy describes a policy for if/when to pull a container image
+
   
 
 
@@ -3302,33 +3350,44 @@ It provides convenient marshaling/unmarshaling in JSON and YAML,
 in addition to String() and AsInt64() accessors.
 The serialization format is:
 
-```
-<quantity>        ::= <signedNumber><suffix>
+`<quantity>`: `<signedNumber><suffix>`
 
-(Note that <suffix> may be empty, from the "" case in <decimalSI>.)
+`<digit>`: `0 | 1 | ... | 9`
 
-<digit>           ::= 0 | 1 | ... | 9
-<digits>          ::= <digit> | <digit><digits>
-<number>          ::= <digits> | <digits>.<digits> | <digits>. | .<digits>
-<sign>            ::= "+" | "-"
-<signedNumber>    ::= <number> | <sign><number>
-<suffix>          ::= <binarySI> | <decimalExponent> | <decimalSI>
-<binarySI>        ::= Ki | Mi | Gi | Ti | Pi | Ei
+`<digits>`: `<digit> | <digit><digits>`
 
-(International System of units; See: http://physics.nist.gov/cuu/Units/binary.html)
+`<number>`: `<digits> | <digits>.<digits> | <digits>. | .<digits>`
 
-<decimalSI>       ::= m | "" | k | M | G | T | P | E
+`<sign>`: `"+" | "-"`
 
-(Note that 1024 = 1Ki but 1000 = 1k; I didn't choose the capitalization.)
+`<signedNumber>`: `<number> | <sign><number>`
 
-<decimalExponent> ::= "e" <signedNumber> | "E" <signedNumber>
-```
+`<signedDigits>`: `<digits> | <sign><digits>`
 
-No matter which of the three exponent forms is used, no quantity may represent
-a number greater than 2^63-1 in magnitude, nor may it have more than 3 decimal
-places. Numbers larger or more precise will be capped or rounded up.
-(E.g.: 0.1m will rounded up to 1m.)
-This may be extended in the future if we require larger or smaller quantities.
+`<suffix>`: `<binarySI> | <decimalExponent> | <decimalSI>`
+
+`<binarySI>`: `Ki | Mi | Gi | Ti | Pi | Ei`
+
+`<decimalSI>`: `n | u | m | "" | k | M | G | T | P | E`
+
+`<decimalExponent>`: `"e" <signedDigits> | "E" <signedDigits>`
+
+Note that `<suffix>` may be empty, from the `""` case in `<decimalSI>`.
+For `<binarySI>`, 1024 = 1Ki but 1000 = 1k; I didn't choose the
+capitalization. See http://physics.nist.gov/cuu/Units/binary.html.
+
+A decimal quantity is not capped at 2^63-1 in magnitude, and no quantity is
+limited to three decimal places: "18446744073709551616" keeps its value, and
+"1.2345" keeps its precision (String reports it as "1234500u"). Parsing does
+cap a binarySI quantity, silently, at 2^63-1: "8Ei" parses as 2^63-1.
+Parsing keeps at most 29 significant digits, enough for any int64 value at
+nano precision, and rounds any precision beyond this away from zero.
+Parsing also preserves a value only down to nano, rounding a finer non-zero
+value away from zero, so "0.9n" becomes "1n". Parsing saturates the exponent
+to [-2147483647, 2147483647] after accounting for any digits after the
+decimal point, so "0.01e2147483649" keeps its value but "1e4294967297"
+parses as 1e2147483647. The int64 accessors round and may overflow on top
+of that: see Value, MilliValue and ScaledValue.
 
 When a Quantity is parsed from a string, it will remember the type of suffix
 it had, and will use the same type again when it is serialized.
@@ -3338,7 +3397,9 @@ This means that Exponent/suffix will be adjusted up or down (with a
 corresponding increase or decrease in Mantissa) such that:
 
 No precision is lost
+
 No fractional digits will be emitted
+
 The exponent (or suffix) is as large as possible.
 
 The sign will be omitted unless the number is negative.
@@ -3346,6 +3407,7 @@ The sign will be omitted unless the number is negative.
 Examples:
 
 1.5 will be serialized as "1500m"
+
 1.5Gi will be serialized as "1536Mi"
 
 Note that the quantity will NEVER be internally represented by a
@@ -3358,6 +3420,9 @@ form, or don't diff.)
 This format is intended to make it difficult to use these numbers without
 writing some sort of special handling code in the hopes that that will
 cause implementors to also use a fixed point implementation.
+
+
+Quantity is a value type. Each shallow copy is independent from its source.
 
 
 
@@ -3462,8 +3527,8 @@ RBD volumes support ownership management and SELinux relabeling.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| name | string| `string` |  | | Name must match the name of one entry in pod.spec.resourceClaims of</br>the Pod where this field is used. It makes that resource available</br>inside a container. |  |
-| request | string| `string` |  | | Request is the name chosen for a request in the referenced claim.</br>If empty, everything from the claim is made available, otherwise</br>only the result of this request.</br>*Optional.*|  |
+| name | string| `string` |  | | name must match the name of one entry in pod.spec.resourceClaims of</br>the Pod where this field is used. It makes that resource available</br>inside a container. |  |
+| request | string| `string` |  | | request is the name chosen for a request in the referenced claim.</br>If empty, everything from the claim is made available, otherwise</br>only the result of this request.</br>*Optional.*|  |
 
 
 
@@ -3481,9 +3546,9 @@ RBD volumes support ownership management and SELinux relabeling.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| containerName | string| `string` |  | | Container name: required for volumes, optional for env vars </br>*Optional.*|  |
+| containerName | string| `string` |  | | containerName is the name of the container: required for volumes, optional for env vars </br>*Optional.*|  |
 | divisor | [Quantity](#quantity)| `Quantity` |  | |  |  |
-| resource | string| `string` |  | | Required: resource to select |  |
+| resource | string| `string` |  | | resource is the resource to select |  |
 
 
 
@@ -3522,7 +3587,7 @@ RBD volumes support ownership management and SELinux relabeling.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| claims | [][ResourceClaim](#resource-claim)| `[]*ResourceClaim` |  | | Claims lists the names of resources, defined in spec.resourceClaims,</br>that are used by this container.</br>This field depends on the</br>DynamicResourceAllocation feature gate.</br>This field is immutable. It can only be set for containers.</br>*Optional.*|  |
+| claims | [][ResourceClaim](#resource-claim)| `[]*ResourceClaim` |  | | claims lists the names of resources, defined in spec.resourceClaims,</br>that are used by this container.</br>This field is immutable. It can only be set for containers.</br>*Optional.*|  |
 | limits | [ResourceList](#resource-list)| `ResourceList` |  | |  |  |
 | requests | [ResourceList](#resource-list)| `ResourceList` |  | |  |  |
 
@@ -3697,10 +3762,10 @@ In order to prevent running steps on the same host, it uses "kubernetes.io/hostn
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| level | string| `string` |  | | Level is SELinux level label that applies to the container. </br>*Optional.*|  |
-| role | string| `string` |  | | Role is a SELinux role label that applies to the container. </br>*Optional.*|  |
-| type | string| `string` |  | | Type is a SELinux type label that applies to the container. </br>*Optional.*|  |
-| user | string| `string` |  | | User is a SELinux user label that applies to the container. </br>*Optional.*|  |
+| level | string| `string` |  | | level is SELinux level label that applies to the container. </br>*Optional.*|  |
+| role | string| `string` |  | | role is a SELinux role label that applies to the container. </br>*Optional.*|  |
+| type | string| `string` |  | | type is a SELinux type label that applies to the container. </br>*Optional.*|  |
+| user | string| `string` |  | | user is a SELinux user label that applies to the container. </br>*Optional.*|  |
 
 
 
@@ -3745,32 +3810,33 @@ In order to prevent running steps on the same host, it uses "kubernetes.io/hostn
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| args | []string| `[]string` |  | | Arguments to the entrypoint.</br>The container image's CMD is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
-| command | []string| `[]string` |  | | Entrypoint array. Not executed within a shell.</br>The container image's ENTRYPOINT is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
-| env | [][EnvVar](#env-var)| `[]*EnvVar` |  | | List of environment variables to set in the container.</br>Cannot be updated. </br>*Optional.*|  |
-| envFrom | [][EnvFromSource](#env-from-source)| `[]*EnvFromSource` |  | | List of sources to populate environment variables in the container.</br>The keys defined within a source may consist of any printable ASCII characters except '='.</br>When a key exists in multiple</br>sources, the value associated with the last source will take precedence.</br>Values defined by an Env with a duplicate key will take precedence.</br>Cannot be updated. </br>*Optional.*|  |
-| image | string| `string` |  | | Container image name.</br>More info: https://kubernetes.io/docs/concepts/containers/images</br>This field is optional to allow higher level config management to default or override</br>container images in workload controllers like Deployments and StatefulSets. </br>*Optional.*|  |
+| args | []string| `[]string` |  | | args are the arguments to the entrypoint.</br>The container image's CMD is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
+| command | []string| `[]string` |  | | command is the entrypoint array. Not executed within a shell.</br>The container image's ENTRYPOINT is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
+| env | [][EnvVar](#env-var)| `[]*EnvVar` |  | | env is the list of environment variables to set in the container.</br>Cannot be updated. </br>*Optional.*|  |
+| envFrom | [][EnvFromSource](#env-from-source)| `[]*EnvFromSource` |  | | envFrom is the list of sources to populate environment variables in the container.</br>The keys defined within a source may consist of any printable ASCII characters except '='.</br>When a key exists in multiple</br>sources, the value associated with the last source will take precedence.</br>Values defined by an Env with a duplicate key will take precedence.</br>Cannot be updated. </br>*Optional.*|  |
+| hostCgroupNamespace | boolean| `bool` |  | | hostCgroupNamespace specifies whether the container uses the host's cgroup namespace.</br>If true, the container shares the cgroup namespace with the host, so cgroups</br>other than the container's own cgroup are visible to the container.</br>If false, a new cgroup namespace rooted at the container's own cgroup is created</br>for the container.</br>If unset, the container runtime selects the behavior.</br>Must not be set to true when the pod uses user namespaces (spec.hostUsers is false).</br>Must not be set to true with securityContext.cgroupOptions.mountMode set to ReadWrite,</br>unless securityContext.privileged is true.</br>Must not be set when spec.os.name is windows.</br>The runtime handler must support cgroup namespaces, otherwise the container will</br>fail to start.</br>Cannot be updated. </br>*Optional.*|  |
+| image | string| `string` |  | | image is the container image name.</br>More info: https://kubernetes.io/docs/concepts/containers/images</br>This field is optional to allow higher level config management to default or override</br>container images in workload controllers like Deployments and StatefulSets. </br>*Optional.*|  |
 | imagePullPolicy | [PullPolicy](#pull-policy)| `PullPolicy` |  | |  |  |
 | lifecycle | [Lifecycle](#lifecycle)| `Lifecycle` |  | |  |  |
 | livenessProbe | [Probe](#probe)| `Probe` |  | |  |  |
-| name | string| `string` |  | | Name of the container specified as a DNS_LABEL.</br>Each container in a pod must have a unique name (DNS_LABEL).</br>Cannot be updated. |  |
-| ports | [][ContainerPort](#container-port)| `[]*ContainerPort` |  | | List of ports to expose from the container. Not specifying a port here</br>DOES NOT prevent that port from being exposed. Any port which is</br>listening on the default "0.0.0.0" address inside a container will be</br>accessible from the network.</br>Modifying this array with strategic merge patch may corrupt the data.</br>For more information See https://github.com/kubernetes/kubernetes/issues/108255.</br>Cannot be updated. </br>*Optional.*|  |
+| name | string| `string` |  | | name of the container specified as a DNS_LABEL.</br>Each container in a pod must have a unique name (DNS_LABEL).</br>Cannot be updated. |  |
+| ports | [][ContainerPort](#container-port)| `[]*ContainerPort` |  | | ports is the list of ports to expose from the container. Not specifying a port here</br>DOES NOT prevent that port from being exposed. Any port which is</br>listening on the default "0.0.0.0" address inside a container will be</br>accessible from the network.</br>Modifying this array with strategic merge patch may corrupt the data.</br>For more information See https://github.com/kubernetes/kubernetes/issues/108255.</br>Cannot be updated. </br>*Optional.*|  |
 | readinessProbe | [Probe](#probe)| `Probe` |  | |  |  |
-| resizePolicy | [][ContainerResizePolicy](#container-resize-policy)| `[]*ContainerResizePolicy` |  | | Resources resize policy for the container.</br>This field cannot be set on ephemeral containers. </br>*Optional.*|  |
+| resizePolicy | [][ContainerResizePolicy](#container-resize-policy)| `[]*ContainerResizePolicy` |  | | resizePolicy is the resize policy for the container.</br>This field cannot be set on ephemeral containers. </br>*Optional.*|  |
 | resources | [ResourceRequirements](#resource-requirements)| `ResourceRequirements` |  | |  |  |
 | restartPolicy | [ContainerRestartPolicy](#container-restart-policy)| `ContainerRestartPolicy` |  | |  |  |
-| restartPolicyRules | [][ContainerRestartRule](#container-restart-rule)| `[]*ContainerRestartRule` |  | | Represents a list of rules to be checked to determine if the</br>container should be restarted on exit. The rules are evaluated in</br>order. Once a rule matches a container exit condition, the remaining</br>rules are ignored. If no rule matches the container exit condition,</br>the Container-level restart policy determines the whether the container</br>is restarted or not. Constraints on the rules:</br>At most 20 rules are allowed.</br>Rules can have the same action.</br>Identical rules are not forbidden in validations.</br>When rules are specified, container MUST set RestartPolicy explicitly</br>even it if matches the Pod's RestartPolicy. </br>*Optional.*|  |
+| restartPolicyRules | [][ContainerRestartRule](#container-restart-rule)| `[]*ContainerRestartRule` |  | | restartPolicyRules represents a list of rules to be checked to determine if the</br>container should be restarted on exit. The rules are evaluated in</br>order. Once a rule matches a container exit condition, the remaining</br>rules are ignored. If no rule matches the container exit condition,</br>the Container-level restart policy determines the whether the container</br>is restarted or not. Constraints on the rules:</br>At most 20 rules are allowed.</br>Rules can have the same action.</br>Identical rules are not forbidden in validations.</br>When rules are specified, container MUST set RestartPolicy explicitly</br>even it if matches the Pod's RestartPolicy. </br>*Optional.*|  |
 | securityContext | [SecurityContext](#security-context)| `SecurityContext` |  | |  |  |
 | source | string| `string` |  | | Source contains the source code of the script to execute </br>*Optional.*|  |
 | startupProbe | [Probe](#probe)| `Probe` |  | |  |  |
-| stdin | boolean| `bool` |  | | Whether this container should allocate a buffer for stdin in the container runtime. If this</br>is not set, reads from stdin in the container will always result in EOF.</br>Default is false. </br>*Optional.*|  |
-| stdinOnce | boolean| `bool` |  | | Whether the container runtime should close the stdin channel after it has been opened by</br>a single attach. When stdin is true the stdin stream will remain open across multiple attach</br>sessions. If stdinOnce is set to true, stdin is opened on container start, is empty until the</br>first client attaches to stdin, and then remains open and accepts data until the client disconnects,</br>at which time stdin is closed and remains closed until the container is restarted. If this</br>flag is false, a container processes that reads from stdin will never receive an EOF.</br>Default is false </br>*Optional.*|  |
-| terminationMessagePath | string| `string` |  | | Optional: Path at which the file to which the container's termination message</br>will be written is mounted into the container's filesystem.</br>Message written is intended to be brief final status, such as an assertion failure message.</br>Will be truncated by the node if greater than 4096 bytes. The total message length across</br>all containers will be limited to 12kb.</br>Defaults to /dev/termination-log.</br>Cannot be updated. </br>*Optional.*|  |
+| stdin | boolean| `bool` |  | | stdin indicates whether this container should allocate a buffer for stdin in the container runtime. If this</br>is not set, reads from stdin in the container will always result in EOF.</br>Default is false. </br>*Optional.*|  |
+| stdinOnce | boolean| `bool` |  | | stdinOnce indicates whether the container runtime should close the stdin channel after it has been opened by</br>a single attach. When stdin is true the stdin stream will remain open across multiple attach</br>sessions. If stdinOnce is set to true, stdin is opened on container start, is empty until the</br>first client attaches to stdin, and then remains open and accepts data until the client disconnects,</br>at which time stdin is closed and remains closed until the container is restarted. If this</br>flag is false, a container processes that reads from stdin will never receive an EOF.</br>Default is false </br>*Optional.*|  |
+| terminationMessagePath | string| `string` |  | | terminationMessagePath is the optional path at which the file to which the container's termination message</br>will be written is mounted into the container's filesystem.</br>Message written is intended to be brief final status, such as an assertion failure message.</br>Will be truncated by the node if greater than 4096 bytes. The total message length across</br>all containers will be limited to 12kb.</br>Defaults to /dev/termination-log.</br>Cannot be updated. </br>*Optional.*|  |
 | terminationMessagePolicy | [TerminationMessagePolicy](#termination-message-policy)| `TerminationMessagePolicy` |  | |  |  |
-| tty | boolean| `bool` |  | | Whether this container should allocate a TTY for itself, also requires 'stdin' to be true.</br>Default is false. </br>*Optional.*|  |
+| tty | boolean| `bool` |  | | tty indicates whether this container should allocate a TTY for itself, also requires 'stdin' to be true.</br>Default is false. </br>*Optional.*|  |
 | volumeDevices | [][VolumeDevice](#volume-device)| `[]*VolumeDevice` |  | | volumeDevices is the list of block devices to be used by the container. </br>*Optional.*|  |
-| volumeMounts | [][VolumeMount](#volume-mount)| `[]*VolumeMount` |  | | Pod volumes to mount into the container's filesystem.</br>Cannot be updated. </br>*Optional.*|  |
-| workingDir | string| `string` |  | | Container's working directory.</br>If not specified, the container runtime's default will be used, which</br>might be configured in the container image.</br>Cannot be updated. </br>*Optional.*|  |
+| volumeMounts | [][VolumeMount](#volume-mount)| `[]*VolumeMount` |  | | volumeMounts are the pod volumes to mount into the container's filesystem.</br>Cannot be updated. </br>*Optional.*|  |
+| workingDir | string| `string` |  | | workingDir is the Container's working directory.</br>If not specified, the container runtime's default will be used, which</br>might be configured in the container image.</br>Cannot be updated. </br>*Optional.*|  |
 
 
 
@@ -3790,6 +3856,7 @@ Only one profile source may be set.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | localhostProfile | string| `string` |  | | localhostProfile indicates a profile defined in a file on the node should be used.</br>The profile must be preconfigured on the node to work.</br>Must be a descending path, relative to the kubelet's configured seccomp profile location.</br>Must be set if type is "Localhost". Must NOT be set for any other type. </br>*Optional.*|  |
+| oci | [SecurityProfileOCI](#security-profile-o-c-i)| `SecurityProfileOCI` |  | |  |  |
 | type | [SeccompProfileType](#seccomp-profile-type)| `SeccompProfileType` |  | |  |  |
 
 
@@ -3798,6 +3865,7 @@ Only one profile source may be set.
 
 
 > SeccompProfileType defines the supported seccomp profile types.
+
   
 
 
@@ -3825,8 +3893,8 @@ key-value pairs as environment variables.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| name | string| `string` |  | | Name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
-| optional | boolean| `bool` |  | | Specify whether the Secret must be defined </br>*Optional.*|  |
+| name | string| `string` |  | | name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
+| optional | boolean| `bool` |  | | optional specifies whether the Secret must be defined </br>*Optional.*|  |
 
 
 
@@ -3844,9 +3912,9 @@ key-value pairs as environment variables.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| key | string| `string` |  | | The key of the secret to select from.  Must be a valid secret key. |  |
-| name | string| `string` |  | | Name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
-| optional | boolean| `bool` |  | | Specify whether the Secret or its key must be defined </br>*Optional.*|  |
+| key | string| `string` |  | | key is the key of the secret to select from.  Must be a valid secret key. |  |
+| name | string| `string` |  | | name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
+| optional | boolean| `bool` |  | | optional specifies whether the Secret or its key must be defined </br>*Optional.*|  |
 
 
 
@@ -3869,7 +3937,7 @@ mode.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | items | [][KeyToPath](#key-to-path)| `[]*KeyToPath` |  | | items if unspecified, each key-value pair in the Data field of the referenced</br>Secret will be projected into the volume as a file whose name is the</br>key and content is the value. If specified, the listed keys will be</br>projected into the specified paths, and unlisted keys will not be</br>present. If a key is specified which is not present in the Secret,</br>the volume setup will error unless it is marked optional. Paths must be</br>relative and may not contain the '..' path or start with '..'. </br>*Optional.*|  |
-| name | string| `string` |  | | Name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
+| name | string| `string` |  | | name of the referent.</br>This field is effectively required, but due to backwards compatibility is</br>allowed to be empty. Instances of this type with an empty value here are</br>almost certainly wrong.</br>More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names</br>TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896. </br>*Optional; Default value: "".*|  |
 | optional | boolean| `bool` |  | | optional field specify whether the Secret or its key must be defined </br>*Optional.*|  |
 
 
@@ -3892,7 +3960,7 @@ Secret volumes support ownership management and SELinux relabeling.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | defaultMode | int32 (formatted integer)| `int32` |  | | defaultMode is Optional: mode bits used to set permissions on created files by default.</br>Must be an octal value between 0000 and 0777 or a decimal value between 0 and 511.</br>YAML accepts both octal and decimal values, JSON requires decimal values</br>for mode bits. Defaults to 0644.</br>Directories within the path are not affected by this setting.</br>This might be in conflict with other options that affect the file</br>mode, like fsGroup, and the result can be other mode bits set. </br>*Optional.*|  |
-| defaultUser | int64 (formatted integer)| `int64` |  | | defaultUser is Optional: The owner UID of the created files by default.</br>The defaultUser field is only used as a fallback when the item-level user field is unset.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
+| defaultUser | int64 (formatted integer)| `int64` |  | | defaultUser is Optional: The owner UID of the created files by default.</br>The defaultUser field is only used as a fallback when the item-level user field is unset.</br>(Beta) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 | items | [][KeyToPath](#key-to-path)| `[]*KeyToPath` |  | | items If unspecified, each key-value pair in the Data field of the referenced</br>Secret will be projected into the volume as a file whose name is the</br>key and content is the value. If specified, the listed keys will be</br>projected into the specified paths, and unlisted keys will not be</br>present. If a key is specified which is not present in the Secret,</br>the volume setup will error unless it is marked optional. Paths must be</br>relative and may not contain the '..' path or start with '..'. </br>*Optional.*|  |
 | optional | boolean| `bool` |  | | optional field specify whether the Secret or its keys must be defined </br>*Optional.*|  |
 | secretName | string| `string` |  | | secretName is the name of the secret in the pod's namespace to use.</br>More info: https://kubernetes.io/docs/concepts/storage/volumes#secret </br>*Optional.*|  |
@@ -3915,18 +3983,74 @@ are set, the values in SecurityContext take precedence.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| allowPrivilegeEscalation | boolean| `bool` |  | | AllowPrivilegeEscalation controls whether a process can gain more</br>privileges than its parent process. This bool directly controls if</br>the no_new_privs flag will be set on the container process.</br>AllowPrivilegeEscalation is true always when the container is:</br>1) run as Privileged</br>2) has CAP_SYS_ADMIN</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
+| allowPrivilegeEscalation | boolean| `bool` |  | | allowPrivilegeEscalation controls whether a process can gain more</br>privileges than its parent process. This bool directly controls if</br>the no_new_privs flag will be set on the container process.</br>AllowPrivilegeEscalation is true always when the container is:</br>1) run as Privileged</br>2) has CAP_SYS_ADMIN</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
 | appArmorProfile | [AppArmorProfile](#app-armor-profile)| `AppArmorProfile` |  | |  |  |
 | capabilities | [Capabilities](#capabilities)| `Capabilities` |  | |  |  |
-| privileged | boolean| `bool` |  | | Run container in privileged mode.</br>Processes in privileged containers are essentially equivalent to root on the host.</br>Defaults to false.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
+| cgroupOptions | [CgroupOptions](#cgroup-options)| `CgroupOptions` |  | |  |  |
+| privileged | boolean| `bool` |  | | privileged indicates whether to run container in privileged mode.</br>Processes in privileged containers are essentially equivalent to root on the host.</br>Defaults to false.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
 | procMount | [ProcMountType](#proc-mount-type)| `ProcMountType` |  | |  |  |
-| readOnlyRootFilesystem | boolean| `bool` |  | | Whether this container has a read-only root filesystem.</br>Default is false.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
-| runAsGroup | int64 (formatted integer)| `int64` |  | | The GID to run the entrypoint of the container process.</br>Uses runtime default if unset.</br>May also be set in PodSecurityContext.  If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
-| runAsNonRoot | boolean| `bool` |  | | Indicates that the container must run as a non-root user.</br>If true, the Kubelet will validate the image at runtime to ensure that it</br>does not run as UID 0 (root) and fail to start the container if it does.</br>If unset or false, no such validation will be performed.</br>May also be set in PodSecurityContext.  If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence. </br>*Optional.*|  |
-| runAsUser | int64 (formatted integer)| `int64` |  | | The UID to run the entrypoint of the container process.</br>Defaults to user specified in image metadata if unspecified.</br>May also be set in PodSecurityContext.  If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
+| readOnlyRootFilesystem | boolean| `bool` |  | | readOnlyRootFilesystem indicates whether this container has a read-only root filesystem.</br>Default is false.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
+| runAsGroup | int64 (formatted integer)| `int64` |  | | runAsGroup is the GID to run the entrypoint of the container process.</br>Uses runtime default if unset.</br>May also be set in PodSecurityContext.  If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
+| runAsNonRoot | boolean| `bool` |  | | runAsNonRoot indicates that the container must run as a non-root user.</br>If true, the Kubelet will validate the image at runtime to ensure that it</br>does not run as UID 0 (root) and fail to start the container if it does.</br>If unset or false, no such validation will be performed.</br>May also be set in PodSecurityContext.  If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence. </br>*Optional.*|  |
+| runAsUser | int64 (formatted integer)| `int64` |  | | runAsUser is the UID to run the entrypoint of the container process.</br>Defaults to user specified in image metadata if unspecified.</br>May also be set in PodSecurityContext.  If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence.</br>Note that this field cannot be set when spec.os.name is windows. </br>*Optional.*|  |
 | seLinuxOptions | [SELinuxOptions](#s-e-linux-options)| `SELinuxOptions` |  | |  |  |
 | seccompProfile | [SeccompProfile](#seccomp-profile)| `SeccompProfile` |  | |  |  |
 | windowsOptions | [WindowsSecurityContextOptions](#windows-security-context-options)| `WindowsSecurityContextOptions` |  | |  |  |
+
+
+
+### <span id="security-profile-o-c-i"></span> SecurityProfileOCI
+
+
+> SecurityProfileOCI references a security profile stored as an artifact in an
+OCI registry, with an optional base profile.
+  
+
+
+
+
+
+**Properties**
+
+| Name | Type | Go type | Required | Default | Description | Example |
+|------|------|---------|:--------:| ------- |-------------|---------|
+| baseProfile | [SecurityProfileOCIBase](#security-profile-o-c-i-base)| `SecurityProfileOCIBase` |  | |  |  |
+| ref | string| `string` |  | | ref is the OCI reference of the profile.</br>It must be a digest-pinned reference in canonical form,</br>registry/repository@<algorithm>:<digest>, with the registry spelled out</br>(for example docker.io/library/profile, not profile or docker.io/profile).</br>Tags are rejected. The digest algorithm must be sha256, sha384, or sha512.</br>The maximum length is 1024 characters.</br>Pull secrets are assembled in the same way as for the container image by</br>looking up node credentials, service account image pull secrets, and pod spec image pull secrets. |  |
+
+
+
+### <span id="security-profile-o-c-i-base"></span> SecurityProfileOCIBase
+
+
+> SecurityProfileOCIBase specifies the base profile of an OCI security profile.
+  
+
+
+
+
+
+**Properties**
+
+| Name | Type | Go type | Required | Default | Description | Example |
+|------|------|---------|:--------:| ------- |-------------|---------|
+| localhostProfile | string| `string` |  | | localhostProfile indicates a base profile defined in a file on the node</br>should be used. The profile must be preconfigured on the node to work.</br>Must be a non-empty descending path, relative to the kubelet's configured seccomp profile location,</br>of at most 4096 characters.</br>Must be set if type is "Localhost". Must NOT be set for any other type. </br>*Optional.*|  |
+| type | [SecurityProfileOCIBaseType](#security-profile-o-c-i-base-type)| `SecurityProfileOCIBaseType` |  | |  |  |
+
+
+
+### <span id="security-profile-o-c-i-base-type"></span> SecurityProfileOCIBaseType
+
+
+> SecurityProfileOCIBaseType defines the supported base profile types of an
+OCI security profile.
+
+  
+
+
+
+| Name | Type | Go type | Default | Description | Example |
+|------|------|---------| ------- |-------------|---------|
+| SecurityProfileOCIBaseType | string| string | | SecurityProfileOCIBaseType defines the supported base profile types of an</br>OCI security profile.|  |
 
 
 
@@ -3991,7 +4115,7 @@ otherwise).
 | audience | string| `string` |  | | audience is the intended audience of the token. A recipient of a token</br>must identify itself with an identifier specified in the audience of the</br>token, and otherwise should reject the token. The audience defaults to the</br>identifier of the apiserver. </br>*Optional.*|  |
 | expirationSeconds | int64 (formatted integer)| `int64` |  | | expirationSeconds is the requested duration of validity of the service</br>account token. As the token approaches expiration, the kubelet volume</br>plugin will proactively rotate the service account token. The kubelet will</br>start trying to rotate the token if the token is older than 80 percent of</br>its time to live or if the token is older than 24 hours.Defaults to 1 hour</br>and must be at least 10 minutes. </br>*Optional.*|  |
 | path | string| `string` |  | | path is the path relative to the mount point of the file to project the</br>token into. |  |
-| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Alpha) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
+| user | int64 (formatted integer)| `int64` |  | | user is Optional: The owner UID of the created file.</br>If specified, the item-level user field takes precedence over defaultUser.</br>(Beta) This field requires the AtomicWriteVolumeUserFields feature gate to be enabled. </br>*Optional.*|  |
 
 
 
@@ -3999,6 +4123,7 @@ otherwise).
 
 
 > Signal defines the stop signal of containers
+
   
 
 
@@ -4022,7 +4147,7 @@ otherwise).
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| seconds | int64 (formatted integer)| `int64` |  | | Seconds is the number of seconds to sleep. |  |
+| seconds | int64 (formatted integer)| `int64` |  | | seconds is the number of seconds to sleep. |  |
 
 
 
@@ -4065,6 +4190,7 @@ otherwise).
 
 > SupplementalGroupsPolicy defines how supplemental groups
 of the first container processes are calculated.
+
   
 
 
@@ -4150,8 +4276,8 @@ of the first container processes are calculated.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| name | string| `string` |  | | Name of a property to set |  |
-| value | string| `string` |  | | Value of a property to set |  |
+| name | string| `string` |  | | name of a property to set |  |
+| value | string| `string` |  | | value of a property to set |  |
 
 
 
@@ -4169,12 +4295,13 @@ of the first container processes are calculated.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| host | string| `string` |  | | Optional: Host name to connect to, defaults to the pod IP. </br>*Optional.*|  |
+| host | string| `string` |  | | host is the optional host name to connect to, defaults to the pod IP. </br>*Optional.*|  |
 | port | [IntOrString](#int-or-string)| `IntOrString` |  | |  |  |
 
 
 
 ### <span id="taint-effect"></span> TaintEffect
+
 
 
   
@@ -4288,6 +4415,7 @@ of the first container processes are calculated.
 
 
 > TerminationMessagePolicy describes how termination messages are retrieved from a container.
+
   
 
 
@@ -4314,10 +4442,10 @@ the triple <key,value,effect> using the matching operator <operator>.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | effect | [TaintEffect](#taint-effect)| `TaintEffect` |  | |  |  |
-| key | string| `string` |  | | Key is the taint key that the toleration applies to. Empty means match all taint keys.</br>If the key is empty, operator must be Exists; this combination means to match all values and all keys. </br>*Optional.*|  |
+| key | string| `string` |  | | key is the taint key that the toleration applies to. Empty means match all taint keys.</br>If the key is empty, operator must be Exists; this combination means to match all values and all keys. </br>*Optional.*|  |
 | operator | [TolerationOperator](#toleration-operator)| `TolerationOperator` |  | |  |  |
-| tolerationSeconds | int64 (formatted integer)| `int64` |  | | TolerationSeconds represents the period of time the toleration (which must be</br>of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,</br>it is not set, which means tolerate the taint forever (do not evict). Zero and</br>negative values will be treated as 0 (evict immediately) by the system. </br>*Optional.*|  |
-| value | string| `string` |  | | Value is the taint value the toleration matches to.</br>If the operator is Exists, the value should be empty, otherwise just a regular string. </br>*Optional.*|  |
+| tolerationSeconds | int64 (formatted integer)| `int64` |  | | tolerationSeconds represents the period of time the toleration (which must be</br>of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,</br>it is not set, which means tolerate the taint forever (do not evict). Zero and</br>negative values will be treated as 0 (evict immediately) by the system. </br>*Optional.*|  |
+| value | string| `string` |  | | value is the taint value the toleration matches to.</br>If the operator is Exists, the value should be empty, otherwise just a regular string. </br>*Optional.*|  |
 
 
 
@@ -4325,6 +4453,7 @@ the triple <key,value,effect> using the matching operator <operator>.
 
 
 > A toleration operator is the set of operators that can be used in a toleration.
+
   
 
 
@@ -4398,9 +4527,9 @@ For example, ServiceReferences for admission registration: https://github.com/ku
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| apiGroup | string| `string` |  | | APIGroup is the group for the resource being referenced.</br>If APIGroup is not specified, the specified Kind must be in the core API group.</br>For any other third-party types, APIGroup is required. </br>*Optional.*|  |
-| kind | string| `string` |  | | Kind is the type of resource being referenced |  |
-| name | string| `string` |  | | Name is the name of resource being referenced |  |
+| apiGroup | string| `string` |  | | apiGroup is the group for the resource being referenced.</br>If APIGroup is not specified, the specified Kind must be in the core API group.</br>For any other third-party types, APIGroup is required. </br>*Optional.*|  |
+| kind | string| `string` |  | | kind is the type of resource being referenced |  |
+| name | string| `string` |  | | name is the name of resource being referenced |  |
 
 
 
@@ -4418,10 +4547,10 @@ For example, ServiceReferences for admission registration: https://github.com/ku
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| apiGroup | string| `string` |  | | APIGroup is the group for the resource being referenced.</br>If APIGroup is not specified, the specified Kind must be in the core API group.</br>For any other third-party types, APIGroup is required. </br>*Optional.*|  |
-| kind | string| `string` |  | | Kind is the type of resource being referenced |  |
-| name | string| `string` |  | | Name is the name of resource being referenced |  |
-| namespace | string| `string` |  | | Namespace is the namespace of resource being referenced</br>Note that when a namespace is specified, a gateway.networking.k8s.io/ReferenceGrant object is required in the referent namespace to allow that namespace's owner to accept the reference. See the ReferenceGrant documentation for details.</br>(Alpha) This field requires the CrossNamespaceVolumeDataSource feature gate to be enabled. </br>*Optional.*|  |
+| apiGroup | string| `string` |  | | apiGroup is the group for the resource being referenced.</br>If APIGroup is not specified, the specified Kind must be in the core API group.</br>For any other third-party types, APIGroup is required. </br>*Optional.*|  |
+| kind | string| `string` |  | | kind is the type of resource being referenced |  |
+| name | string| `string` |  | | name is the name of resource being referenced |  |
+| namespace | string| `string` |  | | namespace is the namespace of resource being referenced</br>Note that when a namespace is specified, a gateway.networking.k8s.io/ReferenceGrant object is required in the referent namespace to allow that namespace's owner to accept the reference. See the ReferenceGrant documentation for details.</br>(Alpha) This field requires the CrossNamespaceVolumeDataSource feature gate to be enabled. </br>*Optional.*|  |
 
 
 
@@ -4445,6 +4574,7 @@ intent and helps make sure that UIDs and names do not get conflated.
 
 
 > URIScheme identifies the scheme used for connection to a host for Get actions
+
   
 
 
@@ -4468,32 +4598,33 @@ intent and helps make sure that UIDs and names do not get conflated.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| args | []string| `[]string` |  | | Arguments to the entrypoint.</br>The container image's CMD is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
-| command | []string| `[]string` |  | | Entrypoint array. Not executed within a shell.</br>The container image's ENTRYPOINT is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
-| env | [][EnvVar](#env-var)| `[]*EnvVar` |  | | List of environment variables to set in the container.</br>Cannot be updated. </br>*Optional.*|  |
-| envFrom | [][EnvFromSource](#env-from-source)| `[]*EnvFromSource` |  | | List of sources to populate environment variables in the container.</br>The keys defined within a source may consist of any printable ASCII characters except '='.</br>When a key exists in multiple</br>sources, the value associated with the last source will take precedence.</br>Values defined by an Env with a duplicate key will take precedence.</br>Cannot be updated. </br>*Optional.*|  |
-| image | string| `string` |  | | Container image name.</br>More info: https://kubernetes.io/docs/concepts/containers/images</br>This field is optional to allow higher level config management to default or override</br>container images in workload controllers like Deployments and StatefulSets. </br>*Optional.*|  |
+| args | []string| `[]string` |  | | args are the arguments to the entrypoint.</br>The container image's CMD is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
+| command | []string| `[]string` |  | | command is the entrypoint array. Not executed within a shell.</br>The container image's ENTRYPOINT is used if this is not provided.</br>Variable references $(VAR_NAME) are expanded using the container's environment. If a variable</br>cannot be resolved, the reference in the input string will be unchanged. Double $$ are reduced</br>to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e. "$$(VAR_NAME)" will</br>produce the string literal "$(VAR_NAME)". Escaped references will never be expanded, regardless</br>of whether the variable exists or not. Cannot be updated.</br>More info: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell </br>*Optional.*|  |
+| env | [][EnvVar](#env-var)| `[]*EnvVar` |  | | env is the list of environment variables to set in the container.</br>Cannot be updated. </br>*Optional.*|  |
+| envFrom | [][EnvFromSource](#env-from-source)| `[]*EnvFromSource` |  | | envFrom is the list of sources to populate environment variables in the container.</br>The keys defined within a source may consist of any printable ASCII characters except '='.</br>When a key exists in multiple</br>sources, the value associated with the last source will take precedence.</br>Values defined by an Env with a duplicate key will take precedence.</br>Cannot be updated. </br>*Optional.*|  |
+| hostCgroupNamespace | boolean| `bool` |  | | hostCgroupNamespace specifies whether the container uses the host's cgroup namespace.</br>If true, the container shares the cgroup namespace with the host, so cgroups</br>other than the container's own cgroup are visible to the container.</br>If false, a new cgroup namespace rooted at the container's own cgroup is created</br>for the container.</br>If unset, the container runtime selects the behavior.</br>Must not be set to true when the pod uses user namespaces (spec.hostUsers is false).</br>Must not be set to true with securityContext.cgroupOptions.mountMode set to ReadWrite,</br>unless securityContext.privileged is true.</br>Must not be set when spec.os.name is windows.</br>The runtime handler must support cgroup namespaces, otherwise the container will</br>fail to start.</br>Cannot be updated. </br>*Optional.*|  |
+| image | string| `string` |  | | image is the container image name.</br>More info: https://kubernetes.io/docs/concepts/containers/images</br>This field is optional to allow higher level config management to default or override</br>container images in workload controllers like Deployments and StatefulSets. </br>*Optional.*|  |
 | imagePullPolicy | [PullPolicy](#pull-policy)| `PullPolicy` |  | |  |  |
 | lifecycle | [Lifecycle](#lifecycle)| `Lifecycle` |  | |  |  |
 | livenessProbe | [Probe](#probe)| `Probe` |  | |  |  |
 | mirrorVolumeMounts | boolean| `bool` |  | | MirrorVolumeMounts will mount the same volumes specified in the main container</br>to the container (including artifacts), at the same mountPaths. This enables</br>dind daemon to partially see the same filesystem as the main container in</br>order to use features such as docker volume binding |  |
-| name | string| `string` |  | | Name of the container specified as a DNS_LABEL.</br>Each container in a pod must have a unique name (DNS_LABEL).</br>Cannot be updated. |  |
-| ports | [][ContainerPort](#container-port)| `[]*ContainerPort` |  | | List of ports to expose from the container. Not specifying a port here</br>DOES NOT prevent that port from being exposed. Any port which is</br>listening on the default "0.0.0.0" address inside a container will be</br>accessible from the network.</br>Modifying this array with strategic merge patch may corrupt the data.</br>For more information See https://github.com/kubernetes/kubernetes/issues/108255.</br>Cannot be updated. </br>*Optional.*|  |
+| name | string| `string` |  | | name of the container specified as a DNS_LABEL.</br>Each container in a pod must have a unique name (DNS_LABEL).</br>Cannot be updated. |  |
+| ports | [][ContainerPort](#container-port)| `[]*ContainerPort` |  | | ports is the list of ports to expose from the container. Not specifying a port here</br>DOES NOT prevent that port from being exposed. Any port which is</br>listening on the default "0.0.0.0" address inside a container will be</br>accessible from the network.</br>Modifying this array with strategic merge patch may corrupt the data.</br>For more information See https://github.com/kubernetes/kubernetes/issues/108255.</br>Cannot be updated. </br>*Optional.*|  |
 | readinessProbe | [Probe](#probe)| `Probe` |  | |  |  |
-| resizePolicy | [][ContainerResizePolicy](#container-resize-policy)| `[]*ContainerResizePolicy` |  | | Resources resize policy for the container.</br>This field cannot be set on ephemeral containers. </br>*Optional.*|  |
+| resizePolicy | [][ContainerResizePolicy](#container-resize-policy)| `[]*ContainerResizePolicy` |  | | resizePolicy is the resize policy for the container.</br>This field cannot be set on ephemeral containers. </br>*Optional.*|  |
 | resources | [ResourceRequirements](#resource-requirements)| `ResourceRequirements` |  | |  |  |
 | restartPolicy | [ContainerRestartPolicy](#container-restart-policy)| `ContainerRestartPolicy` |  | |  |  |
-| restartPolicyRules | [][ContainerRestartRule](#container-restart-rule)| `[]*ContainerRestartRule` |  | | Represents a list of rules to be checked to determine if the</br>container should be restarted on exit. The rules are evaluated in</br>order. Once a rule matches a container exit condition, the remaining</br>rules are ignored. If no rule matches the container exit condition,</br>the Container-level restart policy determines the whether the container</br>is restarted or not. Constraints on the rules:</br>At most 20 rules are allowed.</br>Rules can have the same action.</br>Identical rules are not forbidden in validations.</br>When rules are specified, container MUST set RestartPolicy explicitly</br>even it if matches the Pod's RestartPolicy. </br>*Optional.*|  |
+| restartPolicyRules | [][ContainerRestartRule](#container-restart-rule)| `[]*ContainerRestartRule` |  | | restartPolicyRules represents a list of rules to be checked to determine if the</br>container should be restarted on exit. The rules are evaluated in</br>order. Once a rule matches a container exit condition, the remaining</br>rules are ignored. If no rule matches the container exit condition,</br>the Container-level restart policy determines the whether the container</br>is restarted or not. Constraints on the rules:</br>At most 20 rules are allowed.</br>Rules can have the same action.</br>Identical rules are not forbidden in validations.</br>When rules are specified, container MUST set RestartPolicy explicitly</br>even it if matches the Pod's RestartPolicy. </br>*Optional.*|  |
 | securityContext | [SecurityContext](#security-context)| `SecurityContext` |  | |  |  |
 | startupProbe | [Probe](#probe)| `Probe` |  | |  |  |
-| stdin | boolean| `bool` |  | | Whether this container should allocate a buffer for stdin in the container runtime. If this</br>is not set, reads from stdin in the container will always result in EOF.</br>Default is false. </br>*Optional.*|  |
-| stdinOnce | boolean| `bool` |  | | Whether the container runtime should close the stdin channel after it has been opened by</br>a single attach. When stdin is true the stdin stream will remain open across multiple attach</br>sessions. If stdinOnce is set to true, stdin is opened on container start, is empty until the</br>first client attaches to stdin, and then remains open and accepts data until the client disconnects,</br>at which time stdin is closed and remains closed until the container is restarted. If this</br>flag is false, a container processes that reads from stdin will never receive an EOF.</br>Default is false </br>*Optional.*|  |
-| terminationMessagePath | string| `string` |  | | Optional: Path at which the file to which the container's termination message</br>will be written is mounted into the container's filesystem.</br>Message written is intended to be brief final status, such as an assertion failure message.</br>Will be truncated by the node if greater than 4096 bytes. The total message length across</br>all containers will be limited to 12kb.</br>Defaults to /dev/termination-log.</br>Cannot be updated. </br>*Optional.*|  |
+| stdin | boolean| `bool` |  | | stdin indicates whether this container should allocate a buffer for stdin in the container runtime. If this</br>is not set, reads from stdin in the container will always result in EOF.</br>Default is false. </br>*Optional.*|  |
+| stdinOnce | boolean| `bool` |  | | stdinOnce indicates whether the container runtime should close the stdin channel after it has been opened by</br>a single attach. When stdin is true the stdin stream will remain open across multiple attach</br>sessions. If stdinOnce is set to true, stdin is opened on container start, is empty until the</br>first client attaches to stdin, and then remains open and accepts data until the client disconnects,</br>at which time stdin is closed and remains closed until the container is restarted. If this</br>flag is false, a container processes that reads from stdin will never receive an EOF.</br>Default is false </br>*Optional.*|  |
+| terminationMessagePath | string| `string` |  | | terminationMessagePath is the optional path at which the file to which the container's termination message</br>will be written is mounted into the container's filesystem.</br>Message written is intended to be brief final status, such as an assertion failure message.</br>Will be truncated by the node if greater than 4096 bytes. The total message length across</br>all containers will be limited to 12kb.</br>Defaults to /dev/termination-log.</br>Cannot be updated. </br>*Optional.*|  |
 | terminationMessagePolicy | [TerminationMessagePolicy](#termination-message-policy)| `TerminationMessagePolicy` |  | |  |  |
-| tty | boolean| `bool` |  | | Whether this container should allocate a TTY for itself, also requires 'stdin' to be true.</br>Default is false. </br>*Optional.*|  |
+| tty | boolean| `bool` |  | | tty indicates whether this container should allocate a TTY for itself, also requires 'stdin' to be true.</br>Default is false. </br>*Optional.*|  |
 | volumeDevices | [][VolumeDevice](#volume-device)| `[]*VolumeDevice` |  | | volumeDevices is the list of block devices to be used by the container. </br>*Optional.*|  |
-| volumeMounts | [][VolumeMount](#volume-mount)| `[]*VolumeMount` |  | | Pod volumes to mount into the container's filesystem.</br>Cannot be updated. </br>*Optional.*|  |
-| workingDir | string| `string` |  | | Container's working directory.</br>If not specified, the container runtime's default will be used, which</br>might be configured in the container image.</br>Cannot be updated. </br>*Optional.*|  |
+| volumeMounts | [][VolumeMount](#volume-mount)| `[]*VolumeMount` |  | | volumeMounts are the pod volumes to mount into the container's filesystem.</br>Cannot be updated. </br>*Optional.*|  |
+| workingDir | string| `string` |  | | workingDir is the Container's working directory.</br>If not specified, the container runtime's default will be used, which</br>might be configured in the container image.</br>Cannot be updated. </br>*Optional.*|  |
 
 
 
@@ -4602,13 +4733,13 @@ intent and helps make sure that UIDs and names do not get conflated.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | bindMountOptions | []string| `[]string` |  | | bindMountOptions is the list of additional bind mount options to apply when</br>mounting this volume into the container. Allowed values are noexec,</br>nodev, and nosuid. These are Linux mount options and have no effect on</br>Windows nodes.</br>This field is not supported with image volumes.</br>This is an alpha field and requires enabling the VolumeBindMountOptions feature gate. </br>*Optional.*|  |
-| mountPath | string| `string` |  | | Path within the container at which the volume should be mounted. |  |
+| mountPath | string| `string` |  | | mountPath is the path within the container at which the volume should be mounted. |  |
 | mountPropagation | [MountPropagationMode](#mount-propagation-mode)| `MountPropagationMode` |  | |  |  |
-| name | string| `string` |  | | This must match the Name of a Volume. |  |
-| readOnly | boolean| `bool` |  | | Mounted read-only if true, read-write otherwise (false or unspecified).</br>Defaults to false. </br>*Optional.*|  |
+| name | string| `string` |  | | name must match the Name of a Volume. |  |
+| readOnly | boolean| `bool` |  | | readOnly mounted read-only if true, read-write otherwise (false or unspecified).</br>Defaults to false. </br>*Optional.*|  |
 | recursiveReadOnly | [RecursiveReadOnlyMode](#recursive-read-only-mode)| `RecursiveReadOnlyMode` |  | |  |  |
-| subPath | string| `string` |  | | Path within the volume from which the container's volume should be mounted.</br>Defaults to "" (volume's root). </br>*Optional.*|  |
-| subPathExpr | string| `string` |  | | Expanded path within the volume from which the container's volume should be mounted.</br>Behaves similarly to SubPath but environment variable references $(VAR_NAME) are expanded using the container's environment.</br>Defaults to "" (volume's root).</br>SubPathExpr and SubPath are mutually exclusive. </br>*Optional.*|  |
+| subPath | string| `string` |  | | subPath is the path within the volume from which the container's volume should be mounted.</br>Defaults to "" (volume's root). </br>*Optional.*|  |
+| subPathExpr | string| `string` |  | | subPathExpr is the expanded path within the volume from which the container's volume should be mounted.</br>Behaves similarly to SubPath but environment variable references $(VAR_NAME) are expanded using the container's environment.</br>Defaults to "" (volume's root).</br>SubPathExpr and SubPath are mutually exclusive. </br>*Optional.*|  |
 
 
 
@@ -4706,10 +4837,10 @@ Exactly one of these fields must be set.
 
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
-| gmsaCredentialSpec | string| `string` |  | | GMSACredentialSpec is where the GMSA admission webhook</br>(https://github.com/kubernetes-sigs/windows-gmsa) inlines the contents of the</br>GMSA credential spec named by the GMSACredentialSpecName field. </br>*Optional.*|  |
-| gmsaCredentialSpecName | string| `string` |  | | GMSACredentialSpecName is the name of the GMSA credential spec to use. </br>*Optional.*|  |
-| hostProcess | boolean| `bool` |  | | HostProcess determines if a container should be run as a 'Host Process' container.</br>All of a Pod's containers must have the same effective HostProcess value</br>(it is not allowed to have a mix of HostProcess containers and non-HostProcess containers).</br>In addition, if HostProcess is true then HostNetwork must also be set to true. </br>*Optional.*|  |
-| runAsUserName | string| `string` |  | | The UserName in Windows to run the entrypoint of the container process.</br>Defaults to the user specified in image metadata if unspecified.</br>May also be set in PodSecurityContext. If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence. </br>*Optional.*|  |
+| gmsaCredentialSpec | string| `string` |  | | gmsaCredentialSpec is where the GMSA admission webhook</br>(https://github.com/kubernetes-sigs/windows-gmsa) inlines the contents of the</br>GMSA credential spec named by the GMSACredentialSpecName field. </br>*Optional.*|  |
+| gmsaCredentialSpecName | string| `string` |  | | gmsaCredentialSpecName is the name of the GMSA credential spec to use. </br>*Optional.*|  |
+| hostProcess | boolean| `bool` |  | | hostProcess determines if a container should be run as a 'Host Process' container.</br>All of a Pod's containers must have the same effective HostProcess value</br>(it is not allowed to have a mix of HostProcess containers and non-HostProcess containers).</br>In addition, if HostProcess is true then HostNetwork must also be set to true. </br>*Optional.*|  |
+| runAsUserName | string| `string` |  | | runAsUserName is the UserName in Windows to run the entrypoint of the container process.</br>Defaults to the user specified in image metadata if unspecified.</br>May also be set in PodSecurityContext. If set in both SecurityContext and</br>PodSecurityContext, the value specified in SecurityContext takes precedence. </br>*Optional.*|  |
 
 
 
