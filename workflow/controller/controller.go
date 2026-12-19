@@ -1868,9 +1868,7 @@ func (wfc *WorkflowController) releaseAllWorkflowLocks(ctx context.Context, un *
 		logger.WithField("key", un).Warn(ctx, "Invalid workflow object")
 		return
 	}
-	if wf.Status.Synchronization != nil {
-		wfc.syncManager.ReleaseAll(ctx, wf)
-	}
+	wfc.syncManager.ReleaseAll(ctx, wf)
 }
 
 func (wfc *WorkflowController) isArchivable(wf *wfv1.Workflow) bool {
