@@ -1,5 +1,5 @@
 import {expect, test} from '../fixtures/test';
-import {echoWorkflow} from '../fixtures/workflows';
+import {echoWorkflow, sleepWorkflow} from '../fixtures/workflows';
 
 test('resubmits a workflow from the details page', async ({api, workflowDetailsPage}) => {
     const name = await api.submitWorkflow(echoWorkflow());
@@ -19,11 +19,6 @@ test('resubmits a workflow from the details page', async ({api, workflowDetailsP
 });
 
 test('deletes a workflow from the list', async ({api, confirmDialog, workflowListPage}) => {
-    // With the archive, the list serves a completed workflow from the archive,
-    // labelled as if it were no longer in the cluster, so Delete never removes
-    // it from the cluster.
-    test.fixme(await api.archiveEnabled(), 'deleting an archived workflow from the list leaves it in the cluster: https://github.com/argoproj/argo-workflows/issues/17651');
-
     const name = await api.submitWorkflow(echoWorkflow());
     await api.waitForPhase(name, 'Succeeded');
 
@@ -35,6 +30,29 @@ test('deletes a workflow from the list', async ({api, confirmDialog, workflowLis
     await workflowListPage.rowCheckbox(name).check();
     await workflowListPage.bulkAction('Delete').click();
     await confirmDialog.ok.click();
+    if (await api.archiveEnabled()) {
+        await expect(confirmDialog.container).toContainText('Do you also want to delete them from the Archived Workflows database?');
+        await confirmDialog.ok.click();
+    }
 
     await expect(workflowListPage.row(name)).toBeHidden();
+});
+
+test('stays on workflow details when live deletion fails', async ({api, page, confirmDialog, workflowDetailsPage}) => {
+    const name = await api.submitWorkflow(sleepWorkflow());
+    await api.waitForPhase(name, 'Running');
+
+    await page.route('**/api/v1/workflows/**', async route => {
+        if (route.request().method() === 'DELETE' && new URL(route.request().url()).pathname.endsWith('/' + name)) {
+            await route.fulfill({status: 403, json: {code: 7, message: 'Deletion denied for this test'}});
+        } else {
+            await route.continue();
+        }
+    });
+    await workflowDetailsPage.goto(name);
+    await workflowDetailsPage.operation('Delete').click();
+    await confirmDialog.ok.click();
+
+    await expect(page.getByText('Deletion denied for this test', {exact: false})).toBeVisible();
+    expect(await workflowDetailsPage.currentWorkflowName()).toBe(name);
 });

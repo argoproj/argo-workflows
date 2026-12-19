@@ -454,13 +454,46 @@ func (s *workflowServer) DeleteWorkflow(ctx context.Context, req *workflowpkg.Wo
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
+	deleteOptions := metav1.DeleteOptions{PropagationPolicy: argoutil.GetDeletePropagation()}
+	if req.DeleteOptions != nil {
+		deleteOptions.Preconditions = req.DeleteOptions.K8s().Preconditions.DeepCopy()
+	}
 	if req.Force {
-		_, patchErr := auth.GetWfClient(ctx).ArgoprojV1alpha1().Workflows(wf.Namespace).Patch(ctx, wf.Name, types.MergePatchType, []byte("{\"metadata\":{\"finalizers\":null}}"), metav1.PatchOptions{})
+		patchType := types.MergePatchType
+		patch := []byte(`{"metadata":{"finalizers":null}}`)
+		if preconditions := deleteOptions.Preconditions; preconditions != nil && (preconditions.UID != nil || preconditions.ResourceVersion != nil) {
+			var operations []map[string]any
+			if preconditions.UID != nil {
+				if *preconditions.UID != wf.UID {
+					return nil, status.Error(codes.AlreadyExists, "workflow UID does not match delete precondition")
+				}
+				operations = append(operations, map[string]any{"op": "test", "path": "/metadata/uid", "value": *preconditions.UID})
+			}
+			if preconditions.ResourceVersion != nil {
+				if *preconditions.ResourceVersion != wf.ResourceVersion {
+					return nil, status.Error(codes.AlreadyExists, "workflow resourceVersion does not match delete precondition")
+				}
+				operations = append(operations, map[string]any{"op": "test", "path": "/metadata/resourceVersion", "value": *preconditions.ResourceVersion})
+			}
+			// Guard the finalizer mutation itself against name reuse or a concurrent update.
+			operations = append(operations, map[string]any{"op": "add", "path": "/metadata/finalizers", "value": nil})
+			patchType = types.JSONPatchType
+			patch, err = json.Marshal(operations)
+			if err != nil {
+				return nil, sutils.ToStatusError(err, codes.Internal)
+			}
+		}
+		patched, patchErr := wfClient.ArgoprojV1alpha1().Workflows(wf.Namespace).Patch(ctx, wf.Name, patchType, patch, metav1.PatchOptions{})
 		if patchErr != nil {
 			return nil, sutils.ToStatusError(patchErr, codes.Internal)
 		}
+		// Removing finalizers changes resourceVersion. Preserve concurrency protection
+		// between that successful patch and the subsequent delete.
+		if deleteOptions.Preconditions != nil && deleteOptions.Preconditions.ResourceVersion != nil {
+			deleteOptions.Preconditions.ResourceVersion = &patched.ResourceVersion
+		}
 	}
-	err = auth.GetWfClient(ctx).ArgoprojV1alpha1().Workflows(wf.Namespace).Delete(ctx, wf.Name, metav1.DeleteOptions{PropagationPolicy: argoutil.GetDeletePropagation()})
+	err = auth.GetWfClient(ctx).ArgoprojV1alpha1().Workflows(wf.Namespace).Delete(ctx, wf.Name, deleteOptions)
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}

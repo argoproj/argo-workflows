@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -15,9 +16,11 @@ import (
 	"google.golang.org/grpc/status"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	ktypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
@@ -614,7 +617,7 @@ func newWorkflowServer(t *testing.T, withController bool) (workflowpkg.WorkflowS
 	archivedRepo := &mocks.WorkflowArchive{}
 
 	archivedRepo.On("GetWorkflow", mock.Anything, "", "test", "hello-world-9tql2-test").Return(&v1alpha1.Workflow{
-		ObjectMeta: metav1.ObjectMeta{Name: "hello-world-9tql2-test", Namespace: "test"},
+		ObjectMeta: metav1.ObjectMeta{Name: "hello-world-9tql2-test", Namespace: "test", Labels: map[string]string{common.LabelKeyControllerInstanceID: "my-instanceid"}},
 		Spec: v1alpha1.WorkflowSpec{
 			Entrypoint: "my-entrypoint",
 			Templates: []v1alpha1.Template{
@@ -972,6 +975,126 @@ func TestDeleteWorkflow(t *testing.T) {
 		_, err := server.DeleteWorkflow(ctx, &workflowpkg.WorkflowDeleteRequest{Name: "@latest", Namespace: "workflows"})
 		require.NoError(t, err)
 	})
+	t.Run("Preconditions", func(t *testing.T) {
+		client := auth.GetWfClient(ctx).(*v1alpha.Clientset)
+		const name = "hello-world-9tql2-test"
+		const namespace = "test"
+		liveUID := ktypes.UID("6522aff1-1e01-11ea-b443-42010aa80074")
+		uid := ktypes.UID("91066a6c-1ddc-11ea-b443-42010aa80099")
+		resourceVersion := "123"
+		preconditions := &metav1.Preconditions{UID: &uid, ResourceVersion: &resourceVersion}
+		client.PrependReactor("delete", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+			deleteAction := action.(ktesting.DeleteAction)
+			opts := deleteAction.GetDeleteOptions()
+			assert.Equal(t, preconditions, opts.Preconditions)
+			assert.NotNil(t, opts.PropagationPolicy)
+			if uid == liveUID {
+				return false, nil, nil
+			}
+			return true, nil, apierrors.NewConflict(action.GetResource().GroupResource(), deleteAction.GetName(), fmt.Errorf("UID precondition failed"))
+		})
+		req := &workflowpkg.WorkflowDeleteRequest{
+			Name: name, Namespace: namespace, DeleteOptions: k8sproto.DeleteOptionsFrom(&metav1.DeleteOptions{Preconditions: preconditions}),
+		}
+		_, err := server.DeleteWorkflow(ctx, req)
+		assert.Equal(t, codes.AlreadyExists, status.Code(err))
+		wf, err := client.ArgoprojV1alpha1().Workflows(namespace).Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, liveUID, wf.UID)
+
+		uid = liveUID
+		resourceVersion = wf.ResourceVersion
+		_, err = server.DeleteWorkflow(ctx, req)
+		require.NoError(t, err)
+		_, err = client.ArgoprojV1alpha1().Workflows(namespace).Get(ctx, name, metav1.GetOptions{})
+		require.True(t, apierrors.IsNotFound(err))
+
+		// The archive lookup still succeeds, but Kubernetes no longer has the workflow.
+		_, err = server.DeleteWorkflow(ctx, req)
+		assert.Equal(t, codes.NotFound, status.Code(err))
+
+		req.Name = "not-found"
+		_, err = server.DeleteWorkflow(ctx, req)
+		assert.Equal(t, codes.NotFound, status.Code(err))
+	})
+}
+
+func TestForceDeleteWorkflowPreconditions(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		mismatch           bool
+		replaceBeforePatch bool
+	}{
+		{name: "mismatched UID", mismatch: true},
+		{name: "replacement between lookup and patch", replaceBeforePatch: true},
+		{name: "matching preconditions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, ctx := getWorkflowServer(t)
+			client := auth.GetWfClient(ctx).(*v1alpha.Clientset)
+			const name = "hello-world-9tql2-test"
+			const namespace = "test"
+			wfClient := client.ArgoprojV1alpha1().Workflows(namespace)
+			wf, err := wfClient.Get(ctx, name, metav1.GetOptions{})
+			require.NoError(t, err)
+			uid, resourceVersion := wf.UID, wf.ResourceVersion
+			if tc.mismatch {
+				uid = "different-uid"
+			}
+			client.ClearActions()
+			client.PrependReactor("patch", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+				patch := action.(ktesting.PatchAction)
+				assert.Equal(t, ktypes.JSONPatchType, patch.GetPatchType())
+				assert.JSONEq(t, fmt.Sprintf(`[{"op":"test","path":"/metadata/uid","value":%q},{"op":"test","path":"/metadata/resourceVersion","value":%q},{"op":"add","path":"/metadata/finalizers","value":null}]`, uid, resourceVersion), string(patch.GetPatch()))
+				if tc.replaceBeforePatch {
+					replacement := wf.DeepCopy()
+					replacement.UID = "replacement-uid"
+					replacement.Finalizers = []string{"test/finalizer"}
+					require.NoError(t, client.Tracker().Update(action.GetResource(), replacement, namespace))
+					return false, nil, nil // Let the fake apply the JSON patch to the replacement.
+				}
+				patched := wf.DeepCopy()
+				patched.ResourceVersion = "new-resource-version"
+				patched.Finalizers = nil
+				return true, patched, nil
+			})
+			client.PrependReactor("delete", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+				opts := action.(ktesting.DeleteAction).GetDeleteOptions()
+				require.NotNil(t, opts.Preconditions)
+				require.NotNil(t, opts.Preconditions.UID)
+				require.NotNil(t, opts.Preconditions.ResourceVersion)
+				assert.Equal(t, uid, *opts.Preconditions.UID)
+				assert.Equal(t, "new-resource-version", *opts.Preconditions.ResourceVersion)
+				return true, nil, nil
+			})
+			preconditions := &metav1.Preconditions{UID: &uid, ResourceVersion: &resourceVersion}
+			_, err = server.DeleteWorkflow(ctx, &workflowpkg.WorkflowDeleteRequest{
+				Name: name, Namespace: namespace, Force: true,
+				DeleteOptions: k8sproto.DeleteOptionsFrom(&metav1.DeleteOptions{Preconditions: preconditions}),
+			})
+			assert.Equal(t, wf.ResourceVersion, *preconditions.ResourceVersion, "request options must not be mutated")
+			switch {
+			case tc.mismatch:
+				assert.Equal(t, codes.AlreadyExists, status.Code(err))
+				for _, action := range client.Actions() {
+					assert.False(t, action.Matches("patch", "workflows"))
+					assert.False(t, action.Matches("delete", "workflows"))
+				}
+			case tc.replaceBeforePatch:
+				require.Error(t, err)
+				for _, action := range client.Actions() {
+					assert.False(t, action.Matches("delete", "workflows"))
+				}
+				replacement, getErr := wfClient.Get(ctx, name, metav1.GetOptions{})
+				require.NoError(t, getErr)
+				assert.Equal(t, ktypes.UID("replacement-uid"), replacement.UID)
+				assert.Equal(t, []string{"test/finalizer"}, replacement.Finalizers)
+			default:
+				require.NoError(t, err)
+				assert.True(t, client.Actions()[len(client.Actions())-1].Matches("delete", "workflows"))
+			}
+		})
+	}
 }
 
 func TestRetryWorkflow(t *testing.T) {
