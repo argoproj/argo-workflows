@@ -19,6 +19,10 @@ export function WorkflowStatusBadge({history, match}: RouteComponentProps<any>) 
     const target = queryParams.get('target') || '_top';
 
     useEffect(() => {
+        if (isFirstRender.current) {
+            isFirstRender.current = false;
+            return;
+        }
         history.push(historyUrl('widgets/workflow-status-badges/{namespace}', {namespace, name, label, target}));
     }, [namespace, name, label]);
 
@@ -27,10 +31,6 @@ export function WorkflowStatusBadge({history, match}: RouteComponentProps<any>) 
     const [phase, setPhase] = useState<NodePhase>('');
 
     useEffect(() => {
-        if (isFirstRender.current) {
-            isFirstRender.current = false;
-            return;
-        }
         const w = new RetryWatch(
             () => services.workflows.watch({namespace, name, labels: [label]}),
             () => setDisplayName(null),
