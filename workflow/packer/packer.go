@@ -3,6 +3,8 @@ package packer
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -40,18 +42,54 @@ func DecompressWorkflow(ctx context.Context, wf *wfv1.Workflow) error {
 	return nil
 }
 
-// getSize return the entire workflow json string size
-func getSize(wf *wfv1.Workflow) (int, error) {
-	nodeContent, err := json.Marshal(wf)
-	if err != nil {
-		return 0, err
+// errSizeLimitExceeded is returned by sizeCounter.Write to stop a marshal
+// once the output has passed the counter's limit.
+var errSizeLimitExceeded = errors.New("json size limit exceeded")
+
+// sizeCounter is an io.Writer that only counts the bytes written to it.
+// With a non-negative limit, the write that takes the count past it fails,
+// so that a marshal into it stops early.
+type sizeCounter struct {
+	n     int
+	limit int
+}
+
+func (c *sizeCounter) Write(p []byte) (int, error) {
+	c.n += len(p)
+	if c.exceeded() {
+		return len(p), errSizeLimitExceeded
 	}
-	return len(nodeContent), nil
+	return len(p), nil
+}
+
+func (c *sizeCounter) exceeded() bool {
+	return c.limit >= 0 && c.n > c.limit
+}
+
+// jsonSize returns len(json.Marshal(v)) without holding the JSON in memory.
+// With a non-negative limit it stops once the size is past limit, and then
+// returns a size that is greater than limit but not the full size.
+func jsonSize(v any, limit int) (int, error) {
+	c := &sizeCounter{limit: limit}
+	// json.DefaultOptionsV1 makes the output identical to json.Marshal's.
+	err := jsonv2.MarshalWrite(c, v, json.DefaultOptionsV1())
+	// The counter records that the limit was passed: under v1 error
+	// semantics the marshal error does not reliably wrap the writer's.
+	if c.exceeded() {
+		return c.n, nil
+	}
+	return c.n, err
+}
+
+// getSize returns the size of the workflow as JSON.
+func getSize(wf *wfv1.Workflow) (int, error) {
+	return jsonSize(wf, -1)
 }
 
 func IsLargeWorkflow(wf *wfv1.Workflow) (bool, error) {
-	size, err := getSize(wf)
-	return size > getMaxWorkflowSize(), err
+	maxSize := getMaxWorkflowSize()
+	size, err := jsonSize(wf, maxSize)
+	return size > maxSize, err
 }
 
 const tooLarge = "workflow is longer than maximum allowed size."
@@ -79,21 +117,18 @@ func compressWorkflow(ctx context.Context, wf *wfv1.Workflow) error {
 	}
 	wf.Status.CompressedNodes = file.CompressEncodeString(ctx, string(nodeContent))
 	wf.Status.Nodes = nil
-	// still too large?
-	large, err := IsLargeWorkflow(wf)
+	// still too large? Count the full size, which the error reports, rather
+	// than stopping at the limit and counting again.
+	compressedSize, err := getSize(wf)
 	if err != nil {
 		wf.Status.CompressedNodes = ""
 		wf.Status.Nodes = nodes
 		return err
 	}
-	if large {
-		compressedSize, err := getSize(wf)
+	if maxSize := getMaxWorkflowSize(); compressedSize > maxSize {
 		wf.Status.CompressedNodes = ""
 		wf.Status.Nodes = nodes
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("%s compressed size %d > maxSize %d", tooLarge, compressedSize, getMaxWorkflowSize())
+		return fmt.Errorf("%s compressed size %d > maxSize %d", tooLarge, compressedSize, maxSize)
 	}
 	return nil
 }
