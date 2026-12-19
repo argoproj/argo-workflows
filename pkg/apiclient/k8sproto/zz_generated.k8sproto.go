@@ -225,6 +225,39 @@ func (o *Event) Marshal() ([]byte, error) { return o.K8s().Marshal() }
 
 func (o *Event) Unmarshal(b []byte) error { return o.K8s().Unmarshal(b) }
 
+// Pod is corev1.Pod as a field of an Argo Server API message.
+// Convert with PodFrom and K8s.
+type Pod struct {
+	metav1.TypeMeta   `json:""`
+	metav1.ObjectMeta `json:"metadata,omitempty" protobuf:"bytes,1,opt,name=metadata"`
+	Spec              corev1.PodSpec   `json:"spec,omitempty" protobuf:"bytes,2,opt,name=spec"`
+	Status            corev1.PodStatus `json:"status,omitempty" protobuf:"bytes,3,opt,name=status"`
+}
+
+// PodFrom converts a Kubernetes Pod. Nil stays nil.
+func PodFrom(o *corev1.Pod) *Pod { return (*Pod)(o) }
+
+// K8s returns the Kubernetes Pod. Nil stays nil.
+func (o *Pod) K8s() *corev1.Pod { return (*corev1.Pod)(o) }
+
+// K8sOrZero returns the Kubernetes Pod, or a new zero value for nil.
+func (o *Pod) K8sOrZero() *corev1.Pod {
+	if o == nil {
+		return &corev1.Pod{}
+	}
+	return o.K8s()
+}
+
+func (*Pod) ProtoMessage() {}
+
+func (o *Pod) Reset() { *o = Pod{} }
+
+func (o *Pod) String() string { return o.K8s().String() }
+
+func (o *Pod) Marshal() ([]byte, error) { return o.K8s().Marshal() }
+
+func (o *Pod) Unmarshal(b []byte) error { return o.K8s().Unmarshal(b) }
+
 // PodLogOptions is corev1.PodLogOptions as a field of an Argo Server API message.
 // Convert with PodLogOptionsFrom and K8s.
 type PodLogOptions struct {

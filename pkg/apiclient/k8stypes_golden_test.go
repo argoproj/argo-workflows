@@ -20,6 +20,17 @@ import (
 	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
 )
 
+func goldenPod(ts metav1.Time) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "pod", Namespace: "argo", CreationTimestamp: ts, Labels: map[string]string{"workflows.argoproj.io/workflow": "wf"}},
+		Spec:       corev1.PodSpec{NodeName: "node", Containers: []corev1.Container{{Name: "main", Image: "busybox"}}},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodRunning, StartTime: &ts,
+			ContainerStatuses: []corev1.ContainerStatus{{Name: "main", Ready: true, RestartCount: 1, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: ts}}}},
+		},
+	}
+}
+
 // goldenMessages returns API messages carrying each Kubernetes type the API
 // embeds, with every field the server reads set.
 func goldenMessages() map[string]proto.Message {
@@ -49,6 +60,7 @@ func goldenMessages() map[string]proto.Message {
 			Reason:         "WorkflowRunning", Message: "100% running", Type: corev1.EventTypeNormal,
 			FirstTimestamp: ts, LastTimestamp: ts, Count: 2,
 		}},
+		"Pod": &workflowpkg.WorkflowPodWatchEvent{Type: "ADDED", Object: k8sproto.PodFrom(goldenPod(ts))},
 	}
 }
 

@@ -27,6 +27,7 @@ func TestWrappersMatchKubernetesJSONDecoding(t *testing.T) {
 	del := &metav1.DeleteOptions{GracePeriodSeconds: new(int64(0)), PropagationPolicy: new(metav1.DeletePropagationBackground)}
 	logs := &corev1.PodLogOptions{Container: "main", Stream: new(corev1.LogStreamStderr), SinceTime: &ts}
 	event := &corev1.Event{ObjectMeta: metav1.ObjectMeta{Name: "e"}, Message: "m", Count: 1, FirstTimestamp: ts}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", CreationTimestamp: ts}, Spec: corev1.PodSpec{NodeName: "n", Containers: []corev1.Container{{Name: "main"}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning, StartTime: &ts}}
 	for name, s := range map[string]struct{ k8s, wrapped any }{
 		"ListOptions":   {list, ListOptionsFrom(list)},
 		"GetOptions":    {get, GetOptionsFrom(get)},
@@ -35,6 +36,7 @@ func TestWrappersMatchKubernetesJSONDecoding(t *testing.T) {
 		"PodLogOptions": {logs, PodLogOptionsFrom(logs)},
 		"Time":          {&ts, TimeFrom(&ts)},
 		"Event":         {event, EventFrom(event)},
+		"Pod":           {pod, PodFrom(pod)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			data, err := json.Marshal(s.k8s)

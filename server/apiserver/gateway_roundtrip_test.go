@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,6 +19,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto"
@@ -70,6 +73,20 @@ func (s *fakeWorkflowServer) WatchEvents(req *workflowpkg.WatchEventsRequest, ws
 		return status.Error(codes.PermissionDenied, "watch denied")
 	}
 	return nil
+}
+
+func (s *fakeWorkflowServer) WatchWorkflowPod(req *workflowpkg.WatchWorkflowPodRequest, ws grpc.ServerStreamingServer[workflowpkg.WorkflowPodWatchEvent]) error {
+	return ws.Send(&workflowpkg.WorkflowPodWatchEvent{
+		Type: "MODIFIED",
+		Object: &k8sproto.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: req.PodName, Namespace: req.Namespace, CreationTimestamp: metav1.NewTime(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{
+				Name:      "main",
+				Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m")}},
+			}}},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		},
+	})
 }
 
 func (s *fakeWorkflowServer) WorkflowLogs(req *workflowpkg.WorkflowLogRequest, ws grpc.ServerStreamingServer[workflowpkg.LogEntry]) error {
@@ -200,6 +217,22 @@ func TestGatewayRoundtrip_SSEStream(t *testing.T) {
 	assert.Contains(t, s, `"result":{"type":"DELETED","object":`)
 	assert.Contains(t, s, `"message":"message-0"`)
 	assert.Contains(t, s, `"message":"message-1"`)
+}
+
+// The pod panel reads plain Kubernetes JSON, so quantities and times must be strings, not protobuf message shapes.
+func TestGatewayRoundtrip_WatchWorkflowPod(t *testing.T) {
+	server := newGatewayServer(t)
+
+	status, header, s := get(t, server, "/api/v1/stream/workflows/argo/wf/pods/the-pod", true)
+
+	require.Equal(t, http.StatusOK, status, "body: %s", s)
+	assert.Equal(t, "text/event-stream", header.Get("Content-Type"))
+	assert.Equal(t, 1, strings.Count(s, "data: "), "expected one SSE frame, body: %s", s)
+	assert.Contains(t, s, `"result":{"type":"MODIFIED","object":`)
+	assert.Contains(t, s, `"name":"the-pod"`)
+	assert.Contains(t, s, `"creationTimestamp":"2026-01-02T03:04:05Z"`)
+	assert.Contains(t, s, `"limits":{"cpu":"100m"}`)
+	assert.Contains(t, s, `"phase":"Running"`)
 }
 
 func TestGatewayRoundtrip_StreamErrorStatusShape(t *testing.T) {
