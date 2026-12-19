@@ -16,7 +16,10 @@ import (
 	argoerrors "github.com/argoproj/argo-workflows/v4/errors"
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	errorsutil "github.com/argoproj/argo-workflows/v4/util/errors"
 	argokubeerr "github.com/argoproj/argo-workflows/v4/util/kube/errors"
+	"github.com/argoproj/argo-workflows/v4/util/retry"
+	waitutil "github.com/argoproj/argo-workflows/v4/util/wait"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
@@ -123,25 +126,44 @@ func (woc *wfOperationCtx) hasTaskSetNodes() bool {
 	})
 }
 
+// removeCompletedTaskSetStatus removes the status and task of every fulfilled
+// task set node. It runs only after the workflow update persisting their
+// completions succeeded: the agent runs each task once, so a result removed
+// before its completion is persisted would never be re-merged, and its node
+// would stay pending forever. A fulfilled workflow is never reconciled again,
+// so this last removal retries transient errors rather than leave entries
+// nothing cleans up; while the workflow still runs, a failed removal is left
+// to the next save, which rebuilds the same delete set.
 func (woc *wfOperationCtx) removeCompletedTaskSetStatus(ctx context.Context, nodes wfv1.Nodes) error {
+	completed := 0
+	for _, node := range nodes {
+		if node.IsTaskSetNode() && node.Fulfilled() {
+			completed++
+		}
+	}
 	// Avoid sending empty patches when there are no completed taskset nodes to remove.
-	if !nodes.Any(func(node wfv1.NodeStatus) bool {
-		return node.IsTaskSetNode() && node.Fulfilled()
-	}) {
+	if completed == 0 {
 		return nil
 	}
 	tasksPatch, nodesPatch := woc.getDeleteTaskAndNodePatch(nodes)
+	remove := func() error {
+		if err := woc.mergePatchTaskSet(ctx, nodesPatch, "status"); err != nil {
+			return err
+		}
+		return woc.mergePatchTaskSet(ctx, tasksPatch)
+	}
 	if woc.wf.Status.Fulfilled() {
 		tasksPatch["metadata"] = metav1.ObjectMeta{
 			Labels: map[string]string{
 				common.LabelKeyCompleted: "true",
 			},
 		}
+		return waitutil.Backoff(retry.DefaultRetry(ctx), func() (bool, error) {
+			err := remove()
+			return !errorsutil.IsTransientErr(ctx, err), err
+		})
 	}
-	if err := woc.mergePatchTaskSet(ctx, nodesPatch, "status"); err != nil {
-		return err
-	}
-	return woc.mergePatchTaskSet(ctx, tasksPatch)
+	return remove()
 }
 
 func (woc *wfOperationCtx) getWorkflowTaskSet() (*wfv1.WorkflowTaskSet, error) {
