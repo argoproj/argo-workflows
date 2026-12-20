@@ -349,6 +349,11 @@ type workflowTemplateListerWithFallback struct {
 // WrapWorkflowTemplateListerWithFallback reads WorkflowTemplates from the informer cache and
 // only calls the fallback getter when the cache does not have the template yet, so a template
 // created just before the workflow is still found.
+//
+// Cache hits are deep-copied: validation stores templates and addPodMetadata writes into their
+// metadata maps through the pointer GetTemplateByName returns, so with a typed lister those writes
+// would land in the shared cache. The controller's tolerant lister already returns a fresh
+// object, so there the copy is redundant but harmless.
 func WrapWorkflowTemplateListerWithFallback(lister listers.WorkflowTemplateNamespaceLister, fallback WorkflowTemplateNamespacedGetter) WorkflowTemplateNamespacedGetter {
 	return &workflowTemplateListerWithFallback{lister: lister, fallback: fallback}
 }

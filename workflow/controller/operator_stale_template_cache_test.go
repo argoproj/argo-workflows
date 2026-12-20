@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
@@ -60,5 +61,56 @@ func TestValidationConfirmsCacheFailureAgainstAPI(t *testing.T) {
 	require.Len(t, woc.wf.Status.StoredTemplates, 1)
 	for _, tmpl := range woc.wf.Status.StoredTemplates {
 		assert.Equal(t, "new-entry", tmpl.Name)
+	}
+}
+
+const cachedCWFT = `
+apiVersion: argoproj.io/v1alpha1
+kind: ClusterWorkflowTemplate
+metadata:
+  name: cached-cwft
+spec:
+  templates:
+  - name: entry
+    container:
+      image: busybox
+`
+
+const cachedTemplatesWF = `
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: cached-templates-wf
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: namespaced
+        templateRef:
+          name: stale-cache-wft
+          template: old-entry
+      - name: cluster
+        templateRef:
+          name: cached-cwft
+          template: entry
+          clusterScope: true
+`
+
+func TestValidationReadsCachedTemplatesWithoutAPICalls(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wfv1.MustUnmarshalWorkflowTemplate(staleCacheWFT), wfv1.MustUnmarshalClusterWorkflowTemplate(cachedCWFT))
+	defer cancel()
+	wfclient := controller.wfclientset.(*fakewfclientset.Clientset)
+	wfclient.ClearActions()
+
+	woc := newWorkflowOperationCtx(ctx, wfv1.MustUnmarshalWorkflow(cachedTemplatesWF), controller)
+	woc.operate(ctx)
+
+	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, woc.wf.Status.Message)
+	for _, action := range wfclient.Actions() {
+		assert.False(t, action.Matches("get", "workflowtemplates"), "cached WorkflowTemplate must not be read from the API")
+		assert.False(t, action.Matches("get", "clusterworkflowtemplates"), "cached ClusterWorkflowTemplate must not be read from the API")
 	}
 }

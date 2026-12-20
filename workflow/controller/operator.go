@@ -4522,8 +4522,12 @@ func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context
 		storedTemplates := maps.Clone(woc.wf.Status.StoredTemplates)
 		err = validateWith(wftmplGetter, cwftmplGetter)
 		if err != nil {
+			cacheErr := err
 			woc.wf.Status.StoredTemplates = storedTemplates
 			err = validateWith(apiWftmplGetter, apiCwftmplGetter)
+			if err == nil {
+				woc.log.WithError(cacheErr).Debug(ctx, "Validation against the template informer cache failed but passed against the API; the cache is stale")
+			}
 		}
 		if err != nil {
 			msg := fmt.Sprintf("invalid spec: %s", err.Error())
