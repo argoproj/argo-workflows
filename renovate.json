@@ -59,7 +59,7 @@
       "rangeStrategy": "bump"
     },
     {
-      "description": "Move Go everywhere in one PR: go directives, golang images, the devcontainer, setup-go, the Nix goVersion and the docs",
+      "description": "Move Go everywhere in one PR: go directives, golang images, the devcontainer, setup-go and the docs",
       "matchDepNames": ["go", "golang", "docker.io/library/golang"],
       "groupName": "go"
     },
@@ -93,6 +93,11 @@
         "patch"
       ],
       "automerge": true
+    },
+    {
+      "description": "Never automerge Go: a Go bump needs a new goSrcHash in dev/nix/conf.nix, and update-gomod2nix is not a required check",
+      "matchDepNames": ["go", "golang", "docker.io/library/golang"],
+      "automerge": false
     },
     {
       "description": "Group and automerge distroless base image digest updates",
@@ -253,16 +258,6 @@
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*\"[^\"@]+@(?<currentValue>[^\"]+)\""
       ],
       "extractVersionTemplate": "^v?(?<version>.+)$"
-    },
-    {
-      "description": "Go version the Nix dev env builds with (dev/nix/conf.nix); update-gomod2nix.yml refreshes goSrcHash to match",
-      "customType": "regex",
-      "managerFilePatterns": ["/^dev/nix/conf\\.nix$/"],
-      "matchStrings": [
-        "goVersion = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\";"
-      ],
-      "depNameTemplate": "go",
-      "datasourceTemplate": "golang-version"
     },
     {
       "description": "golang images in the CI WorkflowTemplate example",

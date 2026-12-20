@@ -2,7 +2,7 @@ inputs:
   nixpkgs:
     url: github:NixOS/nixpkgs/nixpkgs-unstable
   argo-flake:
-    url: path:./dev/nix
+    url: git+file:.?dir=dev/nix
 cachix:
   pull:
     - argo-workflows 
