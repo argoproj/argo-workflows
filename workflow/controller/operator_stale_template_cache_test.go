@@ -22,6 +22,7 @@ spec:
   - name: old-entry
     container:
       image: busybox
+      args: [api]
   - name: new-entry
     container:
       image: busybox
@@ -38,6 +39,10 @@ spec:
   templates:
   - name: main
     steps:
+    - - name: cached
+        templateRef:
+          name: stale-cache-wft
+          template: old-entry
     - - name: call
         templateRef:
           name: stale-cache-wft
@@ -52,16 +57,18 @@ func TestValidationConfirmsCacheFailureAgainstAPI(t *testing.T) {
 
 	stale := wftmpl.DeepCopy()
 	stale.Spec.Templates = stale.Spec.Templates[:1]
+	stale.Spec.Templates[0].Container.Args = []string{"cache"}
 	require.NoError(t, controller.wftmplInformer.Informer().GetStore().Update(stale))
 
 	woc := newWorkflowOperationCtx(ctx, wfv1.MustUnmarshalWorkflow(staleCacheWF), controller)
 	woc.operate(ctx)
 
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, woc.wf.Status.Message)
-	require.Len(t, woc.wf.Status.StoredTemplates, 1)
+	args := map[string][]string{}
 	for _, tmpl := range woc.wf.Status.StoredTemplates {
-		assert.Equal(t, "new-entry", tmpl.Name)
+		args[tmpl.Name] = tmpl.Container.Args
 	}
+	assert.Equal(t, map[string][]string{"old-entry": {"api"}, "new-entry": nil}, args)
 }
 
 const cachedCWFT = `
