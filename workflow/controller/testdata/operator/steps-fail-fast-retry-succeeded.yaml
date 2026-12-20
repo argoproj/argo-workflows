@@ -1,0 +1,21 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: steps-failfast-retry-succeeded
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    failFast: true
+    steps:
+    - - name: failing
+        template: work
+      - name: retrying
+        template: retried
+  - name: work
+    container: {image: alpine, command: [echo]}
+  - name: retried
+    retryStrategy:
+      limit: "1"
+    container: {image: alpine, command: [echo]}

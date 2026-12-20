@@ -3397,12 +3397,32 @@ func (woc *wfOperationCtx) markNodeWaitingForLock(ctx context.Context, nodeName 
 	return node, nil
 }
 
-// failOpenGroups fails every StepGroup and TaskGroup node of the boundary
+// failOpenGroups fails every StepGroup, TaskGroup and Retry node of the boundary
 // that is still open when failFast ends it: they only group other nodes and
 // are never otherwise assessed once the boundary itself is marked Failed.
+//
+// A Retry node whose last attempt succeeded keeps that result. Only
+// processNodeRetries moves a Retry to a final phase, and it runs after this
+// sweep, so failing every open Retry here would record an attempt that did run
+// as failed and drop its outputs.
 func (woc *wfOperationCtx) failOpenGroups(ctx context.Context, boundaryID, message string) {
 	for _, node := range woc.wf.Status.Nodes {
-		if node.BoundaryID == boundaryID && (node.Type == wfv1.NodeTypeStepGroup || node.Type == wfv1.NodeTypeTaskGroup) && !node.Fulfilled() {
+		if node.BoundaryID != boundaryID || node.Fulfilled() {
+			continue
+		}
+
+		switch node.Type {
+		case wfv1.NodeTypeStepGroup, wfv1.NodeTypeTaskGroup:
+			woc.markNodePhase(ctx, node.Name, wfv1.NodeFailed, message)
+		case wfv1.NodeTypeRetry:
+			if _, lastAttempt := getChildNodeIdsAndLastRetriedNode(&node, woc.wf.Status.Nodes); lastAttempt != nil &&
+				lastAttempt.Phase.Fulfilled(lastAttempt.TaskResultSynced) && !lastAttempt.FailedOrError() {
+				node.Outputs = lastAttempt.Outputs.DeepCopy()
+				woc.wf.Status.Nodes.Set(ctx, node.ID, node)
+				woc.markNodePhase(ctx, node.Name, wfv1.NodeSucceeded)
+				continue
+			}
+
 			woc.markNodePhase(ctx, node.Name, wfv1.NodeFailed, message)
 		}
 	}
