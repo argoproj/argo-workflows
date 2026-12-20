@@ -522,11 +522,12 @@ func GetDefaultTransport(opts ClientOpts) (*http.Transport, error) {
 // NewClient instantiates a new S3 client object backed
 func NewClient(ctx context.Context, opts ClientOpts) (Client, error) {
 	ctx, _ = logging.RequireLoggerFromContext(ctx).WithField("component", "s3_client").InContext(ctx)
+	opts.AccessKey = strings.TrimSpace(opts.AccessKey)
+	opts.SecretKey = strings.TrimSpace(opts.SecretKey)
+	opts.SessionToken = strings.TrimSpace(opts.SessionToken)
 	s3cli := s3client{
 		ClientOpts: opts,
 	}
-	s3cli.AccessKey = strings.TrimSpace(s3cli.AccessKey)
-	s3cli.SecretKey = strings.TrimSpace(s3cli.SecretKey)
 	var minioClient *minio.Client
 	var err error
 

@@ -8,23 +8,23 @@ import (
 
 // Interface provides access to all the informers in this group version.
 type Interface interface {
-	// ClusterWorkflowTemplates returns a ClusterWorkflowTemplateInformer.
+	// ClusterWorkflowTemplates returns a TypedClusterWorkflowTemplateInformer.
 	ClusterWorkflowTemplates() TypedClusterWorkflowTemplateInformer
-	// CronWorkflows returns a CronWorkflowInformer.
+	// CronWorkflows returns a TypedCronWorkflowInformer.
 	CronWorkflows() TypedCronWorkflowInformer
-	// Workflows returns a WorkflowInformer.
+	// Workflows returns a TypedWorkflowInformer.
 	Workflows() TypedWorkflowInformer
-	// WorkflowActions returns a WorkflowActionInformer.
+	// WorkflowActions returns a TypedWorkflowActionInformer.
 	WorkflowActions() TypedWorkflowActionInformer
-	// WorkflowArtifactGCTasks returns a WorkflowArtifactGCTaskInformer.
+	// WorkflowArtifactGCTasks returns a TypedWorkflowArtifactGCTaskInformer.
 	WorkflowArtifactGCTasks() TypedWorkflowArtifactGCTaskInformer
-	// WorkflowEventBindings returns a WorkflowEventBindingInformer.
+	// WorkflowEventBindings returns a TypedWorkflowEventBindingInformer.
 	WorkflowEventBindings() TypedWorkflowEventBindingInformer
-	// WorkflowTaskResults returns a WorkflowTaskResultInformer.
+	// WorkflowTaskResults returns a TypedWorkflowTaskResultInformer.
 	WorkflowTaskResults() TypedWorkflowTaskResultInformer
-	// WorkflowTaskSets returns a WorkflowTaskSetInformer.
+	// WorkflowTaskSets returns a TypedWorkflowTaskSetInformer.
 	WorkflowTaskSets() TypedWorkflowTaskSetInformer
-	// WorkflowTemplates returns a WorkflowTemplateInformer.
+	// WorkflowTemplates returns a TypedWorkflowTemplateInformer.
 	WorkflowTemplates() TypedWorkflowTemplateInformer
 }
 

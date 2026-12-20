@@ -5123,7 +5123,7 @@ spec:
 	cancel, controller := newController(ctx, wf)
 	t.Cleanup(cancel)
 	woc := r4Operate(t, ctx, controller, wf)
-	r4SetPodsPhase(t, ctx, woc, apiv1.PodUnknown, r4PodForNode("r4-c72.A"))
+	r4SetPodsPhase(t, ctx, woc, apiv1.PodUnknown, r4PodForNode("r4-c72.A")) //nolint:staticcheck // kubelets no longer set Unknown, but the controller must still handle it
 	r4SetPodsPhase(t, ctx, woc, apiv1.PodFailed, r4PodForNode("r4-c72.C"))
 	for range 4 {
 		woc = r4Operate(t, ctx, controller, woc.wf)
