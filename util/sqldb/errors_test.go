@@ -34,3 +34,27 @@ func TestIsSerializationConflict(t *testing.T) {
 		})
 	}
 }
+
+func TestIsLoginError(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"postgres wrong password", &pq.Error{Code: pqerror.InvalidPassword}, true},
+		{"postgres role cannot log in", &pq.Error{Code: pqerror.InvalidAuthorizationSpecification}, true},
+		{"postgres wrapped", fmt.Errorf("query: %w", &pq.Error{Code: pqerror.InvalidPassword}), true},
+		{"postgres insufficient privilege", &pq.Error{Code: pqerror.InsufficientPrivilege}, false},
+		{"mysql access denied", &mysql.MySQLError{Number: 1045}, true},
+		{"mysql account locked", &mysql.MySQLError{Number: 3118}, true},
+		{"mysql wrapped", fmt.Errorf("query: %w", &mysql.MySQLError{Number: 1045}), true},
+		{"mysql table access denied", &mysql.MySQLError{Number: 1142}, false},
+		{"plain error mentioning authentication", errors.New("password authentication failed"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, isLoginError(tt.err))
+		})
+	}
+}

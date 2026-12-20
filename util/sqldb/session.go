@@ -25,8 +25,13 @@ import (
 // errSessionProxyClosed is returned once Close has been called.
 var errSessionProxyClosed = errors.New("session proxy is closed")
 
+// loginReconnectInterval is how long after a failed reconnect a rejected login
+// may trigger another one. Without it, every operation would add a login attempt
+// while the database and the secret disagree, for example midway through a rotation.
+const loginReconnectInterval = 10 * time.Second
+
 // SessionProxy is a wrapper for upperdb sessions that provides automatic reconnection
-// on network failures through a With() method pattern.
+// on network failures and rejected logins through a With() method pattern.
 type SessionProxy struct {
 	// Connection configuration for reconnection
 	kubectlConfig kubernetes.Interface
@@ -40,6 +45,10 @@ type SessionProxy struct {
 	sess   *liveSession
 	mu     sync.RWMutex
 	closed bool
+
+	// reconnectFailedAt is when the last automatic reconnect failed, or zero if
+	// it succeeded. Guarded by mu.
+	reconnectFailedAt time.Time
 
 	// Callers that fail on the same session share one automatic reconnect.
 	reconnects singleflight.Group
@@ -355,8 +364,8 @@ func (sp *SessionProxy) With(ctx context.Context, fn func(db.Session) error) err
 		return nil
 	}
 
-	// If the caller has given up, it's not a network error, or inside a tx do not retry
-	if ctx.Err() != nil || !sp.isNetworkError(err) || sp.insideTransaction {
+	// If the caller has given up, a new session would not help, or inside a tx do not retry
+	if ctx.Err() != nil || !sp.shouldReconnect(err) || sp.insideTransaction {
 		return err
 	}
 
@@ -375,6 +384,21 @@ func (sp *SessionProxy) With(ctx context.Context, fn func(db.Session) error) err
 	}
 
 	return nil
+}
+
+// shouldReconnect reports whether a new session could fix err. A rejected login
+// counts because dialling reads the credentials from the secret again, while the
+// current session's pool keeps using the ones it was opened with.
+func (sp *SessionProxy) shouldReconnect(err error) bool {
+	if sp.isNetworkError(err) {
+		return true
+	}
+	if !isLoginError(err) {
+		return false
+	}
+	sp.mu.RLock()
+	defer sp.mu.RUnlock()
+	return time.Since(sp.reconnectFailedAt) >= loginReconnectInterval
 }
 
 // reconnectIfStale reconnects only if the current session is still the
@@ -437,12 +461,14 @@ func (sp *SessionProxy) replaceSession(ctx context.Context, staleSess *liveSessi
 		return nil
 	}
 	sess, err := sp.dialWithRetries(ctx)
-	if err != nil {
-		return err
-	}
 
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
+	if err != nil {
+		sp.reconnectFailedAt = time.Now()
+		return err
+	}
+	sp.reconnectFailedAt = time.Time{}
 	if sp.closed {
 		sess.Close()
 		return errSessionProxyClosed

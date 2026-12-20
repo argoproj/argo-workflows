@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
+	"github.com/lib/pq/pqerror"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/upper/db/v4"
@@ -182,6 +184,34 @@ func TestSessionProxyReconnectDoesNotBlockOtherCallers(t *testing.T) {
 	assert.Zero(t, sess.closeCalls, "a failed reconnect must not close the old session")
 }
 
+// Until the secret has the new credentials every operation fails to log in, and
+// those failures must not each add a reconnect.
+func TestSessionProxyLoginErrorsLimitReconnects(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cfg, dials := droppingDatabase(t)
+	sess := &lifecycleSessionStub{}
+	proxy := &SessionProxy{sess: &liveSession{sess: sess}, dbConfig: &cfg, username: "argo", password: "argo", retryMultiple: 1}
+	loginErr := &pq.Error{Code: pqerror.InvalidPassword}
+	rejected := func(db.Session) error { return loginErr }
+
+	require.ErrorContains(t, proxy.With(ctx, rejected), "reconnection failed")
+	dialsPerReconnect := dials.Load()
+	require.Positive(t, dialsPerReconnect)
+
+	require.ErrorIs(t, proxy.With(ctx, rejected), loginErr)
+	assert.Equal(t, dialsPerReconnect, dials.Load(), "a rejected login must not reconnect again right away")
+
+	require.ErrorContains(t, proxy.With(ctx, func(db.Session) error { return io.ErrUnexpectedEOF }), "reconnection failed")
+	assert.Equal(t, 2*dialsPerReconnect, dials.Load(), "network errors are not limited")
+
+	proxy.mu.Lock()
+	proxy.reconnectFailedAt = time.Now().Add(-loginReconnectInterval)
+	proxy.mu.Unlock()
+	require.ErrorContains(t, proxy.With(ctx, rejected), "reconnection failed")
+	assert.Equal(t, 3*dialsPerReconnect, dials.Load(), "a rejected login reconnects again after the interval")
+	assert.Zero(t, sess.closeCalls, "a failed reconnect must not close the old session")
+}
+
 func silentDatabase(t *testing.T) (config.DBConfig, func() int) {
 	t.Helper()
 	sl := newSilentListener(t)
@@ -291,6 +321,7 @@ func TestSessionProxyWithDoesNotReplayNonRetryableOperation(t *testing.T) {
 	}{
 		{name: "non-network error", operationErr: errors.New("constraint violation")},
 		{name: "network error inside transaction", operationErr: io.EOF, insideTransaction: true},
+		{name: "login error inside transaction", operationErr: &pq.Error{Code: pqerror.InvalidPassword}, insideTransaction: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := logging.TestContext(t.Context())

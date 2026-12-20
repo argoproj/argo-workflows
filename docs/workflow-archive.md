@@ -45,6 +45,15 @@ The following tables will be created in the database when you start the workflow
 * `argo_archived_workflows_labels`
 * `schema_history`
 
+## Rotating Database Credentials
+
+> v4.2 and after
+
+You can rotate the database username and password without restarting the workflow controller or the Argo Server.
+Update the secret when you change the credentials in the database.
+When the database rejects a login, Argo reads the secret again and reconnects.
+If the secret still has the old credentials at that point, operations that need a new database connection fail until you update it, and Argo can take up to 10 seconds after that to reconnect.
+
 ## IAM-based Authentication
 
 > v4.1 and after
