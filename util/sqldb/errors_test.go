@@ -48,6 +48,7 @@ func TestIsLoginError(t *testing.T) {
 		{"postgres insufficient privilege", &pq.Error{Code: pqerror.InsufficientPrivilege}, false},
 		{"mysql access denied", &mysql.MySQLError{Number: 1045}, true},
 		{"mysql account locked", &mysql.MySQLError{Number: 3118}, true},
+		{"mariadb account locked", &mysql.MySQLError{Number: 4151}, true},
 		{"mysql wrapped", fmt.Errorf("query: %w", &mysql.MySQLError{Number: 1045}), true},
 		{"mysql table access denied", &mysql.MySQLError{Number: 1142}, false},
 		{"plain error mentioning authentication", errors.New("password authentication failed"), false},

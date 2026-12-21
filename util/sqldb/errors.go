@@ -46,11 +46,13 @@ func IsSerializationConflict(err error) bool {
 	return errors.Is(err, &mysql.MySQLError{Number: mysqlErLockDeadlock})
 }
 
-// MySQL errors for a login rejected because of a wrong or removed user or
-// password (ER_ACCESS_DENIED_ERROR) or a locked account (ER_ACCOUNT_HAS_BEEN_LOCKED).
+// MySQL and MariaDB errors for a login rejected because of a wrong or removed
+// user or password (ER_ACCESS_DENIED_ERROR) or a locked account
+// (ER_ACCOUNT_HAS_BEEN_LOCKED, which has a different number in each).
 const (
-	mysqlErAccessDenied  = 1045
-	mysqlErAccountLocked = 3118
+	mysqlErAccessDenied    = 1045
+	mysqlErAccountLocked   = 3118
+	mariadbErAccountLocked = 4151
 )
 
 // isLoginError reports whether the database rejected the credentials while
@@ -60,5 +62,6 @@ func isLoginError(err error) bool {
 		return true
 	}
 	return errors.Is(err, &mysql.MySQLError{Number: mysqlErAccessDenied}) ||
-		errors.Is(err, &mysql.MySQLError{Number: mysqlErAccountLocked})
+		errors.Is(err, &mysql.MySQLError{Number: mysqlErAccountLocked}) ||
+		errors.Is(err, &mysql.MySQLError{Number: mariadbErAccountLocked})
 }

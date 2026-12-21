@@ -124,17 +124,11 @@ func TestMySQLCredentialRotation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := logging.TestContext(t.Context())
 			cfg := setupMySQLContainer(ctx, t, variant)
-			retireUser := "DROP USER 'argo1'@'%'"
-			if name == "MySQL" {
-				// A locked account has its own error in MySQL.
-				retireUser = "ALTER USER 'argo1'@'%' ACCOUNT LOCK"
-			}
-
 			testCredentialRotation(ctx, t, cfg, &cfg.MySQL.DatabaseConfig,
 				databaseAdmin{"root", "argo", []string{"CREATE USER 'argo1'@'%' IDENTIFIED BY 'first'", "GRANT ALL ON argo.* TO 'argo1'@'%'"}},
 				[]credentialRotation{
 					{"Password", []string{"ALTER USER 'argo1'@'%' IDENTIFIED BY 'second'"}, "argo1", "second"},
-					{"Username", []string{"CREATE USER 'argo2'@'%' IDENTIFIED BY 'third'", "GRANT ALL ON argo.* TO 'argo2'@'%'", retireUser}, "argo2", "third"},
+					{"Username", []string{"CREATE USER 'argo2'@'%' IDENTIFIED BY 'third'", "GRANT ALL ON argo.* TO 'argo2'@'%'", "ALTER USER 'argo1'@'%' ACCOUNT LOCK"}, "argo2", "third"},
 				})
 		})
 	}
