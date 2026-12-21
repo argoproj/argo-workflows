@@ -1742,13 +1742,6 @@ const (
 )
 
 // isValidWorkflowFieldName : workflow field name must consist of alpha-numeric characters or '-', and must start with an alpha-numeric character
-// IsValidWorkflowFieldName reports the problems with name used as a workflow
-// field name (a DAG task or step, a parameter). The controller calls it on task
-// names that are only resolved at runtime.
-func IsValidWorkflowFieldName(name string) []string {
-	return isValidWorkflowFieldName(name)
-}
-
 func isValidWorkflowFieldName(name string) []string {
 	var errs []string
 	if len(name) > workflowFieldMaxLength {
@@ -1759,6 +1752,13 @@ func isValidWorkflowFieldName(name string) []string {
 		errs = append(errs, msg)
 	}
 	return errs
+}
+
+// IsValidWorkflowFieldName reports the problems with name used as a workflow
+// field name (a DAG task or step, a parameter). The controller calls it on task
+// names that are only resolved at runtime.
+func IsValidWorkflowFieldName(name string) []string {
+	return isValidWorkflowFieldName(name)
 }
 
 // isValidNameWithPlaceholders validates a step or DAG task name that may contain
