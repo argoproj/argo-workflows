@@ -110,7 +110,8 @@ The completion delay applies to pod nodes, and to HTTP and executor-plugin nodes
 A pod node completes when its pod reaches `Succeeded` or `Failed` and its WorkflowTaskResult reports its outputs as complete.
 For a `Succeeded` pod these arrive as separate events, so usually only the second one uses the completion delay.
 A `Failed` pod uses the completion delay straight away, and its WorkflowTaskResult uses it again if it arrives later.
-The `Failed` pod's node completes at once only if the controller has not yet seen the placeholder WorkflowTaskResult the pod writes before its main container runs, for example because the pod failed before it started.
+The `Failed` pod's node waits only while the controller has seen its WorkflowTaskResult incomplete.
+It completes at once if the controller has not yet seen the placeholder WorkflowTaskResult the pod writes before its main container runs, for example because the pod failed before it started, or has already seen the completed WorkflowTaskResult.
 The controller only uses the completion delay for a change it sees happen.
 If it first sees the pod and its WorkflowTaskResult already finished, for example after the controller restarts, both events keep the normal delay.
 If the WorkflowTaskResult has not reached the controller yet, the `Succeeded` event keeps the normal delay, so the controller doesn't complete the node without its outputs.
