@@ -129,7 +129,7 @@ func (c *Controller) Run(ctx context.Context, workflowGCWorkers int) error {
 
 	stopCh := ctx.Done()
 	c.log.WithField("workers", workflowGCWorkers).Info(ctx, "Starting workflow garbage collector controller")
-	go c.wfInformer.Run(stopCh)
+	go c.wfInformer.RunWithContext(ctx)
 	if ok := cache.WaitForCacheSync(stopCh, c.wfInformer.HasSynced); !ok {
 		return fmt.Errorf("failed to wait for caches to sync")
 	}
