@@ -652,6 +652,7 @@ func TestRetryEligibilityZeroValueIsNotEligible(t *testing.T) {
 }
 
 func TestRetryEligibilityMetricEvaluationDoesNotWarnForNonTransientError(t *testing.T) {
+	t.Setenv("TRANSIENT_ERROR_PATTERN", "")
 	hook := logging.NewTestHook()
 	logger := logging.NewTestLogger(logging.Info, logging.Text, hook)
 	ctx := logging.WithLogger(t.Context(), logger)
