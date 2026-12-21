@@ -10,16 +10,21 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	apiv1 "k8s.io/api/core/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8stesting "k8s.io/client-go/testing"
 
+	"github.com/argoproj/argo-workflows/v4/persist/sqldb/mocks"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
+	"github.com/argoproj/argo-workflows/v4/workflow/packer"
 )
 
 func TestCreateTaskSet(t *testing.T) {
@@ -392,10 +397,10 @@ spec:
 // HTTP and plugin nodes to the agent, and has the agent pod report Running, as
 // the kubelet would: the fake clientset creates the pod with no phase, which
 // pod reconciliation treats as an agent failure.
-func startTaskSetWorkflow(ctx context.Context, t *testing.T, manifest string) *wfOperationCtx {
+func startTaskSetWorkflow(ctx context.Context, t *testing.T, manifest string, options ...any) *wfOperationCtx {
 	t.Helper()
 	wf := wfv1.MustUnmarshalWorkflow(manifest)
-	cancel, controller := newController(ctx, wf, defaultServiceAccount)
+	cancel, controller := newController(ctx, append([]any{wf, defaultServiceAccount}, options...)...)
 	t.Cleanup(cancel)
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
 	woc.operate(ctx)
@@ -756,4 +761,384 @@ spec:
 			assert.Equal(t, tc.phase, woc.wf.Status.Phase)
 		})
 	}
+}
+
+// taskSetHTTPChainWf is a chain of two HTTP nodes, which the agent runs: both
+// results are merged from the task set.
+var taskSetHTTPChainWf = `
+metadata:
+  name: http-chain
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: driver
+        template: http
+      - name: component
+        template: http
+        depends: driver
+  - name: http
+    http:
+      url: https://example.com
+`
+
+// dispatchTaskSetHTTPChain starts taskSetHTTPChainWf, has the agent report the
+// driver as succeeded, and operates once, so the dependant is dispatched. It
+// returns the operation context and the dependant's node ID.
+func dispatchTaskSetHTTPChain(ctx context.Context, t *testing.T) (*wfOperationCtx, string) {
+	t.Helper()
+	woc := startTaskSetWorkflow(ctx, t, taskSetHTTPChainWf)
+	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
+	require.NotNil(t, driver)
+	woc = reportTaskSetResults(ctx, t, woc, map[string]wfv1.NodeResult{driver.ID: {Phase: wfv1.NodeSucceeded}}, nil)
+	woc.operate(ctx)
+	component := woc.wf.Status.Nodes.FindByDisplayName("component")
+	require.NotNil(t, component)
+	return woc, component.ID
+}
+
+// completeTaskSetHTTPChain dispatches the dependant of taskSetHTTPChainWf and
+// has the agent report it as succeeded, so the next operation completes the
+// workflow. It returns that operation's context and the dependant's node ID.
+// mutate, if not nil, changes the workflow the result was reported for.
+func completeTaskSetHTTPChain(ctx context.Context, t *testing.T, mutate func(wf *wfv1.Workflow)) (*wfOperationCtx, string) {
+	t.Helper()
+	woc, componentID := dispatchTaskSetHTTPChain(ctx, t)
+	woc = reportTaskSetResults(ctx, t, woc, map[string]wfv1.NodeResult{componentID: {Phase: wfv1.NodeSucceeded}}, mutate)
+	return woc, componentID
+}
+
+// failWorkflowUpdates makes the workflow updates fail with err, until the
+// returned function is called.
+func failWorkflowUpdates(controller *WorkflowController, err error) func() {
+	failing := true
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failing {
+			return true, nil, err
+		}
+		return false, nil, nil
+	})
+	return func() { failing = false }
+}
+
+// failNextWorkflowUpdate makes the next workflow update fail with err. The
+// updates after it succeed.
+func failNextWorkflowUpdate(controller *WorkflowController, err error) {
+	failing := true
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failing {
+			failing = false
+			return true, nil, err
+		}
+		return false, nil, nil
+	})
+}
+
+// failTaskSetPatches makes the task set patches fail with err, until the
+// returned function is called.
+func failTaskSetPatches(controller *WorkflowController, err error) func() {
+	failing := true
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("patch", "workflowtasksets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failing {
+			return true, nil, err
+		}
+		return false, nil, nil
+	})
+	return func() { failing = false }
+}
+
+// Reproduces the e2e regression: when a workflow's last HTTP/plugin nodes
+// complete and the workflow update succeeds, the taskset must be cleaned
+// (status nodes removed, spec tasks removed, completed label set).
+func TestTaskSetCleanedWhenWorkflowCompletes(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	woc, _ := completeTaskSetHTTPChain(ctx, t, nil)
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
+
+	ts, err := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, ts.Status.Nodes, "status nodes left after completion")
+	assert.Empty(t, ts.Spec.Tasks, "spec tasks left after completion")
+	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
+}
+
+// Same as above, but the workflow status is large enough to be compressed,
+// like test/e2e's massive-executor workflow. The real hydrator is installed
+// so the stored workflow is actually compressed: a cleanup that read the
+// dehydrated Status.Nodes instead of the nodes captured before Dehydrate
+// would leave the taskset entries behind.
+func TestTaskSetCleanedWhenCompressedWorkflowCompletes(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	restoreSize := packer.SetMaxWorkflowSize(4096)
+	defer restoreSize()
+	repo := &mocks.OffloadNodeStatusRepo{}
+	repo.On("Save", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return("my-offloaded-version", nil)
+	repo.On("Get", mock.Anything, mock.Anything, mock.Anything).Return(wfv1.Nodes{}, nil)
+	repo.On("IsEnabled").Return(true)
+	big := strings.Repeat("HELLO_WORLD_123 ", 400)
+	woc := startTaskSetWorkflow(ctx, t, taskSetHTTPChainWf, func(wfc *WorkflowController) {
+		wfc.hydrator = hydrator.New(repo)
+	})
+	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
+	require.NotNil(t, driver)
+	woc = reportTaskSetResults(ctx, t, woc, map[string]wfv1.NodeResult{driver.ID: {
+		Phase:   wfv1.NodeSucceeded,
+		Outputs: &wfv1.Outputs{Parameters: []wfv1.Parameter{{Name: "big-text", Value: wfv1.AnyStringPtr(big)}}},
+	}}, nil)
+	woc.operate(ctx)
+	component := woc.wf.Status.Nodes.FindByDisplayName("component")
+	require.NotNil(t, component)
+
+	stored, err := woc.controller.wfclientset.ArgoprojV1alpha1().Workflows(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.NotEmpty(t, stored.Status.CompressedNodes, "stored workflow was not compressed")
+	assert.Empty(t, stored.Status.Nodes, "stored workflow kept plain nodes")
+
+	woc = reportTaskSetResults(ctx, t, woc, map[string]wfv1.NodeResult{component.ID: {
+		Phase:   wfv1.NodeSucceeded,
+		Outputs: &wfv1.Outputs{Parameters: []wfv1.Parameter{{Name: "big-text", Value: wfv1.AnyStringPtr(big)}}},
+	}}, nil)
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
+
+	ts, err := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, ts.Status.Nodes, "status nodes left after completion")
+	assert.Empty(t, ts.Spec.Tasks, "spec tasks left after completion")
+	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
+}
+
+// Covers #17878: the completing reconcile fails to update the workflow. The
+// task set is untouched — its finished entries are removed only after a
+// successful update — and the next reconcile re-merges the result and
+// completes.
+func TestTaskSetUntouchedWhenWorkflowUpdateFails(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	woc, componentID := completeTaskSetHTTPChain(ctx, t, nil)
+
+	// Fail the workflow update the completing reconcile saves.
+	stop := failWorkflowUpdates(woc.controller, apierr.NewInternalError(errors.New("connection reset by peer")))
+
+	woc.operate(ctx)
+
+	// The update failed, so nothing was persisted and the task set is
+	// untouched: the component's task and result remain for the next
+	// reconcile to merge.
+	ts, err := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Len(t, ts.Spec.Tasks, 1, "the component's task was removed before its completion was persisted")
+	assert.Len(t, ts.Status.Nodes, 1, "the component's result was removed before its completion was persisted")
+	assert.NotEqual(t, "true", ts.Labels[common.LabelKeyCompleted])
+
+	stored, err := woc.controller.wfclientset.ArgoprojV1alpha1().Workflows(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, wfv1.WorkflowRunning, stored.Status.Phase)
+
+	stop()
+	woc = newWorkflowOperationCtx(ctx, stored.DeepCopy(), woc.controller)
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.NodeSucceeded, woc.wf.Status.Nodes[componentID].Phase, "the result is merged again")
+	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
+
+	ts, err = woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, ts.Status.Nodes, "status nodes left after completion")
+	assert.Empty(t, ts.Spec.Tasks, "spec tasks left after completion")
+	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
+}
+
+// When the completing update is a conflict, the re-apply can still succeed —
+// and the entries are removed after that persisted update, not before it.
+func TestTaskSetEntriesRemovedAfterConflictRecovers(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	woc, _ := completeTaskSetHTTPChain(ctx, t, nil)
+
+	// The first update conflicts; the re-apply then succeeds.
+	failNextWorkflowUpdate(woc.controller, apierr.NewConflict(schema.GroupResource{Group: "argoproj.io", Resource: "workflows"}, woc.wf.Name, errors.New("the object has been modified")))
+
+	woc.operate(ctx)
+
+	stored, err := woc.controller.wfclientset.ArgoprojV1alpha1().Workflows(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, wfv1.WorkflowSucceeded, stored.Status.Phase)
+
+	ts, err := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, ts.Status.Nodes, "status nodes restored after a successful re-apply")
+	assert.Empty(t, ts.Spec.Tasks, "spec tasks restored after a successful re-apply")
+	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
+}
+
+// The same rule on the size-limit path: when the completing update is rejected
+// as too large but the terminal-Error fallback persist goes through, the
+// entries are removed after it — a terminal workflow is never reconciled
+// again, so nothing else would clean them up.
+func TestTaskSetEntriesRemovedAfterSizeErrPersist(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	woc, _ := completeTaskSetHTTPChain(ctx, t, nil)
+
+	// The completing update is too large; the terminal-Error fallback persists.
+	failNextWorkflowUpdate(woc.controller, apierr.NewRequestEntityTooLargeError("limit is 3145728"))
+
+	woc.operate(ctx)
+
+	stored, err := woc.controller.wfclientset.ArgoprojV1alpha1().Workflows(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, wfv1.WorkflowError, stored.Status.Phase)
+
+	ts, err := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, ts.Status.Nodes, "status nodes left after a terminal workflow persisted")
+	assert.Empty(t, ts.Spec.Tasks, "spec tasks left after a terminal workflow persisted")
+	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
+}
+
+// When the terminal-Error fallback persist fails too, nothing persisted: the
+// workflow is still running on the API, so the task set is untouched for the
+// next reconcile to merge the results again.
+func TestTaskSetUntouchedWhenSizeErrPersistFails(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	woc, _ := completeTaskSetHTTPChain(ctx, t, nil)
+
+	// Both the completing update and the terminal-Error fallback are too large.
+	failWorkflowUpdates(woc.controller, apierr.NewRequestEntityTooLargeError("limit is 3145728"))
+
+	woc.operate(ctx)
+
+	stored, err := woc.controller.wfclientset.ArgoprojV1alpha1().Workflows(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, wfv1.WorkflowRunning, stored.Status.Phase)
+
+	ts, err := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Len(t, ts.Spec.Tasks, 1, "the component's task was removed before its completion was persisted")
+	assert.Len(t, ts.Status.Nodes, 1, "the component's result was removed before its completion was persisted")
+	assert.NotEqual(t, "true", ts.Labels[common.LabelKeyCompleted])
+}
+
+// A successful fallback update does not guarantee a terminal workflow: while a
+// task result is still syncing, markWorkflowPhase refuses the completed
+// transition, so the persisted workflow stays Running and reconciles again.
+// The entries stay — they still hold a result the workflow has not persisted —
+// for that next save to remove once it saves the completions.
+func TestTaskSetEntriesKeptWhenSizeErrPersistIsNonterminal(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	woc, _ := completeTaskSetHTTPChain(ctx, t, func(wf *wfv1.Workflow) {
+		// A task result still syncing blocks the completed-phase transition, so
+		// the fallback's markWorkflowError leaves the workflow Running.
+		component := wf.Status.Nodes.FindByDisplayName("component")
+		require.NotNil(t, component)
+		wf.Status.TaskResultsCompletionStatus = map[string]bool{component.ID: false}
+	})
+
+	// The completing update is too large; the fallback update succeeds.
+	failNextWorkflowUpdate(woc.controller, apierr.NewRequestEntityTooLargeError("limit is 3145728"))
+
+	woc.operate(ctx)
+
+	stored, err := woc.controller.wfclientset.ArgoprojV1alpha1().Workflows(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, wfv1.WorkflowRunning, stored.Status.Phase)
+
+	ts, err := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Len(t, ts.Spec.Tasks, 1, "the component's task was removed while the workflow keeps reconciling")
+	assert.Len(t, ts.Status.Nodes, 1, "the component's result was removed while the workflow keeps reconciling")
+	assert.NotEqual(t, "true", ts.Labels[common.LabelKeyCompleted])
+}
+
+// A failed removal while the workflow still runs is retried by the next save:
+// the delete patch is rebuilt from every fulfilled node, so the entries a
+// save failed to remove are removed once a later update succeeds.
+func TestTaskSetRemovalRetriedByNextSave(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	woc := startTaskSetWorkflow(ctx, t, `
+metadata:
+  name: http-chain
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: driver
+        template: http
+      - name: slow
+        template: http
+  - name: http
+    http:
+      url: https://example.com
+`)
+	driver := woc.wf.Status.Nodes.FindByDisplayName("driver")
+	slow := woc.wf.Status.Nodes.FindByDisplayName("slow")
+	require.NotNil(t, driver)
+	require.NotNil(t, slow)
+
+	// The driver completes; the slow task has only reported a running result so far.
+	woc = reportTaskSetResults(ctx, t, woc, map[string]wfv1.NodeResult{
+		driver.ID: {Phase: wfv1.NodeSucceeded},
+		slow.ID:   {Phase: wfv1.NodeRunning},
+	}, nil)
+
+	// Fail the reconcile's taskset patches — both the unfinished tasks' write
+	// and the removal after the update.
+	stop := failTaskSetPatches(woc.controller, apierr.NewInternalError(errors.New("connection reset by peer")))
+
+	woc.operate(ctx)
+	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+	stop()
+
+	// The removal failed, so the finished driver's entries are still there.
+	ts, err := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Contains(t, ts.Spec.Tasks, driver.ID)
+	assert.Contains(t, ts.Status.Nodes, driver.ID)
+
+	// The next save rebuilds the delete set and removes them.
+	stored, err := woc.controller.wfclientset.ArgoprojV1alpha1().Workflows(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	woc = newWorkflowOperationCtx(ctx, stored.DeepCopy(), woc.controller)
+	woc.operate(ctx)
+	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+
+	ts, err = woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.NotContains(t, ts.Spec.Tasks, driver.ID, "the failed removal was not retried")
+	assert.NotContains(t, ts.Status.Nodes, driver.ID, "the failed removal was not retried")
+	assert.Contains(t, ts.Spec.Tasks, slow.ID, "the running task was removed")
+	assert.Contains(t, ts.Status.Nodes, slow.ID, "the running task's result was removed")
+}
+
+// A fulfilled workflow is never reconciled again, so the removal in its last
+// save retries transient errors: after a transient failure the same operation
+// still leaves a clean, completed-labeled task set.
+func TestTaskSetRemovalRetriedOnTransientError(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	woc, _ := completeTaskSetHTTPChain(ctx, t, nil)
+
+	// Fail the first removal patch with a transient error; the fulfilled
+	// workflow's removal must retry it.
+	patches := 0
+	woc.controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("patch", "workflowtasksets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		patches++
+		if patches == 1 {
+			return true, nil, apierr.NewInternalError(errors.New("connection reset by peer"))
+		}
+		return false, nil, nil
+	})
+
+	woc.operate(ctx)
+	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
+	assert.Greater(t, patches, 1, "the transient failure was not retried")
+
+	ts, err := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, v1.GetOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, ts.Status.Nodes, "status nodes left after completion")
+	assert.Empty(t, ts.Spec.Tasks, "spec tasks left after completion")
+	assert.Equal(t, "true", ts.Labels[common.LabelKeyCompleted])
 }
