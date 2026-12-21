@@ -100,6 +100,42 @@ This metric has no attributes.
 
 Default bucket sizes: 0.01, 0.1, 0.5, 1, 5, 10, 30, 60, 180
 
+#### `consistency_store_disagreements_total`
+
+A counter of the times client-go's ConsistencyStore and the controller's own check disagreed about whether the workflow informer had caught up.
+Only recorded when the client-go `AtomicFIFO` feature gate is on, when the controller uses `ConsistencyStore` to decide whether its workflow informer has caught up with the controller's own writes.
+For one release the controller also runs its own per-workflow resource version check alongside it, and counts each disagreement here.
+The controller acts on what `ConsistencyStore` says.
+Any disagreement that remains after the controller re-checks is a bug, either in the controller or in client-go: please report it.
+
+|  attribute  |                                                                                               explanation                                                                                               |
+|-------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `direction` | Which check was behind: `consistency_store_behind` if only client-go's ConsistencyStore said the informer had not caught up, or `legacy_behind` if only the controller's own per-workflow check said so |
+
+#### `consistency_store_not_ready_total`
+
+A counter of the times client-go's ConsistencyStore said an informer had not caught up with the controller's writes.
+Only recorded when the client-go `AtomicFIFO` feature gate is on.
+Each check counts, so a reconcile skipped because the informer is behind usually counts more than once: once when the worker skips it, and again when the controller checks whether to retry it.
+
+|    attribute     |                                                      explanation                                                       |
+|------------------|------------------------------------------------------------------------------------------------------------------------|
+| `group_resource` | The Kubernetes resource whose informer had not caught up with the controller's writes, such as `workflows.argoproj.io` |
+
+#### `consistency_store_time_to_ready`
+
+A histogram of how long an informer took to catch up with the controller's writes, according to client-go's ConsistencyStore.
+Only recorded when the client-go `AtomicFIFO` feature gate is on.
+Measured per workflow, from the first check that found the informer behind to the first check that found it caught up.
+A workflow that was never found behind records nothing, and neither does one that completed or was deleted while still behind.
+`group_resource` is the resource that was behind at the first check.
+
+|    attribute     |                                                      explanation                                                       |
+|------------------|------------------------------------------------------------------------------------------------------------------------|
+| `group_resource` | The Kubernetes resource whose informer had not caught up with the controller's writes, such as `workflows.argoproj.io` |
+
+Default bucket sizes: 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120
+
 #### `cronworkflows_concurrencypolicy_triggered`
 
 A counter of the number of times a CronWorkflow has triggered its `concurrencyPolicy` to limit the number of workflows running.

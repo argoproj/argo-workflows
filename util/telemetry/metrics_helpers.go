@@ -40,6 +40,30 @@ func (m *Metrics) RecordClientRateLimiterLatency(ctx context.Context, val float6
 	m.Record(ctx, InstrumentClientRateLimiterLatency.Name(), val, Attributes{})
 }
 
+// AddConsistencyStoreDisagreementsTotal adds a value to the consistency_store_disagreements_total counter
+func (m *Metrics) AddConsistencyStoreDisagreementsTotal(ctx context.Context, val int64, consistencyDisagreement string) {
+	attribs := Attributes{
+		{Name: AttribConsistencyDisagreement, Value: consistencyDisagreement},
+	}
+	m.AddInt(ctx, InstrumentConsistencyStoreDisagreementsTotal.Name(), val, attribs)
+}
+
+// AddConsistencyStoreNotReadyTotal adds a value to the consistency_store_not_ready_total counter
+func (m *Metrics) AddConsistencyStoreNotReadyTotal(ctx context.Context, val int64, groupResource string) {
+	attribs := Attributes{
+		{Name: AttribGroupResource, Value: groupResource},
+	}
+	m.AddInt(ctx, InstrumentConsistencyStoreNotReadyTotal.Name(), val, attribs)
+}
+
+// RecordConsistencyStoreTimeToReady records a value to the consistency_store_time_to_ready histogram
+func (m *Metrics) RecordConsistencyStoreTimeToReady(ctx context.Context, val float64, groupResource string) {
+	attribs := Attributes{
+		{Name: AttribGroupResource, Value: groupResource},
+	}
+	m.Record(ctx, InstrumentConsistencyStoreTimeToReady.Name(), val, attribs)
+}
+
 // AddCronworkflowsConcurrencypolicyTriggered adds a value to the cronworkflows_concurrencypolicy_triggered counter
 func (m *Metrics) AddCronworkflowsConcurrencypolicyTriggered(ctx context.Context, val int64, cronWFName string, cronWFNamespace string, concurrencyPolicy string) {
 	attribs := Attributes{
