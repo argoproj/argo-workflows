@@ -9,7 +9,7 @@ An empty preferred scheduling term matches all objects with implicit weight 0 (i
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
 **preference** | [**NodeSelectorTerm**](NodeSelectorTerm.md) |  | 
-**weight** | **Integer** | Weight associated with matching the corresponding nodeSelectorTerm, in the range 1-100. | 
+**weight** | **Integer** | weight is the weight associated with matching the corresponding nodeSelectorTerm, in the range 1-100. | 
 
 
 
