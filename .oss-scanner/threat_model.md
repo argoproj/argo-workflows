@@ -117,6 +117,11 @@ Operator security notes: `docs/security.md`, `docs/workflow-restrictions.md`, `d
   who may submit workflows with RBAC. This covers a slow or quadratic code path that only the author's
   own workflow reaches, memory that grows until the kernel or Go runtime kills the process, and one
   namespace's heavy workflows slowing others through the shared worker queue. None of these is a panic.
+- **Artifact keys inside a repository the caller can already use.** The credentials for an artifact
+  repository are its access boundary. The key, including any `keyFormat` prefix, is not. A key with
+  `../`, `%2e%2e` or a leading `/` that the executor reads or writes, or that argo-server serves, reaches
+  only what those credentials allow. `docs/configure-artifact-repository.md` documents this. Reaching a
+  different repository's Secret, or writing outside the workspace on the local disk, is still in scope.
 
 ## Known weak areas
 
