@@ -15,13 +15,13 @@ go get github.com/argoproj/argo-workflows/v4@latest
 - The Go version in the `go.mod` of the Argo Workflows release you import, or later
 - A Kubernetes cluster at or between the [tested versions](releases.md#tested-versions)
 - Argo Workflows v4.0+ installed in your cluster
-- If you use the Argo Server client (`pkg/apiclient`) from v4.2 or later: the Kubernetes client library (`k8s.io/*`) versions in the `go.mod` of the Argo Workflows release you import, as described in [Building programs that use the Argo Server client](#building-programs-that-use-the-argo-server-client)
+- The Kubernetes client library (`k8s.io/*`) versions in the `go.mod` of the Argo Workflows release you import, as described in [Building programs that use the Argo Server client](#building-programs-that-use-the-argo-server-client)
   With a lower version, `go build` stops with "updates to go.mod needed": run `go get` or `go mod tidy` to raise it.
   With a higher version, your program may not compile.
 
 ### Building programs that use the Argo Server client
 
-From v4.2, each Argo release's Argo Server client (`github.com/argoproj/argo-workflows/v4/pkg/apiclient`) compiles against exactly one minor version of `k8s.io/api` and `k8s.io/apimachinery`: the one in that release's `go.mod`.
+Each Argo release's Argo Server client (`github.com/argoproj/argo-workflows/v4/pkg/apiclient`) compiles against the minor version of `k8s.io/api` and `k8s.io/apimachinery` in that release's `go.mod`.
 To list the `k8s.io/*` versions it requires, run `go mod graph | grep '^github.com/argoproj/argo-workflows/v4@' | grep ' k8s.io/'` in your module.
 Keep them, and the `k8s.io/*` modules that require them such as `k8s.io/client-go`, at that version.
 The `k8sproto` types described below have exactly the fields of the Kubernetes types of that version, so they don't compile against a version that adds or removes a field.
