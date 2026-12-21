@@ -74,7 +74,7 @@ describe('SubmitWorkflowPanel arbitrary parameters', () => {
         const {submit} = renderPanel();
         enterParameter('', 'value');
         expect(screen.getByRole('button', {name: 'Add'})).toBeDisabled();
-        fireEvent.keyDown(screen.getByPlaceholderText('Value...'), {key: 'Enter'});
+        fireEvent.keyPress(screen.getByPlaceholderText('Value...'), {key: 'Enter', charCode: 13});
         addParameter('empty-value', '');
         expect(screen.getByText('empty-value')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', {name: 'Submit'}));
@@ -200,7 +200,9 @@ describe('SubmitWorkflowPanel arbitrary parameters', () => {
     it('adds an empty value once on Enter and resets the input', () => {
         const {submit} = renderPanel();
         enterParameter('blank', '');
-        fireEvent.keyDown(screen.getByPlaceholderText('Name...'), {key: 'Enter'});
+        fireEvent.keyPress(screen.getByPlaceholderText('Name...'), {key: 'Enter', charCode: 13, isComposing: true});
+        expect(screen.getByPlaceholderText('Name...')).toHaveValue('blank');
+        fireEvent.keyPress(screen.getByPlaceholderText('Name...'), {key: 'Enter', charCode: 13});
         expect(screen.getByPlaceholderText('Name...')).toHaveValue('');
         fireEvent.click(screen.getByRole('button', {name: 'Submit'}));
         expect(submit).toHaveBeenCalledWith('WorkflowTemplate', 'example-template', 'argo', expect.objectContaining({parameters: ['blank=']}));
@@ -230,7 +232,7 @@ it('keeps the existing non-empty value check and hidden keys for map editors', (
     render(<KeyValueEditor keyValues={{hidden: 'original'}} hide={key => key === 'hidden'} onChange={onChange} />);
     expect(screen.queryByText('hidden')).not.toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText('Name...'), {target: {value: 'label'}});
-    fireEvent.keyDown(screen.getByPlaceholderText('Name...'), {key: 'Enter'});
+    fireEvent.keyPress(screen.getByPlaceholderText('Name...'), {key: 'Enter', charCode: 13});
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.change(screen.getByPlaceholderText('Value...'), {target: {value: 'new'}});
     fireEvent.click(screen.getByRole('button', {name: 'Add'}));

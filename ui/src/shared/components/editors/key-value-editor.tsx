@@ -58,7 +58,7 @@ export function KeyValueEditor({onChange, keyValues = {}, hide, source, allowEmp
                 ))}
             <div
                 className='row white-box__details-row'
-                onKeyDown={e => {
+                onKeyPress={e => {
                     if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                         e.preventDefault();
                         addItem();
