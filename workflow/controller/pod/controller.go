@@ -64,15 +64,16 @@ type Controller struct {
 	cleanupSequence uint64
 }
 
-// NewController creates a pod controller
-func NewController(ctx context.Context, config *argoConfig.Config, restConfig *rest.Config, namespace string, clientSet kubernetes.Interface, wfInformer cache.SharedIndexInformer, metrics *metrics.Metrics, callback podEventCallback) *Controller {
+// NewController creates a pod controller. Its pod informer publishes
+// client-go's informer metrics under podInformerName, or none if that is nil.
+func NewController(ctx context.Context, config *argoConfig.Config, restConfig *rest.Config, namespace string, clientSet kubernetes.Interface, wfInformer cache.SharedIndexInformer, metrics *metrics.Metrics, callback podEventCallback, podInformerName *cache.InformerName) *Controller {
 	ctx, log := logging.RequireLoggerFromContext(ctx).WithField("component", "pod_controller").InContext(ctx)
 	podController := &Controller{
 		config:        config,
 		kubeclientset: clientSet,
 		wfInformer:    wfInformer,
 		workqueue:     metrics.RateLimiterWithBusyWorkers(ctx, workqueue.DefaultTypedControllerRateLimiter[string](), "pod_cleanup_queue"),
-		podInformer:   newInformer(clientSet, &config.InstanceID, &namespace),
+		podInformer:   newInformer(clientSet, &config.InstanceID, &namespace, podInformerName),
 		log:           log,
 		callBack:      callback,
 		restConfig:    restConfig,
@@ -327,12 +328,16 @@ func newWorkflowPodWatch(clientSet kubernetes.Interface, instanceID, namespace *
 	return &cache.ListWatch{ListWithContextFunc: listFunc, WatchFuncWithContext: watchFunc}
 }
 
-func newInformer(clientSet kubernetes.Interface, instanceID, namespace *string) cache.SharedIndexInformer {
+func newInformer(clientSet kubernetes.Interface, instanceID, namespace *string, name *cache.InformerName) cache.SharedIndexInformer {
 	source := newWorkflowPodWatch(clientSet, instanceID, namespace)
-	informer := cache.NewSharedIndexInformer(cache.ToListWatcherWithWatchListSemantics(source, clientSet), &apiv1.Pod{}, podResyncPeriod, cache.Indexers{
-		indexes.WorkflowIndex: indexes.MetaWorkflowIndexFunc,
-		indexes.NodeIDIndex:   indexes.MetaNodeIDIndexFunc,
-		indexes.PodPhaseIndex: indexes.PodPhaseIndexFunc,
+	informer := cache.NewSharedIndexInformerWithOptions(cache.ToListWatcherWithWatchListSemantics(source, clientSet), &apiv1.Pod{}, cache.SharedIndexInformerOptions{
+		ResyncPeriod: podResyncPeriod,
+		Indexers: cache.Indexers{
+			indexes.WorkflowIndex: indexes.MetaWorkflowIndexFunc,
+			indexes.NodeIDIndex:   indexes.MetaNodeIDIndexFunc,
+			indexes.PodPhaseIndex: indexes.PodPhaseIndexFunc,
+		},
+		Identifier: name.WithResource(apiv1.SchemeGroupVersion.WithResource("pods")),
 	})
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
 	informer.SetTransform(informerutil.StripManagedFields)

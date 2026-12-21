@@ -19,9 +19,11 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	wfinformers "github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions/internalinterfaces"
 	wfextvv1alpha1 "github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/deprecation"
 	errorsutil "github.com/argoproj/argo-workflows/v4/util/errors"
+	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/retry"
 	waitutil "github.com/argoproj/argo-workflows/v4/util/wait"
@@ -37,12 +39,12 @@ func (wfc *WorkflowController) newWorkflowActionInformer(ctx context.Context) ca
 	labelSelector := labels.NewSelector().
 		Add(wfc.instanceIDReq()).
 		String()
-	informer := wfc.newFilteredInformer(ctx, "workflow actions", labelSelector,
+	informer := wfc.newFilteredInformer(ctx, "workflow actions", informerutil.NameWorkflowActions, labelSelector,
 		// This is a generated function, so we can't change the context.
 		//nolint:contextcheck
-		func(namespace string, resync time.Duration, tweak func(*metav1.ListOptions)) cache.SharedIndexInformer {
-			return wfextvv1alpha1.NewFilteredWorkflowActionInformer(wfc.wfclientset, namespace, resync,
-				cache.Indexers{indexes.WorkflowActionIndex: indexes.WorkflowActionIndexFunc}, tweak)
+		func(namespace string, options wfinformers.InformerOptions) cache.SharedIndexInformer {
+			options.Indexers = cache.Indexers{indexes.WorkflowActionIndex: indexes.WorkflowActionIndexFunc}
+			return wfextvv1alpha1.NewWorkflowActionInformerWithOptions(wfc.wfclientset, namespace, options)
 		})
 	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started
 	informer.AddEventHandler(

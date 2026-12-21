@@ -94,7 +94,7 @@ func TestDelayedPodGCProtectsReplacementPod(t *testing.T) {
 				pods := client.CoreV1().Pods(pod.Namespace)
 				queue := workqueue.NewTypedRateLimitingQueue(workqueue.NewTypedItemExponentialFailureRateLimiter[string](time.Second, time.Minute))
 				defer queue.ShutDown()
-				informer := newInformer(client, new(""), &pod.Namespace)
+				informer := newInformer(client, new(""), &pod.Namespace, nil)
 				require.NoError(t, informer.GetStore().Add(pod))
 				c := &Controller{config: &config.Config{}, kubeclientset: client, podInformer: informer, workqueue: queue, log: logging.RequireLoggerFromContext(ctx)}
 
@@ -157,7 +157,7 @@ func TestPodCleanupQueueRetriesTransientError(t *testing.T) {
 		c := &Controller{
 			config:        &config.Config{},
 			kubeclientset: client,
-			podInformer:   newInformer(client, new(""), new("ns")),
+			podInformer:   newInformer(client, new(""), new("ns"), nil),
 			workqueue:     queue,
 			log:           logging.RequireLoggerFromContext(ctx),
 		}
@@ -203,7 +203,7 @@ func TestPodCleanupQueueCoalescesRetries(t *testing.T) {
 				queue := workqueue.NewTypedRateLimitingQueue(&workqueue.TypedBucketRateLimiter[string]{Limiter: bucket})
 				defer queue.ShutDown()
 				client := fake.NewClientset()
-				informer := newInformer(client, new(""), new("ns"))
+				informer := newInformer(client, new(""), new("ns"), nil)
 				for _, name := range []string{"a", "b"} {
 					pod := &apiv1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: name}}
 					require.NoError(t, informer.GetStore().Add(pod))
@@ -257,7 +257,7 @@ func TestPodCleanupQueueSupersedesDelay(t *testing.T) {
 		client := fake.NewClientset()
 		c := &Controller{
 			config: &config.Config{}, kubeclientset: client, workqueue: queue,
-			podInformer: newInformer(client, new(""), new("ns")), log: logging.RequireLoggerFromContext(ctx),
+			podInformer: newInformer(client, new(""), new("ns"), nil), log: logging.RequireLoggerFromContext(ctx),
 		}
 
 		attempts := 0

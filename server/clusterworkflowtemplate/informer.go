@@ -38,6 +38,7 @@ func NewInformer(restConfig *rest.Config) (Informer, error) {
 	informer := informer.NewTolerantClusterWorkflowTemplateInformer(
 		dynamicInterface,
 		workflowTemplateResyncPeriod,
+		nil, // argo-server's informers publish no informer metrics
 	)
 	return &informerImpl{
 		informer: informer,

@@ -164,6 +164,81 @@ A workflow can be stuck in `Running` with pending pods for a long time.
 |-----------|-----------------------------------------|
 | `phase`   | The phase that the Workflow has entered |
 
+#### `informer_processing_latency`
+
+A histogram of the time the controller's informers take to process each batch of changes from their queues.
+An informer keeps the controller's cache of one kind of Kubernetes resource up to date.
+Records, per informer, how long it takes to apply changes from its queue to its cache and pass them on to its event handlers, in seconds.
+Each sample is one batch from the queue: a single change, or up to 1000 changes, so expect large samples at startup and on relists.
+With client-go's `AtomicFIFO` feature gate, which is on by default, a whole relist or resync is one sample.
+The handlers run separately, so this doesn't include their time.
+A high latency here means later changes wait longer in the queue.
+Only the [leader](high-availability.md#workflow-controller) runs informers, so a standby controller publishes none of these series.
+
+|    attribute    |                       explanation                       |
+|-----------------|---------------------------------------------------------|
+| `informer_name` | The name of the informer, such as `workflows` or `pods` |
+
+Default bucket sizes: 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10
+
+Informers:
+
+- `artifact_gc_tasks`: WorkflowArtifactGCTasks
+- `cluster_workflow_templates`: ClusterWorkflowTemplates, if the controller can list them
+- `config_maps`: ConfigMaps labelled `workflows.argoproj.io/configmap-type`, such as parameter, cache and executor plugin ConfigMaps
+- `controller_config_map`: the controller's own ConfigMap, if the controller can list it and [`WATCH_CONTROLLER_SEMAPHORE_CONFIGMAPS`](environment-variables.md#controller) is not `false`
+- `cron_controller_workflows`: Workflows, as seen by the CronWorkflow controller
+- `cron_workflows`: CronWorkflows
+- `namespaces`: Namespaces labelled `workflows.argoproj.io/parallelism-limit`, if the controller can list them
+- `pods`: workflow pods
+- `pool_deployments`: hot worker pool Deployments, if the pool controller runs
+- `pool_pods`: hot worker pool pods
+- `pooled_task_sets`: WorkflowTaskSets for pooled tasks
+- `semaphore_config_maps`: every ConfigMap in the managed namespace, metadata only, watched for semaphore limit changes, if the controller can list them and [`WATCH_CONTROLLER_SEMAPHORE_CONFIGMAPS`](environment-variables.md#controller) is not `false`
+- `workflow_actions`: WorkflowActions
+- `workflow_task_results`: WorkflowTaskResults
+- `workflow_task_sets`: WorkflowTaskSets for the agent
+- `workflow_templates`: WorkflowTemplates
+- `workflows`: Workflows
+
+This and `informer_queued_items` are sourced from the [client-go informer metrics](https://pkg.go.dev/k8s.io/client-go/tools/cache#InformerMetricsProvider).
+
+#### `informer_queued_items`
+
+A gauge of the number of items waiting in each of the controller's informer queues.
+An informer keeps the controller's cache of one kind of Kubernetes resource up to date.
+Changes from the Kubernetes API wait in the informer's queue until the informer has processed them.
+Each item is one change, except that with client-go's `AtomicFIFO` feature gate, which is on by default, a whole relist or resync is a single item.
+If this stays high, the controller's view of the cluster is behind the cluster.
+Compare with `informer_processing_latency`.
+Only the [leader](high-availability.md#workflow-controller) runs informers, so a standby controller publishes none of these series.
+
+|    attribute    |                       explanation                       |
+|-----------------|---------------------------------------------------------|
+| `informer_name` | The name of the informer, such as `workflows` or `pods` |
+
+Informers:
+
+- `artifact_gc_tasks`: WorkflowArtifactGCTasks
+- `cluster_workflow_templates`: ClusterWorkflowTemplates, if the controller can list them
+- `config_maps`: ConfigMaps labelled `workflows.argoproj.io/configmap-type`, such as parameter, cache and executor plugin ConfigMaps
+- `controller_config_map`: the controller's own ConfigMap, if the controller can list it and [`WATCH_CONTROLLER_SEMAPHORE_CONFIGMAPS`](environment-variables.md#controller) is not `false`
+- `cron_controller_workflows`: Workflows, as seen by the CronWorkflow controller
+- `cron_workflows`: CronWorkflows
+- `namespaces`: Namespaces labelled `workflows.argoproj.io/parallelism-limit`, if the controller can list them
+- `pods`: workflow pods
+- `pool_deployments`: hot worker pool Deployments, if the pool controller runs
+- `pool_pods`: hot worker pool pods
+- `pooled_task_sets`: WorkflowTaskSets for pooled tasks
+- `semaphore_config_maps`: every ConfigMap in the managed namespace, metadata only, watched for semaphore limit changes, if the controller can list them and [`WATCH_CONTROLLER_SEMAPHORE_CONFIGMAPS`](environment-variables.md#controller) is not `false`
+- `workflow_actions`: WorkflowActions
+- `workflow_task_results`: WorkflowTaskResults
+- `workflow_task_sets`: WorkflowTaskSets for the agent
+- `workflow_templates`: WorkflowTemplates
+- `workflows`: Workflows
+
+This and `informer_processing_latency` are sourced from the [client-go informer metrics](https://pkg.go.dev/k8s.io/client-go/tools/cache#InformerMetricsProvider).
+
 #### `is_leader`
 
 Emits 1 if leader, 0 otherwise. Always 1 if leader election is disabled.
