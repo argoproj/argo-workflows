@@ -453,31 +453,20 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
         return <SuspendInputs parameters={parameters} nodeId={nodeId} setParameter={setParameter} />;
     }
 
-    function getParametersAsJsonString() {
-        const outputVariables: {[x: string]: string} = {};
+    function getOutputParameters(): {[name: string]: string} {
+        const outputParameters: {[name: string]: string} = {};
         parameters.forEach(param => {
-            outputVariables[param.name] = param.value;
+            outputParameters[param.name] = param.value;
         });
-        return JSON.stringify(outputVariables);
-    }
-
-    function updateOutputParametersForNodeIfRequired() {
-        // No need to set outputs on node if there are no parameters
-        if (parameters.length > 0) {
-            return services.workflows.set(workflow.metadata.name, workflow.metadata.namespace, 'id=' + nodeId, getParametersAsJsonString());
-        }
-        return Promise.resolve(null);
-    }
-
-    function resumeNode() {
-        return services.workflows.resume(workflow.metadata.name, workflow.metadata.namespace, 'id=' + nodeId);
+        return outputParameters;
     }
 
     function renderResumePopup() {
         return popup.confirm('Confirm', renderSuspendNodeOptions).then(yes => {
             if (!yes) return;
 
-            updateOutputParametersForNodeIfRequired().then(resumeNode).catch(setError);
+            // one request, so the outputs are set and the node resumed together
+            services.workflows.resume(workflow.metadata.name, workflow.metadata.namespace, 'id=' + nodeId, getOutputParameters()).catch(setError);
         });
     }
 

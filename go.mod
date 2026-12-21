@@ -101,6 +101,7 @@ require (
 	k8s.io/api v0.38.0
 	k8s.io/apiextensions-apiserver v0.38.0
 	k8s.io/apimachinery v0.38.0
+	k8s.io/apiserver v0.38.0
 	k8s.io/cli-runtime v0.38.0
 	k8s.io/client-go v0.38.0
 	k8s.io/gengo v0.0.0-20261201014101-14b0fe469b16
@@ -343,7 +344,6 @@ require (
 	gopkg.in/ini.v1 v1.67.3 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 	k8s.io/apiextensions-api v0.38.0 // indirect
-	k8s.io/apiserver v0.38.0 // indirect
 	k8s.io/component-base v0.38.0 // indirect
 	k8s.io/component-helpers v0.38.0 // indirect
 	k8s.io/metrics v0.38.0 // indirect

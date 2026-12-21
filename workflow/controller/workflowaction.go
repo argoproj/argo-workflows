@@ -417,13 +417,25 @@ func (woc *wfOperationCtx) applyAction(ctx context.Context, a *wfv1.WorkflowActi
 		if err != nil {
 			return false, err
 		}
+		before := woc.wf.Status.Nodes
 		woc.commitWorkflowCopy(wfCopy)
+		woc.exportCompletedNodes(ctx, before)
 		woc.execWf.Spec.Suspend = nil
 		if changed {
 			woc.disarmStartSuspended()
 			woc.copyActorLabels(a)
 		}
 		return changed, nil
+	case wfv1.ActionTypeSet:
+		if a.Spec.Set == nil {
+			return false, fmt.Errorf("action: Set requires set parameters")
+		}
+		// spec.set comes from whoever created the action and admission is not the only way in, so
+		// check it again: an empty selector would otherwise match every suspend node.
+		if err := util.ValidateSetAction(a.Spec.Set); err != nil {
+			return false, err
+		}
+		return woc.applyNodeSet(ctx, a, a.Spec.Set.NodeFieldSelector, util.SetActionValues(a.Spec.Set))
 	default:
 		return false, fmt.Errorf("unsupported action %q", a.Spec.Action)
 	}
@@ -446,12 +458,16 @@ func (woc *wfOperationCtx) applyNodeSet(ctx context.Context, a *wfv1.WorkflowAct
 	if err != nil {
 		return false, err
 	}
+	before := woc.wf.Status.Nodes
 	woc.commitWorkflowCopy(wfCopy)
 	if changed {
 		// output parameters with a globalName were written to status.outputs after
 		// setExecWorkflow built the global scope; refresh it so pods created later in this
 		// reconcile see them as workflow.outputs.parameters.*
 		woc.setGlobalOutputParameters()
+		// export now, not with the nodes operate finds completed once every action is applied:
+		// that would replace what a later action exported under the same globalName
+		woc.exportCompletedNodes(ctx, before)
 		woc.copyActorLabels(a)
 	}
 	return changed, nil

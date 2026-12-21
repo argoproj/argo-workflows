@@ -250,6 +250,8 @@ func (*SemaphoreStatus) ProtoMessage() {}
 
 func (*Sequence) ProtoMessage() {}
 
+func (*SetAction) ProtoMessage() {}
+
 func (*StopAction) ProtoMessage() {}
 
 func (*StopStrategy) ProtoMessage() {}
