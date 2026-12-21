@@ -1327,13 +1327,21 @@ func (woc *wfOperationCtx) podReconciliation(ctx context.Context) (bool, error) 
 					woc.updated = true
 				}
 				// Check whether its taskresult is in an incompleted state.
-				// The node keeps its Running phase until the result lands,
-				// so the task-result timeout — which needs a completed
-				// phase — does not cover this path (#17380).
+				// The node waits only while it is inside its task-result
+				// timeout, measured from the pod's finish time; once the
+				// timeout has passed the result is completed here and the
+				// node stored Succeeded, rather than held Running for ever
+				// (#17380).
 				if newState.Succeeded() && woc.wf.Status.IsTaskResultIncomplete(node.ID) {
-					woc.log.WithFields(logging.Fields{"nodeID": newState.ID}).Debug(ctx, "Taskresult of the node not yet completed")
-					taskResultIncomplete = true
-					return
+					if recentlyCompleted(ctx, newState) {
+						woc.log.WithFields(logging.Fields{"nodeID": newState.ID}).Debug(ctx, "Taskresult of the node not yet completed")
+						taskResultIncomplete = true
+						return
+					}
+					woc.wf.Status.MarkTaskResultComplete(ctx, node.ID)
+					if newState.TaskResultSynced != nil {
+						newState.TaskResultSynced = new(true)
+					}
 				}
 				if err := woc.saveMemoizedOutputs(ctx, newState); err != nil {
 					newState.Phase = wfv1.NodeError
@@ -1847,8 +1855,8 @@ func (woc *wfOperationCtx) assessNodeStatus(ctx context.Context, pod *apiv1.Pod,
 		// Gate case 1: declared outputs that are partially synced. Only
 		// fires when updated.Outputs != nil so test fakes that bypass taskResult sync
 		// (and real flows with no partial outputs yet) are unaffected.
+		outputsNotReady := false
 		if tmpl.Outputs.HasOutputs() && updated.Outputs != nil {
-			outputsNotReady := false
 			if tmpl.Outputs.Parameters != nil && updated.Outputs.Parameters == nil {
 				outputsNotReady = true
 			}
@@ -1858,18 +1866,35 @@ func (woc *wfOperationCtx) assessNodeStatus(ctx context.Context, pod *apiv1.Pod,
 			if tmpl.Outputs.Result != nil && updated.Outputs.Result == nil {
 				outputsNotReady = true
 			}
-			if outputsNotReady {
-				woc.log.WithField("updated.phase", updated.Phase).Info(ctx, "leaving phase un-changed: required outputs are not yet set")
-				updated.Phase = old.Phase
-			}
 		}
 
 		// Gate case 2: ContainerSet implicit result reference. Must fire even when
 		// updated.Outputs == nil because the template doesn't declare Outputs.Result
 		// statically and the controller has nothing to seed updated.Outputs with.
 		if expectResult && tmpl.Outputs.Result == nil && (updated.Outputs == nil || updated.Outputs.Result == nil) {
-			woc.log.WithField("updated.phase", updated.Phase).Info(ctx, "leaving phase un-changed: required outputs are not yet set")
-			updated.Phase = old.Phase
+			outputsNotReady = true
+		}
+
+		if outputsNotReady {
+			// The wait for the outputs is bounded by the task-result timeout,
+			// measured from the pod's finish: the stamp below has not run for
+			// this phase, so record the pod's finish time here first. A pod
+			// reporting no finish time counts as just finished. Inside the
+			// timeout the node keeps its stored phase and keeps waiting; past
+			// it the outputs are never coming and a later step may reference
+			// them, so the node Errors. The task-result timeout rescue then
+			// completes its result on the next pass.
+			if updated.FinishedAt.IsZero() {
+				updated.FinishedAt = getLatestFinishedAt(pod)
+			}
+			if recentlyCompleted(ctx, updated) {
+				woc.log.WithField("updated.phase", updated.Phase).Info(ctx, "leaving phase un-changed: required outputs are not yet set")
+				updated.Phase = old.Phase
+			} else {
+				woc.log.WithField("updated.phase", updated.Phase).Info(ctx, "required outputs were not reported within the task-result timeout")
+				updated.Phase = wfv1.NodeError
+				updated.Message = "required outputs were not reported within the task-result timeout"
+			}
 		}
 	}
 

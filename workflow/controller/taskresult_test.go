@@ -16,13 +16,13 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
 
-// r4FailedUnsyncedPodNode operates a fresh r4C28DAG controller up to the
+// failedUnsyncedPodNode operates a fresh r4C28DAG controller up to the
 // state the task-result timeout rescues: A's pod failed while its
 // WorkflowTaskResult stayed incomplete, so A is Failed and unsynced — and
 // pod assessment has recorded the pod's finish time on the node.
 //
-//nolint:revive // t before ctx, as every r4 helper takes them, for its many callers
-func r4FailedUnsyncedPodNode(t *testing.T, ctx context.Context) (*WorkflowController, *wfOperationCtx, *wfv1.NodeStatus) {
+//nolint:revive // t before ctx, as the r4 helpers it replaces take them, for its many callers
+func failedUnsyncedPodNode(t *testing.T, ctx context.Context) (*WorkflowController, *wfOperationCtx, *wfv1.NodeStatus) {
 	t.Helper()
 	wf := wfv1.MustUnmarshalWorkflow(r4C28DAG)
 	require.NoError(t, validate.Workflow(ctx, nil, nil, wf.DeepCopy(), nil, validate.Opts{}))
@@ -42,12 +42,12 @@ func r4FailedUnsyncedPodNode(t *testing.T, ctx context.Context) (*WorkflowContro
 	return controller, woc, a
 }
 
-// r4BackDateFinish rewinds a node's finish time and persists the workflow,
+// backDateFinish rewinds a node's finish time and persists the workflow,
 // as if the pod had finished ago earlier — the task-result timeout is
 // measured from this stamp.
 //
-//nolint:revive // t before ctx, as every r4 helper takes them, for its many callers
-func r4BackDateFinish(t *testing.T, ctx context.Context, controller *WorkflowController, woc *wfOperationCtx, nodeID string, ago time.Duration) {
+//nolint:revive // t before ctx, matching the suite's helper convention
+func backDateFinish(t *testing.T, ctx context.Context, controller *WorkflowController, woc *wfOperationCtx, nodeID string, ago time.Duration) {
 	t.Helper()
 	node := woc.wf.Status.Nodes[nodeID]
 	node.FinishedAt = metav1.NewTime(time.Now().Add(-ago))
@@ -69,7 +69,7 @@ func r4BackDateFinish(t *testing.T, ctx context.Context, controller *WorkflowCon
 // Failed-unsynced and the workflow stayed Running for ever.
 func TestTaskResultTimeout_PodStillPresent(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	controller, woc, a := r4FailedUnsyncedPodNode(t, ctx)
+	controller, woc, a := failedUnsyncedPodNode(t, ctx)
 	require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 
 	// Pod assessment records the pod's finish time even though the result
@@ -88,7 +88,7 @@ func TestTaskResultTimeout_PodStillPresent(t *testing.T) {
 	// Back-date the node's finish so the default ten-minute
 	// TASK_RESULT_TIMEOUT_DURATION has already elapsed.
 	require.True(t, woc.nodePodExist(*a), "A's pod must still exist for the timeout rescue to be the only completion path")
-	r4BackDateFinish(t, ctx, controller, woc, a.ID, time.Hour)
+	backDateFinish(t, ctx, controller, woc, a.ID, time.Hour)
 
 	for range 3 {
 		woc = r4Operate(t, ctx, controller, woc.wf)
@@ -108,10 +108,10 @@ func TestTaskResultTimeout_PodStillPresent(t *testing.T) {
 // keep the merged outputs.
 func TestTaskResultTimeout_MergesOutputs(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	controller, woc, a := r4FailedUnsyncedPodNode(t, ctx)
+	controller, woc, a := failedUnsyncedPodNode(t, ctx)
 
 	// Back-date the finish so TASK_RESULT_TIMEOUT_DURATION has elapsed.
-	r4BackDateFinish(t, ctx, controller, woc, a.ID, time.Hour)
+	backDateFinish(t, ctx, controller, woc, a.ID, time.Hour)
 
 	// The incomplete result then reports an output in its final write, so the
 	// reconciles below merge outputs AND run the timeout rescue on the same
@@ -253,6 +253,23 @@ func TestTaskResultTimeout_RescuedPodDeleted(t *testing.T) {
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, "B is still running")
 }
 
+// makeLegacyCompletionMap moves a node's task-result sync state into the
+// legacy shape a workflow persisted by an older controller has: the node's
+// TaskResultSynced flag is unset and the TaskResultsCompletionStatus map
+// records the result never completed.
+//
+//nolint:revive // t before ctx, matching the suite's helper convention
+func makeLegacyCompletionMap(t *testing.T, ctx context.Context, controller *WorkflowController, woc *wfOperationCtx, nodeID string) {
+	t.Helper()
+	node := woc.wf.Status.Nodes[nodeID]
+	node.TaskResultSynced = nil
+	woc.wf.Status.Nodes[nodeID] = node
+	woc.wf.Status.TaskResultsCompletionStatus = map[string]bool{nodeID: false}
+	updated, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(woc.wf.Namespace).Update(ctx, woc.wf, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	woc.wf = updated
+}
+
 // TestTaskResultTimeout_LegacyCompletionMap: a workflow persisted by an
 // older controller keeps its task-result sync state in the legacy
 // TaskResultsCompletionStatus map instead of the node's TaskResultSynced
@@ -271,17 +288,11 @@ func TestTaskResultTimeout_LegacyCompletionMap(t *testing.T) {
 	t.Setenv("RECENTLY_DELETED_POD_DURATION", "0s")
 	t.Setenv("TASK_RESULT_TIMEOUT_DURATION", "0s")
 	ctx := logging.TestContext(t.Context())
-	controller, woc, a := r4FailedUnsyncedPodNode(t, ctx)
+	controller, woc, a := failedUnsyncedPodNode(t, ctx)
 
 	// The legacy shape: the map holds the sync state, the flag is unset, and
 	// the entry still says the result never completed.
-	node := woc.wf.Status.Nodes[a.ID]
-	node.TaskResultSynced = nil
-	woc.wf.Status.Nodes[a.ID] = node
-	woc.wf.Status.TaskResultsCompletionStatus = map[string]bool{a.ID: false}
-	updated, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(woc.wf.Namespace).Update(ctx, woc.wf, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	woc.wf = updated
+	makeLegacyCompletionMap(t, ctx, controller, woc, a.ID)
 
 	woc = r4Operate(t, ctx, controller, woc.wf)
 	dumpNodes(t, "after task-result timeout with a legacy completion map", woc.wf)
@@ -299,25 +310,19 @@ func TestTaskResultTimeout_LegacyCompletionMap(t *testing.T) {
 // completion-map state, but the node's pod has also been deleted. podExist
 // is false, so the node reaches the rescue only through the old.Completed()
 // half of the guard — without it the false map entry is never completed:
-// pod reconciliation's missing-pod path Errors the node but never touches
-// the map, TaskResultsInProgress() stays true, and the workflow stays
+// the missing-pod path skips this node (with the sync flag unset it counts
+// as fulfilled), TaskResultsInProgress() stays true, and the workflow stays
 // Running for ever.
 func TestTaskResultTimeout_LegacyCompletionMapPodDeleted(t *testing.T) {
 	t.Setenv("RECENTLY_STARTED_POD_DURATION", "0s")
 	t.Setenv("RECENTLY_DELETED_POD_DURATION", "0s")
 	t.Setenv("TASK_RESULT_TIMEOUT_DURATION", "0s")
 	ctx := logging.TestContext(t.Context())
-	controller, woc, a := r4FailedUnsyncedPodNode(t, ctx)
+	controller, woc, a := failedUnsyncedPodNode(t, ctx)
 
 	// The legacy shape, with the pod gone: the map holds the sync state, the
 	// flag is unset, and the entry still says the result never completed.
-	node := woc.wf.Status.Nodes[a.ID]
-	node.TaskResultSynced = nil
-	woc.wf.Status.Nodes[a.ID] = node
-	woc.wf.Status.TaskResultsCompletionStatus = map[string]bool{a.ID: false}
-	updated, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(woc.wf.Namespace).Update(ctx, woc.wf, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	woc.wf = updated
+	makeLegacyCompletionMap(t, ctx, controller, woc, a.ID)
 
 	require.True(t, woc.nodePodExist(*a), "A's pod must exist to be deleted")
 	deletePods(ctx, woc, a.ID)
@@ -448,18 +453,201 @@ func TestTaskResultTimeout_LateIncompleteResult(t *testing.T) {
 	// The placeholder "false" result arrives late — after the node's phase
 	// already completed. It must un-sync A again until the result's final
 	// write or the timeout.
-	var ap *apiv1.Pod
-	for _, obj := range woc.controller.PodController.TestingPodInformer().GetStore().List() {
-		pod := obj.(*apiv1.Pod)
-		if woc.nodeID(pod) == a.ID {
-			ap = pod
-		}
-	}
-	require.NotNil(t, ap)
+	ap, exists, err := woc.podExists(a.ID)
+	require.NoError(t, err)
+	require.True(t, exists, "A's pod must exist")
 	r4IncompleteTaskResult(ctx, t)(ap, woc)
 
 	woc = r4Operate(t, ctx, controller, woc.wf)
 	a = woc.wf.Status.Nodes.FindByDisplayName("A")
 	assert.False(t, a.Fulfilled(), "the late incomplete result must un-sync A, got synced=%v", a.TaskResultSynced)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, "B is still running")
+
+	// Once A's finish is older than the timeout the rescue must complete a
+	// Succeeded node too — it is not failed-pod-only.
+	backDateFinish(t, ctx, controller, woc, a.ID, time.Hour)
+	for range 3 {
+		woc = r4Operate(t, ctx, controller, woc.wf)
+	}
+	a = woc.wf.Status.Nodes.FindByDisplayName("A")
+	assert.True(t, a.Fulfilled(), "the rescue must also complete a Succeeded node once its timeout elapses, got synced=%v", a.TaskResultSynced)
+	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, "B is still running")
+}
+
+const outputParamDAG = `
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: task-result-timeout-output-dag
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: A
+        template: work
+  - name: work
+    container:
+      image: alpine
+      command: [sh, -c, "echo done"]
+    outputs:
+      parameters:
+      - name: result
+        valueFrom:
+          path: /tmp/result
+`
+
+// succeededUnsyncedPodNode operates a fresh controller for manifest up to
+// one reconcile past the point where A's pod succeeded while its
+// WorkflowTaskResult stayed incomplete — the state in which pod
+// reconciliation holds the node waiting for the task-result timeout.
+//
+//nolint:revive // t before ctx, matching the suite's helper convention
+func succeededUnsyncedPodNode(t *testing.T, ctx context.Context, manifest string) (*WorkflowController, *wfOperationCtx) {
+	t.Helper()
+	wf := wfv1.MustUnmarshalWorkflow(manifest)
+	require.NoError(t, validate.Workflow(ctx, nil, nil, wf.DeepCopy(), nil, validate.Opts{}))
+	cancel, controller := newController(ctx, wf)
+	t.Cleanup(cancel)
+
+	woc := r4Operate(t, ctx, controller, wf)
+	makePodsPhase(ctx, woc, apiv1.PodRunning, r4IncompleteTaskResult(ctx, t))
+	woc = r4Operate(t, ctx, controller, woc.wf)
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded, withSucceededContainers)
+	return controller, r4Operate(t, ctx, controller, woc.wf)
+}
+
+// TestTaskResultTimeout_SucceededPod: A's pod succeeds while its
+// WorkflowTaskResult stays incomplete — the common way this timeout bites
+// (#17380). Pod reconciliation waits out the timeout, measured from the
+// pod's finish, then completes the result and stores the node Succeeded
+// instead of holding it Running for ever; the workflow completes.
+func TestTaskResultTimeout_SucceededPod(t *testing.T) {
+	t.Setenv("TASK_RESULT_TIMEOUT_DURATION", "0s")
+	ctx := logging.TestContext(t.Context())
+	controller, woc := succeededUnsyncedPodNode(t, ctx, r4C28DAG)
+
+	woc = r4Operate(t, ctx, controller, woc.wf)
+	dumpNodes(t, "after task-result timeout on a succeeded pod", woc.wf)
+	a := woc.wf.Status.Nodes.FindByDisplayName("A")
+	require.NotNil(t, a)
+	assert.Equal(t, wfv1.NodeSucceeded, a.Phase)
+	assert.True(t, a.Fulfilled(), "the timeout must complete the Succeeded pod's result, got synced=%v", a.TaskResultSynced)
+	assert.True(t, woc.wf.Status.Phase.Completed(), "workflow must complete, got %s", woc.wf.Status.Phase)
+}
+
+// TestTaskResultTimeout_SucceededPodUnreportedOutputs: same scenario, but
+// A's template declares an output parameter the never-arriving final write
+// would have carried. Once the timeout has passed the node cannot be
+// Succeeded — a later step may reference the missing output — so pod
+// assessment marks it Error, and the task-result rescue completes its
+// result on the next pass; the workflow completes.
+func TestTaskResultTimeout_SucceededPodUnreportedOutputs(t *testing.T) {
+	t.Setenv("TASK_RESULT_TIMEOUT_DURATION", "0s")
+	ctx := logging.TestContext(t.Context())
+	controller, woc := succeededUnsyncedPodNode(t, ctx, outputParamDAG)
+
+	a := woc.wf.Status.Nodes.FindByDisplayName("A")
+	require.NotNil(t, a)
+	assert.Equal(t, wfv1.NodeError, a.Phase)
+	assert.Equal(t, "required outputs were not reported within the task-result timeout", a.Message)
+
+	// The rescue completes the result on the following pass.
+	for range 3 {
+		woc = r4Operate(t, ctx, controller, woc.wf)
+	}
+	dumpNodes(t, "after task-result timeout on a succeeded pod with unreported outputs", woc.wf)
+	a = woc.wf.Status.Nodes.FindByDisplayName("A")
+	require.NotNil(t, a)
+	assert.Equal(t, wfv1.NodeError, a.Phase)
+	assert.True(t, a.Fulfilled(), "the rescue must complete the result, got synced=%v", a.TaskResultSynced)
+	assert.True(t, woc.wf.Status.Phase.Completed(), "workflow must complete, got %s", woc.wf.Status.Phase)
+}
+
+// TestTaskResultTimeout_SucceededPodInsideTimeout: with the default
+// TASK_RESULT_TIMEOUT_DURATION both kinds of incomplete Succeeded pod node
+// keep waiting, as before — the node stays Running and the workflow keeps
+// reconciling until the pod's finish is older than the timeout. The
+// outputs-gated node records the pod's finish time on its Running phase,
+// which is what the wait is measured from.
+func TestTaskResultTimeout_SucceededPodInsideTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		manifest       string
+		wantFinishedAt bool
+	}{
+		{"no declared outputs", r4C28DAG, false},
+		{"declared output parameter", outputParamDAG, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			controller, woc := succeededUnsyncedPodNode(t, ctx, tc.manifest)
+
+			for range 3 {
+				woc = r4Operate(t, ctx, controller, woc.wf)
+			}
+			dumpNodes(t, "inside the task-result timeout on a succeeded pod", woc.wf)
+			a := woc.wf.Status.Nodes.FindByDisplayName("A")
+			require.NotNil(t, a)
+			assert.Equal(t, wfv1.NodeRunning, a.Phase, "inside the timeout the node must keep waiting")
+			assert.False(t, a.Fulfilled(), "the result is still incomplete")
+			assert.Equal(t, tc.wantFinishedAt, !a.FinishedAt.IsZero())
+			assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+		})
+	}
+}
+
+// TestTaskResultTimeout_RescueMarksOnce: after the rescue completes A's
+// result its "false" label stays until the workflow ends, and every later
+// reconcile recomputes rescue=true — the pod is deleted, so the
+// old.Completed() half of the guard alone keeps it true. The
+// IsTaskResultIncomplete half of the mark must then skip the re-mark: a
+// converged pass must change nothing (no workflow update, no repeated
+// mark-complete log line).
+func TestTaskResultTimeout_RescueMarksOnce(t *testing.T) {
+	t.Setenv("RECENTLY_STARTED_POD_DURATION", "0s")
+	t.Setenv("RECENTLY_DELETED_POD_DURATION", "0s")
+	t.Setenv("TASK_RESULT_TIMEOUT_DURATION", "0s")
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(r4TwoTaskDAG)
+	require.NoError(t, validate.Workflow(ctx, nil, nil, wf.DeepCopy(), nil, validate.Opts{}))
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+
+	woc := r4Operate(t, ctx, controller, wf)
+	makePodsPhase(ctx, woc, apiv1.PodRunning, r4IncompleteTaskResult(ctx, t))
+	woc = r4Operate(t, ctx, controller, woc.wf)
+
+	// A's pod fails; B's keeps running.
+	setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if node.DisplayName == "A" {
+			return apiv1.PodFailed
+		}
+		return ""
+	}, withTerminatedContainers)
+	woc = r4Operate(t, ctx, controller, woc.wf)
+
+	// The rescue completes A's result while the pod is still present
+	// (TASK_RESULT_TIMEOUT_DURATION=0s, so the timeout has already elapsed).
+	woc = r4Operate(t, ctx, controller, woc.wf)
+	a := woc.wf.Status.Nodes.FindByDisplayName("A")
+	require.NotNil(t, a)
+	require.True(t, woc.nodePodExist(*a), "setup: A's pod must still exist when the rescue fires")
+	require.True(t, a.Fulfilled(), "setup: the rescue must have completed A's result, got synced=%v", a.TaskResultSynced)
+
+	// Pod GC then deletes A's pod while B runs on; the settles below converge
+	// the workflow.
+	deletePods(ctx, woc, a.ID)
+	for range 3 {
+		woc = r4Operate(t, ctx, controller, woc.wf)
+	}
+
+	// A settled pass on the still-Running workflow must be a no-op: without
+	// the IsTaskResultIncomplete half of the mark, the recomputed rescue
+	// would mark A's result complete again and update the workflow on every
+	// reconcile.
+	woc = r4Operate(t, ctx, controller, woc.wf)
+	assert.False(t, woc.updated, "an already-rescued node must not be re-marked or otherwise touched")
 }
