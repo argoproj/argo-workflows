@@ -5589,16 +5589,85 @@ func TestPodFailureWithRunningContainersNoMessage(t *testing.T) {
 	assert.Equal(t, "pod failed: neither main nor wait container completed successfully", msg)
 }
 
-// Test that a preempted pod whose main container exited on SIGTERM reports the
-// disruption, not the exit code, so a retry strategy can match it.
+// A disrupted pod names the disruption only where main's failure is the signal
+// the disruption sent, and never changes the phase.
 func TestPodFailureWithDisruptionTarget(t *testing.T) {
-	var pod apiv1.Pod
-	wfv1.MustUnmarshal("@testdata/operator/pod-preempted-main-sigterm.yaml", &pod)
-	assert.NotNil(t, pod)
-	ctx := logging.TestContext(t.Context())
-	nodeStatus, msg := newWoc(ctx).inferFailedReason(ctx, &pod, nil)
-	assert.Equal(t, wfv1.NodeFailed, nodeStatus)
-	assert.Equal(t, "PreemptionByScheduler: default-scheduler: preempting to accommodate a higher priority pod", msg)
+	const preempted = "PreemptionByScheduler: default-scheduler: preempting to accommodate a higher priority pod"
+	terminated := func(name string, exitCode int32) string {
+		reason := "Error"
+		if exitCode == 0 {
+			reason = "Completed"
+		}
+		return fmt.Sprintf("{name: %s, state: {terminated: {exitCode: %d, reason: %s}}}", name, exitCode, reason)
+	}
+	tests := []struct {
+		name       string
+		init       string
+		containers []string
+		phase      wfv1.NodePhase
+		msg        string
+	}{{
+		name:       "main exited on SIGTERM",
+		containers: []string{terminated("main", 143), terminated("wait", 0)},
+		phase:      wfv1.NodeFailed,
+		msg:        preempted + " (main: Error (exit code 143))",
+	}, {
+		name:       "main killed after the grace period",
+		containers: []string{terminated("main", 137), terminated("wait", 0)},
+		phase:      wfv1.NodeFailed,
+		msg:        preempted + " (main: Error (exit code 137))",
+	}, {
+		name:       "main did not complete",
+		containers: []string{"{name: main, state: {running: {}}}", terminated("wait", 0)},
+		phase:      wfv1.NodeFailed,
+		msg:        preempted + " (pod failed: main container did not complete successfully)",
+	}, {
+		name:       "init failed",
+		init:       terminated("init", 1),
+		containers: []string{"{name: main, state: {waiting: {reason: PodInitializing}}}", "{name: wait, state: {waiting: {reason: PodInitializing}}}"},
+		phase:      wfv1.NodeError,
+		msg:        "init: Error (exit code 1)",
+	}, {
+		name:       "main waiting",
+		containers: []string{"{name: main, state: {waiting: {reason: ContainerCreating}}}", terminated("wait", 0)},
+		phase:      wfv1.NodeError,
+		msg:        "Pod failed before main container starts due to ContainerCreating: ",
+	}, {
+		name:       "wait failed",
+		containers: []string{terminated("main", 0), terminated("wait", 1)},
+		phase:      wfv1.NodeError,
+		msg:        "wait: Error (exit code 1)",
+	}, {
+		name:       "main and wait succeeded, sidecar stopped",
+		containers: []string{terminated("main", 0), terminated("wait", 0), terminated("sidecar", 143)},
+		phase:      wfv1.NodeSucceeded,
+	}, {
+		name:       "main failed on its own",
+		containers: []string{terminated("main", 1), terminated("wait", 0)},
+		phase:      wfv1.NodeFailed,
+		msg:        "main: Error (exit code 1)",
+	}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var pod apiv1.Pod
+			wfv1.MustUnmarshal(fmt.Sprintf(`
+metadata: {name: test-pod}
+spec:
+  containers:
+  - {name: main, env: [{name: ARGO_CONTAINER_NAME, value: main}]}
+status:
+  phase: Failed
+  conditions:
+  - {type: DisruptionTarget, status: "True", reason: PreemptionByScheduler, message: "default-scheduler: preempting to accommodate a higher priority pod"}
+  initContainerStatuses: [%s]
+  containerStatuses: [%s]
+`, tt.init, strings.Join(tt.containers, ", ")), &pod)
+			ctx := logging.TestContext(t.Context())
+			phase, msg := newWoc(ctx).inferFailedReason(ctx, &pod, nil)
+			assert.Equal(t, tt.phase, phase)
+			assert.Equal(t, tt.msg, msg)
+		})
+	}
 }
 
 // Test that sidecar SIGKILL still results in success when main and wait succeeded
