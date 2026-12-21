@@ -22,7 +22,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.19
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.2
 	github.com/blushft/go-diagrams v0.0.0-20250322201119-d91ac4ca5de4
-	github.com/colinmarc/hdfs/v2 v2.12.0
+	github.com/colinmarc/hdfs/v2 v2.13.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/creack/pty v1.1.24
 	github.com/doublerebel/bellows v0.0.0-20160303004610-f177d92a03d3
@@ -101,6 +101,7 @@ require (
 	k8s.io/api v0.38.0
 	k8s.io/apiextensions-apiserver v0.38.0
 	k8s.io/apimachinery v0.38.0
+	k8s.io/apiserver v0.38.0
 	k8s.io/cli-runtime v0.38.0
 	k8s.io/client-go v0.38.0
 	k8s.io/gengo v0.0.0-20261201014101-14b0fe469b16
@@ -343,7 +344,6 @@ require (
 	gopkg.in/ini.v1 v1.67.3 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 	k8s.io/apiextensions-api v0.38.0 // indirect
-	k8s.io/apiserver v0.38.0 // indirect
 	k8s.io/component-base v0.38.0 // indirect
 	k8s.io/component-helpers v0.38.0 // indirect
 	k8s.io/metrics v0.38.0 // indirect

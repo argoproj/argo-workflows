@@ -1837,3 +1837,254 @@ func TestWorkflowActionGCRetriesTransientDeleteError(t *testing.T) {
 	assert.True(t, apierr.IsNotFound(err))
 	assert.Equal(t, 0, wfc.wfActionGCQueue.NumRequeues("argo/gc-retry"))
 }
+
+func newSetAction(name string, set *wfv1.SetAction) *wfv1.WorkflowAction {
+	return newTestAction(name, "suspend", wfv1.ActionTypeSet, func(a *wfv1.WorkflowAction) {
+		a.Labels = map[string]string{"workflows.argoproj.io/action": "Set"}
+		a.Spec.Set = set
+	})
+}
+
+func TestActionReconciliationSet(t *testing.T) {
+	for _, phase := range []wfv1.NodePhase{wfv1.NodeSucceeded, wfv1.NodeFailed, wfv1.NodeError} {
+		t.Run(string(phase), func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+			cancel, controller := newController(ctx, wf, newSetAction("set1", &wfv1.SetAction{
+				NodeFieldSelector: "displayName=approve",
+				Phase:             phase,
+				Message:           "set it",
+			}))
+			defer cancel()
+
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+			woc.operate(ctx)
+
+			node := woc.wf.Status.Nodes.FindByDisplayName("approve")
+			assert.Equal(t, phase, node.Phase)
+			assert.Equal(t, "set it", node.Message, "a Set's message is used verbatim")
+			assert.False(t, node.FinishedAt.IsZero())
+			assert.Equal(t, wfv1.ShutdownStrategyNone, woc.wf.Status.Shutdown)
+			assert.Contains(t, woc.wf.Status.AppliedActions, "uid-set1")
+			assert.Equal(t, "Set", woc.wf.Labels["workflows.argoproj.io/action"])
+			assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, "set1").Status.Phase)
+		})
+	}
+}
+
+func TestActionReconciliationSetMessageKeepsNodeSuspended(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+	cancel, controller := newController(ctx, wf, newSetAction("set1", &wfv1.SetAction{
+		NodeFieldSelector: "displayName=approve",
+		Message:           "Test message",
+	}))
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	require.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, "set1").Status.Phase)
+	node := woc.wf.Status.Nodes.FindByDisplayName("approve")
+	assert.Equal(t, wfv1.NodeRunning, node.Phase, "a Set without a phase leaves the node suspended")
+	assert.Equal(t, "Test message", node.Message)
+
+	// a later Resume appends to the message the Set left
+	cancel2, controller2 := newController(ctx, woc.wf, newTestAction("r1", "suspend", wfv1.ActionTypeResume))
+	defer cancel2()
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller2)
+	woc.operate(ctx)
+
+	node = woc.wf.Status.Nodes.FindByDisplayName("approve")
+	assert.Equal(t, wfv1.NodeSucceeded, node.Phase)
+	assert.True(t, strings.HasPrefix(node.Message, "Test message; Resumed by WorkflowAction r1"), node.Message)
+}
+
+func TestActionReconciliationSetOutputs(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+	withSuppliedOutput(wf, "approved-global")
+	cancel, controller := newController(ctx, wf, newSetAction("set1", &wfv1.SetAction{
+		NodeFieldSelector: "displayName=approve",
+		OutputParameters:  map[string]string{"approved": "true"},
+	}))
+	defer cancel()
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+
+	require.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller, "set1").Status.Phase)
+	node := woc.wf.Status.Nodes.FindByDisplayName("approve")
+	assert.Equal(t, wfv1.NodeRunning, node.Phase)
+	require.NotNil(t, node.Outputs.Parameters[0].Value)
+	assert.Equal(t, "true", node.Outputs.Parameters[0].Value.String())
+	assert.Nil(t, node.Outputs.Parameters[0].ValueFrom)
+	require.NotNil(t, woc.wf.Status.Outputs)
+	require.Len(t, woc.wf.Status.Outputs.Parameters, 1)
+	assert.Equal(t, "approved-global", woc.wf.Status.Outputs.Parameters[0].Name)
+	assert.Equal(t, "true", woc.wf.Status.Outputs.Parameters[0].Value.String())
+}
+
+// The outputs of a node that an action completes are exported as it is applied, so that they don't
+// replace what a later action in the same reconcile exports under the same global name.
+func TestActionReconciliationGlobalOutputsInActionOrder(t *testing.T) {
+	const selectA, selectB = "displayName=a", "displayName=b"
+	first, second := map[string]string{"p": "first"}, map[string]string{"p": "second"}
+	for name, completeA := range map[string]func(*wfv1.WorkflowAction){
+		"Set": func(a *wfv1.WorkflowAction) {
+			a.Spec.Action = wfv1.ActionTypeSet
+			a.Spec.Set = &wfv1.SetAction{NodeFieldSelector: selectA, Phase: wfv1.NodeSucceeded, OutputParameters: first}
+		},
+		"Resume": func(a *wfv1.WorkflowAction) {
+			a.Spec.Action = wfv1.ActionTypeResume
+			a.Spec.Resume = &wfv1.ResumeAction{NodeFieldSelector: selectA, OutputParameters: first}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: global-order
+  namespace: argo
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      steps:
+        - - {name: a, template: approve}
+          - {name: b, template: approve}
+    - name: approve
+      suspend: {}
+      outputs:
+        parameters:
+          - {name: p, globalName: g, valueFrom: {supplied: {}}}
+          - {name: unset, globalName: unset-g, valueFrom: {supplied: {}, default: none}}
+`)
+			cancel, controller := newController(ctx, wf)
+			defer cancel()
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+			woc.operate(ctx)
+
+			older := newTestAction("older", "global-order", wfv1.ActionTypeSet, completeA)
+			newer := newTestAction("newer", "global-order", wfv1.ActionTypeSet, func(a *wfv1.WorkflowAction) {
+				a.CreationTimestamp = metav1.Now()
+				a.Spec.Set = &wfv1.SetAction{NodeFieldSelector: selectB, OutputParameters: second}
+			})
+			cancel2, controller2 := newController(ctx, woc.wf, older, newer)
+			defer cancel2()
+			woc = newWorkflowOperationCtx(ctx, woc.wf, controller2)
+			woc.operate(ctx)
+
+			require.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller2, "older").Status.Phase, getTestAction(t, controller2, "older").Status.Message)
+			require.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, controller2, "newer").Status.Phase, getTestAction(t, controller2, "newer").Status.Message)
+			require.Equal(t, wfv1.NodeSucceeded, woc.wf.Status.Nodes.FindByDisplayName("a").Phase)
+			require.Equal(t, wfv1.NodeRunning, woc.wf.Status.Nodes.FindByDisplayName("b").Phase)
+			got := map[string]string{}
+			for _, p := range woc.wf.Status.Outputs.Parameters {
+				got[p.Name] = p.GetValue()
+			}
+			assert.Equal(t, map[string]string{"g": "second", "unset-g": ""}, got)
+		})
+	}
+}
+
+// An action that completes several nodes exporting the same globalName must pick the same one every
+// time, though it visits them in random order: the last by name, as they all finish together.
+func TestActionReconciliationGlobalOutputsOfNodesCompletedTogether(t *testing.T) {
+	const selector = "templateName=approve"
+	for name, completeAll := range map[string]func(*wfv1.WorkflowAction){
+		"ResumeWorkflow": func(a *wfv1.WorkflowAction) {
+			a.Spec.Action = wfv1.ActionTypeResume
+		},
+		"ResumeNodes": func(a *wfv1.WorkflowAction) {
+			a.Spec.Action = wfv1.ActionTypeResume
+			a.Spec.Resume = &wfv1.ResumeAction{NodeFieldSelector: selector}
+		},
+		"Set": func(a *wfv1.WorkflowAction) {
+			a.Spec.Action = wfv1.ActionTypeSet
+			a.Spec.Set = &wfv1.SetAction{NodeFieldSelector: selector, Phase: wfv1.NodeSucceeded}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: global-together
+  namespace: argo
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      steps:
+        - - {name: a, template: approve, withSequence: {count: "10"}}
+    - name: approve
+      suspend: {}
+      outputs:
+        parameters:
+          - {name: p, globalName: g, valueFrom: {supplied: {}}}
+`)
+			cancel, controller := newController(ctx, wf)
+			defer cancel()
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+			woc.operate(ctx)
+
+			// supply each node its own value, as an earlier Set without a phase would
+			supplied := 0
+			for id, node := range woc.wf.Status.Nodes {
+				if node.Type == wfv1.NodeTypeSuspend {
+					node.Outputs.Parameters[0].Value = wfv1.AnyStringPtr(node.DisplayName)
+					node.Outputs.Parameters[0].ValueFrom = nil
+					woc.wf.Status.Nodes.Set(ctx, id, node)
+					supplied++
+				}
+			}
+			require.Equal(t, 10, supplied)
+
+			cancel2, controller2 := newController(ctx, woc.wf, newTestAction("all", "global-together", wfv1.ActionTypeSet, completeAll))
+			defer cancel2()
+			woc = newWorkflowOperationCtx(ctx, woc.wf, controller2)
+			woc.operate(ctx)
+
+			status := getTestAction(t, controller2, "all").Status
+			require.Equal(t, wfv1.WorkflowActionSucceeded, status.Phase, status.Message)
+			require.Len(t, woc.wf.Status.Outputs.Parameters, 1)
+			assert.Equal(t, "a(9:9)", woc.wf.Status.Outputs.Parameters[0].GetValue())
+		})
+	}
+}
+
+func TestActionReconciliationSetInvalid(t *testing.T) {
+	// The fake clientset runs no CRD validation, as a client that bypasses admission would not
+	// either: the controller must reject what the rules would, rather than apply it. The rules
+	// themselves are tested on util.ValidateSetAction.
+	for name, tt := range map[string]struct {
+		set     *wfv1.SetAction
+		wantMsg string
+	}{
+		"NoParameters": {wantMsg: "action: Set requires set parameters"},
+		// an empty selector would otherwise match every suspend node
+		"NoSelector":     {set: &wfv1.SetAction{Phase: wfv1.NodeSucceeded}, wantMsg: "use a node field selector"},
+		"NoMatchingNode": {set: &wfv1.SetAction{NodeFieldSelector: "displayName=nonexistent", Phase: wfv1.NodeSucceeded}, wantMsg: "no suspend nodes matching"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+			cancel, controller := newController(ctx, wf, newSetAction("bad", tt.set))
+			defer cancel()
+
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+			woc.operate(ctx)
+
+			assert.Empty(t, woc.wf.Status.AppliedActions)
+			assert.Equal(t, wfv1.NodeRunning, woc.wf.Status.Nodes.FindByDisplayName("approve").Phase)
+			a := getTestAction(t, controller, "bad")
+			assert.Equal(t, wfv1.WorkflowActionFailed, a.Status.Phase)
+			assert.Equal(t, wfv1.WorkflowActionReasonInvalidAction, a.Status.Reason)
+			assert.Contains(t, a.Status.Message, tt.wantMsg)
+		})
+	}
+}

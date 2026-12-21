@@ -11225,6 +11225,13 @@
       "properties": {
         "nodeFieldSelector": {
           "type": "string"
+        },
+        "outputParameters": {
+          "type": "object",
+          "title": "outputParameters sets supplied output parameters of the resumed nodes; requires nodeFieldSelector",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       }
     },

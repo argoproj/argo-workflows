@@ -1900,6 +1900,26 @@ message Sequence {
   optional string format = 4;
 }
 
+// SetAction parameterizes a Set action, which sets the phase, message or supplied output
+// parameters of the active suspend nodes selected by nodeFieldSelector. Without a phase the nodes
+// stay suspended, so outputs and a message can be set ahead of a later Resume.
+// +kubebuilder:validation:XValidation:rule="has(self.phase) || (has(self.message) && size(self.message) > 0) || (has(self.outputParameters) && size(self.outputParameters) > 0)",message="set requires at least one of phase, message or outputParameters"
+message SetAction {
+  // NodeFieldSelector selects the suspend nodes to set
+  // +kubebuilder:validation:MinLength=1
+  optional string nodeFieldSelector = 1;
+
+  // Phase to set the selected nodes to. Empty leaves them suspended.
+  // +kubebuilder:validation:Enum=Succeeded;Failed;Error
+  optional string phase = 2;
+
+  // Message to set on the selected nodes
+  optional string message = 3;
+
+  // OutputParameters sets supplied (valueFrom.supplied) output parameters of the selected nodes
+  map<string, string> outputParameters = 4;
+}
+
 // StopAction parameterizes a Stop action
 // +kubebuilder:validation:XValidation:rule="!has(self.message) || (has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="message requires a nodeFieldSelector"
 message StopAction {
@@ -2394,12 +2414,14 @@ message WorkflowActionRef {
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable"
 // +kubebuilder:validation:XValidation:rule="!has(self.resume) || self.action == 'Resume'",message="resume parameters require action: Resume"
 // +kubebuilder:validation:XValidation:rule="!has(self.stop) || self.action == 'Stop'",message="stop parameters require action: Stop"
+// +kubebuilder:validation:XValidation:rule="!has(self.set) || self.action == 'Set'",message="set parameters require action: Set"
+// +kubebuilder:validation:XValidation:rule="self.action != 'Set' || has(self.set)",message="action: Set requires set parameters"
 message WorkflowActionSpec {
   // WorkflowRef is the target Workflow
   optional WorkflowActionRef workflowRef = 1;
 
   // Action to perform on the target
-  // +kubebuilder:validation:Enum=Suspend;Resume;Stop;Terminate
+  // +kubebuilder:validation:Enum=Suspend;Resume;Stop;Terminate;Set
   optional string action = 2;
 
   // Resume parameters, only for action: Resume
@@ -2407,6 +2429,9 @@ message WorkflowActionSpec {
 
   // Stop parameters, only for action: Stop
   optional StopAction stop = 4;
+
+  // Set parameters, required for action: Set
+  optional SetAction set = 5;
 }
 
 // WorkflowActionStatus is the observed outcome of the action
