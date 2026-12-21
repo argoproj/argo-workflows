@@ -126,7 +126,7 @@ func newInformerTestController(instanceID string) *WorkflowController {
 
 func runInformer(t *testing.T, informer cache.SharedIndexInformer) {
 	t.Helper()
-	go informer.Run(t.Context().Done())
+	go informer.RunWithContext(t.Context())
 	require.True(t, cache.WaitForCacheSync(t.Context().Done(), informer.HasSynced))
 }
 
