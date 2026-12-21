@@ -28,6 +28,7 @@ import (
 	workflowserver "github.com/argoproj/argo-workflows/v4/server/workflow"
 	"github.com/argoproj/argo-workflows/v4/server/workflow/store"
 	workflowtemplateserver "github.com/argoproj/argo-workflows/v4/server/workflowtemplate"
+	cmdutil "github.com/argoproj/argo-workflows/v4/util/cmd"
 	"github.com/argoproj/argo-workflows/v4/util/help"
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
 	rbacutil "github.com/argoproj/argo-workflows/v4/util/rbac"
@@ -39,7 +40,8 @@ var (
 )
 
 type ArgoKubeOpts struct {
-	// Closing caching channel will stop caching informers
+	// Closing caching channel will stop caching informers. If the context the client is
+	// made with is done before they have synced, they stop and making the client fails.
 	CachingCloseCh chan struct{}
 
 	// Whether to cache Workflows
@@ -75,6 +77,9 @@ type argoKubeClient struct {
 	wfStore           store.WorkflowStore
 	namespace         string
 	kubeClient        *kubernetes.Clientset
+	// cacheCtx is the caching informers', which outlives the call that made the client.
+	//nolint:containedctx
+	cacheCtx context.Context
 }
 
 var _ Client = &argoKubeClient{}
@@ -155,9 +160,8 @@ func cachingContext(ctx context.Context, closeCh <-chan struct{}) context.Contex
 func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient.Config) error {
 	// The informers outlive ctx, but a caller that gives up on ctx while they sync
 	// stops them.
-	cacheCtx, stopCaching := context.WithCancel(cachingContext(ctx, a.opts.CachingCloseCh))
-	stopEarly := context.AfterFunc(ctx, stopCaching)
-	defer stopEarly()
+	cacheCtx, started, _ := cmdutil.StartupContext(ctx, cachingContext(ctx, a.opts.CachingCloseCh))
+	a.cacheCtx = cacheCtx
 
 	if a.opts.CacheWorkflows {
 		wfStore, err := store.NewSQLiteStore(a.instanceIDService)
@@ -196,7 +200,7 @@ func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient
 		a.cwfTmplStore = clusterworkflowtmplserver.NewNullClusterWorkflowTemplate()
 	}
 
-	if !stopEarly() {
+	if !started() {
 		// ctx was done while the caches synced, which stopped them
 		return ctx.Err()
 	}
@@ -206,7 +210,7 @@ func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient
 func (a *argoKubeClient) NewWorkflowServiceClient(ctx context.Context) workflowpkg.WorkflowServiceClient {
 	wfArchive := sqldb.NullWorkflowArchive
 	wfServer := workflowserver.NewServer(ctx, a.instanceIDService, argoKubeOffloadNodeStatusRepo, wfArchive, a.wfClient, a.wfLister, a.wfStore, a.wfTmplStore, a.cwfTmplStore, nil, &a.namespace, nil)
-	go wfServer.Run(cachingContext(ctx, a.opts.CachingCloseCh))
+	go wfServer.Run(a.cacheCtx) //nolint:contextcheck // the caches outlive this call
 	return &errorTranslatingWorkflowServiceClient{&argoKubeWorkflowServiceClient{wfServer}}
 }
 

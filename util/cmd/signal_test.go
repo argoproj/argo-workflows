@@ -80,6 +80,27 @@ func TestShutdownContext(t *testing.T) {
 	}
 }
 
+func TestStartupContext(t *testing.T) {
+	t.Run("SignalBeforeStartedAbortsStartup", func(t *testing.T) {
+		ctx, signal := context.WithCancel(t.Context())
+		startupCtx, started, stop := StartupContext(ctx, context.WithoutCancel(ctx))
+		defer stop()
+		signal()
+		assert.False(t, started())
+		<-startupCtx.Done()
+	})
+	t.Run("SignalAfterStartedLeavesRunning", func(t *testing.T) {
+		ctx, signal := context.WithCancel(t.Context())
+		startupCtx, started, stop := StartupContext(ctx, context.WithoutCancel(ctx))
+		defer stop()
+		require.True(t, started())
+		signal()
+		require.NoError(t, startupCtx.Err(), "the context outlives ctx once started")
+		stop()
+		require.ErrorIs(t, startupCtx.Err(), context.Canceled)
+	})
+}
+
 func TestShutdownContextSecondSignalKills(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("SIGTERM cannot be sent on Windows")

@@ -12,19 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/test/bufconn"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	kubeinformers "k8s.io/client-go/informers"
-	fakekube "k8s.io/client-go/kubernetes/fake"
-	"k8s.io/client-go/tools/cache"
-	"k8s.io/client-go/tools/record"
 
-	eventpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/event"
 	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
-	fakewf "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
-	"github.com/argoproj/argo-workflows/v4/server/auth"
-	"github.com/argoproj/argo-workflows/v4/server/event"
-	"github.com/argoproj/argo-workflows/v4/util/instanceid"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
@@ -189,92 +179,58 @@ func TestCheckServeErrGRPCStoppedBeforeServe(t *testing.T) {
 	(&argoServer{}).checkServeErr(ctx, "grpcGateway", err) // the test process survives
 }
 
-func TestNewServeContext(t *testing.T) {
-	t.Run("SignalBeforeStartedAbortsStartup", func(t *testing.T) {
-		ctx, signal := context.WithCancel(logging.TestContext(t.Context()))
-		serveCtx, started, stop := newServeContext(ctx)
-		defer stop()
-		signal()
-		assert.False(t, started())
-		require.ErrorIs(t, serveCtx.Err(), context.Canceled, "serveCtx is done once started returns false")
-		assert.False(t, started(), "started keeps its answer")
-	})
-	t.Run("SignalAfterStartedLeavesServing", func(t *testing.T) {
-		ctx, signal := context.WithCancel(logging.TestContext(t.Context()))
-		serveCtx, started, stop := newServeContext(ctx)
-		defer stop()
-		require.True(t, started())
-		signal()
-		require.NoError(t, serveCtx.Err(), "serveCtx outlives ctx once the server has started")
-		assert.True(t, started(), "started keeps its answer")
-		stop()
-		require.ErrorIs(t, serveCtx.Err(), context.Canceled)
-	})
-	t.Run("KeepsValues", func(t *testing.T) {
-		serveCtx, _, stop := newServeContext(logging.TestContext(t.Context()))
-		defer stop()
-		assert.NotNil(t, logging.RequireLoggerFromContext(serveCtx))
-	})
+// blockingWorkflowServer holds GetWorkflow calls until release is closed.
+type blockingWorkflowServer struct {
+	workflowpkg.UnimplementedWorkflowServiceServer
+	inCall, release chan struct{}
 }
 
-// fakeEventRecorderManager stands in for the real one, which replaces klog's global
-// logger the first time it is asked for a namespace's recorder, racing with the
-// informer's logging.
-type fakeEventRecorderManager struct{}
-
-func (fakeEventRecorderManager) Get(context.Context, string) record.EventRecorder {
-	return record.NewFakeRecorder(1)
+func (s *blockingWorkflowServer) GetWorkflow(context.Context, *workflowpkg.WorkflowGetRequest) (*wfv1.Workflow, error) {
+	close(s.inCall)
+	<-s.release
+	return &wfv1.Workflow{}, nil
 }
 
-// The caches and the event controller keep running from the shutdown signal until
-// stop, while in-flight requests drain: those requests read the caches, and an event
-// received after the event controller has closed its queue would panic.
-func TestServeContextOutlivesShutdownSignal(t *testing.T) {
+// shutdown only stops serving once the gRPC calls have finished: an event received
+// after the event controller has stopped would panic.
+func TestShutdownStopsServingAfterGRPCCalls(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	signalCtx, signal := context.WithCancel(ctx)
-	serveCtx, started, stop := newServeContext(signalCtx)
-	defer stop()
-
-	informer := kubeinformers.NewSharedInformerFactory(fakekube.NewClientset(), 0).Core().V1().ConfigMaps().Informer()
-	informerDone := make(chan struct{})
-	go func() {
-		informer.RunWithContext(serveCtx)
-		close(informerDone)
-	}()
-	require.True(t, cache.WaitForCacheSync(serveCtx.Done(), informer.HasSynced))
-
-	eventController := event.NewController(ctx, instanceid.NewService(""), fakeEventRecorderManager{}, 1, 1, true, nil)
-	eventsDone := make(chan struct{})
-	go func() {
-		eventController.Run(serveCtx)
-		close(eventsDone)
-	}()
-
-	require.True(t, started())
-	signal()
-
-	// a request still being drained
-	binding := &wfv1.WorkflowEventBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: "my-binding", Namespace: "my-ns"},
-		Spec:       wfv1.WorkflowEventBindingSpec{Event: wfv1.Event{Selector: "false"}},
-	}
-	reqCtx := context.WithValue(ctx, auth.WfKey, fakewf.NewClientset(binding))
-	_, err := eventController.ReceiveEvent(reqCtx, &eventpkg.EventRequest{Namespace: "my-ns", Payload: &wfv1.Item{}})
+	gatewayListener := bufconn.Listen(gatewayListenerBufferSize)
+	grpcServer := grpc.NewServer()
+	inCall, release := make(chan struct{}), make(chan struct{})
+	workflowpkg.RegisterWorkflowServiceServer(grpcServer, &blockingWorkflowServer{inCall: inCall, release: release})
+	go func() { _ = grpcServer.Serve(gatewayListener) }()
+	conn, err := grpc.NewClient(gatewayEndpoint, gatewayDialOptions(gatewayListener, 1024*1024)...)
 	require.NoError(t, err)
-	assert.False(t, informer.IsStopped(), "the caches outlive the shutdown signal")
+	defer conn.Close()
+	callErr := make(chan error, 1)
+	go func() {
+		_, err := workflowpkg.NewWorkflowServiceClient(conn).GetWorkflow(ctx, &workflowpkg.WorkflowGetRequest{})
+		callErr <- err
+	}()
+	<-inCall
+
+	stopped, shutdownDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		shutdown(ctx, &http.Server{}, grpcServer, func() { close(stopped) })
+		close(shutdownDone)
+	}()
+	// The gRPC server stops accepting connections once shutdown has reached it.
+	require.Eventually(t, func() bool {
+		c, err := gatewayListener.Dial()
+		if err == nil {
+			_ = c.Close()
+		}
+		return err != nil
+	}, 10*time.Second, 10*time.Millisecond)
 	select {
-	case <-eventsDone:
-		t.Fatal("the event controller stopped before the requests drained")
+	case <-stopped:
+		t.Fatal("stopped serving while a gRPC call was in flight")
 	default:
 	}
 
-	stop()
-	for name, done := range map[string]<-chan struct{}{"informer": informerDone, "event controller": eventsDone} {
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			t.Fatalf("the %s did not stop", name)
-		}
-	}
-	assert.True(t, informer.IsStopped())
+	close(release)
+	require.NoError(t, <-callErr)
+	<-shutdownDone
+	<-stopped
 }

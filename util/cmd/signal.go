@@ -16,3 +16,12 @@ func ShutdownContext(ctx context.Context) (context.Context, context.CancelFunc) 
 	context.AfterFunc(ctx, stop)
 	return ctx, stop
 }
+
+// StartupContext returns a copy of parent that ctx being done cancels until started is
+// called, so a shutdown signal aborts startup. Call started once, when startup is done:
+// it reports whether ctx was still running, and from then on only stop cancels the copy.
+// Once started has returned false, the copy is being cancelled.
+func StartupContext(ctx, parent context.Context) (startupCtx context.Context, started func() bool, stop context.CancelFunc) {
+	startupCtx, stop = context.WithCancel(parent)
+	return startupCtx, context.AfterFunc(ctx, stop), stop
+}

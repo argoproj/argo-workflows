@@ -68,6 +68,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/server/workflowarchive"
 	"github.com/argoproj/argo-workflows/v4/server/workflowtemplate"
 	"github.com/argoproj/argo-workflows/v4/ui"
+	cmdutil "github.com/argoproj/argo-workflows/v4/util/cmd"
 	envutil "github.com/argoproj/argo-workflows/v4/util/env"
 	grpcutil "github.com/argoproj/argo-workflows/v4/util/grpc"
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
@@ -372,10 +373,10 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 	}
 	workflowServer := workflow.NewServer(ctx, instanceIDService, offloadRepo, wfArchive, as.clients.Workflow, wfStore, wfStore, wftmplStore, cwftmplInformer, wfDefaults, &resourceCacheNamespace, artifactRepositories)
 	grpcServer := as.newGRPCServer(ctx, instanceIDService, workflowServer, wftmplStore, cwftmplInformer, wfArchiveServer, syncServer, eventServer, config.Links, config.Columns, config.NavColor, wfDefaults, config.WorkflowDefaults)
-	// Everything in-flight requests depend on runs on serveCtx: the caches, the event
-	// controller and the grpc-gateway's connection to the gRPC server. serveCtx outlives
-	// ctx until shutdown has drained those requests.
-	serveCtx, started, stopServing := newServeContext(ctx)
+	// The caches, the event controller and the grpc-gateway's connection to the gRPC
+	// server run on serveCtx, which outlives ctx until shutdown has drained the requests
+	// that use them. The RBAC resourceCache, started in NewArgoServer, still runs on ctx.
+	serveCtx, started, stopServing := cmdutil.StartupContext(ctx, context.WithoutCancel(ctx))
 	defer stopServing()
 	// The grpc-gateway reaches the gRPC server over an in-process listener, not back through
 	// the server's own port, so it can still make calls while shutdown drains in-flight
@@ -446,35 +447,20 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 
 	<-ctx.Done()
 	log.Info(ctx, "Shutting down Argo Server")
-	shutdownHTTPServer(ctx, muxServer, shutdownTimeout)
+	shutdown(ctx, muxServer, grpcServer, stopServing)
+}
+
+// shutdown drains in-flight requests, then calls stopServing to stop what they depend
+// on, such as the caches and the event controller.
+func shutdown(ctx context.Context, httpServer *http.Server, grpcServer *grpc.Server, stopServing context.CancelFunc) {
+	shutdownHTTPServer(ctx, httpServer, shutdownTimeout)
 	// Only the gateway's calls are left on the gRPC server: the HTTP API requests they
 	// serve have finished or been closed, so this is quick.
 	stopGRPCServer(ctx, grpcServer, grpcStopTimeout)
-	// No requests are left, so the caches and the event controller can stop. Stopping
-	// the event controller closes its queue, and an event received after that would
-	// panic, so this must not happen any earlier.
+	// Stopping the event controller closes its queue, and an event received after that
+	// panics, so this waits for the gRPC calls. Calls that stopGRPCServer gave up on may
+	// still be running, and the panic interceptor turns such a panic into an error.
 	stopServing()
-}
-
-// newServeContext returns serveCtx, the context the server's caches, event controller
-// and gateway connection run on, which keeps ctx's values. Until started is called, ctx
-// being done cancels serveCtx, so a shutdown signal aborts startup while the caches
-// sync. started reports whether the server can start serving: it returns false, with
-// serveCtx already cancelled, if ctx was done first, and every later call returns the
-// same answer. Once started has returned true, serveCtx outlives ctx, and only stop
-// cancels it.
-func newServeContext(ctx context.Context) (serveCtx context.Context, started func() bool, stop context.CancelFunc) {
-	serveCtx, stop = context.WithCancel(context.WithoutCancel(ctx))
-	stopEarly := context.AfterFunc(ctx, stop)
-	started = sync.OnceValue(func() bool {
-		if stopEarly() {
-			return true
-		}
-		// The AfterFunc has started, but may not have finished, cancelling serveCtx.
-		stop()
-		return false
-	})
-	return serveCtx, started, stop
 }
 
 const (

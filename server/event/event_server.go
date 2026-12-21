@@ -46,6 +46,10 @@ func NewController(ctx context.Context, instanceIDService instanceid.Service, ev
 	}
 }
 
+// Run dispatches events until ctx is done, then closes the operation queue and waits for
+// the events already queued. An asynchronously dispatched event received after that
+// panics, so ctx must outlive every request that can call ReceiveEvent.
+//
 //nolint:contextcheck
 func (s *Controller) Run(ctx context.Context) {
 	// this `WaitGroup` allows us to wait for all events to dispatch before exiting

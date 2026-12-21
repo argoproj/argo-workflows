@@ -44,7 +44,7 @@ func NewInformer(restConfig *rest.Config) (Informer, error) {
 	}, nil
 }
 
-// Start informer in separate go-routine, which stops when ctx is done, and block until cache sync
+// Run starts the informer in a separate go-routine, which stops when ctx is done, and blocks until cache sync.
 func (cwti *informerImpl) Run(ctx context.Context) {
 	go cwti.informer.Informer().RunWithContext(ctx)
 
