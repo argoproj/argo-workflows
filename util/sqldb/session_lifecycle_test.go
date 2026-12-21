@@ -57,7 +57,7 @@ func TestSessionProxyCloseRejectsAutomaticReconnect(t *testing.T) {
 	require.ErrorIs(t, err, errSessionProxyClosed)
 
 	// An operation that failed before Close must not reopen the proxy later.
-	err = proxy.reconnectIfStale(ctx, proxy.sess)
+	err = proxy.reconnectIfStale(ctx, proxy.sess, io.EOF)
 	require.ErrorIs(t, err, errSessionProxyClosed)
 	assert.Equal(t, 1, sess.closeCalls)
 }
@@ -201,6 +201,9 @@ func TestSessionProxyLoginErrorsLimitReconnects(t *testing.T) {
 	require.ErrorIs(t, proxy.With(ctx, rejected), loginErr)
 	assert.Equal(t, dialsPerReconnect, dials.Load(), "a rejected login must not reconnect again right away")
 
+	require.ErrorIs(t, proxy.reconnectIfStale(ctx, proxy.sess, loginErr), loginErr)
+	assert.Equal(t, dialsPerReconnect, dials.Load(), "nor when the reconnect failed after the caller checked")
+
 	require.ErrorContains(t, proxy.With(ctx, func(db.Session) error { return io.ErrUnexpectedEOF }), "reconnection failed")
 	assert.Equal(t, 2*dialsPerReconnect, dials.Load(), "network errors are not limited")
 
@@ -266,13 +269,13 @@ func TestSessionProxyReconnectIsPerStaleSession(t *testing.T) {
 	dialsPerReconnect := dials()
 
 	errs := make(chan error, 2)
-	go func() { errs <- proxy.reconnectIfStale(ctx, first) }()
+	go func() { errs <- proxy.reconnectIfStale(ctx, first, io.EOF) }()
 	require.Eventually(t, func() bool { return dials() > dialsPerReconnect }, 5*time.Second, time.Millisecond)
 
 	proxy.mu.Lock()
 	proxy.sess = second
 	proxy.mu.Unlock()
-	go func() { errs <- proxy.reconnectIfStale(ctx, second) }()
+	go func() { errs <- proxy.reconnectIfStale(ctx, second, io.EOF) }()
 
 	require.Error(t, <-errs)
 	require.Error(t, <-errs)
@@ -301,7 +304,7 @@ func TestSessionProxyStaleReconnectPreservesReplacement(t *testing.T) {
 	replacement := &lifecycleSessionStub{}
 	proxy := &SessionProxy{sess: &liveSession{sess: replacement}}
 
-	require.NoError(t, proxy.reconnectIfStale(ctx, &liveSession{sess: stale}))
+	require.NoError(t, proxy.reconnectIfStale(ctx, &liveSession{sess: stale}, io.EOF))
 	calls := 0
 	require.NoError(t, proxy.With(ctx, func(sess db.Session) error {
 		calls++

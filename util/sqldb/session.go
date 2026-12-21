@@ -270,6 +270,11 @@ func (sp *SessionProxy) isNetworkError(err error) bool {
 		return false
 	}
 
+	// A login error can contain a username that matches a pattern below.
+	if isLoginError(err) {
+		return false
+	}
+
 	errStr := strings.ToLower(err.Error())
 
 	if errors.Is(err, io.ErrUnexpectedEOF) ||
@@ -369,7 +374,7 @@ func (sp *SessionProxy) With(ctx context.Context, fn func(db.Session) error) err
 		return err
 	}
 
-	if reconnectErr := sp.reconnectIfStale(ctx, sess); reconnectErr != nil {
+	if reconnectErr := sp.reconnectIfStale(ctx, sess, err); reconnectErr != nil {
 		return fmt.Errorf("operation failed and reconnection failed: %w", reconnectErr)
 	}
 
@@ -402,14 +407,14 @@ func (sp *SessionProxy) shouldReconnect(err error) bool {
 }
 
 // reconnectIfStale reconnects only if the current session is still the
-// same one that produced the error. If another goroutine already
+// same one that produced cause. If another goroutine already
 // reconnected (sp.sess != staleSess), this is a no-op.
 //
 // The reconnect runs outside sp.mu, so other callers keep using the current
 // session meanwhile, and callers that fail on the same session share it. It is
 // not tied to any caller's ctx: each caller waits for it only as long as its
 // own ctx allows. Close stops it.
-func (sp *SessionProxy) reconnectIfStale(ctx context.Context, staleSess *liveSession) error {
+func (sp *SessionProxy) reconnectIfStale(ctx context.Context, staleSess *liveSession, cause error) error {
 	sp.mu.Lock()
 	closed, current := sp.closed, sp.sess
 	if !closed && sp.closing == nil {
@@ -424,6 +429,10 @@ func (sp *SessionProxy) reconnectIfStale(ctx context.Context, staleSess *liveSes
 		return nil
 	}
 	result := sp.reconnects.DoChan(fmt.Sprintf("%p", staleSess), func() (any, error) {
+		// Another reconnect may have failed since the caller checked.
+		if !sp.shouldReconnect(cause) {
+			return nil, cause
+		}
 		reconnectCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		defer cancel()
 		go func() {

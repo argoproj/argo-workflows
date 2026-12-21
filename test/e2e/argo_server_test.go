@@ -3123,14 +3123,17 @@ func (s *ArgoServerSuite) TestDatabaseCredentialRotation() {
 
 	var passwordSecret corev1.SecretKeySelector
 	var setPassword, otherConnections, terminate string
+	var escapePassword *strings.Replacer
 	if dbConfig.PostgreSQL != nil {
 		passwordSecret = dbConfig.PostgreSQL.PasswordSecret
 		setPassword = "ALTER USER CURRENT_USER PASSWORD '%s'"
+		escapePassword = strings.NewReplacer(`'`, `''`)
 		otherConnections = "SELECT pid AS id FROM pg_stat_activity WHERE usename = current_user AND pid <> pg_backend_pid()"
 		terminate = "SELECT pg_terminate_backend(%d)"
 	} else {
 		passwordSecret = dbConfig.MySQL.PasswordSecret
 		setPassword = "ALTER USER USER() IDENTIFIED BY '%s'"
+		escapePassword = strings.NewReplacer(`'`, `''`, `\`, `\\`)
 		otherConnections = "SELECT id FROM information_schema.processlist WHERE user = SUBSTRING_INDEX(USER(), '@', 1) AND id <> CONNECTION_ID()"
 		terminate = "KILL %d"
 	}
@@ -3141,7 +3144,7 @@ func (s *ArgoServerSuite) TestDatabaseCredentialRotation() {
 	originalPassword := string(secret.Data[passwordSecret.Key])
 
 	changePassword := func(password string) {
-		_, execErr := admin.SQL().Exec(fmt.Sprintf(setPassword, password))
+		_, execErr := admin.SQL().Exec(fmt.Sprintf(setPassword, escapePassword.Replace(password)))
 		s.Require().NoError(execErr)
 		update := secret.DeepCopy()
 		update.Data[passwordSecret.Key] = []byte(password)
