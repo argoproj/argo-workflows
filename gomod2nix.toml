@@ -283,9 +283,6 @@ schema = 3
   [mod."github.com/ebitengine/purego"]
     version = "v0.10.0"
     hash = "sha256-NPS88SNvsm4QEAx1zVmNGzMwtR1EBhdQYywQU1JdRqM="
-  [mod."github.com/emicklei/go-restful/v3"]
-    version = "v3.13.0"
-    hash = "sha256-lB2Z29RDLiVQE5NrsV1s2iHeQ4ciGwNj5OG1zJxwZV8="
   [mod."github.com/emirpasic/gods"]
     version = "v1.18.1"
     hash = "sha256-hGDKddjLj+5dn2woHtXKUdd49/3xdsqnhx7VEdCu1m4="
@@ -361,42 +358,18 @@ schema = 3
   [mod."github.com/go-openapi/jsonreference"]
     version = "v1.0.4"
     hash = "sha256-TWOmVwGOLlowbQxLoVcbAfoen4uCMCjpksyNKoKKfM0="
-  [mod."github.com/go-openapi/swag"]
-    version = "v0.29.2"
-    hash = "sha256-irSMBMl09cLihVKo7RvQYuKWaL3Y1CLEGXemLiRonrs="
-  [mod."github.com/go-openapi/swag/cmdutils"]
-    version = "v0.29.2"
-    hash = "sha256-XEtACvkFdkFDUfVCmmdHXprPF2cceRD0u5L0XQg8Ts8="
   [mod."github.com/go-openapi/swag/conv"]
     version = "v0.29.2"
     hash = "sha256-MHG8zsICGJLxZhULNNnJWirtodAc7g2VRJ8WESwmC6I="
-  [mod."github.com/go-openapi/swag/fileutils"]
-    version = "v0.29.2"
-    hash = "sha256-Up0HXdCjm0aWKE9wSEC8Bz1DwpxtKshIjXIJoh9ylPc="
   [mod."github.com/go-openapi/swag/jsonutils"]
     version = "v0.29.2"
     hash = "sha256-T1nPqwt/A5KkFAyDHNypzdHYLUTIIt5f7fkzxKeWHgo="
-  [mod."github.com/go-openapi/swag/loading"]
-    version = "v0.29.2"
-    hash = "sha256-veNdHbkDEtyvo/aV190IE/cNOdGYLkXEUJapxKKdXVg="
-  [mod."github.com/go-openapi/swag/mangling"]
-    version = "v0.29.2"
-    hash = "sha256-Xi6u5NRvwr1aJSAleLFJM9Vab+Oub7Eiw9VMBlfT6aY="
-  [mod."github.com/go-openapi/swag/netutils"]
-    version = "v0.29.2"
-    hash = "sha256-cSujSQnZBBzOR4ZhdMAXRvkU9LsvOLE/PiBAguypk+A="
   [mod."github.com/go-openapi/swag/pools"]
     version = "v0.29.2"
     hash = "sha256-43OfMR/DxizFSqZxwE2RrMuHwnfeyY7XN9rEI63P414="
-  [mod."github.com/go-openapi/swag/stringutils"]
-    version = "v0.29.2"
-    hash = "sha256-fHE7mJOrxDsPuCRo/dgKgQSvypCcrOvN+xiapQKZIvk="
   [mod."github.com/go-openapi/swag/typeutils"]
     version = "v0.29.2"
     hash = "sha256-CGLvP7gIgRJzCcXNhw6a/Oa8EnOfaUpEh0So8PEuMJk="
-  [mod."github.com/go-openapi/swag/yamlutils"]
-    version = "v0.29.2"
-    hash = "sha256-6AOW/sHZISS/WMhM9HNMGSCe/b7G41y7G+4+OEG1lhY="
   [mod."github.com/go-playground/webhooks/v6"]
     version = "v6.4.0"
     hash = "sha256-kii4Lhr2JYfBb+iInphVi6ThpctpGivWF2rG5DN4hLQ="
@@ -1025,8 +998,8 @@ schema = 3
     version = "v2.140.0"
     hash = "sha256-TbA5ZdLRzxa7WRnz3zgPPtTplgC33eY9yKKqVFDrPWU="
   [mod."k8s.io/kube-openapi"]
-    version = "v0.0.0-20260721132016-d427ff9ee9ad"
-    hash = "sha256-/ZpSQoKak2V16wkm3voqS4oow2zCP5vJ4znIQQLKsLY="
+    version = "v0.0.0-20261124193638-7c5f465a2be7"
+    hash = "sha256-NjuJwm+ubitL5qsUrSjugbuOtC0s3jb/lrOYf+sqUHU="
   [mod."k8s.io/kubectl"]
     version = "v0.35.4"
     hash = "sha256-F5GQjWI/xxoOnfxVW6IRJuQI38aVlXXeMcVhPFAadgk="
@@ -1069,6 +1042,9 @@ schema = 3
   [mod."sigs.k8s.io/structured-merge-diff/v6"]
     version = "v6.4.1"
     hash = "sha256-9ZoaaRvTiiv4GpROcm1oa6NPlmEtUGuH+O5XBiaWq7k="
+  [mod."sigs.k8s.io/structured-merge-diff/v7"]
+    version = "v7.0.0"
+    hash = "sha256-Et15YmkfyMwk6NZYXnO/J7ZuUN9UusiSw3t6KHjvTOY="
   [mod."sigs.k8s.io/yaml"]
     version = "v1.6.0"
     hash = "sha256-49hg7IVPzwxeovp+HTMiWa/10NMMTSTjAdCmIv6p9dw="
