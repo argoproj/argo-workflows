@@ -58,25 +58,19 @@ See [AWS S3 IAM Access](#aws-s3-iam-access) for how to attach a policy.
     {
       "Effect": "Allow",
       "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
-      "Resource": [
-        "arn:aws:s3:::my-bucket/team-a/*",
-        "arn:aws:s3:::my-bucket/uploads/team-a/*"
-      ]
+      "Resource": ["arn:aws:s3:::my-bucket/team-a/*"]
     },
     {
       "Effect": "Allow",
       "Action": "s3:ListBucket",
       "Resource": "arn:aws:s3:::my-bucket",
       "Condition": {
-        "StringLike": { "s3:prefix": ["team-a/*", "uploads/team-a/*"] }
+        "StringLike": { "s3:prefix": ["team-a/*"] }
       }
     }
   ]
 }
 ```
-
-The Argo Server writes [uploads from the UI](#abandoned-upload-cleanup) under `uploads/{namespace}/` regardless of `keyFormat`, so a prefix-scoped policy needs to allow that prefix too.
-A bucket per namespace avoids this.
 
 ## Configuring MinIO
 
