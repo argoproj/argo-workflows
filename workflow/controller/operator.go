@@ -1227,6 +1227,16 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 		return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, message), true, nil
 	}
 
+	if retryStrategy.MaxExecutionDuration != nil {
+		exhausted, err := executionBudgetExhausted(*retryStrategy.MaxExecutionDuration, childNodeIds, woc.wf.Status.Nodes)
+		if err != nil {
+			return nil, false, err
+		}
+		if exhausted {
+			return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, "Max execution duration limit exceeded"), true, nil
+		}
+	}
+
 	if retryStrategy.Backoff != nil {
 		maxDurationDeadline := time.Time{}
 		// Process max duration limit
@@ -1388,6 +1398,10 @@ func (woc *wfOperationCtx) podReconciliation(ctx context.Context) (bool, error) 
 		node, err := woc.wf.Status.Nodes.Get(nodeID)
 		// A pooled node never has a pod of its own: a pod carrying its ID isn't running its task.
 		if err == nil && !isPooled(node) {
+			if len(node.ExecutionContainerNames) > 0 && observeExecution(node, pod, time.Now()) {
+				woc.wf.Status.Nodes.Set(ctx, nodeID, *node)
+				woc.updated = true
+			}
 			if newState := woc.assessNodeStatus(ctx, pod, node); newState != nil {
 				// update if a pod deletion timestamp exists on a completed workflow, ensures this pod is always looked at
 				// in the pod cleanup process
@@ -1460,7 +1474,7 @@ func (woc *wfOperationCtx) podReconciliation(ctx context.Context) (bool, error) 
 
 			// If the node is pending and the pod does not exist, it could be the case that we want to try to submit it
 			// again instead of marking it as an error. Check if that's the case.
-			if node.Pending() {
+			if node.Pending() && node.ExecutionStartedAt == nil {
 				continue
 			}
 
@@ -1728,7 +1742,7 @@ func (woc *wfOperationCtx) assessNodeStatus(ctx context.Context, pod *apiv1.Pod,
 		}
 		// Check if this pod qualifies for automatic restart (failed before entering Running state)
 		// Skip if we've already initiated a restart for this pod (prevents duplicate restarts on rapid reprocessing)
-		if woc.shouldAutoRestartPod(ctx, pod, tmpl, old) {
+		if old.ExecutionStartedAt == nil && woc.shouldAutoRestartPod(ctx, pod, tmpl, old) {
 			if podUID != old.RestartingPodUID {
 				updated.FailedPodRestarts++
 				updated.RestartingPodUID = podUID
@@ -2465,6 +2479,14 @@ func (woc *wfOperationCtx) prepareTemplate(ctx context.Context, nodeName string,
 	if err = woc.mergedTemplateDefaultsInto(resolvedTmpl); err != nil {
 		return nil, nil, err
 	}
+	// Resolve inherited budgets with the template inputs just like a local budget.
+	// On re-entry, use the value saved before the first attempt.
+	if rs := woc.retryStrategy(resolvedTmpl); rs != nil && rs.MaxExecutionDuration != nil {
+		resolvedTmpl.RetryStrategy = rs.DeepCopy()
+		if node, getErr := woc.wf.GetNodeByName(nodeName); getErr == nil && node.RetryMaxExecutionDuration != "" {
+			resolvedTmpl.RetryStrategy.MaxExecutionDuration = &node.RetryMaxExecutionDuration
+		}
+	}
 	localParams := make(common.Parameters)
 	if resolvedTmpl.IsPodType() && woc.retryStrategy(resolvedTmpl) == nil {
 		setTaskNameParams(localParams, resolvedTmpl, woc.getPodName(nodeName, resolvedTmpl.Name))
@@ -2476,6 +2498,11 @@ func (woc *wfOperationCtx) prepareTemplate(ctx context.Context, nodeName string,
 	processedTmpl, err := common.ProcessArgs(ctx, resolvedTmpl, &args, woc.globalParams(), localParams, false, woc.wf.Namespace, woc.controller.typedConfigMapInformer.GetIndexer())
 	if err != nil {
 		return nil, nil, err
+	}
+	if rs := processedTmpl.RetryStrategy; rs != nil && rs.MaxExecutionDuration != nil {
+		if _, err := common.ParseMaxExecutionDuration(*rs.MaxExecutionDuration); err != nil {
+			return nil, nil, fmt.Errorf("retryStrategy.%w", err)
+		}
 	}
 	return newTmplCtx, processedTmpl, nil
 }
@@ -3250,6 +3277,12 @@ func (woc *wfOperationCtx) markNodePhase(ctx context.Context, nodeName string, p
 		}
 		woc.log.WithFields(logging.Fields{"node": node.ID, "fromPhase": node.Phase, "toPhase": phase}).Info(ctx, "node phase changed")
 		node.Phase = phase
+		// A lost Pod may never report a finish. Stop its clock at the error,
+		// even when the task result is still pending.
+		if phase.FailedOrError() && node.ExecutionStartedAt != nil && node.ExecutionDuration == "" {
+			node.ExecutionDuration = max(0, time.Since(node.ExecutionStartedAt.Time)).String()
+			node.ExecutionContainerNames = nil
+		}
 		woc.controller.tracing.ChangeNodePhase(ctx, namespacedName, node.ID, phase, node.Message)
 		woc.updated = true
 	}
@@ -4454,7 +4487,11 @@ func (woc *wfOperationCtx) retryStrategy(tmpl *wfv1.Template) *wfv1.RetryStrateg
 	if tmpl != nil && tmpl.RetryStrategy != nil {
 		return tmpl.RetryStrategy
 	}
-	return woc.execWf.Spec.RetryStrategy
+	rs := woc.execWf.Spec.RetryStrategy
+	if rs != nil && rs.MaxExecutionDuration != nil && (tmpl == nil || !tmpl.IsPodType() || pool.Pooled(tmpl)) {
+		return withoutExecutionBudget(rs)
+	}
+	return rs
 }
 
 func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context, error) {
@@ -4642,7 +4679,25 @@ func (woc *wfOperationCtx) setStoredWfSpec(ctx context.Context) error {
 
 // mergedTemplateDefaultsInto modifies originalTmpl, setting any applicable default values.
 func (woc *wfOperationCtx) mergedTemplateDefaultsInto(originalTmpl *wfv1.Template) error {
-	return common.MergeTemplateDefaults(originalTmpl, woc.execWf.Spec.TemplateDefaults)
+	defaults := woc.execWf.Spec.TemplateDefaults
+	if defaults != nil && defaults.RetryStrategy != nil && defaults.RetryStrategy.MaxExecutionDuration != nil {
+		effective := *originalTmpl
+		if effective.Pool == nil {
+			effective.Pool = defaults.Pool
+		}
+		if !effective.IsPodType() || pool.Pooled(&effective) {
+			filtered := *defaults
+			filtered.RetryStrategy = withoutExecutionBudget(defaults.RetryStrategy)
+			defaults = &filtered
+		}
+	}
+	if err := common.MergeTemplateDefaults(originalTmpl, defaults); err != nil {
+		return err
+	}
+	if rs := originalTmpl.RetryStrategy; rs != nil && rs.MaxExecutionDuration != nil && (!originalTmpl.IsPodType() || pool.Pooled(originalTmpl)) {
+		return fmt.Errorf("retryStrategy.maxExecutionDuration requires a template with its own Pod")
+	}
+	return nil
 }
 
 func (woc *wfOperationCtx) substituteGlobalVariables(ctx context.Context, params common.Parameters) error {
@@ -4651,6 +4706,17 @@ func (woc *wfOperationCtx) substituteGlobalVariables(ctx context.Context, params
 	// To Avoid the stale Global parameter value substitution to templates.
 	// Updated Global parameter values will be substituted in 'executetemplate' for templates.
 	execWfSpec.Templates = nil
+
+	// Like templates, inherited budgets resolve at dispatch. Leave their
+	// expressions in the spec so a manual retry can use new parameters.
+	if rs := execWfSpec.RetryStrategy; rs != nil && rs.MaxExecutionDuration != nil {
+		execWfSpec.RetryStrategy = rs.DeepCopy()
+		execWfSpec.RetryStrategy.MaxExecutionDuration = nil
+	}
+	if d := execWfSpec.TemplateDefaults; d != nil && d.RetryStrategy != nil && d.RetryStrategy.MaxExecutionDuration != nil {
+		execWfSpec.TemplateDefaults = d.DeepCopy()
+		execWfSpec.TemplateDefaults.RetryStrategy.MaxExecutionDuration = nil
+	}
 
 	wfSpec, err := json.Marshal(execWfSpec)
 	if err != nil {

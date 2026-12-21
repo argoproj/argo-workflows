@@ -4791,6 +4791,45 @@ func (m *NodeStatus) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	i -= len(m.RetryMaxExecutionDuration)
+	copy(dAtA[i:], m.RetryMaxExecutionDuration)
+	i = encodeVarintGenerated(dAtA, i, uint64(len(m.RetryMaxExecutionDuration)))
+	i--
+	dAtA[i] = 0x2
+	i--
+	dAtA[i] = 0x9a
+	if len(m.ExecutionContainerNames) > 0 {
+		for iNdEx := len(m.ExecutionContainerNames) - 1; iNdEx >= 0; iNdEx-- {
+			i -= len(m.ExecutionContainerNames[iNdEx])
+			copy(dAtA[i:], m.ExecutionContainerNames[iNdEx])
+			i = encodeVarintGenerated(dAtA, i, uint64(len(m.ExecutionContainerNames[iNdEx])))
+			i--
+			dAtA[i] = 0x2
+			i--
+			dAtA[i] = 0x92
+		}
+	}
+	i -= len(m.ExecutionDuration)
+	copy(dAtA[i:], m.ExecutionDuration)
+	i = encodeVarintGenerated(dAtA, i, uint64(len(m.ExecutionDuration)))
+	i--
+	dAtA[i] = 0x2
+	i--
+	dAtA[i] = 0x8a
+	if m.ExecutionStartedAt != nil {
+		{
+			size, err := m.ExecutionStartedAt.MarshalToSizedBuffer(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = encodeVarintGenerated(dAtA, i, uint64(size))
+		}
+		i--
+		dAtA[i] = 0x2
+		i--
+		dAtA[i] = 0x82
+	}
 	if m.PooledTask != nil {
 		{
 			size, err := m.PooledTask.MarshalToSizedBuffer(dAtA[:i])
@@ -6563,6 +6602,13 @@ func (m *RetryStrategy) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if m.MaxExecutionDuration != nil {
+		i -= len(*m.MaxExecutionDuration)
+		copy(dAtA[i:], *m.MaxExecutionDuration)
+		i = encodeVarintGenerated(dAtA, i, uint64(len(*m.MaxExecutionDuration)))
+		i--
+		dAtA[i] = 0x32
+	}
 	i -= len(m.Expression)
 	copy(dAtA[i:], m.Expression)
 	i = encodeVarintGenerated(dAtA, i, uint64(len(m.Expression)))
@@ -12562,6 +12608,20 @@ func (m *NodeStatus) Size() (n int) {
 		l = m.PooledTask.Size()
 		n += 2 + l + sovGenerated(uint64(l))
 	}
+	if m.ExecutionStartedAt != nil {
+		l = m.ExecutionStartedAt.Size()
+		n += 2 + l + sovGenerated(uint64(l))
+	}
+	l = len(m.ExecutionDuration)
+	n += 2 + l + sovGenerated(uint64(l))
+	if len(m.ExecutionContainerNames) > 0 {
+		for _, s := range m.ExecutionContainerNames {
+			l = len(s)
+			n += 2 + l + sovGenerated(uint64(l))
+		}
+	}
+	l = len(m.RetryMaxExecutionDuration)
+	n += 2 + l + sovGenerated(uint64(l))
 	return n
 }
 
@@ -13154,6 +13214,10 @@ func (m *RetryStrategy) Size() (n int) {
 	}
 	l = len(m.Expression)
 	n += 1 + l + sovGenerated(uint64(l))
+	if m.MaxExecutionDuration != nil {
+		l = len(*m.MaxExecutionDuration)
+		n += 1 + l + sovGenerated(uint64(l))
+	}
 	return n
 }
 
@@ -15888,6 +15952,10 @@ func (this *NodeStatus) String() string {
 		`FailedPodRestarts:` + fmt.Sprintf("%v", this.FailedPodRestarts) + `,`,
 		`RestartingPodUID:` + fmt.Sprintf("%v", this.RestartingPodUID) + `,`,
 		`PooledTask:` + strings.Replace(this.PooledTask.String(), "PooledTaskStatus", "PooledTaskStatus", 1) + `,`,
+		`ExecutionStartedAt:` + strings.Replace(fmt.Sprintf("%v", this.ExecutionStartedAt), "Time", "v11.Time", 1) + `,`,
+		`ExecutionDuration:` + fmt.Sprintf("%v", this.ExecutionDuration) + `,`,
+		`ExecutionContainerNames:` + fmt.Sprintf("%v", this.ExecutionContainerNames) + `,`,
+		`RetryMaxExecutionDuration:` + fmt.Sprintf("%v", this.RetryMaxExecutionDuration) + `,`,
 		`}`,
 	}, "")
 	return s
@@ -16306,6 +16374,7 @@ func (this *RetryStrategy) String() string {
 		`Backoff:` + strings.Replace(this.Backoff.String(), "Backoff", "Backoff", 1) + `,`,
 		`Affinity:` + strings.Replace(this.Affinity.String(), "RetryAffinity", "RetryAffinity", 1) + `,`,
 		`Expression:` + fmt.Sprintf("%v", this.Expression) + `,`,
+		`MaxExecutionDuration:` + valueToStringGenerated(this.MaxExecutionDuration) + `,`,
 		`}`,
 	}, "")
 	return s
@@ -31989,6 +32058,138 @@ func (m *NodeStatus) Unmarshal(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
+		case 32:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ExecutionStartedAt", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenerated
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.ExecutionStartedAt == nil {
+				m.ExecutionStartedAt = &v11.Time{}
+			}
+			if err := m.ExecutionStartedAt.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 33:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ExecutionDuration", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenerated
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ExecutionDuration = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 34:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ExecutionContainerNames", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenerated
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ExecutionContainerNames = append(m.ExecutionContainerNames, string(dAtA[iNdEx:postIndex]))
+			iNdEx = postIndex
+		case 35:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field RetryMaxExecutionDuration", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenerated
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.RetryMaxExecutionDuration = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := skipGenerated(dAtA[iNdEx:])
@@ -37121,6 +37322,39 @@ func (m *RetryStrategy) Unmarshal(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			m.Expression = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 6:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field MaxExecutionDuration", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenerated
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			s := string(dAtA[iNdEx:postIndex])
+			m.MaxExecutionDuration = &s
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex

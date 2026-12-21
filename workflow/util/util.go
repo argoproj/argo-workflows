@@ -1618,6 +1618,7 @@ func resetNode(node wfv1.NodeStatus) wfv1.NodeStatus {
 		node.Phase = wfv1.NodeRunning
 	}
 	node.Message = ""
+	node.RetryMaxExecutionDuration = ""
 	node.StartedAt = metav1.Time{Time: time.Now().UTC()}
 	node.FinishedAt = metav1.Time{}
 	return node

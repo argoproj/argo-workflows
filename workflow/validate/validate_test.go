@@ -3445,6 +3445,94 @@ func TestPodResourcesValidation(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestMaxExecutionDurationValidation(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := pooledWorkflow(nil)
+	check := func() error { return Workflow(ctx, wftmplGetter, cwftmplGetter, wf, nil, Opts{}) }
+	steps, pod := &wf.Spec.Templates[0], &wf.Spec.Templates[1]
+	budget := &wfv1.RetryStrategy{MaxExecutionDuration: new("1m")}
+	steps.RetryStrategy = budget
+	require.ErrorContains(t, check(), "Steps template doesn't support retryStrategy.maxExecutionDuration")
+	steps.RetryStrategy = nil
+	pod.RetryStrategy = budget
+	require.ErrorContains(t, check(), "maxExecutionDuration can't be set on a pooled template")
+	pod.Pool = nil
+	wf.Spec.TemplateDefaults = &wfv1.Template{Pool: &wfv1.Pool{}}
+	require.ErrorContains(t, check(), "maxExecutionDuration can't be set on a pooled template")
+	wf.Spec.TemplateDefaults = nil
+
+	for _, value := range []string{
+		"", "0", "-1s", "bad", "{{ retries }}s", "{{lastRetry.duration}}", "{{=asInt(retries) + 1}}s", "{{=lastRetry.status == 'Error' ? '1m' : '2m'}}",
+		"{{=tasks.name == 'x' ? asInt(retries) + 1 : 30}}s", "{{=steps.name == 'x' ? lastRetry.duration : 30}}s",
+		"{{pod.name}}", "{{node.taskName}}", "{{=len(pod.name)}}s", "{{=len(node['taskName'])}}s",
+	} {
+		budget.MaxExecutionDuration = &value
+		require.ErrorContains(t, check(), "retryStrategy.maxExecutionDuration", value)
+	}
+	wf.Spec.Arguments.Parameters = []wfv1.Parameter{{Name: "retries", Value: wfv1.AnyStringPtr("30")}}
+	for _, value := range []string{
+		"1m", "30", "{{workflow.parameters.retries}}s", "{{=asInt(workflow.parameters.retries)}}s",
+		"{{=steps.name == 'pod.name' ? asInt(workflow.parameters.retries) : len(node.name)}}s",
+	} {
+		budget.MaxExecutionDuration = &value
+		require.NoError(t, check(), value)
+	}
+
+	pod.RetryStrategy = nil
+	budget.MaxExecutionDuration = new("0s")
+	wf.Spec.RetryStrategy = budget
+	require.ErrorContains(t, check(), "spec.retryStrategy.maxExecutionDuration")
+	budget.MaxExecutionDuration = new("{{=tasks.name == 'x' ? asInt(retries) + 1 : 30}}s")
+	require.ErrorContains(t, check(), "spec.retryStrategy.maxExecutionDuration: cannot reference retries")
+	wf.Spec.RetryStrategy = nil
+	wf.Spec.TemplateDefaults = &wfv1.Template{RetryStrategy: budget}
+	require.ErrorContains(t, check(), "spec.templateDefaults.retryStrategy.maxExecutionDuration: cannot reference retries")
+	budget.MaxExecutionDuration = new("0s")
+	require.ErrorContains(t, check(), "spec.templateDefaults.retryStrategy.maxExecutionDuration")
+	budget.MaxExecutionDuration = new("10s")
+	pod.Pool = &wfv1.Pool{}
+	require.NoError(t, check())
+}
+
+func TestInheritedMaxExecutionDurationVariables(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	for _, source := range []string{"workflow", "templateDefaults"} {
+		t.Run(source, func(t *testing.T) {
+			wf := pooledWorkflow(nil)
+			pod := &wf.Spec.Templates[1]
+			budget := &wfv1.RetryStrategy{MaxExecutionDuration: new("{{workflow.parameters.typo}}")}
+			if source == "workflow" {
+				wf.Spec.RetryStrategy = budget
+			} else {
+				wf.Spec.TemplateDefaults = &wfv1.Template{RetryStrategy: budget}
+			}
+			check := func(opts Opts) error { return Workflow(ctx, wftmplGetter, cwftmplGetter, wf, nil, opts) }
+			require.NoError(t, check(Opts{})) // Steps, DAG and pooled tasks ignore the budget.
+			wf.Spec.Templates[0].Steps = nil
+			wf.Spec.Templates[0].DAG = &wfv1.DAGTemplate{Tasks: []wfv1.DAGTask{{Name: "run", Template: pod.Name}}}
+			require.NoError(t, check(Opts{}))
+			pod.Pool = nil
+			const unresolved = "failed to resolve {{workflow.parameters.typo}}"
+			require.ErrorContains(t, check(Opts{Lint: true}), unresolved)
+			require.ErrorContains(t, check(Opts{Submit: true}), unresolved)
+			require.NoError(t, check(Opts{WorkflowTemplateValidation: true}))
+
+			pod.RetryStrategy = &wfv1.RetryStrategy{MaxExecutionDuration: new("10s")}
+			require.NoError(t, check(Opts{}))
+			pod.RetryStrategy.MaxExecutionDuration = nil
+			if source == "workflow" {
+				require.NoError(t, check(Opts{}))
+			} else {
+				require.ErrorContains(t, check(Opts{}), unresolved)
+			}
+			pod.RetryStrategy = nil
+			pod.Inputs.Parameters = []wfv1.Parameter{{Name: "budget", Default: wfv1.AnyStringPtr("10s")}}
+			budget.MaxExecutionDuration = new("{{inputs.parameters.budget}}")
+			require.NoError(t, check(Opts{}))
+		})
+	}
+}
+
 var resourceClaimsValid = `
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow

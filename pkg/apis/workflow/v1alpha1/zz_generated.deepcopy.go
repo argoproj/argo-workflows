@@ -2244,6 +2244,15 @@ func (in *NodeStatus) DeepCopyInto(out *NodeStatus) {
 		*out = new(PooledTaskStatus)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.ExecutionStartedAt != nil {
+		in, out := &in.ExecutionStartedAt, &out.ExecutionStartedAt
+		*out = (*in).DeepCopy()
+	}
+	if in.ExecutionContainerNames != nil {
+		in, out := &in.ExecutionContainerNames, &out.ExecutionContainerNames
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	return
 }
 
@@ -2993,6 +3002,11 @@ func (in *RetryStrategy) DeepCopyInto(out *RetryStrategy) {
 		in, out := &in.Affinity, &out.Affinity
 		*out = new(RetryAffinity)
 		(*in).DeepCopyInto(*out)
+	}
+	if in.MaxExecutionDuration != nil {
+		in, out := &in.MaxExecutionDuration, &out.MaxExecutionDuration
+		*out = new(string)
+		**out = **in
 	}
 	return
 }

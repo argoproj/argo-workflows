@@ -82,6 +82,22 @@ spec:
       args: ["import random; import sys; exit_code = random.choice(range(0, 5)); sys.exit(exit_code)"]
 ```
 
+## Limit total execution time
+
+Set [`retryStrategy.maxExecutionDuration`](https://raw.githubusercontent.com/argoproj/argo-workflows/main/examples/retry-max-execution-duration.yaml) to a positive duration such as `5m` or a whole number of seconds such as `"300"`.
+Argo resolves parameters once before the first attempt, so you cannot use `retries` or `lastRetry`.
+Only templates that run in their own pod support this field.
+Steps, DAGs and pooled tasks ignore an inherited execution budget but keep other retry settings.
+Without a retry limit, a parent template can retry its children with a fresh budget each time.
+
+For each failed or errored attempt, Argo counts the time from when the first main container starts until the last one finishes.
+If Argo observes a start but no finish, it counts the time until it observes the attempt end.
+Attempts that never start, time spent running init containers and waits between retries do not count.
+In init-less pods, Argo counts the time the main container waits for setup, even if your application never starts.
+When the total reaches the limit, Argo skips further retries without interrupting a running attempt.
+Container timestamps have second precision, so attempts that start and finish in the same second can count as zero.
+Set `limit` to cap the number of retries or `backoff.maxDuration` to bound the overall retry window.
+
 ## Conditional retries
 
 You can also use `expression` to control retries.

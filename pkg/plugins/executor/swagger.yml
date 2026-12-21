@@ -4242,6 +4242,13 @@ definitions:
                 type: string
             limit:
                 $ref: '#/definitions/IntOrString'
+            maxExecutionDuration:
+                description: |-
+                    MaxExecutionDuration limits cumulative main-container execution time across failed or errored Pod attempts.
+                    Argo checks this positive duration before retrying. It excludes scheduling, init containers and backoff
+                    and never stops a running attempt. A number without a unit means seconds.
+                    In init-less Pods, time the main container spends waiting for setup counts.
+                type: string
             retryPolicy:
                 $ref: '#/definitions/RetryPolicy'
         type: object

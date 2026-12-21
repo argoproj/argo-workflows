@@ -3691,6 +3691,7 @@ In order to prevent running steps on the same host, it uses "kubernetes.io/hostn
 | backoff | [Backoff](#backoff)| `Backoff` |  | |  |  |
 | expression | string| `string` |  | | Expression is a condition expression for when a node will be retried. If it evaluates to false, the node will not</br>be retried and the retry strategy will be ignored |  |
 | limit | [IntOrString](#int-or-string)| `IntOrString` |  | |  |  |
+| maxExecutionDuration | string| `string` |  | | MaxExecutionDuration limits cumulative main-container execution time across failed or errored Pod attempts.</br>Argo checks this positive duration before retrying. It excludes scheduling, init containers and backoff</br>and never stops a running attempt. A number without a unit means seconds.</br>In init-less Pods, time the main container spends waiting for setup counts. |  |
 | retryPolicy | [RetryPolicy](#retry-policy)| `RetryPolicy` |  | |  |  |
 
 

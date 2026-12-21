@@ -1219,6 +1219,19 @@ message NodeStatus {
   // runs on a pool's worker pod instead of its own pod. Nil for other nodes.
   // +optional
   optional PooledTaskStatus pooledTask = 31;
+
+  // ExecutionStartedAt records the earliest observed main-container start while measuring a retry attempt.
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Time executionStartedAt = 32;
+
+  // ExecutionDuration is the elapsed time from the first main-container start to the last main-container finish.
+  optional string executionDuration = 33;
+
+  // ExecutionContainerNames identifies the main containers while measuring a retry attempt.
+  // +listType=atomic
+  repeated string executionContainerNames = 34;
+
+  // RetryMaxExecutionDuration is the execution budget resolved when this retry sequence began.
+  optional string retryMaxExecutionDuration = 35;
 }
 
 // NodeSynchronizationStatus stores the status of a node
@@ -1747,6 +1760,12 @@ message RetryStrategy {
   // Expression is a condition expression for when a node will be retried. If it evaluates to false, the node will not
   // be retried and the retry strategy will be ignored
   optional string expression = 5;
+
+  // MaxExecutionDuration limits cumulative main-container execution time across failed or errored Pod attempts.
+  // Argo checks this positive duration before retrying. It excludes scheduling, init containers and backoff
+  // and never stops a running attempt. A number without a unit means seconds.
+  // In init-less Pods, time the main container spends waiting for setup counts.
+  optional string maxExecutionDuration = 6;
 }
 
 // S3Artifact is the location of an S3 artifact
