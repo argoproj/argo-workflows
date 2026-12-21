@@ -36,6 +36,8 @@ The allow-listed fields are:
 
 All other fields on the submitted `Workflow` spec must be defined on the referenced `WorkflowTemplate` instead.
 
+A parameter in `arguments.parameters` may only use `valueFrom.configMapKeyRef` if it names the same ConfigMap and key that the `WorkflowTemplate` or the workflow defaults give that parameter. Any other `valueFrom.configMapKeyRef` puts the `Workflow` in `Error`. Overriding a parameter with a plain `value` is still allowed.
+
 ### Extending the Allow-List
 
 You can add fields to the allow-list with the `WORKFLOW_USER_OVERRIDE_ALLOWLIST` [environment variable](environment-variables.md) on the Controller.
