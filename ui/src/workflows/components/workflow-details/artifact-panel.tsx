@@ -2,16 +2,38 @@ import * as React from 'react';
 import {useEffect, useState} from 'react';
 
 import {artifactKey, artifactURN} from '../../../shared/artifacts';
+import {apiUrl} from '../../../shared/base';
 import ErrorBoundary from '../../../shared/components/error-boundary';
 import {ErrorNotice} from '../../../shared/components/error-notice';
 import {FirstTimeUserPanel} from '../../../shared/components/first-time-user-panel';
 import {GiveFeedbackLink} from '../../../shared/components/give-feedback-link';
 import {LinkButton} from '../../../shared/components/link-button';
+import {Loading} from '../../../shared/components/loading';
 import {SuspenseMonacoEditor} from '../../../shared/components/suspense-monaco-editor';
 import {Artifact, ArtifactRepository, execSpec, Workflow} from '../../../shared/models';
 import {services} from '../../../shared/services';
 import requests from '../../../shared/services/requests';
 import {useCollectEvent} from '../../../shared/use-collect-event';
+
+const MarkdownArtifact = React.lazy(() => import('./markdown-artifact'));
+
+function isArtifactDirectoryResponse(responseURL: string, textPath: string, text?: string): boolean {
+    const body = text?.trimStart() ?? '';
+    if (body.toLowerCase().startsWith('<html') && body.includes('<ul>')) {
+        return true;
+    }
+    if (!responseURL) {
+        return false;
+    }
+    let pathname: string;
+    try {
+        pathname = new URL(responseURL, window.location.href).pathname;
+    } catch {
+        pathname = responseURL;
+    }
+    const candidates = [`/${textPath}/`, `/${textPath}/index.html`, `${apiUrl(textPath)}/`, `${apiUrl(textPath)}/index.html`];
+    return candidates.some(suffix => pathname.endsWith(suffix) || responseURL.endsWith(suffix));
+}
 
 export function ArtifactPanel({
     workflow,
@@ -34,24 +56,39 @@ export function ArtifactPanel({
     const ext = filename.split('.').pop();
 
     const [show, setShow] = useState(false);
-    const [error, setError] = useState<Error>();
-    const [object, setObject] = useState<any>();
+    const [preview, setPreview] = useState<{path: string; text?: string; directory?: boolean; error?: Error}>();
 
     const tgz = !input && !artifact.archive?.none; // the key can be wrong about the file type
-    const supported = !tgz && (isDir || ['gif', 'jpg', 'jpeg', 'json', 'html', 'png', 'txt'].includes(ext));
-    useEffect(() => setShow(supported), [downloadUrl, ext]);
+    const markdown = /\.(md|markdown)$/i.test(artifact.http ? key.split(/[?#]/, 1)[0] : filename);
+    const supported = !tgz && (markdown || isDir || ['gif', 'jpg', 'jpeg', 'json', 'html', 'png', 'txt'].includes(ext));
+    useEffect(() => setShow(supported), [downloadUrl, supported]);
 
+    const textPath =
+        !artifact.deleted && !tgz && (ext === 'json' || markdown) ? services.workflows.artifactPath(workflow, artifact.nodeId, artifact.name, archived, input) : undefined;
     useEffect(() => {
-        setObject(null);
-        setError(null);
-        if (ext === 'json') {
-            requests
-                .get(services.workflows.artifactPath(workflow, artifact.nodeId, artifact.name, archived, input))
-                .then(r => r.text)
-                .then(setObject)
-                .catch(setError);
+        setPreview(undefined);
+        if (!textPath) {
+            return;
         }
-    }, [downloadUrl]);
+        const request = requests.get(textPath).responseType('text');
+        let active = true;
+        request.then(
+            response => {
+                // The artifact server redirects directories to a listing or an index page, even if the key looks like a file.
+                const url = response.xhr?.responseURL || '';
+                const directory = isArtifactDirectoryResponse(url, textPath, response.text);
+                if (active) {
+                    setPreview({path: textPath, text: response.text, directory});
+                }
+            },
+            error => active && setPreview({path: textPath, error})
+        );
+        return () => {
+            active = false;
+            request.abort();
+        };
+    }, [textPath]);
+    const current = preview?.path === textPath ? preview : undefined;
     useCollectEvent('openedArtifactPanel');
 
     const spec = execSpec(workflow);
@@ -77,14 +114,25 @@ export function ArtifactPanel({
                         <p>
                             <small>{urn}</small>
                         </p>
-                        {error && <ErrorNotice error={error} />}
                         {artifact.deleted ? (
                             <p>Artifact has been deleted.</p>
+                        ) : tgz ? (
+                            <p>Artifact cannot be shown because it is a tgz.</p>
+                        ) : current?.error ? (
+                            <ErrorNotice error={current.error} />
                         ) : show ? (
                             <ViewBox>
-                                {object ? (
+                                {!textPath || current?.directory ? (
+                                    <iframe src={downloadUrl} style={{width: '100%', height: '500px', border: 'none'}} />
+                                ) : !current ? (
+                                    <Loading />
+                                ) : markdown ? (
+                                    <React.Suspense fallback={<Loading />}>
+                                        <MarkdownArtifact text={current.text} />
+                                    </React.Suspense>
+                                ) : (
                                     <SuspenseMonacoEditor
-                                        value={object}
+                                        value={current.text}
                                         language='json'
                                         height='500px'
                                         options={{
@@ -97,12 +145,8 @@ export function ArtifactPanel({
                                             }
                                         }}
                                     />
-                                ) : (
-                                    <iframe src={downloadUrl} style={{width: '100%', height: '500px', border: 'none'}} />
                                 )}
                             </ViewBox>
-                        ) : tgz ? (
-                            <p>Artifact cannot be shown because it is a tgz.</p>
                         ) : (
                             <p>
                                 Unknown extension &quot;{ext}&quot;, <a onClick={() => setShow(true)}>show anyway</a>.

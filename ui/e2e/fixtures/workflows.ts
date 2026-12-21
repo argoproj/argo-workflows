@@ -103,6 +103,23 @@ export function withLabels(resource: TestResource, labels: Record<string, string
     return {...resource, metadata: {...resource.metadata, labels: {...resource.metadata.labels, ...labels}}};
 }
 
+export function markdownWorkflow(markdown: string, childFile?: string): TestResource {
+    const path = '/tmp/report.md';
+    return {
+        ...base('e2e-markdown-'),
+        spec: {
+            entrypoint: 'main',
+            templates: [
+                {
+                    name: 'main',
+                    container: {image: ARGOSAY, args: ['echo', markdown, childFile ? `${path}/${childFile}` : path]},
+                    outputs: {artifacts: [{name: 'report', path, archive: {none: {}}, s3: {key: '{{workflow.uid}}/report.md'}}]}
+                }
+            ]
+        }
+    };
+}
+
 /** The node name, and its intermediate parameter, of `approvalWorkflow`'s suspend step. */
 export const APPROVAL_NODE = 'approve';
 export const APPROVAL_PARAMETER = 'message';
