@@ -3151,12 +3151,10 @@ func (s *ArgoServerSuite) TestDatabaseCredentialRotation() {
 	}
 	// Open connections outlive a rotation, so close them to force new logins.
 	closeOtherConnections := func() {
-		rows, queryErr := admin.SQL().Query(otherConnections)
-		s.Require().NoError(queryErr)
 		var connections []struct {
 			ID int64 `db:"id"`
 		}
-		s.Require().NoError(admin.SQL().NewIterator(rows).All(&connections))
+		s.Require().NoError(admin.SQL().Iterator(otherConnections).All(&connections))
 		for _, connection := range connections {
 			// It may have closed by itself in the meantime.
 			_, _ = admin.SQL().Exec(fmt.Sprintf(terminate, connection.ID))
