@@ -49,7 +49,7 @@ func (cwti *informerImpl) Run(ctx context.Context) {
 	go cwti.informer.Informer().RunWithContext(ctx)
 
 	// Returns early, with the cache unsynced, if ctx is done first.
-	cache.WaitForCacheSync(ctx.Done(), cwti.informer.Informer().HasSynced)
+	cache.WaitFor(ctx, "cluster workflow template cache", cwti.informer.Informer().HasSyncedChecker())
 }
 
 // if namespace contains empty string Lister will use the namespace provided during initialization

@@ -48,7 +48,7 @@ func (wti *Informer) Run(ctx context.Context) {
 	go wti.informer.Informer().RunWithContext(ctx)
 
 	// Returns early, with the cache unsynced, if ctx is done first.
-	cache.WaitForCacheSync(ctx.Done(), wti.informer.Informer().HasSynced)
+	cache.WaitFor(ctx, "workflow template cache", wti.informer.Informer().HasSyncedChecker())
 }
 
 // Getter returns a WorkflowTemplateNamespacedGetter. If namespace is empty, the Lister will use the namespace provided during initialization.
