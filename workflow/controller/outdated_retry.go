@@ -9,8 +9,8 @@ import (
 
 // outdatedRetries remembers the wfQueue keys ("namespace/name") whose reconcile
 // was skipped because the workflow informer had not yet seen the controller's
-// last write, so that once it catches up they run again after the workflow's
-// duty-cycled completion delay instead of after DEFAULT_REQUEUE_TIME. The next
+// last write, so that once it catches up they request a reconcile through
+// enqueueAfterCompletionDelay instead of waiting for DEFAULT_REQUEUE_TIME. The next
 // dequeue of a key clears its record, so a record does not outlive a deleted
 // workflow. Keys are only marked with COMPLETED_REQUEUE_TIME_MS set, so with it
 // unset the set stays empty.
@@ -36,7 +36,7 @@ func (c *outdatedRetries) isSkipped(key string) bool {
 }
 
 // clearSkipped unmarks a key and reports whether it was marked, so that only one
-// caller re-enqueues it.
+// caller requests its retry.
 func (c *outdatedRetries) clearSkipped(key string) bool {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -62,11 +62,11 @@ func (wfc *WorkflowController) skipOutdated(ctx context.Context, key string) {
 	}
 }
 
-// retryOutdated re-enqueues a key after the workflow's duty-cycled completion
-// delay if the key was skipped as outdated and wf is no longer outdated. Returns
-// true if it re-enqueued the key. It checks the mark before isOutdated, so
-// informer updates for unmarked keys do not compare resource versions. The retry
-// replaces the rate-limited one queued at the skip, because the queue keeps the
+// retryOutdated requests a reconcile through enqueueAfterCompletionDelay if the
+// key was skipped as outdated and wf is no longer outdated. Returns true if it
+// requested one. It checks the mark before isOutdated, so informer updates for
+// unmarked keys do not compare resource versions. The rate-limited retry queued at
+// the skip still runs the key if it comes first, because the queue keeps the
 // earlier of the two times for a key.
 func (wfc *WorkflowController) retryOutdated(ctx context.Context, key string, wf metav1.Object) bool {
 	if !wfc.outdatedRetries.isSkipped(key) {
@@ -82,8 +82,9 @@ func (wfc *WorkflowController) retryOutdated(ctx context.Context, key string, wf
 	return true
 }
 
-// enqueueWorkflowUpdate enqueues a workflow the informer has just updated,
-// retrying a skipped reconcile if there is one and rate-limited otherwise.
+// enqueueWorkflowUpdate handles a workflow the informer has just updated: it
+// requests the retry of a skipped reconcile if there is one, and otherwise enqueues
+// the key rate-limited.
 func (wfc *WorkflowController) enqueueWorkflowUpdate(ctx context.Context, key string, wf metav1.Object) {
 	if !wfc.retryOutdated(ctx, key, wf) {
 		wfc.wfQueue.AddRateLimited(key)

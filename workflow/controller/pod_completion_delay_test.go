@@ -86,10 +86,7 @@ func assertEnqueuedAfter(t *testing.T, controller *WorkflowController, exporter 
 	if completion {
 		assertCompletionDelayRecorded(t, exporter, requeueTriggerCompletion, want)
 	} else {
-		ctx := logging.TestContext(t.Context())
-		attrs := completionDelayAttributes(requeueTriggerCompletion)
-		_, err := exporter.GetFloat64HistogramData(ctx, telemetry.InstrumentWorkflowCompletionRequeueDelay.Name(), &attrs)
-		require.Error(t, err, "routine and disabled enqueues do not record a completion delay")
+		assertNoCompletionDelayRecorded(t, exporter, requeueTriggerCompletion)
 	}
 	assertReadyAfter(t, controller.wfQueue, want)
 }
@@ -104,13 +101,31 @@ func completionDelayAttributes(trigger string) attribute.Set {
 // exactly one delay, of want, for trigger, with no other attribute.
 func assertCompletionDelayRecorded(t *testing.T, exporter *telemetry.TestMetricsExporter, trigger string, want time.Duration) {
 	t.Helper()
+	assert.InDelta(t, want.Seconds(), assertCompletionDelaysRecorded(t, exporter, trigger, 1), 0.000001)
+}
+
+// assertCompletionDelaysRecorded checks that the completion-delay metric recorded
+// count delays for trigger, with no other attribute, and returns their sum in
+// seconds.
+func assertCompletionDelaysRecorded(t *testing.T, exporter *telemetry.TestMetricsExporter, trigger string, count uint64) float64 {
+	t.Helper()
 	ctx := logging.TestContext(t.Context())
 	attrs := completionDelayAttributes(trigger)
 	data, err := exporter.GetFloat64HistogramData(ctx, telemetry.InstrumentWorkflowCompletionRequeueDelay.Name(), &attrs)
 	require.NoError(t, err)
-	assert.Equal(t, uint64(1), data.Count)
-	assert.InDelta(t, want.Seconds(), data.Sum, 0.000001)
+	assert.Equal(t, count, data.Count)
 	assert.Equal(t, 1, data.Attributes.Len())
+	return data.Sum
+}
+
+// assertNoCompletionDelayRecorded checks that the completion-delay metric recorded
+// nothing for trigger.
+func assertNoCompletionDelayRecorded(t *testing.T, exporter *telemetry.TestMetricsExporter, trigger string) {
+	t.Helper()
+	ctx := logging.TestContext(t.Context())
+	attrs := completionDelayAttributes(trigger)
+	_, err := exporter.GetFloat64HistogramData(ctx, telemetry.InstrumentWorkflowCompletionRequeueDelay.Name(), &attrs)
+	require.Error(t, err, "no %s delay is recorded", trigger)
 }
 
 // assertReadyAfter checks that one key becomes ready in the queue exactly want

@@ -234,12 +234,13 @@ type WorkflowController struct {
 	lastUnreconciledWorkflows map[string]*wfv1.Workflow
 
 	lastWrittenVersions lastWrittenVersions
-	// Protected by lastWrittenVersions.mutex so completion/deletion cannot race
-	// with a finishing operation and resurrect its timing record.
+	// reconcileTimings holds each workflow's reconcile measurement, and its running
+	// and requeue marks. Protected by lastWrittenVersions.mutex so completion/deletion
+	// cannot race with a finishing operation and resurrect the measurement.
 	reconcileTimings map[types.UID]workflowReconcileTiming
 	// outdatedRetries remembers reconciles that were skipped because the workflow
-	// informer had not yet seen the controller's last write, so they run again
-	// after the duty-cycled completion delay once it catches up.
+	// informer had not yet seen the controller's last write, so that each requests
+	// another reconcile once it catches up.
 	outdatedRetries outdatedRetries
 }
 
@@ -1119,6 +1120,8 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 		logger.WithField("key", key).Warn(ctx, "Index is not an unstructured")
 		return true
 	}
+	wfc.beginWorkflowReconcile(un.GetUID())
+	defer wfc.endWorkflowReconcile(ctx, key, un.GetUID())
 
 	if outdated, completed := wfc.isOutdated(ctx, un); outdated {
 		if completed {
@@ -1463,7 +1466,8 @@ func (wfc *WorkflowController) expireCompletedVersions() {
 	// Active workflows resync every 20 minutes; discard idle stragglers without
 	// removing the resource-version guard that is still needed for correctness.
 	for uid, timing := range wfc.reconcileTimings {
-		if now.Sub(timing.lastEnd) > 2*workflowResyncPeriod {
+		// A running workflow's record holds the requeue endWorkflowReconcile makes.
+		if !timing.running && now.Sub(timing.lastEnd) > 2*workflowResyncPeriod {
 			delete(wfc.reconcileTimings, uid)
 		}
 	}
