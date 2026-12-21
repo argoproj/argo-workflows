@@ -36,7 +36,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     page: async ({page}, use) => {
         const errors: Error[] = [];
         page.on('pageerror', err => errors.push(err));
-        const collectCoverage = trackCoverage(page);
+        const collectCoverage = await trackCoverage(page);
         await use(page);
         await collectCoverage();
         if (errors.length > 0) {

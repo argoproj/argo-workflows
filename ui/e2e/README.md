@@ -130,9 +130,10 @@ uploads it to Codecov under the `ui-e2e` flag.
 
 The dev server adds Istanbul coverage counters to the app's TypeScript when it
 runs with `ARGO_UI_COVERAGE=true` (`e2e/instrument-loader.js`, before
-esbuild). With `E2E_UI_COVERAGE_DIR` set, the `page` fixture collects the
-counters before each `page.goto` and `page.reload`, since a full page load
-starts them again, and at the end of each test. Each worker writes its merged
+esbuild). A full page load starts the counters again, so with
+`E2E_UI_COVERAGE_DIR` set, each page adds its counters to `sessionStorage` as
+it unloads, and the `page` fixture collects those and the last page's at the
+end of each test. Each worker writes its merged
 coverage to that directory, and `global-teardown.ts` turns it into
 `lcov.info`. `global-setup.ts` first removes an earlier run's files from it. To measure it locally:
 
@@ -141,11 +142,8 @@ ARGO_UI_COVERAGE=true make start AUTH_MODE=client   # Tilt's dev server inherits
 E2E_UI_COVERAGE_DIR=$PWD/ui/e2e-coverage yarn --cwd ui e2e
 ```
 
-What it doesn't cover:
-
-- the production bundle: the counters are only in the dev server's build;
-- pages the app reloads itself, for example after logging in or out, which
-  lose the coverage collected since the last load.
+It doesn't cover the production bundle: the counters are only in the dev
+server's build.
 
 Its line counting is close to, but not the same as, the Jest coverage under the
 `ui` flag. Jest compiles the TypeScript to CommonJS first, so it counts
