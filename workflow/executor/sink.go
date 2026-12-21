@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -145,28 +146,98 @@ func (s *taskResultSink) Fail(_ context.Context, err error) {
 	s.writeTerminate(err.Error())
 }
 
-// firstFailure records a task's first failure in its result, and ignores
-// the rest, as a pool pod's worker's sinks do.
-type firstFailure struct {
-	// mu guards failed: the deadline and progress goroutines report
-	// alongside the task's own flow.
+// mergedResult is the result of a task whose sink writes it once, when the
+// task is over: a pool pod's worker's (PooledSink) and an actor's
+// executor's (ActorSink). Everything reported is merged into it, and the
+// task's first failure decides its phase.
+type mergedResult struct {
+	// mu guards result and failed: the deadline and progress goroutines
+	// report alongside the task's own flow.
 	mu     sync.Mutex
+	result wfv1.NodeResult
 	failed bool
 }
 
-// record reports err through report as the task's failure, with phase,
-// unless a failure was recorded already.
-func (f *firstFailure) record(ctx context.Context, report func(context.Context, wfv1.NodeResult) error, phase wfv1.NodePhase, err error) {
-	f.mu.Lock()
-	first := !f.failed
-	f.failed = true
-	f.mu.Unlock()
+// Start does nothing: the result was created before the task was handed
+// out.
+func (m *mergedResult) Start(context.Context) error { return nil }
+
+// Report merges r into the result, as a pod's sink merges it into its own.
+func (m *mergedResult) Report(_ context.Context, r wfv1.NodeResult) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	merged, err := mergeResults(m.result, r)
+	if err != nil {
+		return err
+	}
+	m.result = *merged
+	return nil
+}
+
+// Send merges r into the result, as Report does: it is written once, when
+// the task is over.
+func (m *mergedResult) Send(ctx context.Context, r wfv1.NodeResult) error {
+	return m.Report(ctx, r)
+}
+
+// Fail records the task's first failure, and ignores the rest. A failure of
+// the task's own, such as its command exiting non-zero, makes it Failed;
+// any other, the executor's, makes it Error, as a pod's init, wait or
+// supervisor container failing does.
+func (m *mergedResult) Fail(ctx context.Context, err error) {
+	m.mu.Lock()
+	first := !m.failed
+	m.failed = true
+	m.mu.Unlock()
 	if !first {
 		return
 	}
-	if reportErr := report(ctx, wfv1.NodeResult{Phase: phase, Message: err.Error()}); reportErr != nil {
+	if reportErr := m.Report(ctx, wfv1.NodeResult{Phase: poolTaskFailurePhase(err), Message: err.Error()}); reportErr != nil {
 		logging.RequireLoggerFromContext(ctx).WithError(reportErr).Error(ctx, "failed to record task failure")
 	}
+}
+
+// final is the result to write: a task that reported no failure succeeded.
+func (m *mergedResult) final() wfv1.NodeResult {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	result := *m.result.DeepCopy()
+	if result.Phase == "" {
+		result.Phase = wfv1.NodeSucceeded
+	}
+	return result
+}
+
+// maxKeptMessageBytes bounds what UnreportableResult keeps of a result's
+// message.
+const maxKeptMessageBytes = 512
+
+// UnreportableResult is the short result that completes a task in place of
+// result, which can never be written: it is too large or invalid. It is
+// Error, with reason as its message, and has none of result's outputs, only
+// its progress.
+//
+// keepOwnEnd also keeps how the task itself ended: Failed if it failed, the
+// start of its message, before reason, and its exit code. An actor's task
+// keeps it. A pool's doesn't: it is always Error, whatever its command did.
+func UnreportableResult(result wfv1.NodeResult, reason string, keepOwnEnd bool) wfv1.NodeResult {
+	short := wfv1.NodeResult{Phase: wfv1.NodeError, Message: reason, Progress: result.Progress}
+	if !keepOwnEnd {
+		return short
+	}
+	if result.Phase == wfv1.NodeFailed {
+		short.Phase = wfv1.NodeFailed
+	}
+	if kept := result.Message; kept != "" {
+		if len(kept) > maxKeptMessageBytes {
+			kept = strings.ToValidUTF8(kept[:maxKeptMessageBytes], "") + "..."
+		}
+		short.Message = kept + "; " + reason
+	}
+	if result.Outputs != nil && result.Outputs.ExitCode != nil {
+		short.Outputs = &wfv1.Outputs{ExitCode: result.Outputs.ExitCode}
+	}
+	return short
 }
 
 // Finalize writes the reported result together with the completed label,

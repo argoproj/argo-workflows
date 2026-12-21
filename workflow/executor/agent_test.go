@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 	k8stesting "k8s.io/client-go/testing"
@@ -49,7 +50,9 @@ func TestAgent(t *testing.T) {
 			"requeue": pluginTemplate("requeue"),
 			"panic":   pluginTemplate("panic"),
 			"dag":     {DAG: &v1alpha1.DAGTemplate{}},
-		}},
+			// An actor step: its actor runs it, not the agent.
+			"actor": {Container: &apiv1.Container{Image: "my-image"}},
+		}, ActorDispatch: map[string]v1alpha1.ActorTask{"actor": {ActorName: "my-actor"}}},
 	}
 	wfClient := argofake.NewClientset(taskSet)
 	watcher := watch.NewFake()
@@ -89,6 +92,7 @@ func TestAgent(t *testing.T) {
 	assert.Equal(t, v1alpha1.NodeError, nodes["dag"].Phase)
 	assert.Contains(t, nodes["dag"].Message, "error processing task: agent cannot execute: unknown task type")
 	assert.Equal(t, map[string]int{"succeed": 1, "requeue": 2, "panic": 1}, plugin.callCounts())
+	assert.NotContains(t, nodes, "actor", "the agent must leave an actor step to its actor")
 
 	completed := taskSet.DeepCopy()
 	completed.Labels = map[string]string{common.LabelKeyCompleted: "true"}
@@ -98,6 +102,23 @@ func TestAgent(t *testing.T) {
 		require.NoError(t, err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("the agent did not stop when the workflow completed")
+	}
+}
+
+// TestAgentRefusesActorStepWithoutDispatch checks that an actor step whose
+// actorDispatch entry the WorkflowTaskSet's CRD dropped fails with what to
+// do about it: without the entry it looks like a task of the agent's.
+func TestAgentRefusesActorStepWithoutDispatch(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	for name, tmpl := range map[string]v1alpha1.Template{
+		"container": {Container: &apiv1.Container{Image: "my-image"}},
+		"script":    {Script: &v1alpha1.ScriptTemplate{Source: "true"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := (&WorkflowExecutor{}).processTask(ctx, tmpl)
+			require.ErrorContains(t, err, "the WorkflowTaskSet CRD is out of date")
+			assert.ErrorContains(t, err, "spec.actorDispatch")
+		})
 	}
 }
 

@@ -616,15 +616,15 @@ func TestPooledSinkCompletesAnUnreportableResultAsError(t *testing.T) {
 				}
 				return nil
 			})
-			out := "out"
-			require.NoError(t, sink.Report(ctx, wfv1.NodeResult{Outputs: &wfv1.Outputs{Result: &out}}))
+			out, exitCode := "out", "3"
+			require.NoError(t, sink.Report(ctx, wfv1.NodeResult{Phase: wfv1.NodeFailed, Message: "exit code 3", Outputs: &wfv1.Outputs{Result: &out, ExitCode: &exitCode}}))
 
 			require.NoError(t, sink.Finalize(ctx))
 
 			r, ok := result(t, f, "node-1")
 			require.True(t, ok)
 			assert.Equal(t, wfv1.NodeError, r.Phase)
-			assert.Contains(t, r.Message, "failed to report the task's result")
+			assert.Equal(t, "failed to report the task's result: completing argo/node-1: "+refusal.Error(), r.Message)
 			assert.Nil(t, r.Outputs, "nothing is truncated")
 			assert.Equal(t, "true", r.Labels[common.LabelKeyReportOutputsCompleted])
 		})

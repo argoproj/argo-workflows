@@ -189,3 +189,47 @@ func TestTaskResultSink_RejectedResult(t *testing.T) {
 	assert.Empty(t, r.Phase)
 	assert.Nil(t, r.Outputs)
 }
+
+// A pool's and an actor's unreportable result both lose their outputs, and
+// differ only in whether the task's own end is kept.
+func TestUnreportableResult(t *testing.T) {
+	const reason = "too large"
+	exitCode, big := "3", "big"
+	outputs := &wfv1.Outputs{ExitCode: &exitCode, Result: &big, Parameters: []wfv1.Parameter{{Name: "p"}}}
+	onlyExitCode := &wfv1.Outputs{ExitCode: &exitCode}
+	failed := wfv1.NodeResult{Phase: wfv1.NodeFailed, Message: "exit 3", Progress: "1/2", Outputs: outputs}
+	succeeded := wfv1.NodeResult{Phase: wfv1.NodeSucceeded, Progress: "2/2", Outputs: outputs}
+	for name, tc := range map[string]struct {
+		result     wfv1.NodeResult
+		keepOwnEnd bool
+		want       wfv1.NodeResult
+	}{
+		"pool, failed":     {failed, false, wfv1.NodeResult{Phase: wfv1.NodeError, Message: reason, Progress: "1/2"}},
+		"pool, succeeded":  {succeeded, false, wfv1.NodeResult{Phase: wfv1.NodeError, Message: reason, Progress: "2/2"}},
+		"actor, failed":    {failed, true, wfv1.NodeResult{Phase: wfv1.NodeFailed, Message: "exit 3; too large", Progress: "1/2", Outputs: onlyExitCode}},
+		"actor, succeeded": {succeeded, true, wfv1.NodeResult{Phase: wfv1.NodeError, Message: reason, Progress: "2/2", Outputs: onlyExitCode}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, UnreportableResult(tc.result, reason, tc.keepOwnEnd))
+		})
+	}
+}
+
+// An unreportable result keeps only the start of a long message, cut
+// between characters, so that the short result can be stored.
+func TestUnreportableResultCutsMessage(t *testing.T) {
+	const reason = "the step's result can't be stored"
+	start := strings.Repeat("x", maxKeptMessageBytes-1)
+	for name, tc := range map[string]struct{ message, kept string }{
+		"at the limit":        {start + "y", start + "y"},
+		"over the limit":      {start + "yz", start + "y..."},
+		"through a character": {start + "é", start + "..."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			short := UnreportableResult(wfv1.NodeResult{Phase: wfv1.NodeFailed, Message: tc.message}, reason, true)
+			kept, _, found := strings.Cut(short.Message, "; "+reason)
+			assert.True(t, found, short.Message)
+			assert.Equal(t, tc.kept, kept)
+		})
+	}
+}

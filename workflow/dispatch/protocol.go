@@ -32,60 +32,63 @@ type store interface {
 	createResult(ctx context.Context, result *wfv1.WorkflowTaskResult) (*wfv1.WorkflowTaskResult, error)
 	getResult(ctx context.Context, namespace, name string) (*wfv1.WorkflowTaskResult, error)
 	listResults(ctx context.Context, namespace string, selector labels.Selector) ([]wfv1.WorkflowTaskResult, error)
-	patchResult(ctx context.Context, namespace, name string, patch resultPatch) error
+	patchResult(ctx context.Context, namespace, name string, patch ResultPatch) error
 	deleteResult(ctx context.Context, namespace, name string, uid types.UID) error
 }
 
-// resultPatch is one write to a result. It applies only while the result has
-// uid and, when workerPodUID is set, that worker-pod-uid label; it then sets
-// the labels and whichever fields are non-nil.
-type resultPatch struct {
-	uid          types.UID
-	workerPodUID types.UID
-	labels       map[string]string
-	phase        *wfv1.NodePhase
-	message      *string
-	outputs      *wfv1.Outputs
-	progress     *wfv1.Progress
+// ResultPatch is one write to a task result (PatchResult). It applies only
+// while the result has UID, the worker-pod-uid label WorkerPodUID,
+// if set, and, if Incomplete is set, is not complete yet; it then sets
+// Labels and whichever fields are non-nil.
+type ResultPatch struct {
+	UID          types.UID
+	WorkerPodUID types.UID
+	Incomplete   bool
+	Labels       map[string]string
+	Phase        *wfv1.NodePhase
+	Message      *string
+	Outputs      *wfv1.Outputs
+	Progress     *wfv1.Progress
 }
 
-// owns says whether the patch's tests pass on result.
-func (p resultPatch) owns(result *wfv1.WorkflowTaskResult) bool {
-	return result.UID == p.uid &&
-		(p.workerPodUID == "" || result.Labels[common.LabelKeyWorkerPodUID] == string(p.workerPodUID))
+// Owns says whether the patch's tests pass on result.
+func (p ResultPatch) Owns(result *wfv1.WorkflowTaskResult) bool {
+	return result.UID == p.UID &&
+		(p.WorkerPodUID == "" || result.Labels[common.LabelKeyWorkerPodUID] == string(p.WorkerPodUID)) &&
+		(!p.Incomplete || result.Labels[common.LabelKeyReportOutputsCompleted] == "false")
 }
 
-func (p resultPatch) apply(result *wfv1.WorkflowTaskResult) {
+func (p ResultPatch) apply(result *wfv1.WorkflowTaskResult) {
 	if result.Labels == nil {
 		result.Labels = map[string]string{}
 	}
-	maps.Copy(result.Labels, p.labels)
-	if p.phase != nil {
-		result.Phase = *p.phase
+	maps.Copy(result.Labels, p.Labels)
+	if p.Phase != nil {
+		result.Phase = *p.Phase
 	}
-	if p.message != nil {
-		result.Message = *p.message
+	if p.Message != nil {
+		result.Message = *p.Message
 	}
-	if p.outputs != nil {
-		result.Outputs = p.outputs.DeepCopy()
+	if p.Outputs != nil {
+		result.Outputs = p.Outputs.DeepCopy()
 	}
-	if p.progress != nil {
-		result.Progress = *p.progress
+	if p.Progress != nil {
+		result.Progress = *p.Progress
 	}
 }
 
 // completion is the patch that finalises a claim with result.
-func completion(claim Claim, result wfv1.NodeResult) resultPatch {
-	p := resultPatch{
-		uid:          claim.UID,
-		workerPodUID: claim.WorkerPodUID,
-		labels:       map[string]string{common.LabelKeyReportOutputsCompleted: "true"},
-		phase:        &result.Phase,
-		message:      &result.Message,
-		outputs:      result.Outputs,
-	}
-	if result.Progress != "" {
-		p.progress = &result.Progress
+func completion(claim Claim, result wfv1.NodeResult) ResultPatch {
+	return ResultPatch{UID: claim.UID, WorkerPodUID: claim.WorkerPodUID}.Completing(result)
+}
+
+// Completing is the patch that also completes the result with r: its
+// phase, message and, where set, outputs and progress.
+func (p ResultPatch) Completing(r wfv1.NodeResult) ResultPatch {
+	p.Labels = map[string]string{common.LabelKeyReportOutputsCompleted: "true"}
+	p.Phase, p.Message, p.Outputs = &r.Phase, &r.Message, r.Outputs
+	if r.Progress != "" {
+		p.Progress = &r.Progress
 	}
 	return p
 }
@@ -217,9 +220,9 @@ func (d *dispatcher) Interrupt(ctx context.Context, key Key, taskSetUID, claimUI
 	if err := d.removeTaskSet(ctx, key, taskSetUID); err != nil {
 		return err
 	}
-	err := d.store.patchResult(ctx, key.Namespace, key.ResultName(), resultPatch{
-		uid:    claimUID,
-		labels: map[string]string{common.LabelKeyInterrupt: "true"},
+	err := d.store.patchResult(ctx, key.Namespace, key.ResultName(), ResultPatch{
+		UID:    claimUID,
+		Labels: map[string]string{common.LabelKeyInterrupt: "true"},
 	})
 	if gone(err) {
 		return fmt.Errorf("interrupting WorkflowTaskResult %s/%s: %w: %w", key.Namespace, key.ResultName(), ErrClaimLost, err)
@@ -518,7 +521,7 @@ func (h *claimed) StopReason() StopReason         { return h.stop.reason() }
 
 // write applies a patch fenced by the claim, and on finding the claim gone
 // tells the task to stop.
-func (h *claimed) write(ctx context.Context, what string, patch resultPatch) error {
+func (h *claimed) write(ctx context.Context, what string, patch ResultPatch) error {
 	err := h.store.patchResult(ctx, h.claim.Namespace, h.claim.ResultName(), patch)
 	if gone(err) {
 		h.stop.stop(StopLost)
@@ -532,10 +535,10 @@ func (h *claimed) write(ctx context.Context, what string, patch resultPatch) err
 }
 
 func (h *claimed) Progress(ctx context.Context, progress wfv1.Progress) error {
-	return h.write(ctx, "reporting progress to", resultPatch{
-		uid:          h.claim.UID,
-		workerPodUID: h.claim.WorkerPodUID,
-		progress:     &progress,
+	return h.write(ctx, "reporting progress to", ResultPatch{
+		UID:          h.claim.UID,
+		WorkerPodUID: h.claim.WorkerPodUID,
+		Progress:     &progress,
 	})
 }
 

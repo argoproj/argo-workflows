@@ -102,7 +102,9 @@ type Process struct {
 	retryBackoff           wait.Backoff
 	executorPlugins        []executorplugins.TemplateExecutor
 	// pool is a pool pod's worker's process-wide state.
-	pool                       poolProcess
+	pool poolProcess
+	// actor is an actor's executor's process-wide state.
+	actor                      actorProcess
 	resourceStateCheckInterval time.Duration
 	// taskResultRetryTimeout limits the retries of the final task result
 	// writes and interimResultRetryTimeout those of the writes before
@@ -147,6 +149,8 @@ type WorkflowExecutor struct {
 	inputArtifactPluginNames []wfv1.ArtifactPluginName
 	// poolTask is the state of a pool pod's task, nil in any other layout.
 	poolTask *poolTask
+	// actorTask is the state of an actor's task, nil in any other layout.
+	actorTask *actorTask
 
 	// plan is the task's flow; nil until selectedPlan() derives it from the
 	// template.
@@ -218,6 +222,10 @@ type ProcessConfig struct {
 	// TerminationGracePeriod less this after Terminate, if main is still
 	// running it.
 	ReleaseReserve time.Duration
+	// Actor is the process-wide settings of an actor's executor
+	// (`argoexec actor`), which runs each task's command itself. Zero
+	// elsewhere.
+	Actor ActorProcessConfig
 }
 
 // TaskConfig carries the per-task values a WorkflowExecutor is constructed
@@ -263,6 +271,17 @@ type TaskConfig struct {
 	// pool pod's worker empties them before and after each task, so no task
 	// sees another's files in them. Nil in a pod, whose volumes go with it.
 	EmptyDirs []string
+}
+
+// MonitorProgress has the task's progress read from file and reported at
+// the given ticks, if both are set.
+func (c *TaskConfig) MonitorProgress(file string, patchTick, fileTick *metav1.Duration) {
+	if patchTick == nil || fileTick == nil || !common.ProgressMonitored(patchTick.Duration, fileTick.Duration) {
+		return
+	}
+	c.ProgressFile = file
+	c.ProgressPatchTickDuration = patchTick.Duration
+	c.ProgressFileTickDuration = fileTick.Duration
 }
 
 // Task is one task as a Process runs it: what to run, and where its files
@@ -355,6 +374,7 @@ func NewProcess(
 			releaseReserve: cfg.ReleaseReserve,
 			terminatedCh:   make(chan struct{}),
 		},
+		actor: actorProcess{cfg: cfg.Actor},
 	}, nil
 }
 
@@ -383,8 +403,11 @@ func (p *Process) NewExecutor(task Task, layout Layout, sink ResultSink) *Workfl
 		inputArtifactPluginNames:     cfg.InputArtifactPluginNames,
 		errors:                       []error{},
 	}
-	if layout == LayoutPool {
+	switch layout {
+	case LayoutPool:
 		we.poolTask = newPoolTask(cfg)
+	case LayoutActor:
+		we.actorTask = newActorTask()
 	}
 	return we
 }
@@ -433,12 +456,54 @@ func (we *WorkflowExecutor) LoadArtifactsFromPlugin(ctx context.Context, pluginN
 // loadArtifacts loads artifacts from location to a container path
 // pluginName is the name of the plugin to load artifacts from, only one plugin can be used at a time
 func (we *WorkflowExecutor) loadArtifacts(ctx context.Context, pluginName wfv1.ArtifactPluginName) error {
+	return we.loadInputArtifacts(ctx, pluginName, we.Template.Inputs.Artifacts, we.podInputTarget)
+}
+
+// inputTarget is where loadArtifact puts an input artifact: it unpacks the
+// artifact at loadPath, then calls place.
+type inputTarget interface {
+	// path is where the artifact is once placed.
+	path() string
+	// loadPath is where the artifact is unpacked.
+	loadPath() string
+	// place puts what was unpacked at loadPath at path.
+	place() error
+	// discard removes what the load left that place didn't use.
+	discard(ctx context.Context)
+}
+
+// podInput is a pod's input artifact, unpacked where main sees it.
+type podInput string
+
+func (p podInput) path() string          { return string(p) }
+func (p podInput) loadPath() string      { return string(p) }
+func (podInput) place() error            { return nil }
+func (podInput) discard(context.Context) {}
+
+// podInputTarget is where a pod's input artifact is loaded: the
+// input-artifacts volume, or the volume main mounts at its path.
+func (we *WorkflowExecutor) podInputTarget(ctx context.Context, art wfv1.Artifact) (inputTarget, error) {
+	mnt := common.FindOverlappingVolume(&we.Template, art.Path)
+	if mnt == nil {
+		return podInput(path.Join(we.paths.InputArtifacts, art.Name)), nil
+	}
+	// If we get here, it means the input artifact path overlaps with a user-specified
+	// volumeMount in the container. Because we also implement input artifacts as volume
+	// mounts, we need to load the artifact into the user specified volume mount,
+	// as opposed to the `input-artifacts` volume that is an implementation detail
+	// unbeknownst to the user.
+	logging.RequireLoggerFromContext(ctx).WithFields(logging.Fields{"path": art.Path, "mountPath": mnt.MountPath}).Info(ctx, "Specified artifact path overlaps with volume mount, extracting to volume mount")
+	return podInput(path.Join(we.paths.MainFS, art.Path)), nil
+}
+
+// loadInputArtifacts loads artifacts, in order, each where target says.
+func (we *WorkflowExecutor) loadInputArtifacts(ctx context.Context, pluginName wfv1.ArtifactPluginName, artifacts wfv1.Artifacts, target func(context.Context, wfv1.Artifact) (inputTarget, error)) error {
 	logger := logging.RequireLoggerFromContext(ctx)
 	logger.WithFields(logging.Fields{"pluginName": pluginName}).Info(ctx, "Start loading input artifacts...")
 	ctx, span := we.Tracing.StartLoadArtifacts(ctx)
 	defer span.End()
-	for _, art := range we.Template.Inputs.Artifacts {
-		err := we.loadArtifact(ctx, pluginName, art)
+	for _, art := range artifacts {
+		err := we.loadArtifact(ctx, pluginName, art, target)
 		if err != nil {
 			return err
 		}
@@ -446,7 +511,7 @@ func (we *WorkflowExecutor) loadArtifacts(ctx context.Context, pluginName wfv1.A
 	return nil
 }
 
-func (we *WorkflowExecutor) loadArtifact(ctx context.Context, pluginName wfv1.ArtifactPluginName, art wfv1.Artifact) error {
+func (we *WorkflowExecutor) loadArtifact(ctx context.Context, pluginName wfv1.ArtifactPluginName, art wfv1.Artifact, target func(context.Context, wfv1.Artifact) (inputTarget, error)) error {
 	logger := logging.RequireLoggerFromContext(ctx)
 	logger.WithField("name", art.Name).Info(ctx, "Downloading artifact")
 
@@ -485,24 +550,18 @@ func (we *WorkflowExecutor) loadArtifact(ctx context.Context, pluginName wfv1.Ar
 		return err
 	}
 	// Determine the file path of where to load the artifact
-	var artPath string
-	mnt := common.FindOverlappingVolume(&we.Template, art.Path)
-	if mnt == nil {
-		artPath = path.Join(we.paths.InputArtifacts, art.Name)
-	} else {
-		// If we get here, it means the input artifact path overlaps with a user-specified
-		// volumeMount in the container. Because we also implement input artifacts as volume
-		// mounts, we need to load the artifact into the user specified volume mount,
-		// as opposed to the `input-artifacts` volume that is an implementation detail
-		// unbeknownst to the user.
-		logger.WithFields(logging.Fields{"path": art.Path, "mountPath": mnt.MountPath}).Info(ctx, "Specified artifact path overlaps with volume mount, extracting to volume mount")
-		artPath = path.Join(we.paths.MainFS, art.Path)
+	dest, err := target(ctx, art)
+	if err != nil {
+		return err
 	}
+	defer dest.discard(ctx)
+	artPath := dest.path()
 
 	// The artifact is downloaded to a temporary location, after which we determine if
 	// the file is a tarball or not. If it is, it is first extracted then renamed to
 	// the desired location. If not, it is simply renamed to the location.
-	tempArtPath := artPath + ".tmp"
+	loadPath := dest.loadPath()
+	tempArtPath := loadPath + ".tmp"
 	// Ensure parent directory exist, create if missing
 	tempArtDir := filepath.Dir(tempArtPath)
 	if mkdirErr := os.MkdirAll(tempArtDir, 0o700); mkdirErr != nil {
@@ -519,8 +578,11 @@ func (we *WorkflowExecutor) loadArtifact(ctx context.Context, pluginName wfv1.Ar
 		return fmt.Errorf("artifact %s failed to load: %w", art.Name, err)
 	}
 
-	err = we.unarchiveArtifact(ctx, art, tempArtPath, artPath)
+	err = we.unarchiveArtifact(ctx, art, tempArtPath, loadPath)
 	if err != nil {
+		return err
+	}
+	if err = dest.place(); err != nil {
 		return err
 	}
 
@@ -693,27 +755,38 @@ func (we *WorkflowExecutor) saveArtifact(ctx context.Context, containerName stri
 	return err == nil, err
 }
 
+// SetArchiveKey gives loc, an output's location without a key, the kind of
+// the template's archive location and its key joined with fileName.
+func SetArchiveKey(loc, archiveLocation *wfv1.ArtifactLocation, fileName string) error {
+	key, err := archiveLocation.GetKey()
+	if err != nil {
+		return err
+	}
+	kind, err := archiveLocation.Get()
+	if err != nil {
+		return err
+	}
+	if err := loc.SetType(kind); err != nil {
+		return err
+	}
+	return loc.SetKey(path.Join(key, fileName))
+}
+
 // fileBase is probably path.Base(filePath), but can be something else
 func (we *WorkflowExecutor) saveArtifactFromFile(ctx context.Context, art *wfv1.Artifact, fileName, localArtPath string) error {
 	if !art.HasKey() {
-		key, err := we.Template.ArchiveLocation.GetKey()
-		if err != nil {
-			return err
-		}
-		artLocation, err := we.Template.ArchiveLocation.Get()
-		if err != nil {
-			return err
-		}
-		if err = art.SetType(artLocation); err != nil {
-			return err
-		}
-		if err := art.SetKey(path.Join(key, fileName)); err != nil {
+		if err := SetArchiveKey(&art.ArtifactLocation, we.Template.ArchiveLocation, fileName); err != nil {
 			return err
 		}
 	}
 	driverArt, err := we.newDriverArt(art)
 	if err != nil {
 		return err
+	}
+	if we.layout.savesThroughSignedURLs() && driverArt.HTTP != nil {
+		if err = checkSignedURL(driverArt.HTTP.URL, time.Now()); err != nil {
+			return fmt.Errorf("output artifact %q: %w", art.Name, err)
+		}
 	}
 	artDriver, err := we.InitDriver(ctx, driverArt)
 	if err != nil {
@@ -1020,7 +1093,15 @@ func (we *WorkflowExecutor) saveContainerLogs(ctx context.Context, tempLogsDir, 
 		return nil, err
 	}
 
-	art := &wfv1.Artifact{Name: containerName + "-logs"}
+	art := &wfv1.Artifact{Name: containerName + wfv1.LogsSuffix}
+	if we.layout.savesThroughSignedURLs() {
+		// argo-agent gives an actor's task the pre-signed URL of main's log
+		// as its archive location, its only use there.
+		if we.Template.ArchiveLocation == nil || we.Template.ArchiveLocation.HTTP == nil {
+			return nil, fmt.Errorf("%s's log: argo-agent gives an actor's archived log a pre-signed URL, and gave this one none", containerName)
+		}
+		art.HTTP = we.Template.ArchiveLocation.HTTP.DeepCopy()
+	}
 	err = we.saveArtifactFromFile(ctx, art, fileName, filePath)
 	if err != nil {
 		return nil, err

@@ -162,7 +162,10 @@ const AdminEgressPort = 443
 const maxWorkerSelectorLabels = 10
 
 const (
-	minActorsSignedURLLifetime = time.Minute
+	// DefaultActorsSignedURLLifetime is actors.signedURLLifetimeSeconds's
+	// default.
+	DefaultActorsSignedURLLifetime = 6 * time.Hour
+	minActorsSignedURLLifetime     = time.Minute
 	// MaxActorsSignedURLLifetime is the longest an S3 pre-signed URL
 	// (Signature Version 4) may last.
 	MaxActorsSignedURLLifetime    = 7 * 24 * time.Hour

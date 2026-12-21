@@ -84,9 +84,9 @@ func (we *WorkflowExecutor) reportPoolLogs(ctx context.Context) error {
 }
 
 // taskFailure is a failure of the task's own, such as main exiting non-zero:
-// a pooled task failing so is Failed, as a pod whose main container fails.
-// Any other failure is the worker's, so the task is Error, as a pod whose
-// init, wait or supervisor container fails.
+// a pooled or actor task failing so is Failed, as a pod whose main container
+// fails. Any other failure is the worker's or the actor's executor's, so the
+// task is Error, as a pod whose init, wait or supervisor container fails.
 type taskFailure struct{ error }
 
 func (f taskFailure) Unwrap() error { return f.error }
@@ -98,7 +98,7 @@ func (f taskFailure) Unwrap() error { return f.error }
 // cleared. Main is between tasks whenever one is prepared, so nothing
 // removed is in use.
 func (we *WorkflowExecutor) clearPool() error {
-	return errors.Join(we.wipeEmptyDirs(), clearPoolDirs(we.paths.taskPool().poolDirs(), filepath.Base(we.paths.VarRunArgo)))
+	return errors.Join(we.wipeEmptyDirs(), clearPoolDirs(we.paths.taskPool().dirs(), filepath.Base(we.paths.VarRunArgo)))
 }
 
 // clearPoolForTask clears the pool before the task (clearPool). If it
@@ -136,7 +136,7 @@ func (we *WorkflowExecutor) afterPoolTask(ctx context.Context, err error) error 
 // emptyDir volumes are a task's to know of (TaskConfig.EmptyDirs), so each
 // task's clearPool wipes them.
 func ClearPool(base TaskPaths) error {
-	return clearPoolDirs(base.poolShared().poolDirs(), "")
+	return clearPoolDirs(base.poolShared().dirs(), "")
 }
 
 // clearPoolDirs removes everything in a pool pod's shared directories, the
@@ -194,9 +194,20 @@ func (we *WorkflowExecutor) createPoolTask() error {
 // pod's main container would have been given for it, beyond what the pool
 // pod's main container has for every task.
 func (we *WorkflowExecutor) poolTaskSpec() (poolpod.TaskSpec, error) {
+	if mainContainer(&we.Template) == nil {
+		return poolpod.TaskSpec{}, fmt.Errorf("a pool runs only container and script templates, not a %s template", strings.ToLower(string(we.Template.GetType())))
+	}
+	return we.mainTaskSpec(we.poolTask.imageCommand), nil
+}
+
+// mainTaskSpec is the command and env a pod's main container would have
+// been given for the task, beyond what the process running it has for
+// every task, with imageCommand run when the template has no command. It is
+// empty for a template with no main container.
+func (we *WorkflowExecutor) mainTaskSpec(imageCommand []string) poolpod.TaskSpec {
 	c := mainContainer(&we.Template)
 	if c == nil {
-		return poolpod.TaskSpec{}, fmt.Errorf("a pool runs only container and script templates, not a %s template", strings.ToLower(string(we.Template.GetType())))
+		return poolpod.TaskSpec{}
 	}
 	spec := poolpod.TaskSpec{
 		NodeID:              we.nodeID,
@@ -206,10 +217,11 @@ func (we *WorkflowExecutor) poolTaskSpec() (poolpod.TaskSpec, error) {
 		IncludeScriptOutput: we.IncludeScriptOutput,
 	}
 	if len(c.Command) == 0 {
-		spec.ImageCommand = slices.Clone(we.poolTask.imageCommand)
+		spec.ImageCommand = slices.Clone(imageCommand)
 	}
 	// valueFrom entries are the pool pod's: the kubelet resolved them into
-	// main's own env when the pod started.
+	// main's own env when the pod started. The controller refuses them
+	// for an actor.
 	for _, e := range c.Env {
 		if e.ValueFrom == nil {
 			spec.Env = append(spec.Env, poolpod.EnvVar{Name: e.Name, Value: e.Value})
@@ -220,7 +232,7 @@ func (we *WorkflowExecutor) poolTaskSpec() (poolpod.TaskSpec, error) {
 		name, value, _ := strings.Cut(kv, "=")
 		spec.Env = append(spec.Env, poolpod.EnvVar{Name: name, Value: value})
 	}
-	return spec, nil
+	return spec
 }
 
 // writePoolTask writes the task file main runs the task from.
@@ -359,7 +371,7 @@ func (we *WorkflowExecutor) removePoolTask() error {
 		return nil
 	}
 	var errs []error
-	for _, dir := range we.paths.poolDirs() {
+	for _, dir := range we.paths.dirs() {
 		if err := os.RemoveAll(dir); err != nil {
 			errs = append(errs, fmt.Errorf("failed to remove %s: %w", dir, err))
 		}
@@ -403,8 +415,8 @@ func (we *WorkflowExecutor) wipeEmptyDirs() error {
 // emptyDirExcept removes everything in dir except mounts, the directories
 // in keep, and the directories leading to either, whose contents it empties
 // in turn. Anything else at those paths, such as a file or a symlink a task
-// left in place of a kept directory, is removed, so main can make the
-// directory again.
+// left in place of a kept directory, is removed, so the directory can be
+// made again.
 func emptyDirExcept(dir string, mounts, keep []string) error {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -507,7 +519,8 @@ func mainContainer(tmpl *wfv1.Template) *apiv1.Container {
 	return tmpl.Container
 }
 
-// poolTaskFailurePhase is the phase of a pooled task that failed with err.
+// poolTaskFailurePhase is the phase of a pooled or actor task that failed
+// with err.
 func poolTaskFailurePhase(err error) wfv1.NodePhase {
 	if errors.As(err, new(taskFailure)) {
 		return wfv1.NodeFailed

@@ -48,10 +48,9 @@ type Fake struct {
 	health   map[string]Health
 	watches  claimWatches
 	seq      uint64
-	// changed is closed and replaced on every change.
-	changed chan struct{}
-	fault   func(Op) error
-	now     func() time.Time
+	changes  Changes
+	fault    func(Op) error
+	now      func() time.Time
 }
 
 type fakeTaskSet struct {
@@ -66,7 +65,6 @@ func NewFake() *Fake {
 		results:  map[string]*wfv1.WorkflowTaskResult{},
 		health:   map[string]Health{},
 		watches:  claimWatches{},
-		changed:  make(chan struct{}),
 		now:      time.Now,
 	}
 }
@@ -200,8 +198,7 @@ func (f *Fake) sortedTaskSets() []*fakeTaskSet {
 // set, works out what that result's watches must be told. Call with the lock
 // held, and call the returned func after releasing it.
 func (f *Fake) changedLocked(resultKey string) func() {
-	close(f.changed)
-	f.changed = make(chan struct{})
+	f.changes.Wake()
 	if resultKey == "" {
 		return func() {}
 	}
@@ -346,7 +343,7 @@ func (f *Fake) listResults(_ context.Context, namespace string, selector labels.
 	return out, nil
 }
 
-func (f *Fake) patchResult(_ context.Context, namespace, name string, patch resultPatch) error {
+func (f *Fake) patchResult(_ context.Context, namespace, name string, patch ResultPatch) error {
 	if err := f.begin(Op{"patch", ResourceResults, namespace, name}); err != nil {
 		return err
 	}
@@ -356,9 +353,9 @@ func (f *Fake) patchResult(_ context.Context, namespace, name string, patch resu
 	case !ok:
 		f.mu.Unlock()
 		return notFound(ResourceResults, namespace, name)
-	case !patch.owns(r):
+	case !patch.Owns(r):
 		f.mu.Unlock()
-		return fmt.Errorf("%s %s isn't UID %s of worker pod %q: %w", ResourceResults, key, patch.uid, patch.workerPodUID, ErrStale)
+		return fmt.Errorf("%s %s isn't UID %s of worker pod %q: %w", ResourceResults, key, patch.UID, patch.WorkerPodUID, ErrStale)
 	}
 	patch.apply(r)
 	notify := f.changedLocked(key)
@@ -395,12 +392,7 @@ type fakeCandidates struct {
 
 func (c fakeCandidates) Candidates(ctx context.Context) ([]Candidate, error) {
 	f := c.fake
-	next := func() <-chan struct{} {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return f.changed
-	}
-	return waitForCandidates(ctx, next, func() []Candidate {
+	return waitForCandidates(ctx, &f.changes, func() []Candidate {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		hasResult := func(key string) bool {

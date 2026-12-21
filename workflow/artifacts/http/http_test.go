@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -427,4 +428,66 @@ func TestSaveRetry(t *testing.T) {
 		err := driver.Save(logging.TestContext(t.Context()), filepath.Join(t.TempDir(), "missing.log"), art)
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
+}
+
+// TestSignedURLRedacted checks that neither an error nor a log line of the
+// driver holds the signature of an S3 pre-signed URL, with which whoever reads
+// it could read or write the object, and that a failure still counts as
+// transient, or not, as before.
+func TestSignedURLRedacted(t *testing.T) {
+	t.Setenv("EXECUTOR_RETRY_BACKOFF_DURATION", "1ms")
+	t.Setenv("EXECUTOR_RETRY_BACKOFF_STEPS", "2")
+	const query = "?X-Amz-Credential=key&X-Amz-Expires=3600&X-Amz-Signature=c0ffee"
+	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	defer unavailable.Close()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
+	driver := &ArtifactDriver{Client: &http.Client{}}
+	calls := map[string]func(context.Context, *wfv1.Artifact) error{
+		"Load": func(ctx context.Context, art *wfv1.Artifact) error {
+			return driver.Load(ctx, art, filepath.Join(t.TempDir(), "loaded"))
+		},
+		"OpenStream": func(ctx context.Context, art *wfv1.Artifact) error {
+			_, err := driver.OpenStream(ctx, art)
+			return err
+		},
+		"Save": func(ctx context.Context, art *wfv1.Artifact) error { return driver.Save(ctx, file, art) },
+		"SaveStream": func(ctx context.Context, art *wfv1.Artifact) error {
+			return driver.SaveStream(ctx, strings.NewReader("x"), art)
+		},
+	}
+	for call, do := range calls {
+		for failure, tt := range map[string]struct {
+			url      string
+			want     string
+			attempts string // of Save
+		}{
+			"status":     {unavailable.URL + "/bucket/object", "503 Service Unavailable", "2"},
+			"connection": {gone.URL + "/bucket/object", "connection refused", "2"},
+			"bad URL":    {"http://store:port/bucket/object", "invalid port", "1"},
+		} {
+			for kind, location := range map[string]wfv1.ArtifactLocation{
+				"HTTP":        {HTTP: &wfv1.HTTPArtifact{URL: tt.url + query}},
+				"Artifactory": {Artifactory: &wfv1.ArtifactoryArtifact{URL: tt.url + query}},
+			} {
+				t.Run(call+"/"+failure+"/"+kind, func(t *testing.T) {
+					var logs bytes.Buffer
+					ctx := logging.WithLogger(t.Context(), logging.NewSlogLoggerCustom(logging.Debug, logging.JSON, &logs))
+					err := do(ctx, &wfv1.Artifact{ArtifactLocation: location})
+					require.ErrorContains(t, err, tt.want)
+					require.ErrorContains(t, err, "/bucket/object", "it still says which object")
+					assert.NotContains(t, err.Error(), "X-Amz")
+					if call == "Save" {
+						require.ErrorContains(t, err, "failed after "+tt.attempts+" attempt(s)")
+						if tt.attempts != "1" {
+							assert.Contains(t, logs.String(), tt.want, "the driver logs what it retries")
+						}
+					}
+					assert.NotContains(t, logs.String(), "X-Amz")
+				})
+			}
+		}
+	}
 }

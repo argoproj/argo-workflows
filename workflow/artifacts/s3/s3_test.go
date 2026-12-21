@@ -754,6 +754,37 @@ func TestKeysTrimmed(t *testing.T) {
 	assert.Equal(t, []string{"key", "secret", "token"}, []string{creds.AccessKeyID, creds.SecretAccessKey, creds.SessionToken})
 }
 
+// TestPresign checks that a URL is signed only with long-lived access keys,
+// for the method asked for: a URL signed with a session token expires with
+// the token, whatever lifetime it was signed for.
+func TestPresign(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	driver := &ArtifactDriver{Endpoint: "minio:9000", AccessKey: "key", SecretKey: "secret", Region: "us-east-1"}
+	u, err := driver.Presign(ctx, http.MethodPut, "my-bucket", "my-key", time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, "/my-bucket/my-key", u.Path)
+	assert.Equal(t, "3600", u.Query().Get("X-Amz-Expires"))
+
+	driver.SessionToken = "token"
+	_, err = driver.Presign(ctx, http.MethodPut, "my-bucket", "my-key", time.Hour)
+	require.EqualError(t, err, "a URL signed with a session token expires with the token, not after the lifetime it was signed for")
+
+	driver.SessionToken, driver.SecretKey = "", " "
+	_, err = driver.Presign(ctx, http.MethodPut, "my-bucket", "my-key", time.Hour)
+	require.EqualError(t, err, "the S3 access key or secret key is empty")
+}
+
+func TestRedactSignedURLs(t *testing.T) {
+	signed := "http://minio:9000/my-bucket/key.tgz?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=60&X-Amz-Signature=abc"
+	for in, want := range map[string]string{
+		"PUT to " + signed + " failed":             "PUT to http://minio:9000/my-bucket/key.tgz failed",
+		`"` + signed + `", ` + signed:              `"http://minio:9000/my-bucket/key.tgz", http://minio:9000/my-bucket/key.tgz`,
+		"https://example.com/file?version=2 is ok": "https://example.com/file?version=2 is ok",
+	} {
+		assert.Equal(t, want, RedactSignedURLs(in))
+	}
+}
+
 func TestDisallowedComboOptions(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 

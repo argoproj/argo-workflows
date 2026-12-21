@@ -340,10 +340,11 @@ func TestHarness_TaskContextEndsWithTask(t *testing.T) {
 	assert.Error(t, taskCtx.Err())
 }
 
-// The cleanup each role runs is part of its contract with the controller:
-// marking outputs complete comes last, after anything that can still fail
-// the task (killing sidecars, removing a worker task's files), and init
-// (which runs before main) never marks them complete.
+// The cleanup each role runs is part of its contract with the controller.
+// A role that marks its outputs complete does so last, after anything that
+// can still fail the task, such as killing sidecars or removing an actor
+// task's files. The exceptions are a pool pod's worker, which completes its
+// claim first, and init, which runs before main and marks nothing complete.
 func TestRoles_Finally(t *testing.T) {
 	names := func(stages []Stage) []string {
 		out := []string{}
@@ -357,6 +358,40 @@ func TestRoles_Finally(t *testing.T) {
 	assert.Equal(t, []string{"kill-artifact-sidecars", "finalize-output"}, names(SupervisorRole.Finally))
 	assert.Equal(t, []string{"complete-pool-task", "remove-pool-task", "wipe-empty-dirs"}, names(PoolRole.Finally))
 	assert.Equal(t, []string{"finalize-resource-output"}, names(ResourceContainerRole.Finally))
+	assert.Equal(t, []string{"remove-actor-task", "finalize-output"}, names(ActorRole.Finally))
+}
+
+// resultChannel is an actor's ActorChannel that records the results
+// written.
+type resultChannel struct {
+	ActorChannel
+	results []wfv1.NodeResult
+}
+
+func (c *resultChannel) WriteResult(_ context.Context, r wfv1.NodeResult) error {
+	c.results = append(c.results, r)
+	return nil
+}
+
+func (c *resultChannel) Interrupted() <-chan struct{} { return nil }
+
+// An actor's task whose directories can't be removed ends in Error, though
+// its command succeeded: a later step in the actor would find them.
+func TestActorRole_RemovalFailureErrorsTask(t *testing.T) {
+	// Nothing beneath a file can be removed, even by root.
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	paths, err := ActorTaskPaths(file, "wf-1")
+	require.NoError(t, err)
+	ch := &resultChannel{}
+	ctx, h, _ := newTestHarness(t, &sliceSource{tasks: []Task{{Config: TaskConfig{NodeID: "wf-1"}, Paths: paths}}},
+		testRole(func(context.Context, context.Context, *WorkflowExecutor) error { return nil }, ActorRole.Finally...))
+	h.Sink = func(Task) ResultSink { return h.Process.NewActorSink(ch) }
+
+	require.ErrorContains(t, h.Run(ctx), "failed to remove the task's directories")
+	require.Len(t, ch.results, 1)
+	assert.Equal(t, wfv1.NodeError, ch.results[0].Phase)
+	assert.Contains(t, ch.results[0].Message, "failed to remove the task's directories")
 }
 
 // Each task's spans continue the trace context it came with.

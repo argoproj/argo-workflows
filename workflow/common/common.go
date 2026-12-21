@@ -143,6 +143,10 @@ const (
 	// LabelKeyInterrupt is a label the controller applies to a pooled WorkflowTaskResult to tell its worker to stop the task.
 	LabelKeyInterrupt = workflow.WorkflowFullName + "/interrupt"
 
+	// AnnotationKeyActorTask marks a task result as an actor step's, and holds
+	// the record of the actor the step was given to.
+	AnnotationKeyActorTask = workflow.WorkflowFullName + "/actor-task"
+
 	// LabelKeyCronWorkflowCompleted is a label applied to the cron workflow when the configured stopping condition is achieved
 	LabelKeyCronWorkflowCompleted = workflow.CronWorkflowFullName + "/completed"
 
