@@ -5589,6 +5589,18 @@ func TestPodFailureWithRunningContainersNoMessage(t *testing.T) {
 	assert.Equal(t, "pod failed: neither main nor wait container completed successfully", msg)
 }
 
+// Test that a preempted pod whose main container exited on SIGTERM reports the
+// disruption, not the exit code, so a retry strategy can match it.
+func TestPodFailureWithDisruptionTarget(t *testing.T) {
+	var pod apiv1.Pod
+	wfv1.MustUnmarshal("@testdata/operator/pod-preempted-main-sigterm.yaml", &pod)
+	assert.NotNil(t, pod)
+	ctx := logging.TestContext(t.Context())
+	nodeStatus, msg := newWoc(ctx).inferFailedReason(ctx, &pod, nil)
+	assert.Equal(t, wfv1.NodeFailed, nodeStatus)
+	assert.Equal(t, "PreemptionByScheduler: default-scheduler: preempting to accommodate a higher priority pod", msg)
+}
+
 // Test that sidecar SIGKILL still results in success when main and wait succeeded
 func TestPodFailureWithSidecarSigkill(t *testing.T) {
 	var pod apiv1.Pod

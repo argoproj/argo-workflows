@@ -2053,6 +2053,13 @@ func (woc *wfOperationCtx) inferFailedReason(ctx context.Context, pod *apiv1.Pod
 		// Pod has a nice error message. Use that.
 		return wfv1.NodeFailed, pod.Status.Message
 	}
+	// A preempted or otherwise disrupted pod's containers exit on SIGTERM, so their
+	// exit codes hide the disruption. Kubernetes records it in this condition.
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == apiv1.DisruptionTarget && condition.Status == apiv1.ConditionTrue {
+			return wfv1.NodeFailed, fmt.Sprintf("%s: %s", condition.Reason, condition.Message)
+		}
+	}
 
 	// We only get one message to set for the overall node status.
 	// If multiple containers failed, in order of preference:
