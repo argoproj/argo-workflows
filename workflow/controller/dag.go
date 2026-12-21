@@ -8,6 +8,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/dag"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
+	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
 
 func (woc *wfOperationCtx) executeDAG(ctx context.Context, nodeName string, tmplCtx *templateresolution.TemplateContext, templateScope string, tmpl *wfv1.Template, orgTmpl wfv1.TemplateReferenceHolder, opts *executeTemplateOpts) (*wfv1.NodeStatus, error) {
@@ -31,6 +32,19 @@ func (woc *wfOperationCtx) executeDAG(ctx context.Context, nodeName string, tmpl
 			woc.killDaemonedChildren(ctx, deferNode.ID)
 		}
 	}()
+
+	// A DAG task name can be built from a parameter, so validation only ever
+	// sees a placeholder for it. The depends parser splits a resolved name at
+	// its underscores, so a name such as "us_east_1" leaves every dependent
+	// task waiting for a task that never exists, and the DAG hangs instead of
+	// failing. Reject the name here, where it is final.
+	for i := range tmpl.DAG.Tasks {
+		if errs := validate.IsValidWorkflowFieldName(tmpl.DAG.Tasks[i].Name); len(errs) > 0 {
+			woc.markNodeError(ctx, nodeName, fmt.Errorf("task name '%s' is invalid: %s", tmpl.DAG.Tasks[i].Name, strings.Join(errs, "; ")))
+
+			return woc.wf.GetNodeByName(nodeName)
+		}
+	}
 
 	engine := NewEngine(woc, nodeName, tmplCtx, tmpl, node.ID, opts.onExitTemplate)
 

@@ -1721,9 +1721,6 @@ var (
 	paramRegex               = regexp.MustCompile(`{{[-a-zA-Z0-9]+(\.[-a-zA-Z0-9_]+)*}}`)
 	paramOrArtifactNameRegex = regexp.MustCompile(`^[-a-zA-Z0-9_]+$`)
 	workflowFieldNameRegex   = regexp.MustCompile("^" + workflowFieldNameFmt + "$")
-	// placeholderFragmentRegex matches internal placeholder tokens injected by
-	// ProcessArgs during validation (e.g. "__argo__internal__placeholder-42").
-	placeholderFragmentRegex = regexp.MustCompile(regexp.QuoteMeta(template.PlaceholderPrefix) + `\d+`)
 )
 
 func isParameter(p string) bool {
@@ -1745,6 +1742,13 @@ const (
 )
 
 // isValidWorkflowFieldName : workflow field name must consist of alpha-numeric characters or '-', and must start with an alpha-numeric character
+// IsValidWorkflowFieldName reports the problems with name used as a workflow
+// field name (a DAG task or step, a parameter). The controller calls it on task
+// names that are only resolved at runtime.
+func IsValidWorkflowFieldName(name string) []string {
+	return isValidWorkflowFieldName(name)
+}
+
 func isValidWorkflowFieldName(name string) []string {
 	var errs []string
 	if len(name) > workflowFieldMaxLength {
@@ -1768,7 +1772,7 @@ func isValidWorkflowFieldName(name string) []string {
 // See https://github.com/argoproj/argo-workflows/issues/15896
 // and https://github.com/argoproj/argo-workflows/issues/17704
 func isValidNameWithPlaceholders(name string) []string {
-	sanitized := placeholderFragmentRegex.ReplaceAllString(name, "x")
+	sanitized := template.PlaceholderFragmentRegex.ReplaceAllString(name, "x")
 	return isValidWorkflowFieldName(sanitized)
 }
 

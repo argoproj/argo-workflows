@@ -35,7 +35,7 @@ var (
 	// It contains underscores, so without this a dynamic task name is split apart
 	// when a depends expression is parsed. These tokens only exist during
 	// validation, so runtime parsing is unchanged.
-	namePlaceholder = regexp.QuoteMeta(template.PlaceholderPrefix) + `\d+`
+	namePlaceholder = template.PlaceholderFragmentRegex.String()
 	nameStart       = `(?:[a-zA-Z0-9]|` + namePlaceholder + `)`
 	nameChar        = `(?:[-a-zA-Z0-9]|` + namePlaceholder + `)`
 	// TODO: This should use validate.workflowFieldNameFmt, but we can't import it here because an import cycle would be created
