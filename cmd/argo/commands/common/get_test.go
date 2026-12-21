@@ -306,3 +306,30 @@ func Test_printWorkflowHelperNudges(t *testing.T) {
 		assert.NotContains(t, output, securityNudges)
 	})
 }
+
+// TestConvertToRenderTrees_ActorNode checks that `argo get` lists an actor
+// step under its step group, as it does a pod.
+func TestConvertToRenderTrees_ActorNode(t *testing.T) {
+	base := metav1.NewTime(time.Now())
+	wf := &wfv1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "root"},
+		Status: wfv1.WorkflowStatus{
+			Nodes: wfv1.Nodes{
+				"root":  {ID: "root", Name: "root", Type: wfv1.NodeTypeSteps, StartedAt: base, Children: []string{"sg0"}},
+				"sg0":   {ID: "sg0", Name: "root[0]", BoundaryID: "root", Type: wfv1.NodeTypeStepGroup, StartedAt: base, Children: []string{"build"}},
+				"build": {ID: "build", Name: "root[0].build", DisplayName: "build", BoundaryID: "root", Type: wfv1.NodeTypeActor, StartedAt: base},
+			},
+		},
+	}
+
+	roots := convertToRenderTrees(wf)
+	root, ok := roots["root"].(*boundaryNode)
+	require.True(t, ok, "root is a boundary node")
+	require.Len(t, root.boundaryContained, 1)
+	sg0, ok := root.boundaryContained[0].(*nonBoundaryParentNode)
+	require.True(t, ok, "root.boundaryContained[0] is a StepGroup")
+	require.Len(t, sg0.children, 1, "the actor step is listed")
+	build, ok := sg0.children[0].(*executionNode)
+	require.True(t, ok, "the actor step is an execution node")
+	assert.Equal(t, "build", build.getID())
+}

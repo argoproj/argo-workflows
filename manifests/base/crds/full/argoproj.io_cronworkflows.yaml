@@ -131,6 +131,25 @@ spec:
                       terminate a Running workflow
                     format: int64
                     type: integer
+                  actorGC:
+                    description: |-
+                      ActorGC says what happens to the workflow's keyed actors when it completes.
+                      Defaults to deleting them.
+                    properties:
+                      strategy:
+                        description: |-
+                          Strategy is `OnWorkflowCompletion`, the default, or `Retain`.
+                          With `OnWorkflowCompletion`, the keyed actors are deleted when the workflow completes.
+                          With `Retain`, they are suspended and left in the actor runtime, so they use storage only, and `status.actors` records them as `Released`.
+                          Argo never touches a released actor again: nothing deletes it, and no other workflow can use it.
+                          `argo retry` refuses a workflow that released an actor.
+                          An actor that has crashed can't be suspended: it is left as it is, and stays recorded as `Crashed`.
+                        enum:
+                        - ""
+                        - OnWorkflowCompletion
+                        - Retain
+                        type: string
+                    type: object
                   affinity:
                     description: |-
                       Affinity sets the scheduling constraints for all pods in the workflow.
@@ -6578,6 +6597,150 @@ spec:
                         - type: integer
                         - type: string
                         x-kubernetes-int-or-string: true
+                      actor:
+                        properties:
+                          args:
+                            items:
+                              type: string
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          command:
+                            items:
+                              type: string
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          env:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                value:
+                                  type: string
+                                valueFrom:
+                                  properties:
+                                    configMapKeyRef:
+                                      properties:
+                                        key:
+                                          type: string
+                                        name:
+                                          default: ""
+                                          type: string
+                                        optional:
+                                          type: boolean
+                                      required:
+                                      - key
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                    fieldRef:
+                                      properties:
+                                        apiVersion:
+                                          type: string
+                                        fieldPath:
+                                          type: string
+                                      required:
+                                      - fieldPath
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                    fileKeyRef:
+                                      properties:
+                                        key:
+                                          type: string
+                                        optional:
+                                          default: false
+                                          type: boolean
+                                        path:
+                                          type: string
+                                        volumeName:
+                                          type: string
+                                      required:
+                                      - key
+                                      - path
+                                      - volumeName
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                    resourceFieldRef:
+                                      properties:
+                                        containerName:
+                                          type: string
+                                        divisor:
+                                          anyOf:
+                                          - type: integer
+                                          - type: string
+                                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                          x-kubernetes-int-or-string: true
+                                        resource:
+                                          type: string
+                                      required:
+                                      - resource
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                    secretKeyRef:
+                                      properties:
+                                        key:
+                                          type: string
+                                        name:
+                                          default: ""
+                                          type: string
+                                        optional:
+                                          type: boolean
+                                      required:
+                                      - key
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                  type: object
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          forkFrom:
+                            type: string
+                          image:
+                            type: string
+                          key:
+                            type: string
+                          resources:
+                            properties:
+                              claims:
+                                items:
+                                  properties:
+                                    name:
+                                      type: string
+                                    request:
+                                      type: string
+                                  required:
+                                  - name
+                                  type: object
+                                type: array
+                                x-kubernetes-list-map-keys:
+                                - name
+                                x-kubernetes-list-type: map
+                              limits:
+                                additionalProperties:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                                type: object
+                              requests:
+                                additionalProperties:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                                type: object
+                            type: object
+                          source:
+                            type: string
+                          workingDir:
+                            type: string
+                        required:
+                        - command
+                        type: object
                       affinity:
                         properties:
                           nodeAffinity:
@@ -18438,6 +18601,196 @@ spec:
                             before the system actively tries to terminate the pod; value must be positive integer
                             This field is only applicable to container and script templates.
                           x-kubernetes-int-or-string: true
+                        actor:
+                          description: |-
+                            Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod.
+                            Beta: the workflow controller has no actor runtime, so it fails every workflow with an actor template.
+                          properties:
+                            args:
+                              description: Args are the command's arguments, as for
+                                a container.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            command:
+                              description: |-
+                                Command is the command to run.
+                                Nothing looks up an image's entrypoint.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            env:
+                              description: |-
+                                Env are the environment variables of the command.
+                                Only literal values are allowed.
+                              items:
+                                description: |-
+                                  EnvVar represents an environment variable present in a Container..
+                                  All nested field descriptions have been dropped due to Kubernetes size limitations.
+                                properties:
+                                  name:
+                                    type: string
+                                  value:
+                                    type: string
+                                  valueFrom:
+                                    properties:
+                                      configMapKeyRef:
+                                        properties:
+                                          key:
+                                            type: string
+                                          name:
+                                            default: ""
+                                            type: string
+                                          optional:
+                                            type: boolean
+                                        required:
+                                        - key
+                                        type: object
+                                        x-kubernetes-map-type: atomic
+                                      fieldRef:
+                                        properties:
+                                          apiVersion:
+                                            type: string
+                                          fieldPath:
+                                            type: string
+                                        required:
+                                        - fieldPath
+                                        type: object
+                                        x-kubernetes-map-type: atomic
+                                      fileKeyRef:
+                                        properties:
+                                          key:
+                                            type: string
+                                          optional:
+                                            default: false
+                                            type: boolean
+                                          path:
+                                            type: string
+                                          volumeName:
+                                            type: string
+                                        required:
+                                        - key
+                                        - path
+                                        - volumeName
+                                        type: object
+                                        x-kubernetes-map-type: atomic
+                                      resourceFieldRef:
+                                        properties:
+                                          containerName:
+                                            type: string
+                                          divisor:
+                                            anyOf:
+                                            - type: integer
+                                            - type: string
+                                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                            x-kubernetes-int-or-string: true
+                                          resource:
+                                            type: string
+                                        required:
+                                        - resource
+                                        type: object
+                                        x-kubernetes-map-type: atomic
+                                      secretKeyRef:
+                                        properties:
+                                          key:
+                                            type: string
+                                          name:
+                                            default: ""
+                                            type: string
+                                          optional:
+                                            type: boolean
+                                        required:
+                                        - key
+                                        type: object
+                                        x-kubernetes-map-type: atomic
+                                    type: object
+                                required:
+                                - name
+                                type: object
+                              type: array
+                              x-kubernetes-list-map-keys:
+                              - name
+                              x-kubernetes-list-type: map
+                            forkFrom:
+                              description: |-
+                                ForkFrom starts this step's actor as a copy of the actor of that key.
+                                With `key`, the copy becomes that key's actor, or that key's actor is reused if it exists.
+                                Without `key`, the copy is a one-off actor.
+                                The step fails if no step has created the actor to copy.
+                              type: string
+                            image:
+                              description: |-
+                                Image is the image the actor is created from, pinned by digest, as in `name@sha256:<digest>`.
+                                If the step reuses an existing actor, it must be the image that actor was created from.
+                                It is required when the step has neither `key` nor `forkFrom`, and can't be set with `forkFrom`.
+                              type: string
+                            key:
+                              description: |-
+                                Key names the workflow's actor this step runs in.
+                                Each workflow has its own keys, at most 100.
+                                With `image` or `forkFrom`, the step creates the actor if it does not exist and reuses it if it does.
+                                Without them, the step reuses the actor, and fails if no step has created it.
+                                An actor that a step has run in is not created again if it goes missing: the step then fails.
+                                Without `key`, the step runs in a one-off actor, deleted when the step finishes.
+                                `argo retry` and `argo resubmit --memoized` refuse to run a step with `key` or `forkFrom` again.
+                                `argo retry` also refuses a workflow whose exit handler ran such a step, or that released an actor (`actorGC.strategy: Retain`).
+                                `argo resubmit --memoized` also refuses to keep a step that used a key, as the new workflow has none of the old one's actors.
+                                `argo resubmit` without `--memoized` always works.
+                              type: string
+                            resources:
+                              description: |-
+                                Resources are the CPU and memory of the actor created from `image`, and can only be set with it.
+                                For each, the limit is used, or the request if there is no limit; each must be more than 0, and at most the largest actor size the workflow controller allows.
+                                Unset, the actor gets 1 CPU and `1Gi` of memory.
+                                The whole size is reserved for the actor for as long as it runs, whether or not the step uses it.
+                                Only `cpu` and `memory` are allowed..
+                                All nested field descriptions have been dropped due to Kubernetes size limitations.
+                              properties:
+                                claims:
+                                  items:
+                                    properties:
+                                      name:
+                                        type: string
+                                      request:
+                                        type: string
+                                    required:
+                                    - name
+                                    type: object
+                                  type: array
+                                  x-kubernetes-list-map-keys:
+                                  - name
+                                  x-kubernetes-list-type: map
+                                limits:
+                                  additionalProperties:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                  type: object
+                                requests:
+                                  additionalProperties:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                  type: object
+                              type: object
+                            source:
+                              description: Source is a script, saved to a file whose
+                                path is the command's last argument, as for a script
+                                template.
+                              type: string
+                            workingDir:
+                              description: WorkingDir is the command's working directory,
+                                as for a container.
+                              type: string
+                          required:
+                          - command
+                          type: object
                         affinity:
                           description: |-
                             Affinity sets the pod's scheduling constraints
@@ -34506,7 +34859,7 @@ spec:
                             ResourceClaims defines the ResourceClaims that must be allocated and reserved before this template's pod is allowed to start.
                             Each entry names either an existing ResourceClaim or a ResourceClaimTemplate in the workflow's namespace, and containers ask for one by name through resources.claims.
                             Replaces the workflow-level resourceClaims as a whole rather than merging with it.
-                            Not supported for a template that creates no pod: Steps, DAG and Suspend, which orchestrate other templates, and HTTP and Plugin, which run on the shared agent pod.
+                            Not supported for a template that creates no pod: Steps, DAG and Suspend, which orchestrate other templates, HTTP and Plugin, which run on the shared agent pod, and Actor, which runs in an actor.
                             A template reached through a templateRef keeps its own claims, and falls back to those of the workflow calling it rather than to the spec-level claims of the WorkflowTemplate it was defined in.
                             Requires the DynamicResourceAllocation feature gate to be enabled on the cluster.
                           items:
@@ -43666,7 +44019,7 @@ spec:
                         ? 1 : 0) + (has(t.dag) ? 1 : 0) + (has(t.steps) ? 1 : 0) +
                         (has(t.resource) ? 1 : 0) + (has(t.suspend) ? 1 : 0) + (has(t.containerSet)
                         ? 1 : 0) + (has(t.data) ? 1 : 0) + (has(t.http) ? 1 : 0) +
-                        (has(t.plugin) ? 1 : 0) <= 1)'
+                        (has(t.plugin) ? 1 : 0) + (has(t.actor) ? 1 : 0) <= 1)'
                     - message: timeout cannot be applied to steps or dag templates
                       rule: self.all(t, !(has(t.timeout) && t.timeout != "" && (has(t.steps)
                         || has(t.dag))))

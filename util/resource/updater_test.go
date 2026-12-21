@@ -40,3 +40,35 @@ status:
 	assert.Equal(t, wfv1.ResourcesDuration{"x": 3}, wf.Status.Nodes["root"].ResourcesDuration)
 	assert.Equal(t, wfv1.ResourcesDuration{"x": 3}, wf.Status.ResourcesDuration)
 }
+
+// TestUpdaterActor checks that an actor node counts as a pod node does: its
+// own resourcesDuration is kept and adds to its parents and the workflow.
+func TestUpdaterActor(t *testing.T) {
+	wf := &wfv1.Workflow{}
+	ctx := logging.TestContext(t.Context())
+	wfv1.MustUnmarshal(`
+status:
+  nodes:
+    root:
+      phase: Succeeded
+      children: [actor, dag]
+    actor:
+      phase: Succeeded
+      type: Actor
+      resourcesDuration:
+        cpu: 4
+    dag:
+      phase: Succeeded
+      children: [dag-actor]
+    dag-actor:
+      phase: Succeeded
+      type: Actor
+      resourcesDuration:
+        cpu: 2
+`, wf)
+	UpdateResourceDurations(ctx, wf)
+	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 4}, wf.Status.Nodes["actor"].ResourcesDuration)
+	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 2}, wf.Status.Nodes["dag"].ResourcesDuration)
+	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 6}, wf.Status.Nodes["root"].ResourcesDuration)
+	assert.Equal(t, wfv1.ResourcesDuration{"cpu": 6}, wf.Status.ResourcesDuration)
+}

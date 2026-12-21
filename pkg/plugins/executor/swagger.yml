@@ -41,6 +41,82 @@ definitions:
                 type: string
         title: Represents a Persistent Disk resource in AWS.
         type: object
+    ActorTemplate:
+        description: |-
+            The workflow controller has no actor runtime, so it fails every workflow with an actor template, which `argo lint` and the Argo Server may have accepted.
+            Beta: can change incompatibly between minor releases.
+        properties:
+            args:
+                description: |-
+                    Args are the command's arguments, as for a container.
+                    +listType=atomic
+                    +optional
+                items:
+                    type: string
+                type: array
+            command:
+                description: |-
+                    Command is the command to run.
+                    Nothing looks up an image's entrypoint.
+                    +listType=atomic
+                items:
+                    type: string
+                type: array
+            env:
+                description: |-
+                    Env are the environment variables of the command.
+                    Only literal values are allowed.
+                    +patchMergeKey=name
+                    +patchStrategy=merge
+                    +listType=map
+                    +listMapKey=name
+                    +optional
+                items:
+                    $ref: '#/definitions/EnvVar'
+                type: array
+            forkFrom:
+                description: |-
+                    ForkFrom starts this step's actor as a copy of the actor of that key.
+                    With `key`, the copy becomes that key's actor, or that key's actor is reused if it exists.
+                    Without `key`, the copy is a one-off actor.
+                    The step fails if no step has created the actor to copy.
+                    +optional
+                type: string
+            image:
+                description: |-
+                    Image is the image the actor is created from, pinned by digest, as in `name@sha256:<digest>`.
+                    If the step reuses an existing actor, it must be the image that actor was created from.
+                    It is required when the step has neither `key` nor `forkFrom`, and can't be set with `forkFrom`.
+                    +optional
+                type: string
+            key:
+                description: |-
+                    Key names the workflow's actor this step runs in.
+                    Each workflow has its own keys, at most 100.
+                    With `image` or `forkFrom`, the step creates the actor if it does not exist and reuses it if it does.
+                    Without them, the step reuses the actor, and fails if no step has created it.
+                    An actor that a step has run in is not created again if it goes missing: the step then fails.
+                    Without `key`, the step runs in a one-off actor, deleted when the step finishes.
+                    `argo retry` and `argo resubmit --memoized` refuse to run a step with `key` or `forkFrom` again.
+                    `argo retry` also refuses a workflow whose exit handler ran such a step, or that released an actor (`actorGC.strategy: Retain`).
+                    `argo resubmit --memoized` also refuses to keep a step that used a key, as the new workflow has none of the old one's actors.
+                    `argo resubmit` without `--memoized` always works.
+                    +optional
+                type: string
+            resources:
+                $ref: '#/definitions/ResourceRequirements'
+            source:
+                description: |-
+                    Source is a script, saved to a file whose path is the command's last argument, as for a script template.
+                    +optional
+                type: string
+            workingDir:
+                description: |-
+                    WorkingDir is the command's working directory, as for a container.
+                    +optional
+                type: string
+        title: 'ActorTemplate runs a command in an actor instead of a pod: a sandbox of the workflow controller''s actor runtime, which keeps its memory, files and processes from one step to the next.'
+        type: object
     Affinity:
         properties:
             nodeAffinity:
@@ -5142,6 +5218,8 @@ definitions:
         properties:
             activeDeadlineSeconds:
                 $ref: '#/definitions/IntOrString'
+            actor:
+                $ref: '#/definitions/ActorTemplate'
             affinity:
                 $ref: '#/definitions/Affinity'
             annotations:
@@ -5250,7 +5328,7 @@ definitions:
                     ResourceClaims defines the ResourceClaims that must be allocated and reserved before this template's pod is allowed to start.
                     Each entry names either an existing ResourceClaim or a ResourceClaimTemplate in the workflow's namespace, and containers ask for one by name through resources.claims.
                     Replaces the workflow-level resourceClaims as a whole rather than merging with it.
-                    Not supported for a template that creates no pod: Steps, DAG and Suspend, which orchestrate other templates, and HTTP and Plugin, which run on the shared agent pod.
+                    Not supported for a template that creates no pod: Steps, DAG and Suspend, which orchestrate other templates, HTTP and Plugin, which run on the shared agent pod, and Actor, which runs in an actor.
                     A template reached through a templateRef keeps its own claims, and falls back to those of the workflow calling it rather than to the spec-level claims of the WorkflowTemplate it was defined in.
                     Requires the DynamicResourceAllocation feature gate to be enabled on the cluster.
                     +listType=atomic

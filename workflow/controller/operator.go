@@ -2645,6 +2645,10 @@ func (woc *wfOperationCtx) executeProcessedTemplate(ctx context.Context, nodeNam
 			dispatchNode = woc.executePluginTemplate(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
 		case wfv1.TemplateTypeSuspend:
 			dispatchNode, dispatchErr = woc.executeSuspend(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
+		case wfv1.TemplateTypeActor:
+			// Validation refuses actor templates, but can't see one behind a
+			// templateRef that holds a variable.
+			return nil, errors.New(validate.ActorRuntimeNotConfiguredMessage)
 		default:
 			return nil, fmt.Errorf("unsupported type %s in executeProcessedTemplate", tmpl.GetType())
 		}
@@ -4493,7 +4497,9 @@ func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context
 
 	// Perform one-time workflow validation
 	if woc.wf.Status.Phase == wfv1.WorkflowUnknown {
-		validateOpts := validate.Opts{}
+		// The controller has no actor runtime, so validation refuses every
+		// actor template it can resolve.
+		validateOpts := validate.Opts{ActorRuntime: validate.ActorRuntimeFromConfig(nil)}
 		apiWftmplGetter := templateresolution.WrapWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(woc.wf.Namespace))
 		apiCwftmplGetter := templateresolution.WrapClusterWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
 		wftmplGetter := templateresolution.WrapWorkflowTemplateListerWithFallback(woc.controller.wftmplInformer.Lister().WorkflowTemplates(woc.wf.Namespace), apiWftmplGetter)

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/dag"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
 )
@@ -18,26 +19,21 @@ type StepAdapter struct {
 	groupIndex   int
 }
 
+// GetName is the step's task name (common.StepTaskName), whose group index
+// stepGroupIndexOf recovers.
 func (s *StepAdapter) GetName() string {
-	return stepTaskNameFor(s.groupIndex, s.step.Name)
-}
-
-// stepTaskNameFor is the task name of a step within a Steps template:
-// "[<group index>].<step name>". The group index is what orders the groups;
-// stepGroupIndexOf recovers it.
-func stepTaskNameFor(groupIndex int, stepName string) string {
-	return fmt.Sprintf("[%d].%s", groupIndex, stepName)
+	return common.StepTaskName(s.groupIndex, s.step.Name)
 }
 
 // stepGroupNodeName is the node name of the groupIndex-th step group of the
 // Steps node stepsNodeName: "<steps node>[<group index>]". A step's node name
-// is this followed by ".<step name>" (dag.TaskNodeName over stepTaskNameFor).
+// is this followed by ".<step name>" (common.TaskNodeName over common.StepTaskName).
 func stepGroupNodeName(stepsNodeName string, groupIndex int) string {
 	return fmt.Sprintf("%s[%d]", stepsNodeName, groupIndex)
 }
 
 // stepGroupIndexOf recovers the step group index from a Steps task name
-// produced by stepTaskNameFor. ok is false for any other name.
+// produced by common.StepTaskName. ok is false for any other name.
 func stepGroupIndexOf(taskName string) (groupIndex int, ok bool) {
 	n, _ := fmt.Sscanf(taskName, "[%d].", &groupIndex)
 	return groupIndex, n == 1
@@ -180,7 +176,7 @@ func (t expandedStepTask) Resolve(resolve func(wfv1.DAGTask) (wfv1.DAGTask, erro
 	return expandedStepTask{Task: resolved}, nil
 }
 
-// stepNameOf is the inverse of stepTaskNameFor: the step (or expanded item)
+// stepNameOf is the inverse of common.StepTaskName: the step (or expanded item)
 // name without the "[i]." group prefix.
 func stepNameOf(taskName string) string {
 	if _, name, ok := strings.Cut(taskName, "]."); ok && strings.HasPrefix(taskName, "[") {

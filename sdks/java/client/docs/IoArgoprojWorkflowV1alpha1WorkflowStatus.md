@@ -8,6 +8,7 @@ WorkflowStatus contains overall status information about a workflow
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
+**actors** | [**List&lt;IoArgoprojWorkflowV1alpha1ActorStatus&gt;**](IoArgoprojWorkflowV1alpha1ActorStatus.md) | Actors records every actor the workflow is responsible for. Each is recorded before it starts. |  [optional]
 **appliedActions** | **List&lt;String&gt;** | AppliedActions records the UIDs of WorkflowActions whose effects have been persisted on this workflow but whose own status may not have been written yet (a write-ahead record for crash recovery). Entries are pruned once the action&#39;s status is recorded. |  [optional]
 **artifactGCStatus** | [**IoArgoprojWorkflowV1alpha1ArtGCStatus**](IoArgoprojWorkflowV1alpha1ArtGCStatus.md) |  |  [optional]
 **artifactRepositoryRef** | [**IoArgoprojWorkflowV1alpha1ArtifactRepositoryRefStatus**](IoArgoprojWorkflowV1alpha1ArtifactRepositoryRefStatus.md) |  |  [optional]

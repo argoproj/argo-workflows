@@ -780,7 +780,7 @@ func TestDAGEvaluator_ManyLegacyDependencies(t *testing.T) {
 	for i := range dagTasks {
 		deps[i] = fmt.Sprintf("[0].step-%d", i)
 		dagTasks[i] = wfv1.DAGTask{Name: deps[i]}
-		addNodeToWorkflow(ctx, wf, TaskNodeName("steps", deps[i]), wfv1.NodeSucceeded)
+		addNodeToWorkflow(ctx, wf, common.TaskNodeName("steps", deps[i]), wfv1.NodeSucceeded)
 	}
 	dagTasks = append(dagTasks, wfv1.DAGTask{Name: "[1].next", Dependencies: deps})
 	evaluator := NewDAGEvaluator(wf, createDAGTemplate(dagTasks), "", "steps")
@@ -1241,16 +1241,6 @@ func TestTaskGroupItems(t *testing.T) {
 	assert.Equal(t, "wf[0].A(0:x)", items[0].Name)
 	assert.Equal(t, wfv1.NodeTypeRetry, items[0].Type)
 	assert.False(t, missing)
-}
-
-func TestTaskNodeName(t *testing.T) {
-	for _, tt := range []struct{ boundary, task, node string }{
-		{"wf.dag", "build", "wf.dag.build"},
-		{"wf.dag", "build(0:x)", "wf.dag.build(0:x)"},
-		{"wf.steps", "[1].step-b", "wf.steps[1].step-b"},
-	} {
-		assert.Equal(t, tt.node, TaskNodeName(tt.boundary, tt.task))
-	}
 }
 
 func TestActionString(t *testing.T) {
