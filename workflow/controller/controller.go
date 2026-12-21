@@ -450,11 +450,11 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 	// while this instance was a standby). The informer's initial sync re-runs UpdateConfig,
 	// and waiting for handler delivery here means nothing below reads config mid-update.
 	if os.Getenv("WATCH_CONTROLLER_SEMAPHORE_CONFIGMAPS") != "false" {
-		var handlerSynced cache.InformerSynced
+		var handlerSynced cache.DoneChecker
 		wfc.controllerConfigMapInformer, handlerSynced = wfc.newControllerConfigMapInformer(ctx)
 		if wfc.controllerConfigMapInformer != nil {
 			go wfc.controllerConfigMapInformer.RunWithContext(ctx)
-			if !cache.WaitForCacheSync(ctx.Done(), handlerSynced) {
+			if !cache.WaitFor(ctx, "controller config map", handlerSynced) {
 				logger.Error(ctx, "Timed out waiting for controller config map to sync")
 				os.Exit(1) //nolint:gocritic // preserves the previous WithFatal behavior, which also skipped defers
 			}
@@ -554,7 +554,7 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 
 	// Wait for all involved caches to be synced, before processing items from the queue is started
 	_, syncSpan := wfc.tracing.StartStartupCacheSync(ctx)
-	if !cache.WaitForCacheSync(ctx.Done(), wfc.cachesToSync(nsInformerHasSynced, semaphoreConfigMapInformerHasSynced, wfc.wfActionInformer.HasSynced)...) {
+	if !cache.WaitFor(ctx, "workflow controller caches", wfc.cachesToSync(nsInformerHasSynced, semaphoreConfigMapInformerHasSynced, wfc.wfActionInformer.HasSyncedChecker())...) {
 		logger.Error(ctx, "Timed out waiting for caches to sync")
 		os.Exit(1)
 	}
@@ -594,19 +594,26 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 }
 
 // cachesToSync are the caches Run waits for before it processes any workflow,
-// with the optional ones Run created.
-func (wfc *WorkflowController) cachesToSync(optional ...cache.InformerSynced) []cache.InformerSynced {
-	return append([]cache.InformerSynced{
-		wfc.wfInformer.HasSynced,
-		wfc.wftmplInformer.Informer().HasSynced,
-		wfc.PodController.HasSynced(),
-		wfc.typedConfigMapInformer.HasSynced,
-		wfc.wfTaskSetInformer.Informer().HasSynced,
-		wfc.artGCTaskInformer.Informer().HasSynced,
-		wfc.taskResultInformer.HasSynced,
-		wfc.pooledTaskSetInformer.HasSynced,
-		wfc.poolPodInformer.HasSynced,
-	}, optional...)
+// with the optional ones Run created. A nil optional checker is an informer Run
+// didn't create, so there is nothing to wait for.
+func (wfc *WorkflowController) cachesToSync(optional ...cache.DoneChecker) []cache.DoneChecker {
+	checkers := []cache.DoneChecker{
+		wfc.wfInformer.HasSyncedChecker(),
+		wfc.wftmplInformer.Informer().HasSyncedChecker(),
+		wfc.PodController.HasSyncedChecker(),
+		wfc.typedConfigMapInformer.HasSyncedChecker(),
+		wfc.wfTaskSetInformer.Informer().HasSyncedChecker(),
+		wfc.artGCTaskInformer.Informer().HasSyncedChecker(),
+		wfc.taskResultInformer.HasSyncedChecker(),
+		wfc.pooledTaskSetInformer.HasSyncedChecker(),
+		wfc.poolPodInformer.HasSyncedChecker(),
+	}
+	for _, checker := range optional {
+		if checker != nil {
+			checkers = append(checkers, checker)
+		}
+	}
+	return checkers
 }
 
 func (wfc *WorkflowController) RunPrometheusServer(ctx context.Context, isDummy bool) {
@@ -704,10 +711,10 @@ func (wfc *WorkflowController) initManagers(ctx context.Context) error {
 
 // newControllerConfigMapInformer returns an informer for the controller's own configmap,
 // which reloads the controller configuration whenever it changes, along with the handler's
-// HasSynced, which reports true once the initial sync events have been delivered.
+// HasSyncedChecker, which is done once the initial sync events have been delivered.
 // It returns nil if the controller lacks RBAC access to list and watch configmaps in its
 // own namespace, in which case the configuration loaded at startup stays in effect.
-func (wfc *WorkflowController) newControllerConfigMapInformer(ctx context.Context) (cache.SharedIndexInformer, cache.InformerSynced) {
+func (wfc *WorkflowController) newControllerConfigMapInformer(ctx context.Context) (cache.SharedIndexInformer, cache.DoneChecker) {
 	ctx, logger := logging.RequireLoggerFromContext(ctx).WithField("component", "config_watcher").InContext(ctx)
 	can, err := authutil.CanI(ctx, wfc.kubeclientset, []string{"list", "watch"}, "", wfc.configController.GetNamespace(), "configmaps")
 	if err != nil || !can {
@@ -754,18 +761,18 @@ func (wfc *WorkflowController) newControllerConfigMapInformer(ctx context.Contex
 			wfc.UpdateConfig(ctx)
 		},
 	})
-	return informer, registration.HasSynced
+	return informer, registration.HasSyncedChecker()
 }
 
 // startOptionalInformer runs an informer that may not have been created (due to
-// configuration or RBAC restrictions), returning its HasSynced, or a function that
-// reports synced when there is no informer to wait for.
-func startOptionalInformer(ctx context.Context, informer cache.SharedIndexInformer) func() bool {
+// configuration or RBAC restrictions), returning its HasSyncedChecker, or nil
+// when there is no informer to wait for.
+func startOptionalInformer(ctx context.Context, informer cache.SharedIndexInformer) cache.DoneChecker {
 	if informer == nil {
-		return func() bool { return true }
+		return nil
 	}
 	go informer.RunWithContext(ctx)
-	return informer.HasSynced
+	return informer.HasSyncedChecker()
 }
 
 // newSemaphoreConfigMapInformer returns an informer for configmaps in the managed namespace,
@@ -872,10 +879,7 @@ func (wfc *WorkflowController) createClusterWorkflowTemplateInformer(ctx context
 		go wfc.cwftmplInformer.Informer().RunWithContext(ctx)
 
 		// since the above call is asynchronous, make sure we populate our cache before we try to use it later
-		if !cache.WaitForCacheSync(
-			ctx.Done(),
-			wfc.cwftmplInformer.Informer().HasSynced,
-		) {
+		if !cache.WaitFor(ctx, "cluster workflow template cache", wfc.cwftmplInformer.Informer().HasSyncedChecker()) {
 			logger.Error(ctx, "Timed out waiting for ClusterWorkflowTemplate cache to sync")
 			os.Exit(1)
 		}

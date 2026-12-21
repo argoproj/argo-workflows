@@ -1386,10 +1386,10 @@ func TestControllerConfigMapInformer(t *testing.T) {
 	informer, handlerSynced := controller.newControllerConfigMapInformer(ctx)
 	go informer.RunWithContext(ctx)
 
-	// handlerSynced reports true only once the initial sync events have been delivered,
+	// handlerSynced is done only once the initial sync events have been delivered,
 	// so the config reload that picks up edits made between the load at process start
 	// and the informer starting on leadership has happened by then
-	require.True(t, cache.WaitForCacheSync(ctx.Done(), handlerSynced))
+	require.True(t, cache.WaitFor(ctx, "", handlerSynced))
 	assert.Equal(t, int32(1), cc.reloads.Load())
 
 	select {
@@ -1438,6 +1438,20 @@ func TestConfigMapInformersNoRBACAccess(t *testing.T) {
 	assert.Nil(t, handlerSynced)
 
 	assert.Nil(t, controller.newSemaphoreConfigMapInformer(ctx))
+}
+
+// An optional informer Run didn't create has no checker to wait on. WaitFor would
+// panic on a nil one, so cachesToSync leaves it out.
+func TestCachesToSyncSkipsMissingOptionalInformers(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx)
+	defer cancel()
+
+	missing := startOptionalInformer(ctx, nil)
+	assert.Nil(t, missing)
+	checkers := controller.cachesToSync(missing)
+	assert.Len(t, checkers, len(controller.cachesToSync()))
+	assert.True(t, cache.WaitFor(ctx, "", checkers...))
 }
 
 func TestParallelismWithInitializeRunningWorkflows(t *testing.T) {

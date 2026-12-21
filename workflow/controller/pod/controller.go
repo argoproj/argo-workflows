@@ -116,18 +116,19 @@ func (c *Controller) eventHandlers(ctx context.Context) cache.ResourceEventHandl
 	}
 }
 
-func (c *Controller) HasSynced() func() bool {
-	return c.podInformer.HasSynced
+// HasSyncedChecker is done once the pod informer has synced.
+func (c *Controller) HasSyncedChecker() cache.DoneChecker {
+	return c.podInformer.HasSyncedChecker()
 }
 
 // Run runs the pod controller
 func (c *Controller) Run(ctx context.Context, workers int) {
 	defer c.workqueue.ShutDown()
-	if !cache.WaitForCacheSync(ctx.Done(), c.wfInformer.HasSynced) {
+	if !cache.WaitFor(ctx, "pod controller workflow cache", c.wfInformer.HasSyncedChecker()) {
 		return
 	}
 	go c.podInformer.RunWithContext(ctx)
-	if !cache.WaitForCacheSync(ctx.Done(), c.HasSynced()) {
+	if !cache.WaitFor(ctx, "pod controller pod cache", c.HasSyncedChecker()) {
 		return
 	}
 	for range workers {
