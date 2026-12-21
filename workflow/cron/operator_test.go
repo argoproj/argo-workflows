@@ -1,13 +1,22 @@
 package cron
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/rand"
+	ktesting "k8s.io/client-go/testing"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
@@ -18,40 +27,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
-
-var scheduledWf = `
-  apiVersion: argoproj.io/v1alpha1
-  kind: CronWorkflow
-  metadata:
-    creationTimestamp: "2020-02-28T18:31:32Z"
-    generation: 69
-    name: hello-world
-    namespace: argo
-    resourceVersion: "53389"
-    selfLink: /apis/argoproj.io/v1alpha1/namespaces/argo/cronworkflows/hello-world
-    uid: f230ee83-2ddc-435e-b27c-f0ca63293100
-  spec:
-    schedules:
-      - '* * * * *'
-    startingDeadlineSeconds: 30
-    workflowSpec:
-      entrypoint: whalesay
-      templates:
-      - container:
-          args:
-          - "\U0001F553 hello world"
-          command:
-          - cowsay
-          image: docker/whalesay:latest
-          name: ""
-          resources: {}
-        inputs: {}
-        metadata: {}
-        name: whalesay
-        outputs: {}
-  status:
-    lastScheduledTime: "2020-02-28T19:05:00Z"
-`
 
 func TestRunOutstandingWorkflows(t *testing.T) {
 	// To ensure consistency, always start at the next 30 second mark
@@ -67,7 +42,7 @@ func TestRunOutstandingWorkflows(t *testing.T) {
 	time.Sleep(toWait)
 
 	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal([]byte(scheduledWf), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/scheduled-wf.yaml", &cronWf)
 
 	// Second value at runtime should be 30-31
 
@@ -218,45 +193,18 @@ func TestRunOutstandingWorkflowsAcrossTimezones(t *testing.T) {
 	assert.True(t, missedExecutionTime.IsZero())
 }
 
-type fakeLister struct{}
+type fakeLister []*v1alpha1.Workflow
 
 func (f fakeLister) List() ([]*v1alpha1.Workflow, error) {
-	// Do nothing
-	return nil, nil
+	return f, nil
 }
 
 var _ util.WorkflowLister = &fakeLister{}
 
-var invalidWf = `
-  apiVersion: argoproj.io/v1alpha1
-  kind: CronWorkflow
-  metadata:
-    name: hello-world
-  spec:
-    schedules:
-      - '* * * * *'
-    startingDeadlineSeconds: 30
-    workflowSpec:
-      entrypoint: whalesay
-      templates:
-      - container:
-          args:
-          - "\U0001F553 hello world"
-          command:
-          - cowsay
-          image: docker/whalesay:latest
-          name: ""
-          resources: {}
-        inputs: {}
-        metadata: {}
-        name: "bad template name"
-        outputs: {}
-`
-
 func TestCronWorkflowConditionSubmissionError(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal([]byte(invalidWf), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/invalid-wf.yaml", &cronWf)
 
 	cs := fake.NewClientset()
 	testMetrics, err := metrics.New(logging.TestContext(t.Context()), telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
@@ -280,40 +228,9 @@ func TestCronWorkflowConditionSubmissionError(t *testing.T) {
 	assert.Contains(t, submissionErrorCond.Message, "'bad template name' is invalid")
 }
 
-var specError = `
-apiVersion: argoproj.io/v1alpha1
-kind: CronWorkflow
-metadata:
-  name: hello-world
-spec:
-  concurrencyPolicy: Replace
-  failedJobsHistoryLimit: 4
-  schedules:
-    - 10 * * 12737123 *
-  startingDeadlineSeconds: 0
-  successfulJobsHistoryLimit: 4
-  timezone: America/Los_Angeles
-  workflowSpec:
-    entrypoint: whalesay
-    templates:
-    -
-      container:
-        args:
-        - "\U0001F553 hello world"
-        command:
-        - cowsay
-        image: docker/whalesay:latest
-        name: ""
-        resources: {}
-      inputs: {}
-      metadata: {}
-      name: whalesay
-      outputs: {}
-`
-
 func TestSpecError(t *testing.T) {
 	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal([]byte(specError), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/spec-error.yaml", &cronWf)
 
 	cs := fake.NewClientset()
 	ctx := logging.TestContext(t.Context())
@@ -340,7 +257,7 @@ func TestSpecError(t *testing.T) {
 func TestScheduleTimeParam(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal([]byte(scheduledWf), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/scheduled-wf.yaml", &cronWf)
 
 	cs := fake.NewClientset()
 	testMetrics, _ := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
@@ -364,36 +281,10 @@ func TestScheduleTimeParam(t *testing.T) {
 	assert.NotEmpty(t, wf.GetAnnotations()[common.AnnotationKeyCronWfScheduledTime])
 }
 
-const lastUsedSchedule = `apiVersion: argoproj.io/v1alpha1
-kind: CronWorkflow
-metadata:
-  name: test
-spec:
-  concurrencyPolicy: Forbid
-  failedJobsHistoryLimit: 1
-  schedules:
-    - 41 12 * * *
-  successfulJobsHistoryLimit: 1
-  timezone: America/New_York
-  workflowSpec:
-    arguments: {}
-    entrypoint: job
-    templates:
-    - container:
-        args:
-        - /bin/echo "hello argo"
-        command:
-        - /bin/sh
-        - -c
-        image: alpine
-        imagePullPolicy: Always
-      name: job
-`
-
 func TestLastUsedSchedule(t *testing.T) {
 	var cronWf v1alpha1.CronWorkflow
 	ctx := logging.TestContext(t.Context())
-	v1alpha1.MustUnmarshal([]byte(lastUsedSchedule), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/last-used-schedule.yaml", &cronWf)
 
 	cs := fake.NewClientset()
 	testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
@@ -418,58 +309,10 @@ func TestLastUsedSchedule(t *testing.T) {
 	assert.Equal(t, woc.cronWf.Spec.GetScheduleWithTimezoneString(), woc.cronWf.GetLatestSchedule())
 }
 
-var forbidMissedSchedule = `apiVersion: argoproj.io/v1alpha1
-kind: CronWorkflow
-metadata:
-  annotations:
-    cronworkflows.argoproj.io/last-used-schedule: CRON_TZ=America/Los_Angeles 0-36/1
-      21-22 * * *
-  creationTimestamp: "2022-02-04T05:33:24Z"
-  generation: 2
-  name: hello-world
-  namespace: argo
-  resourceVersion: "341102"
-  uid: 9ac888d8-95e3-4f93-8983-0d46c6c7d62a
-spec:
-  concurrencyPolicy: Forbid
-  failedJobsHistoryLimit: 4
-  schedules:
-    - 0-36/1 21-22 * * *
-  startingDeadlineSeconds: 0
-  successfulJobsHistoryLimit: 4
-  timezone: America/Los_Angeles
-  workflowSpec:
-    arguments: {}
-    entrypoint: whalesay
-    templates:
-    - container:
-        args:
-        - sleep 600
-        command:
-        - sh
-        - -c
-        image: alpine:3.23
-        name: ""
-        resources: {}
-      inputs: {}
-      metadata: {}
-      name: whalesay
-      outputs: {}
-status:
-  active:
-  - apiVersion: argoproj.io/v1alpha1
-    kind: Workflow
-    name: hello-world-1643952840
-    namespace: argo
-    resourceVersion: "341101"
-    uid: c56a8f98-ff46-4815-9d6f-d9db5cfcd941
-  lastScheduledTime: "2022-02-04T05:34:00Z"
-`
-
 func TestMissedScheduleAfterCronScheduleWithForbid(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal([]byte(forbidMissedSchedule), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/forbid-missed-schedule.yaml", &cronWf)
 	// StartingDeadlineSeconds is after the current second, so cron should be run
 	// startingDeadlineSeconds := int64(35)
 	// cronWf.Spec.StartingDeadlineSeconds = &startingDeadlineSeconds
@@ -486,45 +329,10 @@ func TestMissedScheduleAfterCronScheduleWithForbid(t *testing.T) {
 	})
 }
 
-var multipleSchedulesWf = `
-  apiVersion: argoproj.io/v1alpha1
-  kind: CronWorkflow
-  metadata:
-    creationTimestamp: "2020-02-28T18:31:32Z"
-    generation: 69
-    name: hello-world
-    namespace: argo
-    resourceVersion: "53389"
-    selfLink: /apis/argoproj.io/v1alpha1/namespaces/argo/cronworkflows/hello-world
-    uid: f230ee83-2ddc-435e-b27c-f0ca63293100
-  spec:
-    schedules:
-    - "* * * * *"
-    - "0 * * * *"
-    startingDeadlineSeconds: 30
-    workflowSpec:
-      entrypoint: whalesay
-      templates:
-      - container:
-          args:
-          - "\U0001F553 hello world"
-          command:
-          - cowsay
-          image: docker/whalesay:latest
-          name: ""
-          resources: {}
-        inputs: {}
-        metadata: {}
-        name: whalesay
-        outputs: {}
-  status:
-    lastScheduledTime: "2020-02-28T19:05:00Z"
-`
-
 func TestMultipleSchedules(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal([]byte(multipleSchedulesWf), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/multiple-schedules-wf.yaml", &cronWf)
 
 	cs := fake.NewClientset()
 	testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
@@ -549,42 +357,9 @@ func TestMultipleSchedules(t *testing.T) {
 	assert.NotEmpty(t, wf.GetAnnotations()[common.AnnotationKeyCronWfScheduledTime])
 }
 
-var specErrWithEmptySchedules = `
-  apiVersion: argoproj.io/v1alpha1
-  kind: CronWorkflow
-  metadata:
-    creationTimestamp: "2020-02-28T18:31:32Z"
-    generation: 69
-    name: hello-world
-    namespace: argo
-    resourceVersion: "53389"
-    selfLink: /apis/argoproj.io/v1alpha1/namespaces/argo/cronworkflows/hello-world
-    uid: f230ee83-2ddc-435e-b27c-f0ca63293100
-  spec:
-    schedules: []
-    startingDeadlineSeconds: 30
-    workflowSpec:
-      entrypoint: whalesay
-      templates:
-      - container:
-          args:
-          - "\U0001F553 hello world"
-          command:
-          - cowsay
-          image: docker/whalesay:latest
-          name: ""
-          resources: {}
-        inputs: {}
-        metadata: {}
-        name: whalesay
-        outputs: {}
-  status:
-    lastScheduledTime: "2020-02-28T19:05:00Z"
-`
-
 func TestSpecErrorWithEmptySchedules(t *testing.T) {
 	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal([]byte(specErrWithEmptySchedules), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/spec-err-with-empty-schedules.yaml", &cronWf)
 
 	cs := fake.NewClientset()
 	ctx := logging.TestContext(t.Context())
@@ -608,44 +383,9 @@ func TestSpecErrorWithEmptySchedules(t *testing.T) {
 	assert.Contains(t, submissionErrorCond.Message, "cron workflow must have at least one schedule")
 }
 
-var specErrWithValidAndInvalidSchedules = `
-  apiVersion: argoproj.io/v1alpha1
-  kind: CronWorkflow
-  metadata:
-    creationTimestamp: "2020-02-28T18:31:32Z"
-    generation: 69
-    name: hello-world
-    namespace: argo
-    resourceVersion: "53389"
-    selfLink: /apis/argoproj.io/v1alpha1/namespaces/argo/cronworkflows/hello-world
-    uid: f230ee83-2ddc-435e-b27c-f0ca63293100
-  spec:
-    schedules:
-    - "* * * * *"
-    - "10 * * 12737123 *"
-    startingDeadlineSeconds: 30
-    workflowSpec:
-      entrypoint: whalesay
-      templates:
-      - container:
-          args:
-          - "\U0001F553 hello world"
-          command:
-          - cowsay
-          image: docker/whalesay:latest
-          name: ""
-          resources: {}
-        inputs: {}
-        metadata: {}
-        name: whalesay
-        outputs: {}
-  status:
-    lastScheduledTime: "2020-02-28T19:05:00Z"
-`
-
 func TestSpecErrorWithValidAndInvalidSchedules(t *testing.T) {
 	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal([]byte(specErrWithValidAndInvalidSchedules), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/spec-err-with-valid-and-invalid-schedules.yaml", &cronWf)
 
 	cs := fake.NewClientset()
 	ctx := logging.TestContext(t.Context())
@@ -684,7 +424,7 @@ func TestRunOutstandingWorkflowsWithMultipleSchedules(t *testing.T) {
 	time.Sleep(toWait)
 
 	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal([]byte(multipleSchedulesWf), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/multiple-schedules-wf.yaml", &cronWf)
 
 	// Second value at runtime should be 30-31
 
@@ -765,7 +505,7 @@ func TestRunOutstandingWorkflowsWithMultipleSchedules(t *testing.T) {
 func TestEvaluateWhen(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal([]byte(scheduledWf), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/scheduled-wf.yaml", &cronWf)
 
 	cronWf.Spec.When = "{{= cronworkflow.lastScheduledTime == nil || ( (now() - cronworkflow.lastScheduledTime).Seconds() > 30) }}"
 	result, err := evalWhen(ctx, &cronWf)
@@ -803,7 +543,7 @@ func TestEvaluateWhen(t *testing.T) {
 func TestEvaluateWhenUnresolvedOutside(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal([]byte(scheduledWf), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/scheduled-wf.yaml", &cronWf)
 	param := v1alpha1.Parameter{Name: "scheduled-time", Value: v1alpha1.AnyStringPtr("{{workflow.scheduledTime}}")}
 	params := []v1alpha1.Parameter{param}
 	argument := v1alpha1.Arguments{Parameters: params}
@@ -814,4 +554,230 @@ func TestEvaluateWhenUnresolvedOutside(t *testing.T) {
 	result, err := evalWhen(ctx, &cronWf)
 	require.NoError(t, err)
 	assert.True(t, result)
+}
+
+// Namespace defaults are looked up per namespace rather than fixed at controller startup,
+// so what matters is that the CronWorkflow's own namespace reaches the resolver.
+func TestCronWorkflowDefaultsResolvedPerNamespace(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	var cronWf v1alpha1.CronWorkflow
+	v1alpha1.MustUnmarshal("@testdata/scheduled-wf.yaml", &cronWf)
+
+	t.Run("NilResolverIsTolerated", func(t *testing.T) {
+		woc := &cronWfOperationCtx{cronWf: &cronWf, log: logging.RequireLoggerFromContext(ctx)}
+		wfDefaults, err := woc.workflowDefaults(ctx)
+		require.NoError(t, err)
+		assert.Nil(t, wfDefaults)
+	})
+
+	t.Run("ResolvedForTheCronWorkflowsNamespace", func(t *testing.T) {
+		var asked string
+		woc := &cronWfOperationCtx{
+			cronWf: &cronWf,
+			log:    logging.RequireLoggerFromContext(ctx),
+			wfDefaults: func(_ context.Context, namespace string) (*v1alpha1.Workflow, error) {
+				asked = namespace
+				return &v1alpha1.Workflow{Spec: v1alpha1.WorkflowSpec{ServiceAccountName: "from-namespace"}}, nil
+			},
+		}
+		wfDefaults, err := woc.workflowDefaults(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, cronWf.Namespace, asked, "defaults must be resolved for the CronWorkflow's own namespace")
+		require.NotNil(t, wfDefaults)
+		assert.Equal(t, "from-namespace", wfDefaults.Spec.ServiceAccountName)
+	})
+}
+
+// A broken namespace defaults ConfigMap must surface on the CronWorkflow rather than being
+// skipped, which is the same fail-loudly behaviour ordinary workflows get.
+func TestCronWorkflowDefaultsErrorSurfacesOnValidate(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	var cronWf v1alpha1.CronWorkflow
+	v1alpha1.MustUnmarshal("@testdata/scheduled-wf.yaml", &cronWf)
+
+	cs := fake.NewClientset()
+	testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
+	require.NoError(t, err)
+
+	woc := &cronWfOperationCtx{
+		wfClientset: cs,
+		wfClient:    cs.ArgoprojV1alpha1().Workflows(""),
+		cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows(""),
+		cronWf:      &cronWf,
+		log:         logging.RequireLoggerFromContext(ctx),
+		metrics:     testMetrics,
+		wfDefaults: func(context.Context, string) (*v1alpha1.Workflow, error) {
+			return nil, fmt.Errorf("namespace has 2 ConfigMaps labelled workflows.argoproj.io/configmap-type=WorkflowDefaults")
+		},
+	}
+
+	err = woc.validateCronWorkflow(ctx)
+	require.Error(t, err, "an unusable namespace defaults ConfigMap must not be silently skipped")
+	require.Len(t, woc.cronWf.Status.Conditions, 1)
+	assert.Equal(t, v1alpha1.ConditionTypeSpecError, woc.cronWf.Status.Conditions[0].Type)
+	assert.Contains(t, woc.cronWf.Status.Conditions[0].Message, "WorkflowDefaults")
+}
+
+func TestTerminateOutstandingWorkflowsCreatesActions(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	var cronWf v1alpha1.CronWorkflow
+	v1alpha1.MustUnmarshal("@testdata/spec-error.yaml", &cronWf)
+	cronWf.Namespace = "argo"
+	cronWf.Labels = map[string]string{common.LabelKeyControllerInstanceID: "my-instance"}
+	cronWf.Status.Active = []corev1.ObjectReference{{Name: "hello-world-1", UID: "uid-1"}, {Name: "hello-world-2", UID: "uid-2"}}
+
+	cs := fake.NewClientset()
+	cs.PrependReactor("create", "workflowactions", func(action ktesting.Action) (bool, runtime.Object, error) {
+		a := action.(ktesting.CreateAction).GetObject().(*v1alpha1.WorkflowAction)
+		if a.Name == "" && a.GenerateName != "" {
+			a.Name = a.GenerateName + rand.String(5)
+		}
+		return false, nil, nil
+	})
+	woc := &cronWfOperationCtx{
+		wfClientset: cs,
+		wfClient:    cs.ArgoprojV1alpha1().Workflows("argo"),
+		cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows("argo"),
+		cronWf:      &cronWf,
+		log:         logging.RequireLoggerFromContext(ctx),
+	}
+
+	// Replace no longer patches spec.shutdown (a second writer of the workflow, and deprecated):
+	// it requests a Terminate WorkflowAction per active workflow, pinned by UID and carrying the
+	// instance ID so the controller's filtered informer sees it
+	require.NoError(t, woc.terminateOutstandingWorkflows(ctx))
+
+	actions, err := cs.ArgoprojV1alpha1().WorkflowActions("argo").List(ctx, v1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, actions.Items, 2)
+	uids := map[string]types.UID{"hello-world-1": "uid-1", "hello-world-2": "uid-2"}
+	for _, a := range actions.Items {
+		assert.Equal(t, v1alpha1.ActionTypeTerminate, a.Spec.Action)
+		assert.Equal(t, "my-instance", a.Labels[common.LabelKeyControllerInstanceID])
+		assert.Equal(t, "hello-world", a.Labels[common.LabelKeyCronWorkflow])
+		assert.Equal(t, uids[a.Spec.WorkflowRef.Name], a.Spec.WorkflowRef.UID)
+	}
+}
+
+func TestTerminateOutstandingWorkflowsRetriesTransientErrors(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	var cronWf v1alpha1.CronWorkflow
+	v1alpha1.MustUnmarshal("@testdata/spec-error.yaml", &cronWf)
+	cronWf.Namespace = "argo"
+	cronWf.Status.Active = []corev1.ObjectReference{{Name: "hello-world-1", UID: "uid-1"}}
+
+	cs := fake.NewClientset()
+	attempts := 0
+	cs.PrependReactor("create", "workflowactions", func(action ktesting.Action) (bool, runtime.Object, error) {
+		attempts++
+		if attempts == 1 {
+			return true, nil, apierrors.NewServiceUnavailable("try again")
+		}
+		a := action.(ktesting.CreateAction).GetObject().(*v1alpha1.WorkflowAction)
+		a.Name = a.GenerateName + rand.String(5)
+		return false, nil, nil
+	})
+	woc := &cronWfOperationCtx{
+		wfClientset: cs,
+		wfClient:    cs.ArgoprojV1alpha1().Workflows("argo"),
+		cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows("argo"),
+		cronWf:      &cronWf,
+		log:         logging.RequireLoggerFromContext(ctx),
+	}
+
+	// one transient API error must not fail the run policy, which would skip the scheduled run
+	require.NoError(t, woc.terminateOutstandingWorkflows(ctx))
+
+	actions, err := cs.ArgoprojV1alpha1().WorkflowActions("argo").List(ctx, v1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, actions.Items, 1)
+	assert.Equal(t, "hello-world-1", actions.Items[0].Spec.WorkflowRef.Name)
+
+	// an error that retrying can't fix is returned
+	cs.PrependReactor("create", "workflowactions", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "workflowactions"}, "", errors.New("no"))
+	})
+	require.Error(t, woc.terminateOutstandingWorkflows(ctx))
+}
+
+// If the Workflow for a scheduled time already exists, that run already happened and only the
+// bookkeeping was lost (for example the status patch failed during an API server outage).
+// The CronWorkflow must still record it, or the same run keeps showing up as missed and is
+// submitted a second time once the first Workflow is gone. See #14719.
+func TestRunRecordsLastScheduledTimeWhenWorkflowAlreadyExists(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
+	require.NoError(t, err)
+
+	scheduledRuntime := time.Now().UTC().Truncate(time.Hour)
+
+	newWoc := func(t *testing.T, lastScheduledTime *v1.Time) (*cronWfOperationCtx, *fake.Clientset) {
+		t.Helper()
+		var cronWf v1alpha1.CronWorkflow
+		v1alpha1.MustUnmarshal("@testdata/scheduled-wf.yaml", &cronWf)
+		cronWf.Spec.Schedules = []string{"0 * * * *"}
+		cronWf.Spec.Timezone = "UTC"
+		cronWf.Spec.StartingDeadlineSeconds = new(int64(2 * 60 * 60))
+		cronWf.Status.LastScheduledTime = lastScheduledTime
+		cronWf.SetSchedule(cronWf.Spec.GetScheduleWithTimezoneString())
+
+		existing := &v1alpha1.Workflow{ObjectMeta: v1.ObjectMeta{
+			Name:      getChildWorkflowName(cronWf.Name, scheduledRuntime),
+			Namespace: cronWf.Namespace,
+		}}
+		cs := fake.NewClientset(cronWf.DeepCopy(), existing)
+		return &cronWfOperationCtx{
+			wfClientset: cs,
+			wfClient:    cs.ArgoprojV1alpha1().Workflows(cronWf.Namespace),
+			cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows(cronWf.Namespace),
+			cronWf:      &cronWf,
+			log:         logging.RequireLoggerFromContext(ctx),
+			metrics:     testMetrics,
+			ctx:         ctx,
+		}, cs
+	}
+
+	t.Run("RecordsTheRunThatAlreadyHappened", func(t *testing.T) {
+		woc, cs := newWoc(t, &v1.Time{Time: scheduledRuntime.Add(-time.Hour)})
+
+		woc.run(ctx, scheduledRuntime)
+
+		persisted, err := cs.ArgoprojV1alpha1().CronWorkflows(woc.cronWf.Namespace).Get(ctx, woc.cronWf.Name, v1.GetOptions{})
+		require.NoError(t, err)
+		require.NotNil(t, persisted.Status.LastScheduledTime)
+		assert.Equal(t, scheduledRuntime.Unix(), persisted.Status.LastScheduledTime.Unix(),
+			"the existing Workflow is proof this run happened, so lastScheduledTime must move to it")
+		assert.Empty(t, persisted.Status.Conditions, "an already-existing Workflow is not a submission error")
+
+		missed, err := woc.shouldOutstandingWorkflowsBeRun(ctx)
+		require.NoError(t, err)
+		assert.True(t, missed.IsZero(), "the run must not be reported as missed again, got %v", missed)
+
+		wfs, err := cs.ArgoprojV1alpha1().Workflows(woc.cronWf.Namespace).List(ctx, v1.ListOptions{})
+		require.NoError(t, err)
+		assert.Len(t, wfs.Items, 1)
+	})
+
+	t.Run("DoesNotMoveLastScheduledTimeBackwards", func(t *testing.T) {
+		later := scheduledRuntime.Add(time.Hour)
+		woc, cs := newWoc(t, &v1.Time{Time: later})
+
+		woc.run(ctx, scheduledRuntime)
+
+		persisted, err := cs.ArgoprojV1alpha1().CronWorkflows(woc.cronWf.Namespace).Get(ctx, woc.cronWf.Name, v1.GetOptions{})
+		require.NoError(t, err)
+		require.NotNil(t, persisted.Status.LastScheduledTime)
+		assert.Equal(t, later.Unix(), persisted.Status.LastScheduledTime.Unix())
+	})
+
+	t.Run("RecordsWhenNeverScheduledBefore", func(t *testing.T) {
+		woc, cs := newWoc(t, nil)
+
+		woc.run(ctx, scheduledRuntime)
+
+		persisted, err := cs.ArgoprojV1alpha1().CronWorkflows(woc.cronWf.Namespace).Get(ctx, woc.cronWf.Name, v1.GetOptions{})
+		require.NoError(t, err)
+		require.NotNil(t, persisted.Status.LastScheduledTime)
+		assert.Equal(t, scheduledRuntime.Unix(), persisted.Status.LastScheduledTime.Unix())
+	})
 }

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
@@ -38,6 +39,13 @@ import (
 )
 
 const nullIAMEndpoint = ""
+
+// AWS STS DurationSeconds limits for AssumeRole.
+// See https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html
+const (
+	minTokenExpiration = 15 * time.Minute
+	maxTokenExpiration = 12 * time.Hour
+)
 
 type Client interface {
 	// PutFile puts a single file to a bucket at the specified key
@@ -106,6 +114,7 @@ type ClientOpts struct {
 	UseSDKCreds     bool
 	EncryptOpts     EncryptOpts
 	SendContentMd5  bool
+	TokenExpiration *time.Duration
 }
 
 type s3client struct {
@@ -133,6 +142,7 @@ type ArtifactDriver struct {
 	EnableEncryption      bool
 	ServerSideCustomerKey string
 	AddressingStyle       string
+	TokenExpiration       *time.Duration
 }
 
 var _ artifactscommon.ArtifactDriver = &ArtifactDriver{}
@@ -167,6 +177,7 @@ func (s3Driver *ArtifactDriver) newClient(ctx context.Context) (Client, error) {
 			ServerSideCustomerKey: s3Driver.ServerSideCustomerKey,
 		},
 		SendContentMd5:  true,
+		TokenExpiration: s3Driver.TokenExpiration,
 		AddressingStyle: parseAddressingStyle(s3Driver.AddressingStyle),
 	}
 
@@ -174,7 +185,9 @@ func (s3Driver *ArtifactDriver) newClient(ctx context.Context) (Client, error) {
 		if s3Driver.Secure && s3Driver.TrustedCA != "" {
 			// Trust only the provided root CA
 			pool := x509.NewCertPool()
-			pool.AppendCertsFromPEM([]byte(s3Driver.TrustedCA))
+			if !pool.AppendCertsFromPEM([]byte(s3Driver.TrustedCA)) {
+				return nil, errors.New("no valid PEM certificate found in the S3 caSecret")
+			}
 			tr.TLSClientConfig.RootCAs = pool
 		}
 		// Wrap transport with OpenTelemetry tracing
@@ -422,7 +435,15 @@ func (s3Driver *ArtifactDriver) IsDirectory(ctx context.Context, artifact *wfv1.
 
 // Get AWS credentials based on default order from aws SDK
 func getAWSCredentials(ctx context.Context, opts ClientOpts) (*credentials.Credentials, error) {
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(opts.Region))
+	loadOpts := []func(*config.LoadOptions) error{config.WithRegion(opts.Region)}
+	if opts.TokenExpiration != nil {
+		loadOpts = append(loadOpts, config.WithWebIdentityRoleCredentialOptions(func(o *stscreds.WebIdentityRoleOptions) {
+			if opts.TokenExpiration != nil {
+				o.Duration = *opts.TokenExpiration
+			}
+		}))
+	}
+	cfg, err := config.LoadDefaultConfig(ctx, loadOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -437,7 +458,9 @@ func getAWSCredentials(ctx context.Context, opts ClientOpts) (*credentials.Crede
 	return credentials.NewStaticV4(value.AccessKeyID, value.SecretAccessKey, value.SessionToken), nil
 }
 
-// GetAssumeRoleCredentials gets Assumed role credentials
+// getAssumeRoleCredentials gets Assumed role credentials via AWS STS AssumeRole.
+// When opts.TokenExpiration is set it is forwarded as DurationSeconds (must be pre-validated
+// to be within [minTokenExpiration, maxTokenExpiration]).
 func getAssumeRoleCredentials(ctx context.Context, opts ClientOpts) (*credentials.Credentials, error) {
 	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(opts.Region))
 	if err != nil {
@@ -449,10 +472,14 @@ func getAssumeRoleCredentials(ctx context.Context, opts ClientOpts) (*credential
 
 	client := sts.NewFromConfig(cfg)
 
-	// Create the credentials from AssumeRoleProvider to assume the role
-	// referenced by the "myRoleARN" ARN. Prompt for MFA token from stdin.
+	// Build functional options for AssumeRoleProvider.
+	providerOptFn := func(o *stscreds.AssumeRoleOptions) {
+		if opts.TokenExpiration != nil {
+			o.Duration = *opts.TokenExpiration
+		}
+	}
 
-	creds := stscreds.NewAssumeRoleProvider(client, opts.RoleARN)
+	creds := stscreds.NewAssumeRoleProvider(client, opts.RoleARN, providerOptFn)
 	value, err := creds.Retrieve(ctx)
 	if err != nil {
 		return nil, err
@@ -461,6 +488,11 @@ func getAssumeRoleCredentials(ctx context.Context, opts ClientOpts) (*credential
 }
 
 func GetCredentials(ctx context.Context, opts ClientOpts) (*credentials.Credentials, error) {
+	if opts.TokenExpiration != nil {
+		if *opts.TokenExpiration < minTokenExpiration || *opts.TokenExpiration > maxTokenExpiration {
+			return nil, fmt.Errorf("tokenExpiration %v is outside the AWS STS allowed range [%v, %v]", *opts.TokenExpiration, minTokenExpiration, maxTokenExpiration)
+		}
+	}
 	log := logging.RequireLoggerFromContext(ctx)
 	switch {
 	case opts.AccessKey != "" && opts.SecretKey != "":
@@ -490,11 +522,12 @@ func GetDefaultTransport(opts ClientOpts) (*http.Transport, error) {
 // NewClient instantiates a new S3 client object backed
 func NewClient(ctx context.Context, opts ClientOpts) (Client, error) {
 	ctx, _ = logging.RequireLoggerFromContext(ctx).WithField("component", "s3_client").InContext(ctx)
+	opts.AccessKey = strings.TrimSpace(opts.AccessKey)
+	opts.SecretKey = strings.TrimSpace(opts.SecretKey)
+	opts.SessionToken = strings.TrimSpace(opts.SessionToken)
 	s3cli := s3client{
 		ClientOpts: opts,
 	}
-	s3cli.AccessKey = strings.TrimSpace(s3cli.AccessKey)
-	s3cli.SecretKey = strings.TrimSpace(s3cli.SecretKey)
 	var minioClient *minio.Client
 	var err error
 
@@ -792,14 +825,18 @@ func (s *s3client) Delete(bucket, key string) error {
 // GetDirectory downloads a s3 directory to a local path
 func (s *s3client) GetDirectory(bucket, keyPrefix, path string) error {
 	logging.RequireLoggerFromContext(s.ctx).WithFields(logging.Fields{"endpoint": s.Endpoint, "bucket": bucket, "key": keyPrefix, "path": path}).Info(s.ctx, "Getting directory from s3")
+	// trim the same prefix that ListDirectory lists under, so the remainder is relative to it
+	keyPrefix = keyPrefixForListing(keyPrefix)
 	keys, err := s.ListDirectory(bucket, keyPrefix)
 	if err != nil {
 		return err
 	}
 
 	for _, objKey := range keys {
-		relKeyPath := strings.TrimPrefix(objKey, keyPrefix)
-		localPath := filepath.Join(path, relKeyPath)
+		localPath, err := artifactscommon.LocalPathForObject(path, keyPrefix, objKey)
+		if err != nil {
+			return err
+		}
 
 		encOpts, err := s.EncryptOpts.buildServerSideEnc(bucket, objKey)
 		if err != nil {
@@ -814,18 +851,24 @@ func (s *s3client) GetDirectory(bucket, keyPrefix, path string) error {
 	return nil
 }
 
-// IsDirectory tests if the key is acting like a s3 directory. This just means it has at least one
-// object which is prefixed with the given key
-func (s *s3client) IsDirectory(bucket, keyPrefix string) (bool, error) {
-	doneCh := make(chan struct{})
-	defer close(doneCh)
-
+// keyPrefixForListing normalizes a key prefix to the form used to list the objects under it
+func keyPrefixForListing(keyPrefix string) string {
 	if keyPrefix != "" {
 		keyPrefix = filepath.Clean(keyPrefix) + "/"
 		if os.PathSeparator == '\\' {
 			keyPrefix = strings.ReplaceAll(keyPrefix, "\\", "/")
 		}
 	}
+	return keyPrefix
+}
+
+// IsDirectory tests if the key is acting like a s3 directory. This just means it has at least one
+// object which is prefixed with the given key
+func (s *s3client) IsDirectory(bucket, keyPrefix string) (bool, error) {
+	doneCh := make(chan struct{})
+	defer close(doneCh)
+
+	keyPrefix = keyPrefixForListing(keyPrefix)
 
 	listOpts := minio.ListObjectsOptions{
 		Prefix:    keyPrefix,
@@ -844,12 +887,7 @@ func (s *s3client) IsDirectory(bucket, keyPrefix string) (bool, error) {
 func (s *s3client) ListDirectory(bucket, keyPrefix string) ([]string, error) {
 	logging.RequireLoggerFromContext(s.ctx).WithFields(logging.Fields{"endpoint": s.Endpoint, "bucket": bucket, "key": keyPrefix}).Info(s.ctx, "Listing directory from s3")
 
-	if keyPrefix != "" {
-		keyPrefix = filepath.Clean(keyPrefix) + "/"
-		if os.PathSeparator == '\\' {
-			keyPrefix = strings.ReplaceAll(keyPrefix, "\\", "/")
-		}
-	}
+	keyPrefix = keyPrefixForListing(keyPrefix)
 
 	doneCh := make(chan struct{})
 	defer close(doneCh)

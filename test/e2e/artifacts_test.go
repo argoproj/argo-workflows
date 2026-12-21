@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"bytes"
-	"compress/gzip"
 	"fmt"
 	"io"
 	"strings"
@@ -30,6 +29,21 @@ import (
 
 type ArtifactsSuite struct {
 	fixtures.E2ESuite
+}
+
+// artifactGCPodsRecouped counts the GC pods that have finished and been recouped. Pods are recorded in the status
+// when they are created, so the size of the map alone says nothing about whether they have run.
+func artifactGCPodsRecouped(wf *wfv1.Workflow) int {
+	if wf.Status.ArtifactGCStatus == nil {
+		return 0
+	}
+	recouped := 0
+	for _, done := range wf.Status.ArtifactGCStatus.PodsRecouped {
+		if done {
+			recouped++
+		}
+	}
+	return recouped
 }
 
 func (s *ArtifactsSuite) TestInputOnMount() {
@@ -667,7 +681,7 @@ func (s *ArtifactsSuite) TestArtifactGC() {
 				WaitForWorkflow(
 					fixtures.WorkflowCompletionOkay(true),
 					fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
-						return (len(wf.Status.ArtifactGCStatus.PodsRecouped) >= tt.expectedGCPodsOnWFCompletion) || (tt.expectedGCPodsOnWFCompletion == 0),
+						return (artifactGCPodsRecouped(wf) >= tt.expectedGCPodsOnWFCompletion) || (tt.expectedGCPodsOnWFCompletion == 0),
 							fmt.Sprintf("for all %d pods to have been recouped", tt.expectedGCPodsOnWFCompletion)
 					}))
 
@@ -819,8 +833,7 @@ func (s *ArtifactsSuite) TestInsufficientRole() {
 		when.WaitForWorkflow(
 			fixtures.WorkflowCompletionOkay(true),
 			fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
-				return wf.Status.ArtifactGCStatus != nil &&
-					len(wf.Status.ArtifactGCStatus.PodsRecouped) == 1, "for pod to have been recouped"
+				return artifactGCPodsRecouped(wf) == 1, "for pod to have been recouped"
 			})).
 			Then().
 			ExpectWorkflow(func(t *testing.T, _ *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
@@ -1333,41 +1346,7 @@ spec:
 // checkArtifactContent reads an artifact from MinIO and verifies it contains expected content
 func (s *ArtifactsSuite) checkArtifactContent(t *testing.T, bucketName, key, expectedContent string) {
 	t.Helper()
-
-	// Create MinIO client
-	c, err := minio.New("localhost:9000", &minio.Options{
-		Creds: credentials.NewStaticV4("admin", "password", ""),
-	})
-	require.NoError(t, err)
-
-	// Get the object
-	ctx := logging.TestContext(t.Context())
-	obj, err := c.GetObject(ctx, bucketName, key, minio.GetObjectOptions{})
-	require.NoError(t, err)
-	defer obj.Close()
-
-	// Read the content
-	content, err := io.ReadAll(obj)
-	require.NoError(t, err)
-
-	var contentStr string
-	// Check if content is gzipped (artifacts may be compressed)
-	if len(content) > 2 && content[0] == 0x1f && content[1] == 0x8b {
-		// Content is gzipped, decompress it
-		gzipReader, err := gzip.NewReader(bytes.NewReader(content))
-		require.NoError(t, err, "Failed to create gzip reader")
-		defer gzipReader.Close()
-
-		decompressed, err := io.ReadAll(gzipReader)
-		require.NoError(t, err, "Failed to decompress gzipped content")
-		contentStr = string(decompressed)
-	} else {
-		// Content is not compressed, use as-is
-		contentStr = string(content)
-	}
-
-	// Check that the expected content is present
-	assert.Contains(t, contentStr, expectedContent, "Artifact content should contain expected text")
+	assert.Contains(t, fixtures.ArtifactContent(t, bucketName, key), expectedContent, "Artifact content should contain expected text")
 }
 
 func TestArtifactsSuite(t *testing.T) {
