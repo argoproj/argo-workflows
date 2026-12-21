@@ -571,6 +571,29 @@ status:
           success: true
 `
 
+func TestArtifactGCPodUsesControllerInstanceIDLabel(t *testing.T) {
+	wf := wfv1.MustUnmarshalWorkflow(artgcWorkflow)
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	const instanceID = "test-instance"
+	controller.Config.InstanceID = instanceID
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.wf.Status.ArtifactGCStatus = &wfv1.ArtGCStatus{}
+
+	err := woc.processArtifactGCStrategy(ctx, wfv1.ArtifactGCOnWorkflowCompletion)
+	require.NoError(t, err)
+
+	pods, err := woc.controller.kubeclientset.CoreV1().Pods(woc.wf.GetNamespace()).List(ctx, metav1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, pods.Items, 2)
+	for _, pod := range pods.Items {
+		assert.Equal(t, instanceID, pod.Labels[common.LabelKeyControllerInstanceID])
+		assert.NotContains(t, pod.Labels, common.EnvVarInstanceID)
+	}
+}
+
 func TestProcessCompletedWorkflowArtifactGCTask(t *testing.T) {
 	wf := wfv1.MustUnmarshalWorkflow(artgcWorkflow)
 	wfat := wfv1.MustUnmarshalWorkflowArtifactGCTask(artgcTask)
