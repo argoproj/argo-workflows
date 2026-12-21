@@ -74,11 +74,14 @@ func (wfc *WorkflowController) onWorkflowTaskResultUpdate(ctx context.Context, o
 }
 
 // nodeCompletedByPodUpdate reports whether this pod update just finished the pod and
-// so completes its node, matching when the operator stops waiting: a Failed pod
-// completes the node at once, and a Succeeded pod only once its TaskResult has
-// its final outputs. Every pod writes a placeholder TaskResult before main runs, so
-// a missing one means the TaskResult informer is behind, and the normal delay keeps
-// the operator from completing the node without its outputs.
+// so may complete its node: a Failed pod counts at once, and a Succeeded pod only
+// once its TaskResult has its final outputs. If the operator has already seen the
+// pod's placeholder TaskResult, a Failed node still waits for the completed one,
+// so that reconcile may only record the failure; the TaskResult update then takes
+// the delay again.
+// Every pod writes a placeholder TaskResult before main runs, so a missing one
+// means the TaskResult informer is behind, and the normal delay keeps the
+// operator from completing the node without its outputs.
 // Adds and deletes, including the relist after a restart, have no oldPod and never count.
 func (wfc *WorkflowController) nodeCompletedByPodUpdate(oldPod, newPod *apiv1.Pod) bool {
 	if oldPod == nil || podFinished(oldPod) {

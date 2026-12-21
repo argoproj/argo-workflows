@@ -1841,6 +1841,81 @@ func injectPlaceholderTaskResult(ctx context.Context, t *testing.T, woc *wfOpera
 	require.NoError(t, woc.controller.taskResultInformer.GetIndexer().Add(result))
 }
 
+// TestFailedPodNodeWaitsForPlaceholderTaskResult pins when the operator completes
+// the node of a pod that ran and failed. Once the controller has seen the
+// placeholder TaskResult the executor writes before main runs, the node is
+// Failed but waits for the completed TaskResult, as for a Succeeded pod; before
+// then (a pod failing before it runs, or informer lag) the node completes at once.
+func TestFailedPodNodeWaitsForPlaceholderTaskResult(t *testing.T) {
+	for _, placeholderSeen := range []bool{false, true} {
+		t.Run(fmt.Sprintf("placeholderSeen=%v", placeholderSeen), func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			wf := wfv1.MustUnmarshalWorkflow(`
+metadata:
+  name: failing
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container:
+        image: alpine
+        command: [sh, -c, exit 1]
+`)
+			cancel, controller := newController(ctx, wf)
+			defer cancel()
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+			woc.operate(ctx)
+			makePodsPhase(ctx, woc, apiv1.PodRunning, r4WithReady)
+			woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+			woc.operate(ctx)
+			node := woc.wf.Status.Nodes.FindByDisplayName("failing")
+			require.Equal(t, wfv1.NodeRunning, node.Phase)
+			if placeholderSeen {
+				injectPlaceholderTaskResult(ctx, t, woc, node.ID)
+			}
+			// Only main fails: a wait container exiting non-zero makes the
+			// controller mark the TaskResult complete itself.
+			makePodsPhase(ctx, woc, apiv1.PodFailed, func(pod *apiv1.Pod, _ *wfOperationCtx) {
+				pod.Status.ContainerStatuses = nil
+				for _, c := range pod.Spec.Containers {
+					exitCode := int32(0)
+					if c.Name == common.MainContainerName {
+						exitCode = 1
+					}
+					pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, apiv1.ContainerStatus{
+						Name: c.Name, State: apiv1.ContainerState{Terminated: &apiv1.ContainerStateTerminated{ExitCode: exitCode}},
+					})
+				}
+			})
+			woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+			woc.operate(ctx)
+			node = woc.wf.Status.Nodes.FindByDisplayName("failing")
+			require.NotNil(t, node)
+			assert.Equal(t, wfv1.NodeFailed, node.Phase)
+			if !placeholderSeen {
+				assert.True(t, node.Fulfilled(), "without a placeholder the Failed node completes at once")
+				assert.Equal(t, wfv1.WorkflowFailed, woc.wf.Status.Phase)
+				return
+			}
+			assert.False(t, node.Fulfilled(), "the Failed node waits for its TaskResult")
+			assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+
+			obj, exists, err := controller.taskResultInformer.GetIndexer().GetByKey(woc.wf.Namespace + "/" + node.ID)
+			require.NoError(t, err)
+			require.True(t, exists)
+			result := obj.(*wfv1.WorkflowTaskResult).DeepCopy()
+			result.Labels[common.LabelKeyReportOutputsCompleted] = "true"
+			require.NoError(t, controller.taskResultInformer.GetIndexer().Update(result))
+			woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+			woc.operate(ctx)
+			node = woc.wf.Status.Nodes.FindByDisplayName("failing")
+			assert.True(t, node.Fulfilled(), "the completed TaskResult completes the node")
+			assert.Equal(t, wfv1.WorkflowFailed, woc.wf.Status.Phase)
+		})
+	}
+}
+
 // TestDaemonTeardownEndToEnd drives the whole teardown sequence through the real code path, rather
 // than hand-building node status: operate, bring the daemon pod up Running and Ready, let
 // killDaemonedChildren stop it when the step group completes, deliver the PodRunning event that is
