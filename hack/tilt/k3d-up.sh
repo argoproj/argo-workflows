@@ -52,6 +52,11 @@ else
     chmod 0777 "${E2E_COVERAGE_DIR}"
     args+=(--volume "${E2E_COVERAGE_DIR}:/var/lib/go-coverage@server:0")
   fi
+  # A k3d config file for opt-in stacks that need more from the cluster
+  # (hack/substrate/k3d.yaml). Unset, only the flags above configure the cluster.
+  if [ -n "${K3D_CONFIG:-}" ]; then
+    args+=(--config "${K3D_CONFIG}")
+  fi
   echo "creating k3d cluster '${CLUSTER_NAME}'"
   k3d cluster create "${CLUSTER_NAME}" "${args[@]}"
 fi

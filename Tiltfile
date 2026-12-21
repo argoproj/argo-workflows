@@ -21,6 +21,8 @@
 #                                       init-less pod layout (requires K8s image volumes —
 #                                       Beta in 1.33 behind a feature gate, GA in 1.36)
 #   --pod-status-capture-finalizer=...  controller pod-status-capture finalizer toggle
+#   --actor-executor-image=<ref>        PROFILE=actors-substrate: the argoexec image actors
+#                                       mount, by digest (`make substrate-executor-image`)
 #   --coverage=true                     build argoexec with -cover and give workflow pods a
 #                                       GOCOVERDIR (needs a cluster from `make k3d-up` with
 #                                       E2E_COVERAGE_DIR set, and K8s 1.36+). See
@@ -42,6 +44,7 @@ config.define_string('api')
 config.define_string('base-href')
 config.define_string('pod-status-capture-finalizer')
 config.define_string('coverage')
+config.define_string('actor-executor-image')
 # --debug=controller,server runs the named components under headless Delve. See
 # the "Debugging under Tilt" section of docs/running-locally.md.
 config.define_string_list('debug')
@@ -100,6 +103,17 @@ EXEC_BUILD_ARGS = BUILD_ARGS + (' --build-arg COVER=true' if coverage else '')
 install_profile = profile + '-initless' if initless else profile
 full_yaml = kustomize('test/e2e/manifests/' + install_profile)
 crds, rest = filter_yaml(full_yaml, kind='CustomResourceDefinition')
+
+# The actors-substrate profile runs actor templates on the real Agent Substrate
+# that `make substrate-up` installs, and Agent Substrate pulls the executor
+# image itself, from the registry `make substrate-executor-image` pushes to.
+if install_profile == 'actors-substrate':
+    if not str(local('kubectl get namespace ate-system -o name 2>/dev/null || true', quiet=True)).strip():
+        fail("The actors-substrate profile needs Agent Substrate. Run 'make substrate-up', then 'make start PROFILE=actors-substrate K3D_CLUSTER_NAME=argo-substrate ACTOR_EXECUTOR_IMAGE=...'.")
+    actor_executor_image = cfg.get('actor-executor-image', '')
+    if not actor_executor_image:
+        fail("The actors-substrate profile needs --actor-executor-image (ACTOR_EXECUTOR_IMAGE for make start), which 'make substrate-executor-image' prints.")
+    rest = blob(str(rest).replace('ACTOR_EXECUTOR_IMAGE', actor_executor_image))
 local('mkdir -p .tilt && cat > .tilt/crds.yaml', stdin=crds, quiet=True, echo_off=True)
 
 if not api:
