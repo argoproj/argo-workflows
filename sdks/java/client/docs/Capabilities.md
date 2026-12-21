@@ -8,8 +8,8 @@ Adds and removes POSIX capabilities from running containers.
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**add** | **List&lt;String&gt;** | Added capabilities |  [optional]
-**drop** | **List&lt;String&gt;** | Removed capabilities |  [optional]
+**add** | **List&lt;String&gt;** | add lists the capabilities to add to the container. |  [optional]
+**drop** | **List&lt;String&gt;** | drop lists the capabilities to remove from the container. |  [optional]
 
 
 

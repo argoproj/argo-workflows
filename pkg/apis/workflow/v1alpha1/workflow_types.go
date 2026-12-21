@@ -342,8 +342,19 @@ type WorkflowSpec struct {
 	// ArtifactRepositoryRef specifies the configMap name and key containing the artifact repository config.
 	ArtifactRepositoryRef *ArtifactRepositoryRef `json:"artifactRepositoryRef,omitempty" protobuf:"bytes,8,opt,name=artifactRepositoryRef"`
 
-	// Suspend will suspend the workflow and prevent execution of any future steps in the workflow
+	// Suspend will suspend the workflow and prevent execution of any future steps in it.
+	// Setting it on a started Workflow is deprecated: suspend or resume a running Workflow with a
+	// WorkflowAction instead. Setting it at creation time still works and is not deprecated, but
+	// startSuspended is preferred for that. It is still honored for now, and the controller keeps
+	// it in sync with status.suspended.
 	Suspend *bool `json:"suspend,omitempty" protobuf:"bytes,9,opt,name=suspend"`
+
+	// StartSuspended creates the workflow in the suspended state. It is honored exactly once, when
+	// the workflow is first reconciled, before anything has run; changing it on a started workflow
+	// has no effect, and retrying the workflow sets it to false. Resume the workflow with a
+	// WorkflowAction. Setting it to false overrides a true from workflowDefaults or a
+	// WorkflowTemplate.
+	StartSuspended *bool `json:"startSuspended,omitempty" protobuf:"varint,48,opt,name=startSuspended"`
 
 	// NodeSelector is a selector which will result in all pods of the workflow
 	// to be scheduled on the selected node(s). This is able to be overridden by
@@ -435,7 +446,9 @@ type WorkflowSpec struct {
 	// Metrics are a list of metrics emitted from this Workflow
 	Metrics *Metrics `json:"metrics,omitempty" protobuf:"bytes,32,opt,name=metrics"`
 
-	// Shutdown will shutdown the workflow according to its ShutdownStrategy
+	// Shutdown will shutdown the workflow according to its ShutdownStrategy.
+	// Setting it is deprecated: stop or terminate a Workflow with a WorkflowAction instead. It is
+	// still honored for now, unless status.shutdown is set.
 	Shutdown ShutdownStrategy `json:"shutdown,omitempty" protobuf:"bytes,33,opt,name=shutdown,casttype=ShutdownStrategy"`
 
 	// WorkflowTemplateRef holds a reference to a WorkflowTemplate for execution
@@ -698,6 +711,16 @@ func (p ParallelSteps) OpenAPISchemaType() []string {
 
 func (p ParallelSteps) OpenAPISchemaFormat() string { return "" }
 
+// SuspendRequested reports whether spec.suspend is set.
+func (wfs *WorkflowSpec) SuspendRequested() bool {
+	return wfs.Suspend != nil && *wfs.Suspend
+}
+
+// StartSuspendedRequested reports whether spec.startSuspended is set.
+func (wfs *WorkflowSpec) StartSuspendedRequested() bool {
+	return wfs.StartSuspended != nil && *wfs.StartSuspended
+}
+
 func (wfs *WorkflowSpec) HasPodSpecPatch() bool {
 	return wfs.PodSpecPatch != ""
 }
@@ -877,6 +900,13 @@ type Template struct {
 	// +listType=atomic
 	// +optional
 	ResourceClaims []apiv1.PodResourceClaim `json:"resourceClaims,omitempty" protobuf:"bytes,47,rep,name=resourceClaims"`
+
+	// Pool runs this template's tasks on a pool of long-lived worker pods
+	// instead of a pod per task. Only container and script templates can be pooled.
+	// Experimental: it needs hotWorkers.enabled in the workflow controller configmap when the controller starts, and without it the template's nodes fail.
+	// See https://argo-workflows.readthedocs.io/en/latest/hot-workers/
+	// +optional
+	Pool *Pool `json:"pool,omitempty" protobuf:"bytes,48,opt,name=pool"`
 }
 
 // SetType will set the template object based on template type.
@@ -1575,7 +1605,7 @@ type ArtifactRepositoryRefStatus struct {
 	Namespace string `json:"namespace,omitempty" protobuf:"bytes,2,opt,name=namespace"`
 	// If this ref represents the default artifact repository, rather than a config map.
 	Default bool `json:"default,omitempty" protobuf:"varint,3,opt,name=default"`
-	// The repository the workflow will use. This maybe empty before v3.1.
+	// The repository the workflow will use.
 	ArtifactRepository *ArtifactRepository `json:"artifactRepository,omitempty" protobuf:"bytes,4,opt,name=artifactRepository"`
 }
 
@@ -1923,11 +1953,19 @@ type TemplateRef struct {
 	ClusterScope bool `json:"clusterScope,omitempty" protobuf:"varint,4,opt,name=clusterScope"`
 }
 
+// GetResourceScope returns the scope of the referenced WorkflowTemplate.
+func (ref *TemplateRef) GetResourceScope() ResourceScope {
+	if ref.ClusterScope {
+		return ResourceScopeCluster
+	}
+	return ResourceScopeNamespaced
+}
+
 // Synchronization holds synchronization lock configuration
 type Synchronization struct {
-	// v3.6 and after: Semaphores holds the list of Semaphores configuration
+	// Semaphores holds the list of Semaphores configuration
 	Semaphores []*SemaphoreRef `json:"semaphores,omitempty" protobuf:"bytes,3,opt,name=semaphores"`
-	// v3.6 and after: Mutexes holds the list of Mutex lock details
+	// Mutexes holds the list of Mutex lock details
 	Mutexes []*Mutex `json:"mutexes,omitempty" protobuf:"bytes,4,opt,name=mutexes"`
 }
 
@@ -2253,6 +2291,20 @@ type WorkflowStatus struct {
 
 	// TaskResultsCompletionStatus tracks task result completion status (mapped by node ID). Used to prevent premature archiving and garbage collection.
 	TaskResultsCompletionStatus map[string]bool `json:"taskResultsCompletionStatus,omitempty" protobuf:"bytes,20,opt,name=taskResultsCompletionStatus"`
+
+	// Shutdown is the shutdown strategy the controller accepted from a Stop or Terminate
+	// WorkflowAction. When set it supersedes spec.shutdown.
+	Shutdown ShutdownStrategy `json:"shutdown,omitempty" protobuf:"bytes,21,opt,name=shutdown,casttype=ShutdownStrategy"`
+
+	// AppliedActions records the UIDs of WorkflowActions whose effects have been persisted on this
+	// workflow but whose own status may not have been written yet (a write-ahead record for crash
+	// recovery). Entries are pruned once the action's status is recorded.
+	AppliedActions []string `json:"appliedActions,omitempty" protobuf:"bytes,22,rep,name=appliedActions"`
+
+	// Suspended is the workflow-level suspension state the controller accepted from
+	// spec.startSuspended or a Suspend WorkflowAction. The deprecated spec.suspend also suspends
+	// the workflow when its value is true; the workflow is suspended if either is in effect.
+	Suspended bool `json:"suspended,omitempty" protobuf:"varint,23,opt,name=suspended"`
 }
 
 // MarkTaskResultIncomplete sets either the task results completion field
@@ -2656,6 +2708,11 @@ type NodeStatus struct {
 	// This prevents duplicate restart attempts when the controller processes the same failed pod multiple times.
 	// Cleared when the replacement pod starts running.
 	RestartingPodUID string `json:"restartingPodUID,omitempty" protobuf:"bytes,30,opt,name=restartingPodUID"`
+
+	// PooledTask records the task of a node whose template has a pool, which
+	// runs on a pool's worker pod instead of its own pod. Nil for other nodes.
+	// +optional
+	PooledTask *PooledTaskStatus `json:"pooledTask,omitempty" protobuf:"bytes,31,opt,name=pooledTask"`
 }
 
 // Completed is used to determine if this node can proceed
@@ -2728,6 +2785,15 @@ func (n NodeStatus) Fulfilled() bool {
 
 func (in *WorkflowStatus) AnyActiveSuspendNode() bool {
 	return in.Nodes.Any(func(node NodeStatus) bool { return node.IsActiveSuspendNode() })
+}
+
+// EffectiveShutdown returns the shutdown strategy in force: the controller-accepted
+// status.shutdown when set, otherwise the (deprecated for runtime use) spec.shutdown.
+func (w *Workflow) EffectiveShutdown() ShutdownStrategy {
+	if w.Status.Shutdown.Enabled() {
+		return w.Status.Shutdown
+	}
+	return w.Spec.Shutdown
 }
 
 func (in *WorkflowStatus) GetDuration() time.Duration {
@@ -2902,6 +2968,17 @@ type S3Bucket struct {
 	//
 	// +kubebuilder:validation:Enum="";path;virtual-hosted
 	AddressingStyle string `json:"addressingStyle,omitempty" protobuf:"bytes,13,opt,name=addressingStyle"`
+
+	// TokenExpirationSeconds specifies the expiration time, in seconds, for the token
+	// obtained via AWS STS. It only applies to STS assumed-role credentials (when RoleARN is
+	// set) and STS web-identity credentials (when UseSDKCreds is set and web-identity
+	// environment variables are configured, e.g. EKS IRSA); it is forwarded as the STS
+	// DurationSeconds and must be between 900 and 43200 seconds, matching the AWS STS allowed
+	// range, otherwise the request is rejected. It has no effect on static credentials or
+	// other SDK-resolved credential providers.
+	// +kubebuilder:validation:Minimum=900
+	// +kubebuilder:validation:Maximum=43200
+	TokenExpirationSeconds *int32 `json:"tokenExpirationSeconds,omitempty" protobuf:"varint,14,opt,name=tokenExpirationSeconds"`
 }
 
 // S3EncryptionOptions used to determine encryption options during s3 operations
@@ -3939,14 +4016,53 @@ func (w *Workflow) NodeID64(name string) string {
 	return fmt.Sprintf("%s-%v", w.Name, h.Sum64())
 }
 
-// GetStoredTemplate retrieves a template from stored templates of the workflow.
-func (w *Workflow) GetStoredTemplate(scope ResourceScope, resourceName string, caller TemplateReferenceHolder) *Template {
-	tmplID, storageNeeded := resolveTemplateReference(scope, resourceName, caller)
-	if !storageNeeded {
-		// Local templates aren't stored
+// GetNodeTemplateKey returns the scoped key for a node's template, or an empty
+// string if the template is unnamed.
+func (w *Workflow) GetNodeTemplateKey(node *NodeStatus) string {
+	scope, resourceName := node.GetTemplateScope()
+	key, stored := resolveTemplateReference(scope, resourceName, node)
+	if !stored {
+		key = w.localTemplateKeyPrefix() + node.TemplateName
+	}
+	if strings.HasSuffix(key, "/") {
+		return ""
+	}
+	return key
+}
+
+func (w *Workflow) localTemplateKeyPrefix() string {
+	return string(ResourceScopeLocal) + "/" + w.Name + "/"
+}
+
+// GetTemplateFromSnapshot looks up a key from GetNodeTemplateKey in the execution
+// spec or stored templates, without fetching any live references.
+func (w *Workflow) GetTemplateFromSnapshot(key string) *Template {
+	if key == "" {
 		return nil
 	}
-	if tmpl, ok := w.Status.StoredTemplates[tmplID]; ok {
+	name, local := strings.CutPrefix(key, w.localTemplateKeyPrefix())
+	if !local {
+		return w.getStoredTemplate(key)
+	}
+	for _, tmpl := range w.GetExecSpec().Templates {
+		if tmpl.Name == name {
+			return &tmpl
+		}
+	}
+	return nil
+}
+
+// GetStoredTemplate retrieves a template from stored templates of the workflow.
+func (w *Workflow) GetStoredTemplate(scope ResourceScope, resourceName string, caller TemplateReferenceHolder) *Template {
+	key, stored := resolveTemplateReference(scope, resourceName, caller)
+	if !stored {
+		return nil
+	}
+	return w.getStoredTemplate(key)
+}
+
+func (w *Workflow) getStoredTemplate(key string) *Template {
+	if tmpl, ok := w.Status.StoredTemplates[key]; ok {
 		return tmpl.DeepCopy()
 	}
 	return nil
@@ -3997,30 +4113,19 @@ func (w *Workflow) SetStoredInlineTemplate(scope ResourceScope, resourceName str
 	return nil
 }
 
-// resolveTemplateReference resolves the stored template name of a given template holder on the template scope and determines
-// if it should be stored
-func resolveTemplateReference(callerScope ResourceScope, resourceName string, caller TemplateReferenceHolder) (string, bool) {
-	tmplRef := caller.GetTemplateRef()
-	switch {
-	case tmplRef != nil:
-		// We are calling an external WorkflowTemplate or ClusterWorkflowTemplate. Template storage is needed
-		// We need to determine if we're calling a WorkflowTemplate or a ClusterWorkflowTemplate
-		referenceScope := ResourceScopeNamespaced
-		if tmplRef.ClusterScope {
-			referenceScope = ResourceScopeCluster
-		}
-		return fmt.Sprintf("%s/%s/%s", referenceScope, tmplRef.Name, tmplRef.Template), true
-	case callerScope != ResourceScopeLocal:
-		// Either a WorkflowTemplate or a ClusterWorkflowTemplate is calling a template inside itself. Template storage is needed
-		if caller.GetTemplate() != nil {
-			// If we have an inlined template here, use the inlined name
-			return fmt.Sprintf("%s/%s/inline/%s", callerScope, resourceName, caller.GetName()), true
-		}
-		return fmt.Sprintf("%s/%s/%s", callerScope, resourceName, caller.GetTemplateName()), true
-	default:
-		// A Workflow is calling a template inside itself. Template storage is not needed
+// resolveTemplateReference returns the key used in Status.StoredTemplates.
+// A local template does not need a stored copy.
+func resolveTemplateReference(scope ResourceScope, resourceName string, caller TemplateReferenceHolder) (string, bool) {
+	if ref := caller.GetTemplateRef(); ref != nil {
+		return fmt.Sprintf("%s/%s/%s", ref.GetResourceScope(), ref.Name, ref.Template), true
+	}
+	if scope == ResourceScopeLocal {
 		return "", false
 	}
+	if caller.GetTemplate() != nil {
+		return fmt.Sprintf("%s/%s/inline/%s", scope, resourceName, caller.GetName()), true
+	}
+	return fmt.Sprintf("%s/%s/%s", scope, resourceName, caller.GetTemplateName()), true
 }
 
 // ContinueOn defines if a workflow should continue even if a task or step fails/errors.
@@ -4246,6 +4351,8 @@ type MemoizationStatus struct {
 	Key string `json:"key" protobuf:"bytes,2,opt,name=key"`
 	// Cache is the name of the cache that was used
 	CacheName string `json:"cacheName" protobuf:"bytes,3,opt,name=cacheName"`
+	// MaxAge is the resolved maximum age used when saving this node's cache entry.
+	MaxAge string `json:"maxAge,omitempty" protobuf:"bytes,4,opt,name=maxAge"`
 }
 
 // Cache is the configuration for the type of cache to be used
@@ -4299,11 +4406,31 @@ func (ss *SemaphoreStatus) LockWaiting(holderKey, lockKey string, currentHolders
 	i, semaphoreWaiting := ss.GetWaiting(lockKey)
 	if i < 0 {
 		ss.Waiting = append(ss.Waiting, SemaphoreHolding{Semaphore: lockKey, Holders: currentHolders})
-	} else {
-		semaphoreWaiting.Holders = currentHolders
-		ss.Waiting[i] = semaphoreWaiting
+		return true
 	}
+	// Holders is a set of workflow keys. Lock backends do not return holders in a
+	// stable order; only a change in membership should be treated as a
+	// synchronization status change, or the controller persists and requeues the
+	// workflow while it keeps waiting.
+	if sameHolders(semaphoreWaiting.Holders, currentHolders) {
+		return false
+	}
+	semaphoreWaiting.Holders = currentHolders
+	ss.Waiting[i] = semaphoreWaiting
 	return true
+}
+
+// sameHolders reports whether a and b contain the same holder keys.
+// Order does not matter. A nil slice and an empty slice are the same.
+func sameHolders(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	left := slices.Clone(a)
+	right := slices.Clone(b)
+	slices.Sort(left)
+	slices.Sort(right)
+	return slices.Equal(left, right)
 }
 
 func (ss *SemaphoreStatus) LockAcquired(holderKey, lockKey string, currentHolders []string) bool {

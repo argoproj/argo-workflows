@@ -58,18 +58,48 @@ and point the tests at it with `ARGO_UI_BASE_URL`.
   which may include a base href (`http://localhost:8080/argo/` for a stack
   started with `make start BASE_HREF=/argo/`): every path in the suite is
   relative to it.
-- **Backend state** (`e2e/fixtures/api.ts`): tests seed workflows over the REST
-  API and wait for a terminal phase *before* asserting on the rendered page, so
-  rendering never races the controller. The one exception is
-  `workflow-live-update.spec.ts`, which watches a workflow run to completion in
-  the browser on purpose, to cover the server-sent-events watch. Created
-  workflows are cleaned up on teardown; workflows the *browser* creates (submit,
-  resubmit) are handed to `api.track()` so they are cleaned up too.
+- **Backend state** (`e2e/fixtures/api.ts`): tests seed workflows, workflow
+  templates and cron workflows over the REST API, and wait for a workflow's
+  terminal phase *before* asserting on the rendered page, so rendering never
+  races the controller. The one exception is `workflow-live-update.spec.ts`,
+  which watches a workflow run to completion in the browser on purpose, to
+  cover the server-sent-events watch. Everything seeded is cleaned up on
+  teardown; resources the *browser* creates (submit, resubmit, the create
+  panels) are handed to `api.track()` so they are cleaned up too.
+- **The workflow archive** (`persistence.archive`, on in the `mysql` and
+  `postgres` profiles): the suite runs with it on or off. With it on, the
+  workflow list also serves archived workflows, a workflow is only settled once
+  the controller has archived it (`waitForPhase` waits for that too), and
+  teardown deletes archived copies as well, failing the test if a completed
+  workflow is never archived. Specs that depend on it ask
+  `api.archiveEnabled()` and assert, skip or `fixme` accordingly; to run those
+  locally, start the stack with `make start PROFILE=mysql AUTH_MODE=client`.
 - **Page objects** (`e2e/pages/`) centralise selectors. Prefer role/text/href
   locators; add a `data-testid` only when nothing stable exists.
 
 Timeouts scale by `E2E_ENV_FACTOR` (set to `2` in CI) to absorb runner
 contention.
+
+## Writing a test
+
+- Add a spec to the `e2e/tests/*.spec.ts` file for the area you changed, or a
+  new file when there is none.
+- Import `test` and `expect` from `e2e/fixtures/test.ts`, not from
+  `@playwright/test`. It provides the `api` client and the page objects, and
+  fails the test on any uncaught exception in the page.
+- Seed backend state with the `api` fixture (shared manifests are in
+  `e2e/fixtures/workflows.ts`). Wait for a workflow to settle
+  (`api.waitForPhase`) before asserting on the page.
+- Pass the name of anything the browser creates to `api.track()` so teardown
+  deletes it. Pass the kind too when it isn't a workflow, for example
+  `api.track(name, 'cronWorkflow')`.
+- Put selectors in a page object under `e2e/pages/`, extending an existing one
+  where it fits.
+- Navigate with paths relative to the base URL (no leading `/`), so the spec
+  also passes under a base href.
+- If the spec depends on the workflow archive, check `api.archiveEnabled()`.
+- Run `yarn --cwd ui lint` (it type-checks `e2e/` too) and the suite locally
+  before you push.
 
 ## What CI runs
 
@@ -86,6 +116,9 @@ the dev server contributors use are covered:
   argo-server started with `--base-href=/argo/` to match. The dev server's
   `pathRewrite` is then the prefix-stripping proxy a sub-path deployment needs
   in front of argo-server, which serves its API at `/api/` regardless.
+
+The first two passes run with the workflow archive on (the `mysql` profile) and
+the base-href pass with it off (`minimal`), so the UI is covered both ways.
 
 `E2E_RUN` names each pass so results and reports land in their own
 sub-directory of `test-results/` and `playwright-report/`.
