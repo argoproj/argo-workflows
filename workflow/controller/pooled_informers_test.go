@@ -124,10 +124,10 @@ func newInformerTestController(instanceID string) *WorkflowController {
 	}
 }
 
-func runInformer(t *testing.T, informer cache.SharedIndexInformer) {
+func runInformer(ctx context.Context, t *testing.T, informer cache.SharedIndexInformer) {
 	t.Helper()
-	go informer.RunWithContext(t.Context())
-	require.True(t, cache.WaitForCacheSync(t.Context().Done(), informer.HasSynced))
+	go informer.RunWithContext(ctx)
+	require.True(t, cache.WaitForCacheSync(ctx.Done(), informer.HasSynced))
 }
 
 func waitForWatch(t *testing.T, started <-chan struct{}) {
@@ -222,7 +222,7 @@ func TestPooledTaskSetInformer(t *testing.T) {
 			wfc := newInformerTestController(tt.instanceID)
 			wfc.metadataInterface = client
 			informer := wfc.newPooledTaskSetInformer(logging.TestContext(t.Context()))
-			runInformer(t, informer)
+			runInformer(t.Context(), t, informer)
 			waitForWatch(t, started)
 
 			// Created after the initial list, the matching ones last, so
@@ -257,7 +257,7 @@ func TestPooledTaskSetDeleteRequeuesWorkflow(t *testing.T) {
 	wfc := newInformerTestController("")
 	wfc.metadataInterface = client
 	informer := wfc.newPooledTaskSetInformer(logging.TestContext(t.Context()))
-	runInformer(t, informer)
+	runInformer(t.Context(), t, informer)
 	waitForWatch(t, started)
 	assertNothingQueued(t, wfc.wfQueue)
 
@@ -282,7 +282,7 @@ func TestWorkflowTaskSetInformerExcludesPooledTaskSets(t *testing.T) {
 	wfc := newInformerTestController("")
 	wfc.wfclientset = client
 	informer := wfc.newWorkflowTaskSetInformer(logging.TestContext(t.Context())).Informer()
-	runInformer(t, informer)
+	runInformer(t.Context(), t, informer)
 	waitForWatch(t, started)
 
 	taskSets := client.ArgoprojV1alpha1().WorkflowTaskSets("ns")
@@ -362,7 +362,6 @@ func TestTransformPoolPod(t *testing.T) {
 }
 
 func TestPoolPodInformer(t *testing.T) {
-	ctx := logging.TestContext(t.Context())
 	for _, tt := range []struct {
 		name       string
 		instanceID string
@@ -372,6 +371,7 @@ func TestPoolPodInformer(t *testing.T) {
 		{name: "instance ID", instanceID: "mine", want: []string{"ns/mine-1", "ns/mine-2"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
 			mine := map[string]string{common.LabelKeyControllerInstanceID: "mine"}
 			other := map[string]string{common.LabelKeyControllerInstanceID: "other"}
 			// A workflow pod a user labelled with a pool hash.
@@ -387,7 +387,7 @@ func TestPoolPodInformer(t *testing.T) {
 			wfc.kubeclientset = kube
 			wfc.taskResultInformer = wfc.newWorkflowTaskResultInformer(ctx)
 			informer := wfc.newPoolPodInformer(ctx)
-			runInformer(t, informer)
+			runInformer(ctx, t, informer)
 			waitForWatch(t, started)
 
 			for _, pod := range []*apiv1.Pod{
@@ -452,7 +452,7 @@ func TestPoolPodChangeRequeuesClaimingWorkflows(t *testing.T) {
 		require.NoError(t, wfc.taskResultInformer.GetIndexer().Add(result))
 	}
 	informer := wfc.newPoolPodInformer(ctx)
-	runInformer(t, informer)
+	runInformer(ctx, t, informer)
 	waitForWatch(t, started)
 	assert.Equal(t, []string{"ns/claiming-wf"}, queued(t, wfc.wfQueue), "initial add")
 
@@ -503,9 +503,9 @@ func TestCachesToSyncWaitsForPooledInformers(t *testing.T) {
 	wfc.pooledTaskSetInformer = newTestPooledTaskSetInformer(wfc)
 	wfc.poolPodInformer = wfc.newPoolPodInformer(ctx)
 	assert.False(t, allSynced(), "neither started")
-	runInformer(t, wfc.pooledTaskSetInformer)
+	runInformer(ctx, t, wfc.pooledTaskSetInformer)
 	assert.False(t, allSynced(), "pool pods not synced")
-	runInformer(t, wfc.poolPodInformer)
+	runInformer(ctx, t, wfc.poolPodInformer)
 	assert.True(t, allSynced())
 }
 
