@@ -957,6 +957,9 @@ func (tctx *templateValidationCtx) validateLeaf(scope map[string]any, tmplCtx *t
 				return errors.Errorf(errors.CodeBadRequest, "templates.%s.resource.action must be one of: get, create, apply, delete, replace, patch", tmpl.Name)
 			}
 		}
+		if tmpl.Resource.IsAgent() && (tmpl.ServiceAccountName != "" || (tmpl.Executor != nil && tmpl.Executor.ServiceAccountName != "")) {
+			return errors.Errorf(errors.CodeBadRequest, "templates.%s.serviceAccountName cannot be used with resource.mode agent: the agent pod uses the workflow's service account", tmpl.Name)
+		}
 		if tmpl.Resource.Action != "delete" && tmpl.Resource.Action != "get" {
 			if tmpl.Resource.Manifest == "" && tmpl.Resource.ManifestFrom == nil {
 				return errors.Errorf(errors.CodeBadRequest, "either templates.%s.resource.manifest or templates.%s.resource.manifestFrom must be specified", tmpl.Name, tmpl.Name)

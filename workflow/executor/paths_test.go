@@ -20,6 +20,7 @@ func TestPodPaths_MatchLegacyConstants(t *testing.T) {
 	assert.Equal(t, common.ExecutorScriptSourcePath, p.ScriptSource())
 	assert.Equal(t, common.ExecutorMainFilesystemDir, p.MainFS)
 	assert.Equal(t, "/tmp/argo", p.Scratch)
+	assert.Equal(t, common.ExecutorResourceManifestPath, p.ResourceManifest)
 }
 
 func TestPoolTask_ATaskDirectoryBeneathEachMount(t *testing.T) {

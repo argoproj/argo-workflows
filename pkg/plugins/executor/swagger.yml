@@ -4205,6 +4205,8 @@ definitions:
                     Must be one of: strategic, merge, json
                     +kubebuilder:validation:Enum=strategic;merge;json
                 type: string
+            mode:
+                $ref: '#/definitions/ResourceTemplateMode'
             setOwnerReference:
                 description: SetOwnerReference sets the reference to the workflow on the OwnerReference of generated resource.
                 type: boolean
@@ -4214,6 +4216,8 @@ definitions:
                     of the k8s resource in which it is acceptable to proceed to the following step
                 type: string
         type: object
+    ResourceTemplateMode:
+        type: string
     RetryAffinity:
         properties:
             nodeAntiAffinity:

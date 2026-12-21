@@ -104,6 +104,9 @@ type Process struct {
 	// pool is a pool pod's worker's process-wide state.
 	pool                       poolProcess
 	resourceStateCheckInterval time.Duration
+	// resourceWatch is the resource agent's informers. Nil outside the
+	// resource agent.
+	resourceWatch *resourceWatch
 	// taskResultRetryTimeout limits the retries of the final task result
 	// writes and interimResultRetryTimeout those of the writes before
 	// them; taskResultBackoff spaces out the retries of both. NewProcess
@@ -613,8 +616,8 @@ func (we *WorkflowExecutor) StageFiles(ctx context.Context) error {
 			logger.WithField("name", we.Template.Resource.ManifestFrom.Artifact.Name).Info(ctx, "manifest already staged")
 			return nil
 		}
-		logger.WithField("path", common.ExecutorResourceManifestPath).Info(ctx, "Loading manifest")
-		filePath = common.ExecutorResourceManifestPath
+		filePath = we.paths.ResourceManifest
+		logger.WithField("path", filePath).Info(ctx, "Loading manifest")
 		body = []byte(we.Template.Resource.Manifest)
 	default:
 		return nil
