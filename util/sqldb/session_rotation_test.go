@@ -26,23 +26,31 @@ type credentialRotation struct {
 	username, password string
 }
 
+// databaseAdmin is a login that can change other users, and the statements it
+// runs first to create the user argo1 with the password first.
+type databaseAdmin struct {
+	username, password string
+	setup              []string
+}
+
 // testCredentialRotation applies each rotation in turn to one SessionProxy that
-// reads its credentials from a secret, starting from the user argo1/first.
-func testCredentialRotation(ctx context.Context, t *testing.T, cfg config.DBConfig, dbCfg *config.DatabaseConfig, adminUser, adminPassword string, setup []string, rotations []credentialRotation) {
+// reads its credentials from a secret. credentials is the part of cfg that refers
+// to that secret.
+func testCredentialRotation(ctx context.Context, t *testing.T, cfg config.DBConfig, credentials *config.DatabaseConfig, admin databaseAdmin, rotations []credentialRotation) {
 	t.Helper()
 	const namespace, secretName = "argo", "db-credentials"
 	cfg.DBReconnectConfig = nil
 
-	admin, _, err := CreateDBSessionWithCreds(cfg, adminUser, adminPassword)
+	adminSession, _, err := CreateDBSessionWithCreds(cfg, admin.username, admin.password)
 	require.NoError(t, err)
-	t.Cleanup(func() { admin.Close() })
+	t.Cleanup(func() { adminSession.Close() })
 	exec := func(statements []string) {
 		for _, statement := range statements {
-			_, execErr := admin.SQL().Exec(statement)
+			_, execErr := adminSession.SQL().Exec(statement)
 			require.NoError(t, execErr, statement)
 		}
 	}
-	exec(setup)
+	exec(admin.setup)
 
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: namespace},
@@ -52,7 +60,7 @@ func testCredentialRotation(ctx context.Context, t *testing.T, cfg config.DBConf
 	selector := func(key string) corev1.SecretKeySelector {
 		return corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}, Key: key}
 	}
-	dbCfg.UsernameSecret, dbCfg.PasswordSecret = selector("username"), selector("password")
+	credentials.UsernameSecret, credentials.PasswordSecret = selector("username"), selector("password")
 
 	proxy, err := NewSessionProxy(ctx, SessionProxyConfig{KubectlConfig: kube, Namespace: namespace, DBConfig: cfg})
 	require.NoError(t, err)
@@ -103,8 +111,8 @@ func TestPostgresCredentialRotation(t *testing.T) {
 	testcontainers.CleanupContainer(t, postgres)
 	require.NoError(t, err)
 
-	testCredentialRotation(ctx, t, cfg, &cfg.PostgreSQL.DatabaseConfig, userName, password,
-		[]string{"CREATE ROLE argo1 LOGIN PASSWORD 'first'"},
+	testCredentialRotation(ctx, t, cfg, &cfg.PostgreSQL.DatabaseConfig,
+		databaseAdmin{userName, password, []string{"CREATE ROLE argo1 LOGIN PASSWORD 'first'"}},
 		[]credentialRotation{
 			{"Password", []string{"ALTER ROLE argo1 PASSWORD 'second'"}, "argo1", "second"},
 			{"Username", []string{"CREATE ROLE argo2 LOGIN PASSWORD 'third'", "ALTER ROLE argo1 NOLOGIN"}, "argo2", "third"},
@@ -122,8 +130,8 @@ func TestMySQLCredentialRotation(t *testing.T) {
 				retireUser = "ALTER USER 'argo1'@'%' ACCOUNT LOCK"
 			}
 
-			testCredentialRotation(ctx, t, cfg, &cfg.MySQL.DatabaseConfig, "root", "argo",
-				[]string{"CREATE USER 'argo1'@'%' IDENTIFIED BY 'first'", "GRANT ALL ON argo.* TO 'argo1'@'%'"},
+			testCredentialRotation(ctx, t, cfg, &cfg.MySQL.DatabaseConfig,
+				databaseAdmin{"root", "argo", []string{"CREATE USER 'argo1'@'%' IDENTIFIED BY 'first'", "GRANT ALL ON argo.* TO 'argo1'@'%'"}},
 				[]credentialRotation{
 					{"Password", []string{"ALTER USER 'argo1'@'%' IDENTIFIED BY 'second'"}, "argo1", "second"},
 					{"Username", []string{"CREATE USER 'argo2'@'%' IDENTIFIED BY 'third'", "GRANT ALL ON argo.* TO 'argo2'@'%'", retireUser}, "argo2", "third"},
