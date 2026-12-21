@@ -57,49 +57,43 @@ func (wfc *WorkflowController) newNamespaceInformer(ctx context.Context, kubecli
 
 	source := &cache.ListWatch{ListWithContextFunc: listFunc, WatchFuncWithContext: watchFunc}
 	informer := cache.NewSharedIndexInformer(cache.ToListWatcherWithWatchListSemantics(source, kubeclientset), &apiv1.Namespace{}, nsResyncPeriod, cache.Indexers{})
+	// The transform must return a *apiv1.Namespace: the typed handlers assert that type.
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
 	informer.SetTransform(informerutil.StripManagedFields)
 
-	_, err := informer.AddEventHandler(
-		cache.ResourceEventHandlerFuncs{
-			AddFunc: func(obj any) {
-				ns, err := nsFromObj(obj)
-				if err != nil {
-					return
-				}
-				updateNS(ctx, ns, wfc.throttler.UpdateNamespaceParallelism, wfc.throttler.ResetNamespaceParallelism)
-			},
-
-			UpdateFunc: func(old, newVal any) {
-				ns, err := nsFromObj(newVal)
-				if err != nil {
-					return
-				}
-				oldNs, err := nsFromObj(old)
-				if err == nil && !limitChanged(oldNs, ns) {
-					return
-				}
-				updateNS(ctx, ns, wfc.throttler.UpdateNamespaceParallelism, wfc.throttler.ResetNamespaceParallelism)
-			},
-
-			DeleteFunc: func(obj any) {
-				ns, err := nsFromObj(obj)
-				if err != nil {
-					return
-				}
-				deleteNS(ctx, ns, wfc.throttler.ResetNamespaceParallelism)
-			},
-		},
-	)
+	_, err := cache.NewTypedSharedIndexInformer[*apiv1.Namespace](informer).AddTypedEventHandler(wfc.namespaceEventHandlers(ctx))
 	if err != nil {
 		return nil, err
 	}
 	return informer, nil
 }
 
-func deleteNS(ctx context.Context, ns *apiv1.Namespace, resetFn resetFunc) {
-	logging.RequireLoggerFromContext(ctx).WithField("namespace", ns.Name).Info(ctx, "reseting the namespace parallelism limits due to deletion event")
-	resetFn(ns.Name)
+// namespaceEventHandlers keep the throttler's per-namespace parallelism in step
+// with the namespaces' parallelism limit labels.
+func (wfc *WorkflowController) namespaceEventHandlers(ctx context.Context) cache.TypedResourceEventHandlerFuncs[*apiv1.Namespace] {
+	return cache.TypedResourceEventHandlerFuncs[*apiv1.Namespace]{
+		AddFunc: func(ns *apiv1.Namespace) {
+			updateNS(ctx, ns, wfc.throttler.UpdateNamespaceParallelism, wfc.throttler.ResetNamespaceParallelism)
+		},
+
+		UpdateFunc: func(oldNs, ns *apiv1.Namespace) {
+			if !limitChanged(oldNs, ns) {
+				return
+			}
+			updateNS(ctx, ns, wfc.throttler.UpdateNamespaceParallelism, wfc.throttler.ResetNamespaceParallelism)
+		},
+
+		// The name is known even for a delete the watch missed, when the
+		// informer may have no last known state of the namespace.
+		DeleteFunc: func(obj cache.DeletedObject[*apiv1.Namespace]) {
+			deleteNS(ctx, obj.GetName(), wfc.throttler.ResetNamespaceParallelism)
+		},
+	}
+}
+
+func deleteNS(ctx context.Context, name string, resetFn resetFunc) {
+	logging.RequireLoggerFromContext(ctx).WithField("namespace", name).Info(ctx, "reseting the namespace parallelism limits due to deletion event")
+	resetFn(name)
 }
 
 func updateNS(ctx context.Context, ns *apiv1.Namespace, updateFn updateFunc, resetFn resetFunc) {
@@ -115,14 +109,6 @@ func updateNS(ctx context.Context, ns *apiv1.Namespace, updateFn updateFunc, res
 	}
 	log.WithFields(logging.Fields{"namespace": ns.Name, "limit": limit}).Info(ctx, "changing namespace parallelism limit")
 	updateFn(ns.Name, limit)
-}
-
-func nsFromObj(obj any) (*apiv1.Namespace, error) {
-	ns, ok := obj.(*apiv1.Namespace)
-	if !ok {
-		return nil, errors.New("was unable to convert to namespace")
-	}
-	return ns, nil
 }
 
 func limitChanged(old *apiv1.Namespace, newNS *apiv1.Namespace) bool {

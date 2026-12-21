@@ -30,6 +30,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
+	testutil "github.com/argoproj/argo-workflows/v4/test/util"
 	"github.com/argoproj/argo-workflows/v4/util/deprecation"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/telemetry"
@@ -683,12 +684,12 @@ func TestWorkflowDeleteHandlerSettlesActions(t *testing.T) {
 	// deliver gives an event to the handler the controller registers on the workflow informer
 	handler := func(t *testing.T, controller *WorkflowController) cache.ResourceEventHandler {
 		t.Helper()
-		recorder := &recordingInformer{SharedIndexInformer: controller.wfInformer}
+		recorder := &testutil.HandlerRecorder{SharedIndexInformer: controller.wfInformer}
 		controller.wfInformer = recorder
 		_, err := controller.addWorkflowInformerHandlers(logging.TestContext(t.Context()))
 		require.NoError(t, err)
-		require.NotEmpty(t, recorder.handlers)
-		return recorder.handlers[0]
+		require.NotEmpty(t, recorder.Handlers)
+		return recorder.Handlers[0]
 	}
 
 	t.Run("Deleted", func(t *testing.T) {

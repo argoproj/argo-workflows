@@ -40,6 +40,7 @@ import (
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/scheme"
 	wfextv "github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions"
+	testutil "github.com/argoproj/argo-workflows/v4/test/util"
 	envutil "github.com/argoproj/argo-workflows/v4/util/env"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/telemetry"
@@ -1889,52 +1890,6 @@ func TestExpireCompletedVersions(t *testing.T) {
 	assert.True(t, outdated, "in-flight records must not expire")
 }
 
-// A delete delivered after a watch gap arrives as a cache.DeletedFinalStateUnknown
-// holding the last known object. Before #14750 the workflow informer's FilterFunc
-// asserted *unstructured.Unstructured directly and returned false for a tombstone,
-// which made client-go's FilteringResourceEventHandler.OnDelete return early, so
-// DeleteFunc never ran and throttler.Remove was never called. The workflow then
-// counted against total parallelism for as long as the controller lived.
-func TestWorkflowFromInformerObj(t *testing.T) {
-	wf := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "argoproj.io/v1alpha1",
-		"kind":       "Workflow",
-		"metadata":   map[string]any{"name": "my-wf", "namespace": "argo"},
-	}}
-
-	t.Run("unstructured", func(t *testing.T) {
-		got, ok := workflowFromInformerObj(wf)
-		require.True(t, ok)
-		assert.Same(t, wf, got)
-	})
-	t.Run("tombstone carrying the last known workflow", func(t *testing.T) {
-		got, ok := workflowFromInformerObj(cache.DeletedFinalStateUnknown{Key: "argo/my-wf", Obj: wf})
-		require.True(t, ok, "a tombstone delete must not be dropped, or the throttler slot leaks")
-		assert.Same(t, wf, got)
-		assert.Equal(t, "my-wf", got.GetName(), "DeleteFunc needs the name to clear pod finalizers")
-	})
-	t.Run("tombstone carrying something else", func(t *testing.T) {
-		_, ok := workflowFromInformerObj(cache.DeletedFinalStateUnknown{Key: "argo/my-wf", Obj: "not a workflow"})
-		assert.False(t, ok)
-	})
-	t.Run("neither", func(t *testing.T) {
-		_, ok := workflowFromInformerObj("not a workflow")
-		assert.False(t, ok)
-	})
-}
-
-// recordingInformer captures the handlers addWorkflowInformerHandlers registers
-// so a test can deliver an event to the real ones.
-type recordingInformer struct {
-	cache.SharedIndexInformer
-	handlers []cache.ResourceEventHandler
-}
-
-func (r *recordingInformer) AddEventHandler(h cache.ResourceEventHandler) (cache.ResourceEventHandlerRegistration, error) {
-	r.handlers = append(r.handlers, h)
-	return nil, nil
-}
-
 func unstructuredWorkflow(t *testing.T, wf *wfv1.Workflow) *unstructured.Unstructured {
 	t.Helper()
 	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(wf)
@@ -1943,12 +1898,14 @@ func unstructuredWorkflow(t *testing.T, wf *wfv1.Workflow) *unstructured.Unstruc
 }
 
 // TestTombstoneDeleteReleasesThrottlerSlot drives the handler the controller
-// actually registers, with a tombstone of the kind a watch gap produces.
+// actually registers, with a tombstone of the kind a watch gap produces. The
+// recorder captures the handler client-go wraps around the typed one, so the
+// tombstone goes through client-go's own conversion to a cache.DeletedObject.
 //
-// The earlier version of this test only exercised client-go: it checked that
-// DeletionHandlingMetaNamespaceKeyFunc returns the tombstone's Key, which it
-// does by construction, so the test could not fail even with the bare type
-// assertion back in FilterFunc.
+// Before #14750 the filter asserted *unstructured.Unstructured directly and
+// rejected every tombstone, so DeleteFunc never ran and throttler.Remove was
+// never called. The workflow then counted against total parallelism for as
+// long as the controller lived.
 func TestTombstoneDeleteReleasesThrottlerSlot(t *testing.T) {
 	deliverTombstone := func(t *testing.T, running *wfv1.Workflow) *WorkflowController {
 		t.Helper()
@@ -1958,11 +1915,11 @@ func TestTombstoneDeleteReleasesThrottlerSlot(t *testing.T) {
 		})
 		defer cancel()
 
-		recorder := &recordingInformer{SharedIndexInformer: controller.wfInformer}
+		recorder := &testutil.HandlerRecorder{SharedIndexInformer: controller.wfInformer}
 		controller.wfInformer = recorder
 		_, err := controller.addWorkflowInformerHandlers(ctx)
 		require.NoError(t, err)
-		require.NotEmpty(t, recorder.handlers)
+		require.NotEmpty(t, recorder.Handlers)
 
 		un := unstructuredWorkflow(t, running)
 		key, err := cache.MetaNamespaceKeyFunc(un)
@@ -1975,7 +1932,7 @@ func TestTombstoneDeleteReleasesThrottlerSlot(t *testing.T) {
 		// The shape a delete takes when the watch missed it: the object is
 		// gone from the API server and client-go hands over its last known
 		// state wrapped in a tombstone.
-		recorder.handlers[0].OnDelete(cache.DeletedFinalStateUnknown{Key: key, Obj: un})
+		recorder.Handlers[0].OnDelete(cache.DeletedFinalStateUnknown{Key: key, Obj: un})
 		return controller
 	}
 
@@ -2019,7 +1976,7 @@ status:
 			c.Config.Parallelism = 1
 		})
 		defer cancel()
-		recorder := &recordingInformer{SharedIndexInformer: controller.wfInformer}
+		recorder := &testutil.HandlerRecorder{SharedIndexInformer: controller.wfInformer}
 		controller.wfInformer = recorder
 		_, err := controller.addWorkflowInformerHandlers(ctx)
 		require.NoError(t, err)
@@ -2031,7 +1988,7 @@ status:
 		require.NoError(t, err)
 		require.False(t, acquired, "wf-2 should be blocked while wf-1 holds it")
 
-		recorder.handlers[0].OnDelete(cache.DeletedFinalStateUnknown{
+		recorder.Handlers[0].OnDelete(cache.DeletedFinalStateUnknown{
 			Key: "argo/wf-1", Obj: unstructuredWorkflow(t, wf1),
 		})
 

@@ -38,7 +38,6 @@ const podPaginationLimit = 500
 var (
 	incompleteReq, _ = labels.NewRequirement(common.LabelKeyCompleted, selection.Equals, []string{"false"})
 	workflowReq, _   = labels.NewRequirement(common.LabelKeyWorkflow, selection.Exists, nil)
-	keyFunc          = cache.DeletionHandlingMetaNamespaceKeyFunc
 )
 
 // podEventCallback is called for every pod event. oldPod is nil for adds and deletes.
@@ -75,28 +74,18 @@ func NewController(ctx context.Context, config *argoConfig.Config, restConfig *r
 		restConfig:    restConfig,
 	}
 	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
-	podController.podInformer.AddEventHandler(podController.eventHandlers(ctx))
+	cache.NewTypedSharedIndexInformer[*apiv1.Pod](podController.podInformer).AddTypedEventHandler(podController.eventHandlers(ctx))
 	return podController
 }
 
 // eventHandlers passes informer events to the callback: adds and deletes with a
 // nil oldPod, and significant updates with the previous and current pod.
-func (c *Controller) eventHandlers(ctx context.Context) cache.ResourceEventHandlerFuncs {
-	return cache.ResourceEventHandlerFuncs{
-		AddFunc: func(obj any) {
-			pod, err := podFromObj(obj)
-			if err != nil {
-				c.log.WithError(err).Error(ctx, "object from informer wasn't a pod")
-				return
-			}
+func (c *Controller) eventHandlers(ctx context.Context) cache.TypedResourceEventHandlerFuncs[*apiv1.Pod] {
+	return cache.TypedResourceEventHandlerFuncs[*apiv1.Pod]{
+		AddFunc: func(pod *apiv1.Pod) {
 			c.addPodEvent(ctx, pod)
 		},
-		UpdateFunc: func(old, newVal any) {
-			key, err := keyFunc(newVal)
-			if err != nil {
-				return
-			}
-			oldPod, newPod := old.(*apiv1.Pod), newVal.(*apiv1.Pod)
+		UpdateFunc: func(oldPod, newPod *apiv1.Pod) {
 			// A relist replays every cached pod as an update with an unchanged
 			// resource version. client-go delivers those replays to this handler
 			// even though the informer never resyncs: a handler's resync period
@@ -106,13 +95,13 @@ func (c *Controller) eventHandlers(ctx context.Context) cache.ResourceEventHandl
 				return
 			}
 			if !significantPodChange(oldPod, newPod) {
-				c.log.WithField("key", key).Debug(ctx, "insignificant pod change")
+				c.log.WithField("key", cache.MetaObjectToName(newPod).String()).Debug(ctx, "insignificant pod change")
 				diff.LogChanges(ctx, oldPod, newPod)
 				return
 			}
 			c.updatePodEvent(ctx, oldPod, newPod)
 		},
-		DeleteFunc: func(obj any) {
+		DeleteFunc: func(obj cache.DeletedObject[*apiv1.Pod]) {
 			c.deletePodEvent(ctx, obj)
 		},
 	}
@@ -266,22 +255,16 @@ func (c *Controller) updatePodEvent(ctx context.Context, oldPod *apiv1.Pod, newP
 	c.commonPodEvent(ctx, newPod, deleting)
 }
 
-func (c *Controller) deletePodEvent(ctx context.Context, obj any) {
-	pod, err := podFromObj(obj)
-	if err != nil {
-		tombstone, ok := obj.(cache.DeletedFinalStateUnknown)
-		if !ok {
-			c.log.Info(ctx, "error obtaining pod object from tombstone")
-			return
-		}
-		pod, ok = tombstone.Obj.(*apiv1.Pod)
-		if !ok {
-			c.log.Warn(ctx, "deleted pod last known state not a pod")
-			return
-		}
+// deletePodEvent handles a pod delete. When the watch missed the delete,
+// obj carries the pod's last known state from the cache.
+func (c *Controller) deletePodEvent(ctx context.Context, obj cache.DeletedObject[*apiv1.Pod]) {
+	pod := obj.OptionalObj
+	if pod == nil {
+		c.log.WithField("key", obj.GetKey()).Warn(ctx, "deleted pod has no last known state")
+		return
 	}
 	// enqueue the workflow for the deleted pod
-	err = c.callBack(ctx, nil, pod)
+	err := c.callBack(ctx, nil, pod)
 	if err != nil {
 		c.log.WithField("pod", pod.Name).Warn(ctx, "callback for pod delete failed")
 	}
@@ -339,15 +322,8 @@ func newInformer(clientSet kubernetes.Interface, instanceID, namespace *string) 
 		indexes.NodeIDIndex:   indexes.MetaNodeIDIndexFunc,
 		indexes.PodPhaseIndex: indexes.PodPhaseIndexFunc,
 	})
+	// The transform must return a *apiv1.Pod: the typed handlers assert that type.
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
 	informer.SetTransform(informerutil.StripManagedFields)
 	return informer
-}
-
-func podFromObj(obj any) (*apiv1.Pod, error) {
-	pod, ok := obj.(*apiv1.Pod)
-	if !ok {
-		return nil, fmt.Errorf("object is not a pod")
-	}
-	return pod, nil
 }

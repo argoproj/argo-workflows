@@ -21,6 +21,7 @@ import (
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
+	testutil "github.com/argoproj/argo-workflows/v4/test/util"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/telemetry"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
@@ -579,8 +580,10 @@ func TestPooledResultDeleteRequeuesWorkflow(t *testing.T) {
 	assertNothingQueued(t, wfc.wfQueue)
 
 	t.Run("tombstone", func(t *testing.T) {
-		wfc.enqueueWorkflowOfDeletedClaim(cache.DeletedFinalStateUnknown{Key: "ns/node-1", Obj: claim})
-		wfc.enqueueWorkflowOfDeletedClaim(cache.DeletedFinalStateUnknown{Key: "ns/node-2", Obj: podResult})
+		handler := testutil.UntypedEventHandler(wfc.taskResultEventHandlers(logging.TestContext(t.Context())))
+		handler.OnDelete(cache.DeletedFinalStateUnknown{Key: "ns/node-1", Obj: claim})
+		handler.OnDelete(cache.DeletedFinalStateUnknown{Key: "ns/node-2", Obj: podResult})
+		handler.OnDelete(cache.DeletedFinalStateUnknown{Key: "ns/node-3"}) // no last known state
 		assert.Equal(t, []string{"ns/pooled-wf"}, queued(t, wfc.wfQueue))
 	})
 }
