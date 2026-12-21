@@ -743,6 +743,17 @@ func TestNewClientWithDiff(t *testing.T) {
 	})
 }
 
+// TestKeysTrimmed checks that the client signs with the keys without the
+// white space around them, such as a Secret's final newline.
+func TestKeysTrimmed(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	client, err := NewClient(ctx, ClientOpts{Endpoint: "minio:9000", AccessKey: " key\n", SecretKey: "secret\n", SessionToken: "token\n"})
+	require.NoError(t, err)
+	creds, err := client.(*s3client).minioClient.GetCreds()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"key", "secret", "token"}, []string{creds.AccessKeyID, creds.SecretAccessKey, creds.SessionToken})
+}
+
 func TestDisallowedComboOptions(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 

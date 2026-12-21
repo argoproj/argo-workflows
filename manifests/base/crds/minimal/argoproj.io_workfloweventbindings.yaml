@@ -134,21 +134,21 @@ spec:
                                     to the repository password
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -162,21 +162,21 @@ spec:
                                     to the repository username
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -194,21 +194,21 @@ spec:
                                     to the Azure Blob Storage account access key
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -261,21 +261,21 @@ spec:
                                     selector to the bucket's service account key
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -320,21 +320,21 @@ spec:
                                     to the repository password
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -356,21 +356,21 @@ spec:
                                     to the repository ssh private key
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -381,21 +381,21 @@ spec:
                                     to the repository username
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -438,21 +438,21 @@ spec:
                                     Either ccache or keytab can be set to use Kerberos.
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -465,21 +465,21 @@ spec:
                                   properties:
                                     key:
                                       description: |-
-                                        The key to select from the ConfigMap's Data field.
+                                        key is the key to select from the ConfigMap's Data field.
                                         Keys in the BinaryData field are not currently propagated to container env vars.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the ConfigMap or
-                                        its key must be defined
+                                      description: optional specifies whether the
+                                        ConfigMap or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -491,21 +491,21 @@ spec:
                                     Either ccache or keytab can be set to use Kerberos.
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -548,22 +548,22 @@ spec:
                                             selector to the repository password
                                           properties:
                                             key:
-                                              description: The key of the secret to
-                                                select from.  Must be a valid secret
+                                              description: key is the key of the secret
+                                                to select from.  Must be a valid secret
                                                 key.
                                               type: string
                                             name:
                                               default: ""
                                               description: |-
-                                                Name of the referent.
+                                                name of the referent.
                                                 This field is effectively required, but due to backwards compatibility is
                                                 allowed to be empty. Instances of this type with an empty value here are
                                                 almost certainly wrong.
                                                 More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                               type: string
                                             optional:
-                                              description: Specify whether the Secret
-                                                or its key must be defined
+                                              description: optional specifies whether
+                                                the Secret or its key must be defined
                                               type: boolean
                                           required:
                                           - key
@@ -574,22 +574,22 @@ spec:
                                             selector to the repository username
                                           properties:
                                             key:
-                                              description: The key of the secret to
-                                                select from.  Must be a valid secret
+                                              description: key is the key of the secret
+                                                to select from.  Must be a valid secret
                                                 key.
                                               type: string
                                             name:
                                               default: ""
                                               description: |-
-                                                Name of the referent.
+                                                name of the referent.
                                                 This field is effectively required, but due to backwards compatibility is
                                                 allowed to be empty. Instances of this type with an empty value here are
                                                 almost certainly wrong.
                                                 More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                               type: string
                                             optional:
-                                              description: Specify whether the Secret
-                                                or its key must be defined
+                                              description: optional specifies whether
+                                                the Secret or its key must be defined
                                               type: boolean
                                           required:
                                           - key
@@ -606,22 +606,22 @@ spec:
                                             key of a Secret.
                                           properties:
                                             key:
-                                              description: The key of the secret to
-                                                select from.  Must be a valid secret
+                                              description: key is the key of the secret
+                                                to select from.  Must be a valid secret
                                                 key.
                                               type: string
                                             name:
                                               default: ""
                                               description: |-
-                                                Name of the referent.
+                                                name of the referent.
                                                 This field is effectively required, but due to backwards compatibility is
                                                 allowed to be empty. Instances of this type with an empty value here are
                                                 almost certainly wrong.
                                                 More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                               type: string
                                             optional:
-                                              description: Specify whether the Secret
-                                                or its key must be defined
+                                              description: optional specifies whether
+                                                the Secret or its key must be defined
                                               type: boolean
                                           required:
                                           - key
@@ -632,22 +632,22 @@ spec:
                                             key of a Secret.
                                           properties:
                                             key:
-                                              description: The key of the secret to
-                                                select from.  Must be a valid secret
+                                              description: key is the key of the secret
+                                                to select from.  Must be a valid secret
                                                 key.
                                               type: string
                                             name:
                                               default: ""
                                               description: |-
-                                                Name of the referent.
+                                                name of the referent.
                                                 This field is effectively required, but due to backwards compatibility is
                                                 allowed to be empty. Instances of this type with an empty value here are
                                                 almost certainly wrong.
                                                 More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                               type: string
                                             optional:
-                                              description: Specify whether the Secret
-                                                or its key must be defined
+                                              description: optional specifies whether
+                                                the Secret or its key must be defined
                                               type: boolean
                                           required:
                                           - key
@@ -663,22 +663,22 @@ spec:
                                             key of a Secret.
                                           properties:
                                             key:
-                                              description: The key of the secret to
-                                                select from.  Must be a valid secret
+                                              description: key is the key of the secret
+                                                to select from.  Must be a valid secret
                                                 key.
                                               type: string
                                             name:
                                               default: ""
                                               description: |-
-                                                Name of the referent.
+                                                name of the referent.
                                                 This field is effectively required, but due to backwards compatibility is
                                                 allowed to be empty. Instances of this type with an empty value here are
                                                 almost certainly wrong.
                                                 More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                               type: string
                                             optional:
-                                              description: Specify whether the Secret
-                                                or its key must be defined
+                                              description: optional specifies whether
+                                                the Secret or its key must be defined
                                               type: boolean
                                           required:
                                           - key
@@ -689,22 +689,22 @@ spec:
                                             key of a Secret.
                                           properties:
                                             key:
-                                              description: The key of the secret to
-                                                select from.  Must be a valid secret
+                                              description: key is the key of the secret
+                                                to select from.  Must be a valid secret
                                                 key.
                                               type: string
                                             name:
                                               default: ""
                                               description: |-
-                                                Name of the referent.
+                                                name of the referent.
                                                 This field is effectively required, but due to backwards compatibility is
                                                 allowed to be empty. Instances of this type with an empty value here are
                                                 almost certainly wrong.
                                                 More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                               type: string
                                             optional:
-                                              description: Specify whether the Secret
-                                                or its key must be defined
+                                              description: optional specifies whether
+                                                the Secret or its key must be defined
                                               type: boolean
                                           required:
                                           - key
@@ -736,22 +736,22 @@ spec:
                                             key of a Secret.
                                           properties:
                                             key:
-                                              description: The key of the secret to
-                                                select from.  Must be a valid secret
+                                              description: key is the key of the secret
+                                                to select from.  Must be a valid secret
                                                 key.
                                               type: string
                                             name:
                                               default: ""
                                               description: |-
-                                                Name of the referent.
+                                                name of the referent.
                                                 This field is effectively required, but due to backwards compatibility is
                                                 allowed to be empty. Instances of this type with an empty value here are
                                                 almost certainly wrong.
                                                 More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                               type: string
                                             optional:
-                                              description: Specify whether the Secret
-                                                or its key must be defined
+                                              description: optional specifies whether
+                                                the Secret or its key must be defined
                                               type: boolean
                                           required:
                                           - key
@@ -818,21 +818,21 @@ spec:
                                     to the bucket's access key
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -876,21 +876,21 @@ spec:
                                     to the bucket's secret key
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -957,21 +957,21 @@ spec:
                                     to the bucket's access key
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -1000,21 +1000,21 @@ spec:
                                     contains the CA, used to verify the TLS connection
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -1058,21 +1058,22 @@ spec:
                                         using SSE-C with the specified secret.
                                       properties:
                                         key:
-                                          description: The key of the secret to select
-                                            from.  Must be a valid secret key.
+                                          description: key is the key of the secret
+                                            to select from.  Must be a valid secret
+                                            key.
                                           type: string
                                         name:
                                           default: ""
                                           description: |-
-                                            Name of the referent.
+                                            name of the referent.
                                             This field is effectively required, but due to backwards compatibility is
                                             allowed to be empty. Instances of this type with an empty value here are
                                             almost certainly wrong.
                                             More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                           type: string
                                         optional:
-                                          description: Specify whether the Secret
-                                            or its key must be defined
+                                          description: optional specifies whether
+                                            the Secret or its key must be defined
                                           type: boolean
                                       required:
                                       - key
@@ -1104,21 +1105,21 @@ spec:
                                     to the bucket's secret key
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -1130,21 +1131,21 @@ spec:
                                     grant
                                   properties:
                                     key:
-                                      description: The key of the secret to select
-                                        from.  Must be a valid secret key.
+                                      description: key is the key of the secret to
+                                        select from.  Must be a valid secret key.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the Secret or its
-                                        key must be defined
+                                      description: optional specifies whether the
+                                        Secret or its key must be defined
                                       type: boolean
                                   required:
                                   - key
@@ -1233,21 +1234,21 @@ spec:
                                   properties:
                                     key:
                                       description: |-
-                                        The key to select from the ConfigMap's Data field.
+                                        key is the key to select from the ConfigMap's Data field.
                                         Keys in the BinaryData field are not currently propagated to container env vars.
                                       type: string
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
                                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                                       type: string
                                     optional:
-                                      description: Specify whether the ConfigMap or
-                                        its key must be defined
+                                      description: optional specifies whether the
+                                        ConfigMap or its key must be defined
                                       type: boolean
                                   required:
                                   - key

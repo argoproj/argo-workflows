@@ -8,8 +8,8 @@ ObjectFieldSelector selects an APIVersioned field of an object.
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**apiVersion** | **String** | Version of the schema the FieldPath is written in terms of, defaults to \&quot;v1\&quot;. |  [optional]
-**fieldPath** | **String** | Path of the field to select in the specified API version. | 
+**apiVersion** | **String** | apiVersion is the version of the schema the FieldPath is written in terms of, defaults to \&quot;v1\&quot;. |  [optional]
+**fieldPath** | **String** | fieldPath is the path of the field to select in the specified API version. | 
 
 
 

@@ -22,10 +22,10 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/yaml"
@@ -691,7 +691,7 @@ func (woc *wfOperationCtx) updateWorkflowMetadata(ctx context.Context) error {
 			woc.wf.Labels = make(map[string]string)
 		}
 		for n, v := range md.Labels {
-			if errs := validation.IsValidLabelValue(v); errs != nil {
+			if errs := content.IsLabelValue(v); errs != nil {
 				return argoerrors.Errorf(argoerrors.CodeBadRequest, "invalid label value %q for label %q: %s", v, n, strings.Join(errs, ";"))
 			}
 			woc.wf.Labels[n] = v
@@ -721,7 +721,7 @@ func (woc *wfOperationCtx) updateWorkflowMetadata(ctx context.Context) error {
 			if !ok {
 				return fmt.Errorf("failed to evaluate label %q expression %q evaluted to %T but must be a string", n, f.Expression, r)
 			}
-			if errs := validation.IsValidLabelValue(v); errs != nil {
+			if errs := content.IsLabelValue(v); errs != nil {
 				return argoerrors.Errorf(argoerrors.CodeBadRequest, "invalid label value %q for label %q and expression %q: %s", v, n, f.Expression, strings.Join(errs, ";"))
 			}
 			woc.wf.Labels[n] = v

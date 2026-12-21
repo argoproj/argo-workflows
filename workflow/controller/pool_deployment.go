@@ -8,6 +8,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	apiv1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -215,7 +216,7 @@ func checkPoolSpec(hash string, spec *wfv1.PoolSpec) error {
 	switch {
 	case spec == nil:
 		return fmt.Errorf("no pool spec")
-	case len(hash) < 10 || len(validation.IsValidLabelValue(hash)) > 0:
+	case len(hash) < 10 || len(content.IsLabelValue(hash)) > 0:
 		return fmt.Errorf("invalid pool hash %q", hash)
 	case spec.Template == nil || (spec.Template.Container == nil && spec.Template.Script == nil):
 		return fmt.Errorf("pool %q has no container or script template", spec.Name)

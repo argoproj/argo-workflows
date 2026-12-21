@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
+	"k8s.io/cli-runtime/pkg/genericiooptions"
 	"k8s.io/cli-runtime/pkg/printers"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/gengo/namer"
@@ -552,7 +553,7 @@ func runKubectl(ctx context.Context, args ...string) ([]byte, error) {
 			WithDeprecatedPasswordFlag().
 			WithDiscoveryBurst(300).
 			WithDiscoveryQPS(50.0),
-		IOStreams: genericclioptions.IOStreams{Out: &buf, ErrOut: os.Stderr},
+		IOStreams: genericiooptions.IOStreams{Out: &buf, ErrOut: os.Stderr},
 	}).Execute(); err != nil {
 		return nil, err
 	}
