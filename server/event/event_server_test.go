@@ -110,9 +110,9 @@ func TestController(t *testing.T) {
 		_, err = s.ReceiveEvent(ctx, e2)
 		require.EqualError(t, err, "rpc error: code = Unavailable desc = operation queue full", "backpressure when queue is full")
 
-		stopCh := make(chan struct{}, 1)
-		stopCh <- struct{}{}
-		s.Run(ctx, stopCh)
+		runCtx, stop := context.WithCancel(ctx)
+		stop()
+		s.Run(runCtx)
 
 		assert.Empty(t, s.operationQueue, "all events were processed")
 	})

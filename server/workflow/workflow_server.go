@@ -58,7 +58,7 @@ const (
 // Server is the interface for the workflow server.
 type Server interface {
 	workflowpkg.WorkflowServiceServer
-	Run(stopCh <-chan struct{})
+	Run(ctx context.Context)
 }
 
 type workflowServer struct {
@@ -104,9 +104,9 @@ func NewServer(ctx context.Context, instanceIDService instanceid.Service, offloa
 	return ws
 }
 
-func (s *workflowServer) Run(stopCh <-chan struct{}) {
+func (s *workflowServer) Run(ctx context.Context) {
 	if s.wfReflector != nil {
-		s.wfReflector.Run(stopCh)
+		s.wfReflector.RunWithContext(ctx)
 	}
 }
 

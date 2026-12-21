@@ -47,7 +47,7 @@ func NewController(ctx context.Context, instanceIDService instanceid.Service, ev
 }
 
 //nolint:contextcheck
-func (s *Controller) Run(ctx context.Context, stopCh <-chan struct{}) {
+func (s *Controller) Run(ctx context.Context) {
 	// this `WaitGroup` allows us to wait for all events to dispatch before exiting
 	wg := sync.WaitGroup{}
 	logger := logging.RequireLoggerFromContext(ctx)
@@ -60,7 +60,7 @@ func (s *Controller) Run(ctx context.Context, stopCh <-chan struct{}) {
 		})
 	}
 
-	<-stopCh
+	<-ctx.Done()
 
 	// stop accepting new events
 	close(s.operationQueue)

@@ -136,7 +136,29 @@ func newArgoKubeClient(ctx context.Context, opts ArgoKubeOpts, clientConfig clie
 	return ctx, client, nil
 }
 
+// cachingContext returns the context the caching informers run on. It keeps ctx's
+// values but not its cancellation, and is done once closeCh closes, or never if closeCh
+// is nil.
+func cachingContext(ctx context.Context, closeCh <-chan struct{}) context.Context {
+	cacheCtx := context.WithoutCancel(ctx)
+	if closeCh == nil {
+		return cacheCtx
+	}
+	cacheCtx, cancel := context.WithCancel(cacheCtx)
+	go func() {
+		<-closeCh
+		cancel()
+	}()
+	return cacheCtx
+}
+
 func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient.Config) error {
+	// The informers outlive ctx, but a caller that gives up on ctx while they sync
+	// stops them.
+	cacheCtx, stopCaching := context.WithCancel(cachingContext(ctx, a.opts.CachingCloseCh))
+	stopEarly := context.AfterFunc(ctx, stopCaching)
+	defer stopEarly()
+
 	if a.opts.CacheWorkflows {
 		wfStore, err := store.NewSQLiteStore(a.instanceIDService)
 		if err != nil {
@@ -153,7 +175,7 @@ func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient
 		if err != nil {
 			return err
 		}
-		wftmplInformer.Run(ctx, a.opts.CachingCloseCh)
+		wftmplInformer.Run(cacheCtx)
 		a.wfTmplStore = wftmplInformer
 	} else {
 		a.wfTmplStore = workflowtemplateserver.NewClientStore()
@@ -165,7 +187,7 @@ func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient
 			if err != nil {
 				return err
 			}
-			cwftmplInformer.Run(ctx, a.opts.CachingCloseCh)
+			cwftmplInformer.Run(cacheCtx)
 			a.cwfTmplStore = cwftmplInformer
 		} else {
 			a.cwfTmplStore = clusterworkflowtmplserver.NewClientStore()
@@ -174,13 +196,17 @@ func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient
 		a.cwfTmplStore = clusterworkflowtmplserver.NewNullClusterWorkflowTemplate()
 	}
 
+	if !stopEarly() {
+		// ctx was done while the caches synced, which stopped them
+		return ctx.Err()
+	}
 	return nil
 }
 
 func (a *argoKubeClient) NewWorkflowServiceClient(ctx context.Context) workflowpkg.WorkflowServiceClient {
 	wfArchive := sqldb.NullWorkflowArchive
 	wfServer := workflowserver.NewServer(ctx, a.instanceIDService, argoKubeOffloadNodeStatusRepo, wfArchive, a.wfClient, a.wfLister, a.wfStore, a.wfTmplStore, a.cwfTmplStore, nil, &a.namespace, nil)
-	go wfServer.Run(a.opts.CachingCloseCh)
+	go wfServer.Run(cachingContext(ctx, a.opts.CachingCloseCh))
 	return &errorTranslatingWorkflowServiceClient{&argoKubeWorkflowServiceClient{wfServer}}
 }
 
