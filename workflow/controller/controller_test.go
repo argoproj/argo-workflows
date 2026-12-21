@@ -210,7 +210,7 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 			panic(err)
 		}
 		wfc.PodController = pod.NewController(ctx, &wfc.Config, wfc.restConfig, "", wfc.kubeclientset, wfc.wfInformer, wfc.metrics,
-			wfc.enqueueWfFromPodLabel)
+			wfc.enqueueWfFromPodLabel, wfc.recordCleanupPodWrite)
 
 		wfc.typedConfigMapInformer = wfc.newTypedConfigMapInformer(ctx)
 		wfc.createSynchronizationManager(ctx)

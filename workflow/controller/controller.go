@@ -40,6 +40,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/config"
 	argoErr "github.com/argoproj/argo-workflows/v4/errors"
 	"github.com/argoproj/argo-workflows/v4/persist/sqldb"
+	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	wfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions"
@@ -523,7 +524,7 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 		os.Exit(1)
 	}
 	wfc.PodController = pod.NewController(ctx, &wfc.Config, wfc.restConfig, wfc.GetManagedNamespace(), wfc.kubeclientset, wfc.wfInformer, wfc.metrics,
-		wfc.enqueueWfFromPodLabel)
+		wfc.enqueueWfFromPodLabel, wfc.recordCleanupPodWrite)
 
 	wfc.updateEstimatorFactory(ctx)
 
@@ -1492,6 +1493,45 @@ func (wfc *WorkflowController) recordWorkflowWrite(wf metav1.Object) {
 	defer wfc.lastWrittenVersions.mutex.Unlock()
 	wfc.expireCompletedVersions()
 	wfc.lastWrittenVersions.versions[wf.GetUID()] = lastWrittenVersion{resourceVersion: wf.GetResourceVersion()}
+}
+
+// recordPodWrite records a write of pod, one of wf's pods, that the controller
+// has just made, if the pod informer watches the pod as written: the informer
+// would never see a write of a pod it does not watch, and the check would wait
+// for a bookmark.
+func (wfc *WorkflowController) recordPodWrite(wf metav1.Object, pod *apiv1.Pod) {
+	if wfc.PodController == nil || !wfc.PodController.Watches(pod) {
+		return
+	}
+	wfc.writeTracker.recordPodWrite(wf, pod)
+}
+
+// recordCleanupPodWrite records a write of a pod that the pod controller's
+// cleanup workers have just made, which the pod informer will see, against
+// the pod's workflow. It records nothing unless that workflow is still
+// reconciled, because nothing checks the record of a workflow that has
+// completed or been deleted, and the cleanup workers write most pods after
+// their workflow completes: such a record would last until the workflow's next
+// event. A workflow that completes after the check here can still get one,
+// which its next event or its deletion clears.
+func (wfc *WorkflowController) recordCleanupPodWrite(pod *apiv1.Pod) {
+	name, ok := pod.Labels[common.LabelKeyWorkflow]
+	if !ok {
+		return
+	}
+	wf, ok := wfc.informerCopy(pod.Namespace + "/" + name)
+	if !ok || !reconciliationNeeded(wf) {
+		return
+	}
+	// A pod left over from an earlier workflow of the same name. Artifact GC
+	// pods are owned by their WorkflowArtifactGCTask, so have no workflow
+	// owner to compare.
+	for _, ref := range pod.OwnerReferences {
+		if ref.Kind == workflow.WorkflowKind && ref.UID != wf.GetUID() {
+			return
+		}
+	}
+	wfc.writeTracker.recordPodWrite(wf, pod)
 }
 
 // recordWorkflowCompleted marks a workflow as completed or deleted, retaining

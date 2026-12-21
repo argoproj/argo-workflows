@@ -129,9 +129,14 @@ func (woc *wfOperationCtx) reserveRateLimiter(ctx context.Context) error {
 	return nil
 }
 
-// createPod creates the workflow pod. Side effect — called by woc.createPodFromBuild.
+// createPod creates the workflow pod, and records the write for the
+// writeTracker. Side effect — called by woc.createPodFromBuild.
 func (woc *wfOperationCtx) createPod(ctx context.Context, pod *apiv1.Pod) (*apiv1.Pod, error) {
-	return woc.controller.kubeclientset.CoreV1().Pods(woc.wf.ObjectMeta.Namespace).Create(ctx, pod, metav1.CreateOptions{})
+	created, err := woc.controller.kubeclientset.CoreV1().Pods(woc.wf.ObjectMeta.Namespace).Create(ctx, pod, metav1.CreateOptions{})
+	if err == nil {
+		woc.controller.recordPodWrite(woc.wf, created)
+	}
+	return created, err
 }
 
 // getPod fetches an existing pod by name. Side effect — called by
