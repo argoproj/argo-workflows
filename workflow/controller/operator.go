@@ -2445,6 +2445,13 @@ type executeTemplateOpts struct {
 	// When set, this represents the parent scope (where the template reference was made from),
 	// while tmplCtx may be the resolved context (for child template resolution).
 	templateScope string
+	// recordPendingOnThrottle records a node for a template that back-pressure
+	// (parallelism, rate limit, operation deadline) held back, instead of
+	// leaving no trace of it. Workflow-level hooks set it: a hook's trigger
+	// lives in its node, and once the entry node finishes its expression stops
+	// matching, so without a node the hook would be dropped rather than wait
+	// for a free slot (#17511).
+	recordPendingOnThrottle bool
 }
 
 // prepareTemplate prepares the template of node nodeName to be reconciled, for
@@ -2521,6 +2528,13 @@ func (woc *wfOperationCtx) reconcileTemplate(ctx context.Context, nodeName strin
 		IsOnExit:      opts.onExitTemplate,
 	}})
 	if err != nil {
+		if opts.recordPendingOnThrottle && isThrottleErr(err) {
+			// Held back rather than failed: keep the trigger alive as a node of
+			// its own so the caller re-enters this hook on every operation (#17511).
+			// tmplCtx (not newTmplCtx) is the context the reference was made
+			// from — the scope this task's node is recorded with above.
+			woc.recordPendingHookNode(ctx, nodeName, processedTmpl, tmplCtx, orgTmpl, opts)
+		}
 		return nil, err
 	}
 	node, err := woc.wf.GetNodeByName(nodeName)
@@ -2714,7 +2728,10 @@ func (woc *wfOperationCtx) emitNodeMetrics(ctx context.Context, node *wfv1.NodeS
 	if node == nil || tmpl.Metrics == nil {
 		return
 	}
-	if _, ok := woc.preExecutionNodeStatuses[node.ID]; !ok {
+	// Register for a node this operation created, and for one that was created
+	// earlier with its clock still unset — a node recorded while back-pressure
+	// held its dispatch back (#17511), which starts in this operation.
+	if prev, ok := woc.preExecutionNodeStatuses[node.ID]; !ok || prev.StartedAt.IsZero() {
 		localScope, realTimeScope := woc.prepareMetricScope(node)
 		woc.computeMetrics(ctx, tmpl.Metrics.Prometheus, localScope, realTimeScope, true)
 	}
@@ -3211,6 +3228,14 @@ func (woc *wfOperationCtx) updateAsCacheNode(ctx context.Context, node *wfv1.Nod
 
 // Update a node status that has been cached and marked as finished
 func (woc *wfOperationCtx) updateAsCacheHitNode(ctx context.Context, node *wfv1.NodeStatus, outputs *wfv1.Outputs, memStat *wfv1.MemoizationStatus, message ...string) {
+	// A node recorded while back-pressure held its dispatch back carries no
+	// StartedAt (#17511): the node's clock starts when it can actually run, so
+	// start it now, before FinishedAt gives the node a duration and the
+	// completion metrics read it. A node that waited for a lock has one set by
+	// markNodeWaitingForLock.
+	if node.StartedAt.IsZero() {
+		node.StartedAt = metav1.Time{Time: time.Now().UTC()}
+	}
 	node.Phase = wfv1.NodeSucceeded
 	node.Outputs = outputs
 	node.FinishedAt = metav1.Time{Time: time.Now().UTC()}
@@ -3267,6 +3292,13 @@ func (woc *wfOperationCtx) markNodePhase(ctx context.Context, nodeName string, p
 	}
 	if node.Fulfilled() && node.FinishedAt.IsZero() {
 		node.FinishedAt = metav1.Time{Time: time.Now().UTC()}
+		// A node that never started — one recorded while back-pressure held its
+		// dispatch back and then ended without ever running, e.g. failed at the
+		// workflow's deadline (#17511) — would otherwise have its duration
+		// measured from the zero time: it started when it ended.
+		if node.StartedAt.IsZero() {
+			node.StartedAt = node.FinishedAt
+		}
 		woc.log.WithFields(logging.Fields{"node": node.ID, "finishedAt": node.FinishedAt}).Info(ctx, "node finished")
 		woc.updated = true
 	}
@@ -3394,6 +3426,15 @@ func (woc *wfOperationCtx) markNodeWaitingForLock(ctx context.Context, nodeName 
 		}
 	} else {
 		node.SynchronizationStatus.Waiting = lockName
+		// A node whose clock has not started yet — one recorded while back-pressure
+		// held its dispatch back (#17511), or a memoized node before its cache
+		// lookup — starts it now: waiting for a lock is past the constraints, so
+		// the node's timeout and pendingTimeout must bound this wait, as they do
+		// for a node that had already started. The parallelism hold stays
+		// excluded, because it never reaches this point.
+		if node.StartedAt.IsZero() {
+			node.StartedAt = metav1.Time{Time: time.Now().UTC()}
+		}
 	}
 
 	if len(message) > 0 {
