@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	events "github.com/argoproj/argo-events/pkg/client/clientset/versioned"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	restclient "k8s.io/client-go/rest"
@@ -39,9 +40,11 @@ var (
 	ErrNoArgoServer               = fmt.Errorf("this is impossible if you are not using the Argo Server, see %s", help.CLI())
 )
 
+// ArgoKubeOpts configures a client that talks to the Kubernetes API directly, without an
+// Argo Server. Making the client fails with the context's error if the context it is made
+// with is done before the client is ready, and stops any caching informers it started.
 type ArgoKubeOpts struct {
-	// Closing caching channel will stop caching informers. If the context the client is
-	// made with is done before they have synced, they stop and making the client fails.
+	// Closing caching channel will stop caching informers
 	CachingCloseCh chan struct{}
 
 	// Whether to cache Workflows
@@ -77,7 +80,8 @@ type argoKubeClient struct {
 	wfStore           store.WorkflowStore
 	namespace         string
 	kubeClient        *kubernetes.Clientset
-	// cacheCtx is the caching informers', which outlives the call that made the client.
+	// cacheCtx is the context the caching informers run on. It outlives the call that
+	// made the client.
 	//nolint:containedctx
 	cacheCtx context.Context
 }
@@ -141,28 +145,23 @@ func newArgoKubeClient(ctx context.Context, opts ArgoKubeOpts, clientConfig clie
 	return ctx, client, nil
 }
 
-// cachingContext returns the context the caching informers run on. It keeps ctx's
-// values but not its cancellation, and is done once closeCh closes, or never if closeCh
-// is nil.
-func cachingContext(ctx context.Context, closeCh <-chan struct{}) context.Context {
-	cacheCtx := context.WithoutCancel(ctx)
-	if closeCh == nil {
-		return cacheCtx
+func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient.Config) error {
+	// The informers outlive ctx, but a caller that gives up on ctx before the client is
+	// ready stops them, and so does closing CachingCloseCh.
+	cacheCtx, started, stopCaches := cmdutil.StartupContext(ctx)
+	stopOnClose := context.AfterFunc(wait.ContextForChannel(a.opts.CachingCloseCh), stopCaches) //nolint:contextcheck // closing the channel, not ctx, stops the caches
+	a.cacheCtx = cacheCtx
+	if err := a.runStores(ctx, cacheCtx, restConfig, started); err != nil {
+		stopOnClose()
+		stopCaches()
+		return err
 	}
-	cacheCtx, cancel := context.WithCancel(cacheCtx)
-	go func() {
-		<-closeCh
-		cancel()
-	}()
-	return cacheCtx
+	return nil
 }
 
-func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient.Config) error {
-	// The informers outlive ctx, but a caller that gives up on ctx while they sync
-	// stops them.
-	cacheCtx, started, _ := cmdutil.StartupContext(ctx, cachingContext(ctx, a.opts.CachingCloseCh))
-	a.cacheCtx = cacheCtx
-
+// runStores starts the stores, running any caching informers on cacheCtx, and calls
+// started once they are ready.
+func (a *argoKubeClient) runStores(ctx, cacheCtx context.Context, restConfig *restclient.Config, started func() bool) error {
 	if a.opts.CacheWorkflows {
 		wfStore, err := store.NewSQLiteStore(a.instanceIDService)
 		if err != nil {
@@ -185,7 +184,14 @@ func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient
 		a.wfTmplStore = workflowtemplateserver.NewClientStore()
 	}
 
-	if rbacutil.HasAccessToClusterWorkflowTemplates(ctx, a.kubeClient) {
+	hasCWFTAccess, err := rbacutil.CanAccessClusterWorkflowTemplates(ctx, a.kubeClient)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	if hasCWFTAccess {
 		if a.opts.CacheClusterWorkflowTemplates {
 			cwftmplInformer, err := clusterworkflowtmplserver.NewInformer(restConfig)
 			if err != nil {
@@ -201,7 +207,7 @@ func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient
 	}
 
 	if !started() {
-		// ctx was done while the caches synced, which stopped them
+		// ctx was done before the client was ready, which stopped the caches
 		return ctx.Err()
 	}
 	return nil

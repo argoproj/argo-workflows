@@ -376,7 +376,7 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 	// The caches, the event controller and the grpc-gateway's connection to the gRPC
 	// server run on serveCtx, which outlives ctx until shutdown has drained the requests
 	// that use them. The RBAC resourceCache, started in NewArgoServer, still runs on ctx.
-	serveCtx, started, stopServing := cmdutil.StartupContext(ctx, context.WithoutCancel(ctx))
+	serveCtx, started, stopServing := cmdutil.StartupContext(ctx)
 	defer stopServing()
 	// The grpc-gateway reaches the gRPC server over an in-process listener, not back through
 	// the server's own port, so it can still make calls while shutdown drains in-flight
@@ -431,6 +431,8 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 		_ = conn.Close()
 		return
 	}
+	// Not ctx: stopping the event controller closes its queue, and an event received after
+	// that panics, so it must run until shutdown has drained the requests.
 	go eventServer.Run(serveCtx)
 	go workflowServer.Run(serveCtx)
 	go func() { as.checkServeErr(ctx, "grpcGateway", grpcServer.Serve(gatewayListener)) }()

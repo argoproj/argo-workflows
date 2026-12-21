@@ -1,11 +1,13 @@
 package rbac
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
@@ -39,6 +41,17 @@ func TestRBAC_AccessClusterWorkflowTemplates(t *testing.T) {
 		kubeclientset.AddReactor("create", "selfsubjectaccessreviews", reactionFuncWithAllowedVerbs(allowedVerbs))
 		ctx := logging.TestContext(t.Context())
 		allowed := HasAccessToClusterWorkflowTemplates(ctx, kubeclientset)
+		assert.False(t, allowed)
+	})
+
+	t.Run("returns the access review error", func(t *testing.T) {
+		kubeclientset := &kubefake.Clientset{}
+		kubeclientset.AddReactor("create", "selfsubjectaccessreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("unavailable")
+		})
+		ctx := logging.TestContext(t.Context())
+		allowed, err := CanAccessClusterWorkflowTemplates(ctx, kubeclientset)
+		require.EqualError(t, err, "unavailable")
 		assert.False(t, allowed)
 	})
 }

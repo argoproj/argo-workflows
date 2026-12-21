@@ -83,7 +83,7 @@ func TestShutdownContext(t *testing.T) {
 func TestStartupContext(t *testing.T) {
 	t.Run("SignalBeforeStartedAbortsStartup", func(t *testing.T) {
 		ctx, signal := context.WithCancel(t.Context())
-		startupCtx, started, stop := StartupContext(ctx, context.WithoutCancel(ctx))
+		startupCtx, started, stop := StartupContext(ctx)
 		defer stop()
 		signal()
 		assert.False(t, started())
@@ -91,7 +91,7 @@ func TestStartupContext(t *testing.T) {
 	})
 	t.Run("SignalAfterStartedLeavesRunning", func(t *testing.T) {
 		ctx, signal := context.WithCancel(t.Context())
-		startupCtx, started, stop := StartupContext(ctx, context.WithoutCancel(ctx))
+		startupCtx, started, stop := StartupContext(ctx)
 		defer stop()
 		require.True(t, started())
 		signal()

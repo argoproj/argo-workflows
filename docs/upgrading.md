@@ -323,6 +323,13 @@ Argo Workflows now publishes the Java SDK without the `v` prefix, so depend on `
 Earlier versions on GitHub Packages, before the 4.2.0 release candidates, keep the prefix, for example `v4.1.7`.
 If your build derives the SDK version from the Argo Workflows release tag, remove the leading `v` from the 4.2.0 release candidates onwards, for example `4.2.0-rc1`.
 
+### Go SDK clients without an Argo Server fail when their context is done
+
+This affects Go programs that make an `apiclient` client that talks to the Kubernetes API directly, with `ArgoKubeOpts` and no Argo Server URL.
+If the context you make the client with is done before the client is ready, making the client now returns the context's error and stops any caching informers it started.
+Before, the program exited, or you got a client whose caching informers had not synced.
+A failed ClusterWorkflowTemplate access check also returns an error now, where the program used to exit.
+
 ## Upgrading to v4.1.2
 
 ### SSO users are logged out once on upgrade
