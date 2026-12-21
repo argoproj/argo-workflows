@@ -213,7 +213,7 @@ type renderNode interface {
 	nodeInfoInterface
 }
 
-// Currently this is Pod or Resource Nodes
+// An execution node is a leaf in the rendered tree.
 type executionNode struct {
 	nodeInfo
 }
@@ -224,7 +224,7 @@ type nonBoundaryParentNode struct {
 	children []renderNode // Can be boundaryNode or executionNode
 }
 
-// Currently this is the virtual Template node
+// A boundary groups the nodes of a DAG, Steps or ContainerSet template.
 type boundaryNode struct {
 	nodeInfo
 	boundaryContained []renderNode // Can be nonBoundaryParent or executionNode or boundaryNode
@@ -239,7 +239,9 @@ func isNonBoundaryParentNode(node wfv1.NodeType) bool {
 }
 
 func isExecutionNode(node wfv1.NodeType) bool {
-	return (node == wfv1.NodeTypePod) || (node == wfv1.NodeTypeSkipped) || (node == wfv1.NodeTypeSuspend) || (node == wfv1.NodeTypeHTTP) || (node == wfv1.NodeTypePlugin)
+	return node == wfv1.NodeTypePod || node == wfv1.NodeTypeContainer ||
+		node == wfv1.NodeTypeSkipped || node == wfv1.NodeTypeSuspend ||
+		node == wfv1.NodeTypeHTTP || node == wfv1.NodeTypePlugin
 }
 
 func insertSorted(wf *wfv1.Workflow, sortedArray []renderNode, item renderNode) []renderNode {
@@ -326,17 +328,23 @@ func convertToRenderTrees(wf *wfv1.Workflow) map[string]renderNode {
 	// Used to store children which have a Non Boundary Parent from rendering perspective
 	// Maps non Boundary render Children name -> *nonBoundaryParentNode
 	nonBoundaryParentChildrenMap := make(map[string]*nonBoundaryParentNode)
+	containerSetPods := make(map[string]bool)
 
 	// We have to do a 2 pass approach because anything that is a child
 	// of a nonBoundaryParent and also has a boundaryID we may not know which
 	// parent to attach to if we didn't see the nonBoundaryParent earlier
 	// in a 1 pass strategy
 
-	// 1st Pass Process enough of nonBoundaryParent nodes to know all their children
+	// 1st pass: identify ContainerSet pods and the children of non-boundary parents.
 	for id, status := range wf.Status.Nodes {
 		if status.Type == "" {
 			log.Fatal("Missing node type in status node. Cannot get this workflow using the default or wide output option.")
 			return nil
+		}
+		if status.Type == wfv1.NodeTypeContainer {
+			// Only containers without dependencies are direct children of the pod,
+			// but all containers in the set share the pod's boundary ID.
+			containerSetPods[status.BoundaryID] = true
 		}
 		if isNonBoundaryParentNode(status.Type) {
 			n := nonBoundaryParentNode{nodeInfo: nodeInfo{id: id}}
@@ -359,7 +367,7 @@ func convertToRenderTrees(wf *wfv1.Workflow) map[string]renderNode {
 	// 2nd Pass process everything
 	for id, status := range wf.Status.Nodes {
 		switch {
-		case isBoundaryNode(status.Type):
+		case isBoundaryNode(status.Type) || (status.Type == wfv1.NodeTypePod && containerSetPods[id]):
 			n := boundaryNode{nodeInfo: nodeInfo{id: id}}
 			boundaryNodeMap[id] = &n
 			// Attach to my parent if needed
