@@ -2,6 +2,7 @@ package artifactrepositories
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -63,6 +64,9 @@ func (s *artifactRepositories) Resolve(ctx context.Context, ref *wfv1.ArtifactRe
 }
 
 func (s *artifactRepositories) Get(ctx context.Context, ref *wfv1.ArtifactRepositoryRefStatus) (*wfv1.ArtifactRepository, error) {
+	if ref == nil {
+		return nil, errors.New("no artifact repository ref")
+	}
 	ref, err := s.get(ctx, ref)
 	if err != nil {
 		return nil, err

@@ -27,6 +27,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/sorting"
 	"github.com/argoproj/argo-workflows/v4/util/template"
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
+	"github.com/argoproj/argo-workflows/v4/workflow/artifacts/git"
 	"github.com/argoproj/argo-workflows/v4/workflow/artifacts/hdfs"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
@@ -64,6 +65,13 @@ type templateValidationCtx struct {
 	// wf is the Workflow resource which is used to validate templates.
 	// It will be omitted in WorkflowTemplate validation.
 	wf *wfv1.Workflow
+	// workflowSpecLayers are the workflow specs whose workflow-level fields
+	// reach every template the workflow runs, highest priority first: its own,
+	// its workflowTemplateRef's, and the workflow defaults. Pooled templates are
+	// checked against mergedWorkflowSpec, the layers merged into one, made when
+	// first needed.
+	workflowSpecLayers []*wfv1.WorkflowSpec
+	mergedWorkflowSpec *wfv1.WorkflowSpec
 }
 
 func newTemplateValidationCtx(wf *wfv1.Workflow, opts Opts) *templateValidationCtx {
@@ -129,9 +137,9 @@ func SubstituteResourceManifestExpressions(manifest string) string {
 	}
 
 	// since we don't need to resolve/evaluate here we can do just a simple replacement
-	for old, new := range substitutions {
-		rmatch, _ := regexp.Compile(`{{\s*=\s*` + regexp.QuoteMeta(old) + `\s*}}`)
-		manifest = rmatch.ReplaceAllString(manifest, new)
+	for expr, placeholder := range substitutions {
+		rmatch, _ := regexp.Compile(`{{\s*=\s*` + regexp.QuoteMeta(expr) + `\s*}}`)
+		manifest = rmatch.ReplaceAllString(manifest, placeholder)
 	}
 
 	return manifest
@@ -183,6 +191,13 @@ func Workflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTempl
 			entrypoint = wfSpecHolder.GetWorkflowSpec().Entrypoint
 		}
 		wfTmplRef = wf.Spec.WorkflowTemplateRef.ToTemplateRef(entrypoint)
+	}
+	tctx.workflowSpecLayers = []*wfv1.WorkflowSpec{&wf.Spec}
+	if hasWorkflowTemplateRef {
+		tctx.workflowSpecLayers = append(tctx.workflowSpecLayers, wfSpecHolder.GetWorkflowSpec())
+	}
+	if wfDefaults != nil {
+		tctx.workflowSpecLayers = append(tctx.workflowSpecLayers, &wfDefaults.Spec)
 	}
 	err = validateWorkflowFieldNames(wf.Spec.Templates)
 
@@ -516,6 +531,8 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 	if tmpl.IsPodType() {
 		localParams[varkeys.PodName.Template()] = placeholderGenerator.NextPlaceholder()
 		scope[varkeys.PodName.Template()] = placeholderGenerator.NextPlaceholder()
+		localParams[varkeys.NodeTaskName.Template()] = placeholderGenerator.NextPlaceholder()
+		scope[varkeys.NodeTaskName.Template()] = placeholderGenerator.NextPlaceholder()
 	}
 	if tmpl.RetryStrategy != nil {
 		localParams[varkeys.Retries.Template()] = placeholderGenerator.NextPlaceholder()
@@ -582,6 +599,11 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 		return nil
 	}
 	tctx.results[templateScope+tmplID] = true
+
+	// The template as written: substitution resolves {{pod.name}}.
+	if err = tctx.validatePooled(tmpl); err != nil {
+		return err
+	}
 
 	for globalVar, val := range tctx.globalParams {
 		scope[globalVar] = val
@@ -654,6 +676,10 @@ func (tctx *templateValidationCtx) validateTemplateHolder(ctx context.Context, t
 		}
 		if err := VerifyResolvedVariables(tmplRef); err != nil {
 			logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "template reference needs resolution")
+			return nil, nil
+		}
+		if strings.Contains(tmplRef.Name, template.PlaceholderPrefix) {
+			// internal placeholder indicates the referenced template is dynamic, it cannot be resolved until runtime
 			return nil, nil
 		}
 	} else if tmplName != "" {
@@ -781,6 +807,12 @@ func validateArtifactLocation(errPrefix string, art wfv1.ArtifactLocation) error
 	if art.Git != nil {
 		if art.Git.Repo == "" {
 			return errors.Errorf(errors.CodeBadRequest, "%s.git.repo is required", errPrefix)
+		}
+		// Skip {{...}} placeholders: the git driver validates the resolved URL while loading the artifact.
+		if !strings.Contains(art.Git.Repo, "{{") {
+			if err := git.ValidateRepoURL(art.Git.Repo); err != nil {
+				return errors.Errorf(errors.CodeBadRequest, "%s.git.repo: %s", errPrefix, err.Error())
+			}
 		}
 	}
 	if art.HDFS != nil {
@@ -1421,13 +1453,9 @@ func (d *dagValidationContext) GetTaskDependenciesWithDependencyTypes(ctx contex
 		return dependencies
 	}
 	task := d.GetTask(ctx, taskName)
-	dependencies, _ := common.GetTaskDependencies(ctx, task, d)
+	dependencies := common.GetTaskDependencies(ctx, task, d)
 	d.dependencies[taskName] = dependencies
 	return d.dependencies[taskName]
-}
-
-func (d *dagValidationContext) GetTaskFinishedAtTime(ctx context.Context, taskName string) time.Time {
-	return time.Now()
 }
 
 func (tctx *templateValidationCtx) validateDAG(ctx context.Context, scope map[string]any, tmplCtx *templateresolution.TemplateContext, tmpl *wfv1.Template, workflowTemplateValidation bool) error {
@@ -1664,7 +1692,7 @@ func sortDAGTasks(ctx context.Context, tmpl *wfv1.Template, tctx *dagValidationC
 	for index := range tmpl.DAG.Tasks {
 		task := tmpl.DAG.Tasks[index]
 		taskMap[task.Name] = &task
-		dependenciesMap, _ := common.GetTaskDependencies(ctx, &task, tctx)
+		dependenciesMap := common.GetTaskDependencies(ctx, &task, tctx)
 		var dependencies []string
 		for taskName := range dependenciesMap {
 			dependencies = append(dependencies, taskName)

@@ -85,6 +85,15 @@ func Test_Replace(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, toJSONString(`{{=workflow.failures == "Succeeded" ? "SUCCESSFUL" : "FAILED"}}`), replaced)
 			})
+			t.Run("RemovedSprigFunctionAllowed", func(t *testing.T) {
+				replaced, err := Replace(ctx, toJSONString("{{=sprig.getHostByName('localhost')}}"), nil, true)
+				require.NoError(t, err)
+				assert.Equal(t, toJSONString("{{=sprig.getHostByName('localhost')}}"), replaced)
+			})
+			t.Run("RemovedSprigFunctionDisallowed", func(t *testing.T) {
+				_, err := Replace(ctx, toJSONString("{{=sprig.getHostByName('localhost')}}"), nil, false)
+				require.ErrorContains(t, err, "failed to evaluate expression")
+			})
 			t.Run("Disallowed", func(t *testing.T) {
 				_, err := Replace(ctx, toJSONString("{{=foo}}"), nil, false)
 				require.EqualError(t, err, "failed to evaluate expression: foo is missing")
@@ -313,5 +322,39 @@ func TestReplaceStrictAnyNilNestedTag(t *testing.T) {
 		pass2, err := ReplaceStrictAny(ctx, pass1, replaceMap, []string{"tasks", "steps"})
 		require.NoError(t, err)
 		assert.Equal(t, toJSONString("resolved-outer"), pass2)
+	})
+}
+
+// TestReplaceStrictAnyContextNames covers #17415: {{tasks.name}} and {{steps.name}} name the current
+// task/step and are only set when the node is executed, so the strict dependency pass must leave
+// them unresolved rather than requeue waiting for a dependency that will never exist.
+func TestReplaceStrictAnyContextNames(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	strict := []string{"tasks", "steps"}
+	for _, tag := range []string{"tasks.name", "steps.name"} {
+		t.Run(tag, func(t *testing.T) {
+			// A dependency's output in scope makes the tasks root present, so a
+			// guarded reference would otherwise evaluate to its fallback.
+			for _, env := range []map[string]any{{}, {"tasks.a.outputs.result": "r"}} {
+				for _, in := range []string{"pre-{{" + tag + "}}-post", "{{=" + tag + "}}", "{{= " + tag + " + 'x'}}", "{{=" + tag + " ?? 'x'}}"} {
+					r, err := ReplaceStrictAny(ctx, toJSONString(in), env, strict)
+					require.NoError(t, err, in)
+					assert.Equal(t, toJSONString(in), r)
+				}
+			}
+		})
+	}
+	t.Run("ReplaceStillRequiresThem", func(t *testing.T) {
+		for _, in := range []string{"{{tasks.name}}", "{{steps.name}}", "{{=tasks.name}}", "{{= steps.name + 'x'}}"} {
+			_, err := Replace(ctx, toJSONString(in), map[string]any{}, false)
+			require.Error(t, err, in)
+		}
+	})
+	t.Run("TaskCalledNameIsStillStrict", func(t *testing.T) {
+		for _, in := range []string{"{{tasks.name.outputs.result}}", "{{=tasks.name.outputs.result}}"} {
+			_, err := ReplaceStrictAny(ctx, toJSONString(in), map[string]any{}, strict)
+			require.Error(t, err, in)
+			assert.True(t, IsMissingVariableErr(err), in)
+		}
 	})
 }

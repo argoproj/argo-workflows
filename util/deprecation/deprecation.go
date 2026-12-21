@@ -12,7 +12,7 @@ package deprecation
 import (
 	"context"
 
-	wfctx "github.com/argoproj/argo-workflows/v4/util/context"
+	"github.com/argoproj/argo-workflows/v4/util/wfcontext"
 )
 
 type metricsFunc func(context.Context, string, string)
@@ -25,12 +25,18 @@ type Type int
 
 const (
 	Undefined Type = iota
+	WorkflowSpecShutdown
+	WorkflowSpecSuspend
 )
 
 func (t *Type) asString() string {
 	switch *t {
 	case Undefined:
 		return `undefined`
+	case WorkflowSpecShutdown:
+		return `workflow spec.shutdown`
+	case WorkflowSpecSuspend:
+		return `workflow spec.suspend`
 	default:
 		return `unknown`
 	}
@@ -42,6 +48,6 @@ func Initialize(m metricsFunc) {
 
 func Record(ctx context.Context, deprecation Type) {
 	if metricsF != nil {
-		metricsF(ctx, deprecation.asString(), wfctx.ObjectNamespace(ctx))
+		metricsF(ctx, deprecation.asString(), wfcontext.ObjectNamespace(ctx))
 	}
 }
