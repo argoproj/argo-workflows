@@ -134,7 +134,7 @@ To test SSO integration, use `PROFILE=sso`:
 make start PROFILE=sso
 ```
 
-Other profiles include `plugins` (executor plugins), `hotworkers` (hot worker pools, the stack `make test-hotworkers` needs), `actors` (actor templates on a fake Agent Substrate: see [the actor tests](#running-the-actor-tests)) and `telemetry` (OpenTelemetry tracing to an in-cluster collector).
+Other profiles include `plugins` (executor plugins), `hotworkers` (hot worker pools, the stack `make test-hotworkers` needs), `actors` and `actors-substrate` (actor templates on a fake or a real Agent Substrate: see [the actor tests](#running-the-actor-tests) and [running them against Agent Substrate](#running-the-actor-tests-against-agent-substrate)) and `telemetry` (OpenTelemetry tracing to an in-cluster collector).
 
 Other `make start` options, passed through to the in-cluster manifests: `API=false` (skip the Argo Server),
 `SECURE=true` (serve the API over TLS) and `POD_STATUS_CAPTURE_FINALIZER=false` (disable the pod status capture
@@ -206,6 +206,42 @@ make test-actors
 ```
 
 The `actors` profile needs a cluster that serves the ClusterTrustBundle API, as Kubernetes v1.37 does by default.
+
+#### Running The Actor Tests Against Agent Substrate
+
+The tests with the `substrate` build tag run actor templates on a real [Agent Substrate](https://github.com/agent-substrate/substrate).
+They need what only a real Agent Substrate gives: process snapshots, workers that can be killed, and its egress gateway.
+This is opt-in: nothing else installs or needs Agent Substrate.
+It works in the dev container, including on macOS with Docker Desktop, and needs about 3 GB of memory and 5 GB of disk on top of the usual stack.
+
+```bash
+make substrate-up                                # create the k3d cluster argo-substrate and install Agent Substrate
+make substrate-executor-image                    # push HEAD's argoexec to the cluster's registry and print its reference
+make start PROFILE=actors-substrate K3D_CLUSTER_NAME=argo-substrate ACTOR_EXECUTOR_IMAGE=<the printed reference>
+make test-substrate
+make substrate-down                              # delete the cluster and its registry
+```
+
+`make substrate-up` fetches Agent Substrate's source at the release pinned in `hack/substrate/env.sh` and installs it with Agent Substrate's installer and release images, using gVisor sandboxes only.
+It creates the cluster from `hack/substrate/k3d.yaml`, because Agent Substrate needs Kubernetes features the default cluster does not enable, and a registry that Agent Substrate pulls the executor image from.
+It creates the Agent Substrate `atespace` `argo`, which holds the actors of the `argo` namespace, grants the controller's service account `editor` there, installs `kubectl ate`, and checks that an actor template snapshots.
+Running it again is safe.
+Agent Substrate's credential provider is on, but grants no namespace any Secret, so to try [egress credentials](configure-actor-templates.md#egress-credentials), add the rule and the Secret, and allow the `argo` atespace to use it.
+
+While `make start` runs, you can also run the actor examples in `examples/actor-*.yaml` and watch them in the UI, at <http://localhost:8080/workflows/argo>:
+
+```bash
+kubectl create -n argo -f examples/actor-warm-ci.yaml
+```
+
+The `actors-substrate` profile lets actors reach only the hosts these examples need: to reach others, add them to `egress` in `test/e2e/manifests/actors-substrate/workflow-controller-configmap.yaml`.
+
+The `actors-substrate` profile sets `actors` in the `workflow-controller-configmap`, gives the workflow controller Agent Substrate's CA and a token for it, and prepares the `argo` namespace for actor steps with the `manifests/components/actors` component.
+Agent Substrate pulls the executor image itself, pinned by digest, so `make start` needs the reference `make substrate-executor-image` prints; run both again after you change the executor.
+Go caches test results, and a change that only reaches the cluster doesn't invalidate them, so run `go clean -testcache` before `make test-substrate` to test it.
+
+The `Actors Substrate E2E` GitHub Actions workflow does the same nightly, and can be started by hand.
+It is not a required check, and no other CI job runs these tests.
 
 #### Measuring E2E Coverage
 
