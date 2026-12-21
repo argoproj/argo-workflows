@@ -45,6 +45,7 @@ var wrapped = []reflect.Type{
 	reflect.TypeFor[metav1.ListOptions](),
 	reflect.TypeFor[metav1.Time](),
 	reflect.TypeFor[corev1.Event](),
+	reflect.TypeFor[corev1.Pod](),
 	reflect.TypeFor[corev1.PodLogOptions](),
 }
 
