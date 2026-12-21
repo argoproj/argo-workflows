@@ -115,7 +115,7 @@ attributes:
     description: "The verb of the request, such as `Get` or `List`"
   - name: RequeueTrigger
     displayName: trigger
-    description: "What requested the requeue: `completion` for a node completion, or `outdated_retry` for a reconcile skipped as outdated"
+    description: "What requested the requeue: `completion` for a node completion, `outdated_retry` for a reconcile skipped as outdated, or `actor_call` for an actor runtime call that returned"
   - name: TaskResultCompleted
     displayName: completed
     description: "True if the task result is marked completed"
@@ -580,11 +580,12 @@ metrics:
     unit: "{worker}"
     type: Int64UpDownCounter
   - name: WorkflowCompletionRequeueDelay
-    description: A histogram of computed workflow requeue delays for node completions and outdated-reconcile retries
+    description: A histogram of computed workflow requeue delays for node completions, outdated-reconcile retries and returned actor runtime calls
     extendedDescription: |
-      Records the delay requested for each completion-triggered enqueue (`trigger` is `completion`), and for each retry of a reconcile skipped as outdated, completion-triggered or not (`trigger` is `outdated_retry`), in seconds, when `COMPLETED_REQUEUE_TIME_MS` is enabled.
+      Records the delay requested for each completion-triggered enqueue (`trigger` is `completion`), for each retry of a reconcile skipped as outdated, completion-triggered or not (`trigger` is `outdated_retry`), and for each actor runtime call that returned, other than a poll that found its actor well (`trigger` is `actor_call`), in seconds, when `COMPLETED_REQUEUE_TIME_MS` is enabled.
       The delay includes the per-workflow duty-cycle gap and is bounded by `COMPLETED_REQUEUE_TIME_MS` and `DEFAULT_REQUEUE_TIME`.
       If `DEFAULT_REQUEUE_TIME` is lower, it takes precedence.
+      The exception is `actor_call`, as a returned call completes no node: its delay is 1s, or `DEFAULT_REQUEUE_TIME` if that is lower or the call failed and is retried.
       This is not the actual queue wait: an earlier event can advance reconciliation, and busy workers can delay it.
       Compare with `queue_latency`, `client_rate_limiter_latency` and `resource_rate_limiter_latency` to identify queueing and API throttling.
     attributes:

@@ -183,7 +183,26 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 	{
 		wfc.metrics, testExporter, _ = metrics.CreateDefaultTestMetrics(ctx)
 		wfc.entrypoint = entrypoint.New(kube, wfc.Config.Images)
-		wfc.wfQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+		// A workqueue.TypedRateLimiter[string] option replaces the
+		// workflow queue's rate limiter.
+		var limiter = workqueue.DefaultTypedControllerRateLimiter[string]()
+		for _, opt := range options {
+			if v, ok := opt.(workqueue.TypedRateLimiter[string]); ok {
+				limiter = v
+			}
+		}
+		wfc.wfQueue = workqueue.NewTypedRateLimitingQueue(limiter)
+		// A *delayQueue option records what is added to the queue.
+		for _, opt := range options {
+			if q, ok := opt.(*delayQueue); ok {
+				q.TypedRateLimitingInterface = wfc.wfQueue
+				wfc.wfQueue = q
+			}
+			// So does a function that wraps it, before anything uses it.
+			if wrap, ok := opt.(func(workqueue.TypedRateLimitingInterface[string]) workqueue.TypedRateLimitingInterface[string]); ok {
+				wfc.wfQueue = wrap(wfc.wfQueue)
+			}
+		}
 		wfc.wfArchiveQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.wfActionQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.wfActionGCQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())

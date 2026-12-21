@@ -62,8 +62,9 @@ func (wfc *WorkflowController) taskResultEventHandlers(ctx context.Context) cach
 }
 
 // onWorkflowTaskResultUpdate enqueues the result's workflow. If this update
-// finalizes the outputs and the node's pod has already finished, it uses the
-// completion delay; otherwise the normal rate-limited delay.
+// finalizes the outputs and the node's pod has already finished, or the node
+// is an Actor node, it uses the completion delay; otherwise the normal
+// rate-limited delay.
 func (wfc *WorkflowController) onWorkflowTaskResultUpdate(ctx context.Context, old, result *wfv1.WorkflowTaskResult) {
 	key := result.Namespace + "/" + result.Labels[common.LabelKeyWorkflow]
 	if wfc.nodeCompletedByTaskResultUpdate(old, result) {
@@ -109,17 +110,23 @@ func (wfc *WorkflowController) podOutputsFinalized(pod *apiv1.Pod) bool {
 }
 
 // nodeCompletedByTaskResultUpdate reports whether this TaskResult update just
-// finalized the outputs while the node's pod has already finished. If the pod is
-// gone (evicted, or deleted outside Argo) it returns false.
+// finalized the outputs while the node's pod has already finished, or for an
+// Actor node, which has no pod and completes from its finalized outputs alone.
 func (wfc *WorkflowController) nodeCompletedByTaskResultUpdate(old, result *wfv1.WorkflowTaskResult) bool {
-	if wfc.PodController == nil {
-		return false
-	}
 	justFinalized := !outputsFinalized(old) && outputsFinalized(result)
 	if !justFinalized {
 		return false
 	}
-	// The TaskResult is named after the node ID.
+	return wfc.nodePodFinished(result) || isActorResult(result)
+}
+
+// nodePodFinished reports whether the pod of the result's node has finished.
+// The TaskResult is named after the node ID. If the pod is gone (evicted, or
+// deleted outside Argo) it returns false.
+func (wfc *WorkflowController) nodePodFinished(result *wfv1.WorkflowTaskResult) bool {
+	if wfc.PodController == nil {
+		return false
+	}
 	objs, err := wfc.PodController.GetPodsByIndex(indexes.NodeIDIndex, result.Namespace+"/"+result.Name)
 	if err != nil {
 		return false
@@ -132,14 +139,23 @@ func (wfc *WorkflowController) nodeCompletedByTaskResultUpdate(old, result *wfv1
 	return false
 }
 
+// isActorResult reports whether the result is an actor step's. It looks at the
+// result only, as the informer's copy of the workflow lacks the nodes when they
+// are compressed or offloaded.
+func isActorResult(result *wfv1.WorkflowTaskResult) bool {
+	_, ok := result.Annotations[common.AnnotationKeyActorTask]
+	return ok
+}
+
 // podFinished reports whether a pod reached Succeeded or Failed. A pod deleted
 // before finishing does not count.
 func podFinished(pod *apiv1.Pod) bool {
 	return pod.Status.Phase == apiv1.PodSucceeded || pod.Status.Phase == apiv1.PodFailed
 }
 
-// outputsFinalized reports whether the executor has written the TaskResult's final
-// outputs, after main exits, by setting report-outputs-completed to "true".
+// outputsFinalized reports whether the TaskResult is final: report-outputs-completed
+// is "true". The executor sets it with the final outputs, after main exits, or
+// argo-agent does for an actor's task it didn't hand over.
 func outputsFinalized(result *wfv1.WorkflowTaskResult) bool {
 	return result.Labels[common.LabelKeyReportOutputsCompleted] == "true"
 }
@@ -184,6 +200,12 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 		// A pooled node's result is fenced by the node's ledger before its
 		// completed label is read.
 		if woc.reconcilePooledResult(ctx, result) {
+			span.End()
+			continue
+		}
+		// An actor node's result is fenced by its task's record, and gives
+		// the node its phase.
+		if woc.reconcileActorResult(ctx, result) {
 			span.End()
 			continue
 		}
@@ -245,5 +267,6 @@ func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {
 	if woc.wf.Labels[common.LabelKeyCompleted] != "true" {
 		woc.checkPooledTasks(ctx)
 		woc.checkEndedPooledTasks(ctx)
+		woc.checkInterruptedActorNodes(ctx)
 	}
 }

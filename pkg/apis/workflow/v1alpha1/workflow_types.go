@@ -561,6 +561,15 @@ func (wfs WorkflowSpec) GetVolumeClaimGC() *VolumeClaimGC {
 	return wfs.VolumeClaimGC
 }
 
+// GetActorGCStrategy returns the workflow's actorGC strategy, or its
+// default, OnWorkflowCompletion.
+func (wfs WorkflowSpec) GetActorGCStrategy() ActorGCStrategy {
+	if wfs.ActorGC == nil || wfs.ActorGC.Strategy == "" {
+		return ActorGCOnWorkflowCompletion
+	}
+	return wfs.ActorGC.Strategy
+}
+
 // GetArtifactGC returns the ArtifactGC that was defined in the workflow spec. If none was provided, a default value is returned.
 func (wfs WorkflowSpec) GetArtifactGC() *ArtifactGC {
 	if wfs.ArtifactGC == nil {

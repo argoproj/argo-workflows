@@ -20,6 +20,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/env"
 	errorsutil "github.com/argoproj/argo-workflows/v4/util/errors"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
@@ -39,7 +40,9 @@ func (woc *wfOperationCtx) isAgentPod(pod *apiv1.Pod) bool {
 
 func (woc *wfOperationCtx) reconcileAgentPod(ctx context.Context) error {
 	woc.log.Info(ctx, "reconcileAgentPod")
-	if len(woc.taskSet) == 0 {
+	// An actor node waits for argo-agent before its actor is resumed, so the
+	// agent pod must exist before its task is offered, and while it is out.
+	if len(woc.taskSet) == 0 && woc.actorAgent == nil && !woc.actorTaskOffered() {
 		return nil
 	}
 	pod, err := woc.createAgentPod(ctx)
@@ -177,7 +180,26 @@ func (woc *wfOperationCtx) createAgentPod(ctx context.Context) (*apiv1.Pod, erro
 		return nil, fmt.Errorf("failed to get pod from informer store: %w", err)
 	}
 	if pod != nil {
-		return pod, nil
+		if woc.actorAgent == nil || agentServesActors(pod) || woc.agentTaskRunning() {
+			return pod, nil
+		}
+		// An actor step waits for an agent that serves actors, which an HTTP
+		// or plugin step's does not if anyTemplate, below, missed the actor
+		// template: validation stores neither a hook's templateRef nor one
+		// with a variable in it. The actor step looks again soon, and then
+		// creates the replacement.
+		log.Info(ctx, "Deleting the agent pod to replace it with one that serves actors")
+		woc.controller.PodController.DeletePodByUID(ctx, pod.Namespace, pod.Name, string(pod.UID))
+		return nil, nil
+	}
+
+	if woc.actorAgent == nil && woc.anyTemplate(util.HoldsActorTemplate) {
+		// The agent pod of a workflow with actor templates serves actors
+		// from creation, as the pod fields that make it reachable cannot
+		// change. Without a runtime, its actor steps fail on their own.
+		if err = woc.lookUpActorAgent(); err != nil {
+			log.WithError(err).Info(ctx, "The agent pod does not serve actors")
+		}
 	}
 
 	certVolume, certVolumeMount, err := woc.getCertVolumeMount(ctx, common.CACertificatesVolumeMountName)
@@ -250,6 +272,9 @@ func (woc *wfOperationCtx) createAgentPod(ctx context.Context) (*apiv1.Pod, erro
 	agentMainCtr := agentCtrTemplate.DeepCopy()
 	agentMainCtr.Name = common.MainContainerName
 	agentMainCtr.Args = append([]string{"agent", "main"}, woc.getExecutorLogOpts(ctx)...)
+	if woc.actorAgent != nil {
+		podVolumes = append(podVolumes, woc.serveActors(agentMainCtr, *woc.actorAgent)...)
+	}
 
 	pod = &apiv1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -300,6 +325,14 @@ func (woc *wfOperationCtx) createAgentPod(ctx context.Context) (*apiv1.Pod, erro
 
 	if woc.controller.Config.InstanceID != "" {
 		pod.Labels[common.LabelKeyControllerInstanceID] = woc.controller.Config.InstanceID
+	}
+	if woc.actorAgent != nil {
+		// Actors reach it at <agent key>.argo-agents.<namespace>.svc, through
+		// the namespace's headless Service argo-agents, which selects the
+		// label.
+		pod.Labels[common.LabelKeyActorAgent] = "true"
+		pod.Spec.Hostname = actorAgentKey(woc.wf.UID)
+		pod.Spec.Subdomain = actors.AgentService
 	}
 
 	log.Debug(ctx, "Creating Agent pod")
@@ -426,4 +459,77 @@ func names(containers []apiv1.Container) []string {
 		pluginNames = append(pluginNames, c.Name)
 	}
 	return pluginNames
+}
+
+// agentActorPortName names argo-agent's actor port on its container.
+const agentActorPortName = "actors"
+
+// agentServesActors reports whether the agent pod was made to serve actors.
+func agentServesActors(pod *apiv1.Pod) bool {
+	return pod.Labels[common.LabelKeyActorAgent] == "true"
+}
+
+// agentTaskRunning reports whether the agent may be running an HTTP or plugin
+// task, which replacing it would run again. A node that waits for a lock has no
+// task yet, and an actor step that waits for the agent may hold that lock.
+func (woc *wfOperationCtx) agentTaskRunning() bool {
+	return woc.wf.Status.Nodes.Any(func(node wfv1.NodeStatus) bool {
+		return node.IsTaskSetNode() && !isActorNode(&node) && !taskSetNodeEnded(&node) &&
+			(node.SynchronizationStatus == nil || node.SynchronizationStatus.Waiting == "")
+	})
+}
+
+// anyTemplate reports whether pred is true of a template of the workflow, of
+// its own or stored from a template reference.
+func (woc *wfOperationCtx) anyTemplate(pred func(*wfv1.Template) bool) bool {
+	for _, t := range woc.execWf.Spec.Templates {
+		if pred(&t) {
+			return true
+		}
+	}
+	for _, t := range woc.wf.Status.StoredTemplates {
+		if pred(&t) {
+			return true
+		}
+	}
+	return false
+}
+
+// serveActors makes argo-agent's main container ctr serve the workflow's
+// actors: the actor port, the flags of `argoexec agent main`, and what the
+// runtime's setup adds, as it is. It returns the setup's volumes, for the pod.
+func (woc *wfOperationCtx) serveActors(ctr *apiv1.Container, setup actors.AgentSetup) []apiv1.Volume {
+	ctr.Ports = append(ctr.Ports, apiv1.ContainerPort{
+		Name:          agentActorPortName,
+		ContainerPort: actors.AgentPort,
+		Protocol:      apiv1.ProtocolTCP,
+	})
+	ctr.Args = append(ctr.Args, fmt.Sprintf("--actor-port=%d", actors.AgentPort))
+	ctr.Args = append(ctr.Args, setup.Args...)
+	if cfg := woc.actorSettings.Config; cfg != nil && cfg.SignedURLLifetimeSeconds != nil {
+		ctr.Args = append(ctr.Args, "--actor-signed-url-lifetime="+cfg.GetSignedURLLifetime().String())
+	}
+	if id := woc.controller.Config.InstanceID; id != "" {
+		ctr.Env = append(ctr.Env, apiv1.EnvVar{Name: common.EnvVarInstanceID, Value: id})
+	}
+	ctr.VolumeMounts = append(ctr.VolumeMounts, setup.VolumeMounts...)
+	return setup.Volumes
+}
+
+// actorTaskOffered reports whether an unended actor node's task is offered to
+// argo-agent or out.
+func (woc *wfOperationCtx) actorTaskOffered() bool {
+	return woc.wf.Status.Nodes.Any(func(node wfv1.NodeStatus) bool {
+		return isActorNode(&node) && node.ActorTask != nil && !node.Fulfilled()
+	})
+}
+
+// lookUpActorAgent sets woc.actorAgent from the actor runtime.
+func (woc *wfOperationCtx) lookUpActorAgent() error {
+	if woc.actorCalls == nil {
+		return errors.New(actorRuntimeNotConfiguredMessage)
+	}
+	setup := woc.actorCalls.Agent(woc.wf.UID)
+	woc.actorAgent = &setup
+	return nil
 }

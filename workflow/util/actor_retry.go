@@ -138,3 +138,9 @@ func childTasks(tmpl *wfv1.Template) []wfv1.DAGTask {
 	}
 	return tasks
 }
+
+// HoldsActorTemplate reports whether tmpl is an actor template, or has one
+// inline in a step or DAG task, at any depth.
+func HoldsActorTemplate(tmpl *wfv1.Template) bool {
+	return tmpl != nil && (tmpl.Actor != nil || slices.ContainsFunc(childTasks(tmpl), func(task wfv1.DAGTask) bool { return HoldsActorTemplate(task.Inline) }))
+}

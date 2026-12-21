@@ -20,6 +20,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/scheme"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/telemetry"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
@@ -318,4 +319,34 @@ func TestOutdatedRetryInformer(t *testing.T) {
 	_, err = workflows.Update(ctx, outdatedRetryWorkflow(outdatedRetryWritten), metav1.UpdateOptions{})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return controller.wfQueue.Len() == 1 }, 5*time.Second, time.Millisecond, "the informer update retries the skipped reconcile")
+}
+
+// TestOutdatedRetryActors checks that a reconcile skipped as outdated is tried
+// again soon, not after DEFAULT_REQUEUE_TIME, when the controller's last write
+// has actors, though the copy it was skipped for has none yet, and whether or
+// not COMPLETED_REQUEUE_TIME_MS is set. The outdated copy is never reconciled.
+func TestOutdatedRetryActors(t *testing.T) {
+	for name, tt := range map[string]struct {
+		finalizers []string
+		floor      *time.Duration
+		want       time.Duration
+	}{
+		"actors":                       {[]string{common.FinalizerActors}, nil, actorRequeueDelay},
+		"actors, completion delay set": {[]string{common.FinalizerActors}, new(outdatedRetryFloor), actorRequeueDelay},
+		"no actors":                    {nil, nil, outdatedRetryRoutineDelay},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				controller, _ := newOutdatedRetryController(t, tt.floor)
+				written := outdatedRetryWorkflow(outdatedRetryWritten)
+				written.SetFinalizers(tt.finalizers)
+				controller.recordWorkflowWrite(written)
+				controller.wfQueue.Add(outdatedRetryKey)
+				for range 2 {
+					assert.True(t, controller.processNextItem(logging.TestContext(t.Context())))
+					assertReadyAfter(t, controller.wfQueue, tt.want)
+				}
+			})
+		})
+	}
 }

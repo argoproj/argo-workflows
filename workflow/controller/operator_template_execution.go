@@ -112,7 +112,9 @@ func (woc *wfOperationCtx) resolveTimeoutWithRetries(ctx context.Context, tmpl *
 	return common.SubstituteParams(ctx, tmpl.DeepCopy(), allParams, nil)
 }
 
-// markTimeoutError marks a node as failed/error due to timeout and returns the error
+// markTimeoutError marks a node as failed/error due to timeout and returns the
+// error, or nil for an actor node whose task turns out to be out: it waits for
+// the task's final result, or has it.
 func (woc *wfOperationCtx) markTimeoutError(ctx context.Context, processedTmpl *wfv1.Template, node *wfv1.NodeStatus, nodeName string, err error) error {
 	woc.log.WithField("template", processedTmpl.Name).Warn(ctx, "Template exceeded its deadline")
 	if node != nil && node.Type == wfv1.NodeTypePod {
@@ -122,11 +124,11 @@ func (woc *wfOperationCtx) markTimeoutError(ctx context.Context, processedTmpl *
 			woc.controller.PodController.DeletePodByUID(ctx, pod.Namespace, pod.Name, string(pod.UID))
 		}
 	}
-	phase := wfv1.NodeFailed
-	if node != nil {
-		phase = timedOutPhase(node)
+	if node == nil {
+		_ = woc.markNodePhase(ctx, nodeName, wfv1.NodeFailed, err.Error())
+	} else if woc.endNode(ctx, node, timedOutPhase(node), err.Error()) {
+		return nil
 	}
-	_ = woc.markNodePhase(ctx, nodeName, phase, err.Error())
 	return err
 }
 

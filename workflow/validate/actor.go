@@ -347,13 +347,14 @@ func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error 
 	if err := checkActorStores(tmpl, rt.AdminHosts); err != nil {
 		return err
 	}
-	return checkActorSize(tmpl, rt.MaxSize)
+	return CheckActorSize(tmpl, rt.MaxSize)
 }
 
-// checkActorSize refuses an actor template whose cpu or memory is more than
+// CheckActorSize refuses an actor template whose cpu or memory is more than
 // maxSize allows. A template that sets none gets the default size, which the
-// configuration keeps within it.
-func checkActorSize(tmpl *wfv1.Template, maxSize config.ActorSize) error {
+// configuration keeps within it. The controller checks it again as each step
+// starts, for a template whose size it knows only then.
+func CheckActorSize(tmpl *wfv1.Template, maxSize config.ActorSize) error {
 	for _, name := range []apiv1.ResourceName{apiv1.ResourceCPU, apiv1.ResourceMemory} {
 		q, field, ok := actors.SizeField(tmpl.Actor.Resources, name)
 		if !ok {

@@ -172,6 +172,15 @@ const (
 	defaultSubstrateClusterDomain = "cluster.local"
 )
 
+// GetSignedURLLifetime returns the configured signed URL lifetime or its
+// default.
+func (c *ActorsConfig) GetSignedURLLifetime() time.Duration {
+	if c == nil || c.SignedURLLifetimeSeconds == nil {
+		return DefaultActorsSignedURLLifetime
+	}
+	return time.Duration(*c.SignedURLLifetimeSeconds) * time.Second
+}
+
 // GetClusterDomain returns the configured cluster domain or its default.
 func (c *SubstrateConfig) GetClusterDomain() string {
 	return cmp.Or(c.ClusterDomain, defaultSubstrateClusterDomain)

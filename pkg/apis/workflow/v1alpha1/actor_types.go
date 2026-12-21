@@ -7,6 +7,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+// MaxActorKeys is the most keys a workflow's actor steps may use.
+// A step that would create the actor of one more key fails.
+const MaxActorKeys = 100
+
 // ActorTemplate runs a command in an actor instead of a pod: a sandbox of the workflow controller's actor runtime, which keeps its memory, files and processes from one step to the next.
 // The workflow controller has no actor runtime, so it fails every workflow with an actor template, which `argo lint` and the Argo Server may have accepted.
 // Beta: can change incompatibly between minor releases.

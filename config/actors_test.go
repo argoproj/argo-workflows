@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,7 +51,7 @@ func TestActorsConfig(t *testing.T) {
 	require.NoError(t, c.Validate())
 	s := c.Substrate
 	assert.Equal(t, "cluster.local", s.GetClusterDomain())
-	assert.Equal(t, int64(7200), *c.SignedURLLifetimeSeconds)
+	assert.Equal(t, 2*time.Hour, c.GetSignedURLLifetime())
 	assert.Equal(t, map[string]string{"pool": "agents"}, s.WorkerSelector)
 	assert.Equal(t, []SubstrateEgressRule{{Host: "llm-gateway.example"}, {Host: "registry.example.com"}}, s.Egress)
 	assert.Equal(t, "4", c.Limits.Max.CPU.String())
@@ -58,6 +59,7 @@ func TestActorsConfig(t *testing.T) {
 
 	var nilConfig *ActorsConfig
 	require.NoError(t, nilConfig.Validate())
+	assert.Equal(t, 6*time.Hour, nilConfig.GetSignedURLLifetime())
 }
 
 // TestActorsConfigIsParsedStrictly checks that the settings left out of the

@@ -117,6 +117,8 @@ Use it for short nodes that spend longer waiting for reconciliation than running
 Specify a positive integer number of milliseconds: for example, `250` for 250 milliseconds or `1000` for one second.
 `DEFAULT_REQUEUE_TIME` caps the completion delay and remains the delay for all other updates, such as pods starting or progress reported before outputs are complete.
 The exception is a reconcile retried after it was skipped as outdated.
+Workflows with actor steps are another exception, whether or not you set this variable.
+The controller reconciles them one second after a call to the actor runtime succeeds or fails for good, and one second after a reconcile was skipped as outdated, or after `DEFAULT_REQUEUE_TIME` if that is lower.
 Leave the setting unset or empty to keep normal rate limiting.
 The controller fails to start if the value is zero, negative, not an integer, or too large to represent as an internal duration.
 

@@ -544,7 +544,7 @@ var InstrumentWorkersBusyCount = BuiltinInstrument{
 
 var InstrumentWorkflowCompletionRequeueDelay = BuiltinInstrument{
 	name:        "workflow_completion_requeue_delay",
-	description: "A histogram of computed workflow requeue delays for node completions and outdated-reconcile retries",
+	description: "A histogram of computed workflow requeue delays for node completions, outdated-reconcile retries and returned actor runtime calls",
 	unit:        "s",
 	instType:    Float64Histogram,
 	attributes: []BuiltinAttribute{
