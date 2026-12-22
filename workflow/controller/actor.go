@@ -667,6 +667,10 @@ func (woc *wfOperationCtx) actorStepRefusal(ctx context.Context, tmpl *wfv1.Temp
 		return actorAgentDisabledMessage
 	case woc.wf.DeletionTimestamp != nil:
 		return "the workflow is being deleted, so no actor is started"
+	case tmpl.Memoize != nil:
+		// Validation can't see a template behind a templateRef that holds a
+		// variable.
+		return validate.ActorMemoizeMessage(tmpl.Name)
 	case a.Image != "" && config.CheckImageDigest(a.Image) != nil:
 		// A parameterised image is checked once resolved.
 		return validate.ActorImageNotPinnedMessage(tmpl.Name, a.Image)

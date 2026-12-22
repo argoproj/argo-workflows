@@ -119,6 +119,15 @@ func TestActorTemplateFieldsCoverTemplate(t *testing.T) {
 	}))
 }
 
+// TestActorTemplateUnclassifiedField checks that a Template field without an
+// entry in actorTemplateFields is an error, not silently accepted.
+func TestActorTemplateUnclassifiedField(t *testing.T) {
+	pool := actorTemplateFields["Pool"]
+	delete(actorTemplateFields, "Pool")
+	defer func() { actorTemplateFields["Pool"] = pool }()
+	require.ErrorContains(t, checkActorTemplateFields(&wfv1.Template{Name: "agent"}), "Template.Pool has no actor classification")
+}
+
 // TestActorTemplatePodOnlyFields sets each pod-only field on an actor
 // template, which refuses it, and sets it empty, which counts as unset.
 func TestActorTemplatePodOnlyFields(t *testing.T) {
@@ -382,6 +391,7 @@ func TestActorTemplateAccepted(t *testing.T) {
 			// They apply to argo-agent.
 			wf.Spec.NodeSelector = map[string]string{"a": "b"}
 			wf.Spec.PodSpecPatch = `{"terminationGracePeriodSeconds": 3}`
+			wf.Spec.PodMetadata = &wfv1.Metadata{Labels: map[string]string{"a": "b"}, Annotations: map[string]string{"c": "d"}}
 		},
 		// Main's log is archived through argo-agent, as for a pod step.
 		"archiveLogs on an actor template": func(wf *wfv1.Workflow) {
@@ -568,6 +578,12 @@ spec:
 		}
 	}
 	_ = deleteWorkflowTemplate(logging.TestContext(t.Context()), "with-hooks")
+
+	t.Run("missing WorkflowTemplate", func(t *testing.T) {
+		wf := podWorkflow()
+		wf.Spec.Hooks = wfv1.LifecycleHooks{"running": {Expression: "true", TemplateRef: &wfv1.TemplateRef{Name: "missing", Template: "actor"}}}
+		require.NoError(t, validateActor(t, wf, nil, Opts{ActorRuntime: &ActorRuntimeInfo{}}))
+	})
 }
 
 // TestActorGC checks spec.actorGC.strategy: OnWorkflowCompletion and Retain

@@ -1504,10 +1504,7 @@ func (a *ArtifactLocation) Get() (ArtifactLocationType, error) {
 // Kind returns the JSON name of the location's kind, as Get chooses it, for
 // example "s3", or "" if it has none.
 func (a *ArtifactLocation) Kind() string {
-	loc, err := a.Get()
-	if err != nil {
-		return ""
-	}
+	loc, _ := a.Get() // nil if it has none
 	switch loc.(type) {
 	case *ArtifactoryArtifact:
 		return "artifactory"

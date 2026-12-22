@@ -1,5 +1,5 @@
 Description: Run steps in Agent Substrate actors with actor templates (beta)
-Authors: [Riccardo Capraro](https://github.com/ricCap)
+Authors: [Riccardo Capraro](https://github.com/ricCap), [Alan Clucas](https://github.com/Joibel)
 Component: General
 Issues: 17931
 

@@ -177,9 +177,11 @@ func (woc *wfOperationCtx) handleSynchronization(ctx context.Context, nodeName s
 	return true, node, nil
 }
 
-// handleMemoization checks the cache.
+// handleMemoization checks the cache. It never does for an actor template,
+// which doesn't support memoize: a cache hit would make the step succeed
+// before executeActor refuses it.
 func (woc *wfOperationCtx) handleMemoization(ctx context.Context, nodeName string, node *wfv1.NodeStatus, processedTmpl *wfv1.Template, templateScope string, orgTmpl wfv1.TemplateReferenceHolder, boundaryID string, nodeFlag *wfv1.NodeFlag, unlockedNode bool) (bool, *wfv1.NodeStatus, error) {
-	if processedTmpl.Memoize == nil {
+	if processedTmpl.Memoize == nil || processedTmpl.GetType() == wfv1.TemplateTypeActor {
 		return false, node, nil
 	}
 

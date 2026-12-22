@@ -60,6 +60,11 @@ func ActorAdminHosts(cfg *config.ActorsConfig) actors.AdminHosts {
 // workflow controller has no actor runtime.
 const ActorRuntimeNotConfiguredMessage = "actor templates are not available: the workflow controller has no actor runtime (actors.substrate in workflow-controller-configmap)"
 
+// ActorMemoizeMessage refuses memoize on the actor template template.
+func ActorMemoizeMessage(template string) string {
+	return fmt.Sprintf("templates.%s.memoize is not supported for actor templates", template)
+}
+
 // ActorImageNotPinnedMessage refuses the actor image of template, which is
 // not pinned by digest.
 func ActorImageNotPinnedMessage(template, image string) string {
@@ -314,7 +319,7 @@ func checkActorNotImplemented(tmpl *wfv1.Template) error {
 		}
 	}
 	if tmpl.Memoize != nil {
-		return errors.Errorf(errors.CodeBadRequest, "%s.memoize is not supported for actor templates", prefix)
+		return errors.New(errors.CodeBadRequest, ActorMemoizeMessage(tmpl.Name))
 	}
 	return nil
 }
@@ -374,7 +379,7 @@ func CheckActorSize(tmpl *wfv1.Template, maxSize config.ActorSize) error {
 // here.
 func checkActorStores(tmpl *wfv1.Template, admin actors.AdminHosts) error {
 	for kind, art := range actors.StoredArtifacts(tmpl) {
-		if art.S3 == nil || art.S3.Endpoint == "" || isTemplated(art.S3.Endpoint+art.S3.Bucket) {
+		if art.S3 == nil || art.S3.Endpoint == "" || isTemplated(art.S3.Endpoint+art.S3.Bucket+art.S3.Region) {
 			continue
 		}
 		if _, err := actors.CheckS3Store(art.S3.S3Bucket, admin); err != nil {
@@ -481,15 +486,16 @@ func (tctx *templateValidationCtx) validateHookActors(ctx context.Context, tmplC
 // validateReachedActors runs validateActorTemplate on every actor template
 // that holder's template is or runs, through steps, DAG tasks and their hooks.
 func (tctx *templateValidationCtx) validateReachedActors(ctx context.Context, tmplCtx *templateresolution.TemplateContext, holder wfv1.TemplateReferenceHolder) error {
+	holderCtx, err := tmplCtx.WithTemplateHolder(ctx, holder)
+	if err != nil {
+		return nil //nolint:nilerr // reported when the hook runs
+	}
 	// Not ResolveTemplate, which stores the template in the workflow.
 	tmpl, err := tmplCtx.GetTemplate(ctx, holder)
 	if err != nil {
 		return nil //nolint:nilerr // reported when the hook runs
 	}
-	tmplCtx, err = tmplCtx.WithTemplateHolder(ctx, holder)
-	if err != nil {
-		return nil //nolint:nilerr // reported when the hook runs
-	}
+	tmplCtx = holderCtx
 	if holder.GetTemplate() == nil {
 		// A named template is checked once, which also ends a recursion.
 		id := tmplCtx.GetTemplateScope() + "/" + tmpl.Name

@@ -6,7 +6,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
@@ -143,6 +145,48 @@ spec:
 			pods, err := listPods(ctx, woc)
 			require.NoError(t, err)
 			assert.Empty(t, pods.Items)
+		})
+	}
+
+	// A cache hit must not make a step that is refused look successful.
+	for name, tc := range map[string]struct {
+		configure func(c *WorkflowController)
+		refusal   string
+	}{
+		"memoized, no runtime": {func(*WorkflowController) {}, validate.ActorRuntimeNotConfiguredMessage},
+		"memoized, runtime": {func(c *WorkflowController) {
+			c.SetActorRuntime(logging.TestContext(t.Context()), fake.New(), ActorSettings{Config: testActorsConfig()})
+		}, validate.ActorMemoizeMessage("agent")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			memoized := wftmpl.DeepCopy()
+			memoized.Spec.Templates[0].Memoize = &wfv1.Memoize{
+				Key:   "hi-there-world",
+				Cache: &wfv1.Cache{ConfigMap: &apiv1.LocalObjectReference{Name: sampleConfigMapCacheEntry.Name}},
+			}
+			wf := wfv1.MustUnmarshalWorkflow(`
+metadata: {name: actor, namespace: default}
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps: [[{name: a, templateRef: {name: shared, template: "{{item}}"}, withItems: [agent]}]]
+`)
+			ctx := logging.TestContext(t.Context())
+			cancel, controller := newController(ctx, wf, memoized, defaultServiceAccount)
+			defer cancel()
+			tc.configure(controller)
+			defer controller.actorRuntime.stopPool()
+			_, err := controller.kubeclientset.CoreV1().ConfigMaps("default").Create(ctx, &sampleConfigMapCacheEntry, metav1.CreateOptions{})
+			require.NoError(t, err)
+
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+			woc.operate(ctx)
+
+			node := woc.wf.Status.Nodes.FindByDisplayName("a(0:agent)")
+			require.NotNil(t, node)
+			assert.Equal(t, wfv1.NodeError, node.Phase)
+			assert.Equal(t, tc.refusal, node.Message)
 		})
 	}
 }
