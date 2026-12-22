@@ -59,7 +59,7 @@ func TestRelistReplayReachesNoPodCallback(t *testing.T) {
 			return nil
 		},
 	}
-	_, err := c.podInformer.AddEventHandler(c.eventHandlers(ctx))
+	_, err := cache.NewTypedSharedIndexInformer[*apiv1.Pod](c.podInformer).AddTypedEventHandler(c.eventHandlers(ctx))
 	require.NoError(t, err)
 	replayed := make(chan struct{}, 1)
 	_, err = c.podInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{

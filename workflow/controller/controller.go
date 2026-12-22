@@ -16,7 +16,6 @@ import (
 	"golang.org/x/time/rate"
 	apiv1 "k8s.io/api/core/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -724,21 +723,26 @@ func (wfc *WorkflowController) newControllerConfigMapInformer(ctx context.Contex
 		opts.FieldSelector = fmt.Sprintf("metadata.name=%s", wfc.configController.GetName())
 	})
 	// the ignored error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
-	registration, _ := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+	registration, _ := cache.NewTypedSharedIndexInformer[*apiv1.ConfigMap](informer).AddTypedEventHandler(wfc.controllerConfigMapEventHandlers(ctx))
+	return informer, registration.HasSynced
+}
+
+// controllerConfigMapEventHandlers reload the controller configuration when its configmap changes.
+func (wfc *WorkflowController) controllerConfigMapEventHandlers(ctx context.Context) cache.TypedResourceEventHandlerFuncs[*apiv1.ConfigMap] {
+	logger := logging.RequireLoggerFromContext(ctx)
+	return cache.TypedResourceEventHandlerFuncs[*apiv1.ConfigMap]{
 		// AddFunc fires on the informer's initial sync as well as on recreation after a
 		// deletion. The initial-sync reload is deliberate: the informer only starts on
 		// leadership, so edits made after the configuration was first loaded at process
 		// start (e.g. while an HA standby waited to be promoted) are picked up here.
-		AddFunc: func(obj any) {
-			cm := obj.(*apiv1.ConfigMap)
+		AddFunc: func(cm *apiv1.ConfigMap) {
 			logger.WithFields(logging.Fields{"namespace": cm.Namespace, "name": cm.Name}).Info(ctx, "Received Workflow Controller config map creation")
 			wfc.updateConfigFromConfigMap(ctx, cm)
 		},
-		UpdateFunc: func(oldObj, newObj any) {
-			if informerutil.ResourceVersionUnchanged(oldObj, newObj) {
+		UpdateFunc: func(oldCM, newCM *apiv1.ConfigMap) {
+			if informerutil.ResourceVersionUnchanged(oldCM, newCM) {
 				return
 			}
-			newCM := newObj.(*apiv1.ConfigMap)
 			logger.WithFields(logging.Fields{"namespace": newCM.Namespace, "name": newCM.Name}).Info(ctx, "Received Workflow Controller config map update")
 			wfc.updateConfigFromConfigMap(ctx, newCM)
 		},
@@ -748,17 +752,11 @@ func (wfc *WorkflowController) newControllerConfigMapInformer(ctx context.Contex
 		// rather than leaving the controller running on configuration that will fail to
 		// load on its next restart. If the configmap was already recreated by the time
 		// this runs, the fetch succeeds and this is just a reload.
-		DeleteFunc: func(obj any) {
-			key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(obj)
-			if err != nil {
-				logger.WithError(err).Warn(ctx, "failed to get key of deleted config map")
-				return
-			}
-			logger.WithField("key", key).Error(ctx, "Received Workflow Controller config map deletion")
+		DeleteFunc: func(obj cache.DeletedObject[*apiv1.ConfigMap]) {
+			logger.WithField("key", obj.GetKey()).Error(ctx, "Received Workflow Controller config map deletion")
 			wfc.UpdateConfig(ctx)
 		},
-	})
-	return informer, registration.HasSynced
+	}
 }
 
 // startOptionalInformer runs an informer that may not have been created (due to
@@ -794,6 +792,7 @@ func (wfc *WorkflowController) newSemaphoreConfigMapInformer(ctx context.Context
 	// the RV-equality guard in UpdateFunc drops, so periodic resyncs would only be a
 	// pointless walk of every configmap in scope
 	informer := metadatainformer.NewFilteredMetadataInformer(wfc.metadataInterface, apiv1.SchemeGroupVersion.WithResource("configmaps"), wfc.GetManagedNamespace(), 0, cache.Indexers{}, nil).Informer()
+	// The transform must return a *metav1.PartialObjectMetadata: the typed handlers assert that type.
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
 	informer.SetTransform(func(obj any) (any, error) {
 		m, ok := obj.(*metav1.PartialObjectMetadata)
@@ -810,40 +809,35 @@ func (wfc *WorkflowController) newSemaphoreConfigMapInformer(ctx context.Context
 		}, nil
 	})
 	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
-	informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+	cache.NewTypedSharedIndexInformer[*metav1.PartialObjectMetadata](informer).AddTypedEventHandler(wfc.semaphoreConfigMapEventHandlers(ctx))
+	return informer
+}
+
+// semaphoreConfigMapEventHandlers requeue the workflows waiting on a semaphore whose configmap changed.
+func (wfc *WorkflowController) semaphoreConfigMapEventHandlers(ctx context.Context) cache.TypedResourceEventHandlerFuncs[*metav1.PartialObjectMetadata] {
+	logger := logging.RequireLoggerFromContext(ctx)
+	return cache.TypedResourceEventHandlerFuncs[*metav1.PartialObjectMetadata]{
 		// AddFunc fires for every configmap on the informer's initial sync, and afterwards for
 		// newly created configmaps, covering semaphore configmaps created after workflows
 		// started waiting on them
-		AddFunc: func(obj any) {
-			cm := obj.(*metav1.PartialObjectMetadata)
+		AddFunc: func(cm *metav1.PartialObjectMetadata) {
 			wfc.notifySemaphoreConfigUpdate(ctx, cm.Namespace, cm.Name)
 		},
-		UpdateFunc: func(oldObj, newObj any) {
-			if informerutil.ResourceVersionUnchanged(oldObj, newObj) {
+		UpdateFunc: func(oldCM, newCM *metav1.PartialObjectMetadata) {
+			if informerutil.ResourceVersionUnchanged(oldCM, newCM) {
 				return
 			}
-			newCM := newObj.(*metav1.PartialObjectMetadata)
 			logger.WithFields(logging.Fields{"namespace": newCM.Namespace, "name": newCM.Name}).Debug(ctx, "received config map update")
 			wfc.notifySemaphoreConfigUpdate(ctx, newCM.Namespace, newCM.Name)
 		},
 		// DeleteFunc requeues waiting workflows so they re-evaluate promptly instead of
 		// waiting indefinitely on a semaphore whose configmap no longer exists
-		DeleteFunc: func(obj any) {
-			key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(obj)
-			if err != nil {
-				logger.WithError(err).Warn(ctx, "failed to get key of deleted config map")
-				return
-			}
-			namespace, name, err := cache.SplitMetaNamespaceKey(key)
-			if err != nil {
-				logger.WithError(err).WithField("key", key).Warn(ctx, "failed to split key of deleted config map")
-				return
-			}
+		DeleteFunc: func(obj cache.DeletedObject[*metav1.PartialObjectMetadata]) {
+			namespace, name := obj.GetNamespace(), obj.GetName()
 			logger.WithFields(logging.Fields{"namespace": namespace, "name": name}).Debug(ctx, "received config map delete")
 			wfc.notifySemaphoreConfigUpdate(ctx, namespace, name)
 		},
-	})
-	return informer
+	}
 }
 
 // notifySemaphoreConfigUpdate will notify semaphore config update to pending workflows
@@ -1335,20 +1329,6 @@ func (wfc *WorkflowController) getWorkflowByKey(ctx context.Context, key string)
 	return obj, true
 }
 
-// workflowFromInformerObj returns the workflow an informer event carries. A
-// delete delivered after a watch gap arrives as a cache.DeletedFinalStateUnknown
-// holding the last known state, so unwrap that rather than asserting the type.
-func workflowFromInformerObj(obj any) (*unstructured.Unstructured, bool) {
-	switch x := obj.(type) {
-	case *unstructured.Unstructured:
-		return x, true
-	case cache.DeletedFinalStateUnknown:
-		un, ok := x.Obj.(*unstructured.Unstructured)
-		return un, ok
-	}
-	return nil, false
-}
-
 func reconciliationNeeded(wf metav1.Object) bool {
 	return wf.GetLabels()[common.LabelKeyCompleted] != "true" || slices.Contains(wf.GetFinalizers(), common.FinalizerArtifactGC)
 }
@@ -1401,6 +1381,7 @@ func (wfc *WorkflowController) newFilteredInformer(ctx context.Context, what, la
 	informer := newInformer(wfc.GetManagedNamespace(), 20*time.Minute, func(options *metav1.ListOptions) {
 		tweakListOptions(labelSelector, options)
 	})
+	// The transform must return its input's type: typed handlers on these informers assert it.
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
 	informer.SetTransform(informerutil.StripManagedFields)
 	return informer
@@ -1513,51 +1494,48 @@ func (wfc *WorkflowController) recordWorkflowCompleted(wf metav1.Object) {
 // HasSynced reports when the informer's initial adds have reached the queue.
 func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) (cache.ResourceEventHandlerRegistration, error) {
 	logger := logging.RequireLoggerFromContext(ctx)
-	queueHandler, err := wfc.wfInformer.AddEventHandler(
-		cache.FilteringResourceEventHandler{
+	wfInformer := cache.NewTypedSharedIndexInformer[*unstructured.Unstructured](wfc.wfInformer)
+	queueHandler, err := wfInformer.AddTypedEventHandler(
+		cache.TypedFilteringResourceEventHandler[*unstructured.Unstructured]{
 			// FilterFunc is called for every operation affecting the
 			// informer cache and can be used to reject things from
 			// the cache. When they are rejected (this returns false)
 			// they will be deleted.
-			FilterFunc: func(obj any) bool {
-				un, ok := workflowFromInformerObj(obj)
-				if !ok {
-					logger.WithField("obj", obj).Warn(ctx, "Workflow FilterFunc: is not an unstructured")
-					return false
-				}
+			FilterFunc: func(un *unstructured.Unstructured) bool {
 				// A delete delivered after a watch gap arrives as a
-				// cache.DeletedFinalStateUnknown tombstone holding the last
-				// known state, which workflowFromInformerObj unwraps. That is
-				// the whole fix for #14750: a tombstone for a running workflow
-				// now passes this filter on its own merits, so DeleteFunc runs
-				// and releases the throttler slot.
+				// cache.DeletedFinalStateUnknown tombstone. client-go passes
+				// this filter its last known state, so a tombstone for a
+				// running workflow passes on its own merits, DeleteFunc runs
+				// and releases the throttler slot (#14750). A tombstone with
+				// no last known state is nil here, and is dropped.
 				//
 				// A completed workflow is deliberately still rejected here. It
 				// already went through DeleteFunc when it completed, because
-				// FilteringResourceEventHandler.OnUpdate calls OnDelete(old)
+				// TypedFilteringResourceEventHandler.OnUpdate calls OnDelete(old)
 				// as the filter flips true->false, so its slot is long gone.
+				if un == nil {
+					logger.Warn(ctx, "Workflow FilterFunc: deleted workflow has no last known state")
+					return false
+				}
 				needed := reconciliationNeeded(un)
 				if !needed {
 					wfc.recordWorkflowCompleted(un)
 				}
 				return needed
 			},
-			Handler: cache.ResourceEventHandlerFuncs{
+			Handler: cache.TypedResourceEventHandlerFuncs[*unstructured.Unstructured]{
 				// This function is called when a new to the informer object
 				// is to be added to the informer
-				AddFunc: func(obj any) {
-					key, err := cache.MetaNamespaceKeyFunc(obj)
-					if err == nil {
-						// for a new workflow, we do not want to rate limit its execution using AddRateLimited
-						wfc.wfQueue.AddAfter(key, wfc.Config.InitialDelay.Duration)
-						priority, creation := getWfPriority(obj)
-						wfc.throttler.Add(key, priority, creation)
-					}
+				AddFunc: func(un *unstructured.Unstructured) {
+					key := cache.MetaObjectToName(un).String()
+					// for a new workflow, we do not want to rate limit its execution using AddRateLimited
+					wfc.wfQueue.AddAfter(key, wfc.Config.InitialDelay.Duration)
+					priority, creation := getWfPriority(un)
+					wfc.throttler.Add(key, priority, creation)
 				},
 				// This function is called when an updated (we already know about this object)
 				// is to be updated in the informer
-				UpdateFunc: func(old, newObj any) {
-					oldWf, newWf := old.(*unstructured.Unstructured), newObj.(*unstructured.Unstructured)
+				UpdateFunc: func(oldWf, newWf *unstructured.Unstructured) {
 					// Drop updates with an unchanged resource version: resyncs, and
 					// the replay of every cached workflow after a relist. Without
 					// this, each would requeue every workflow at once. Registering
@@ -1567,26 +1545,16 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 					if oldWf.GetResourceVersion() == newWf.GetResourceVersion() {
 						return
 					}
-					key, err := cache.MetaNamespaceKeyFunc(newObj)
-					if err == nil {
-						wfc.enqueueWorkflowUpdate(ctx, key, newWf)
-						priority, creation := getWfPriority(newObj)
-						wfc.throttler.Add(key, priority, creation)
-					}
+					key := cache.MetaObjectToName(newWf).String()
+					wfc.enqueueWorkflowUpdate(ctx, key, newWf)
+					priority, creation := getWfPriority(newWf)
+					wfc.throttler.Add(key, priority, creation)
 				},
 				// This function is called when an object is to be removed
-				// from the informer
-				DeleteFunc: func(obj any) {
-					// IndexerInformer uses a delta queue, therefore for deletes we have to use this
-					// key function.
-
-					// obj may be a cache.DeletedFinalStateUnknown tombstone, so
-					// unwrap it rather than asserting the type (#14750).
-					un, ok := workflowFromInformerObj(obj)
-					if !ok {
-						logger.WithField("obj", obj).Warn(ctx, "Workflow DeleteFunc: is not an unstructured")
-						return
-					}
+				// from the informer. The filter has already dropped a
+				// delete with no last known state, so OptionalObj is set.
+				DeleteFunc: func(obj cache.DeletedObject[*unstructured.Unstructured]) {
+					un := obj.OptionalObj
 
 					// Remove finalizers from Pods if they exist before deletion
 					pods := wfc.kubeclientset.CoreV1().Pods(wfc.GetManagedNamespace())
@@ -1602,12 +1570,9 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 						}
 					}
 
-					key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(obj)
-					if err == nil {
-						wfc.releaseAllWorkflowLocks(ctx, un)
-						// no need to add to the queue - this workflow is done
-						wfc.throttler.Remove(key)
-					}
+					wfc.releaseAllWorkflowLocks(ctx, un)
+					// no need to add to the queue - this workflow is done
+					wfc.throttler.Remove(obj.GetKey())
 					wfc.recordWorkflowCompleted(un)
 					// Called too when the workflow completes, which the filter then rejects.
 					wfc.pooledTaskSetsGone.forget(un.GetUID())
@@ -1619,10 +1584,9 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 	if err != nil {
 		return nil, err
 	}
-	_, err = wfc.wfInformer.AddEventHandler(cache.FilteringResourceEventHandler{
-		FilterFunc: func(obj any) bool {
-			un, ok := obj.(*unstructured.Unstructured)
-			if !ok {
+	_, err = wfInformer.AddTypedEventHandler(cache.TypedFilteringResourceEventHandler[*unstructured.Unstructured]{
+		FilterFunc: func(un *unstructured.Unstructured) bool {
+			if un == nil {
 				return false
 			}
 			// Require both labels rather than assuming completion from the
@@ -1634,27 +1598,21 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 			return labels[common.LabelKeyCompleted] == "true" &&
 				labels[common.LabelKeyWorkflowArchivingStatus] == "Pending"
 		},
-		Handler: cache.ResourceEventHandlerFuncs{
-			AddFunc: func(obj any) {
-				key, keyErr := cache.MetaNamespaceKeyFunc(obj)
-				if keyErr == nil {
-					wfc.wfArchiveQueue.Add(key)
-				}
+		Handler: cache.TypedResourceEventHandlerFuncs[*unstructured.Unstructured]{
+			AddFunc: func(un *unstructured.Unstructured) {
+				wfc.wfArchiveQueue.Add(cache.MetaObjectToName(un).String())
 			},
-			UpdateFunc: func(_, obj any) {
-				key, keyErr := cache.MetaNamespaceKeyFunc(obj)
-				if keyErr == nil {
-					wfc.wfArchiveQueue.Add(key)
-				}
+			UpdateFunc: func(_, un *unstructured.Unstructured) {
+				wfc.wfArchiveQueue.Add(cache.MetaObjectToName(un).String())
 			},
 		},
 	})
 	if err != nil {
 		return nil, err
 	}
-	_, err = wfc.wfInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		DeleteFunc: func(obj any) {
-			if wf, ok := workflowFromInformerObj(obj); ok {
+	_, err = wfInformer.AddTypedEventHandler(cache.TypedResourceEventHandlerFuncs[*unstructured.Unstructured]{
+		DeleteFunc: func(obj cache.DeletedObject[*unstructured.Unstructured]) {
+			if wf := obj.OptionalObj; wf != nil {
 				wfc.metrics.DeleteRealtimeMetricsForWfUID(string(wf.GetUID()))
 			}
 		},
@@ -1722,70 +1680,72 @@ func (wfc *WorkflowController) newTypedConfigMapInformer(ctx context.Context) ca
 	}, func(opts *metav1.ListOptions) {
 		opts.LabelSelector = common.LabelKeyConfigMapType
 	})
+	// The transform must return a *apiv1.ConfigMap: the typed handlers assert that type.
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
 	indexInformer.SetTransform(informerutil.StripManagedFields)
 	ctx, logger := logging.RequireLoggerFromContext(ctx).WithField("component", "config_map_informer").InContext(ctx)
 	logger.WithField("executorPlugins", wfc.executorPlugins != nil).Info(ctx, "Plugins")
 	if wfc.executorPlugins != nil {
 		//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
-		indexInformer.AddEventHandler(cache.FilteringResourceEventHandler{
-			FilterFunc: func(obj any) bool {
-				cm, err := meta.Accessor(obj)
-				if err != nil {
-					return false
-				}
-				return cm.GetLabels()[common.LabelKeyConfigMapType] == common.LabelValueTypeConfigMapExecutorPlugin
-			},
-			Handler: cache.ResourceEventHandlerFuncs{
-				AddFunc: func(obj any) {
-					cm := obj.(*apiv1.ConfigMap)
-					p, err := plugin.FromConfigMap(cm)
-					if err != nil {
-						logger.WithFields(logging.Fields{
-							"namespace": cm.GetNamespace(),
-							"name":      cm.GetName(),
-						}).WithError(err).Error(ctx, "failed to convert configmap to plugin")
-						return
-					}
-					if _, ok := wfc.executorPlugins[cm.GetNamespace()]; !ok {
-						wfc.executorPlugins[cm.GetNamespace()] = map[string]*spec.Plugin{}
-					}
-					wfc.executorPlugins[cm.GetNamespace()][cm.GetName()] = p
-					logger.WithFields(logging.Fields{
-						"namespace": cm.GetNamespace(),
-						"name":      cm.GetName(),
-					}).Info(ctx, "Executor plugin added")
-				},
-				UpdateFunc: func(_, obj any) {
-					cm := obj.(*apiv1.ConfigMap)
-					p, err := plugin.FromConfigMap(cm)
-					if err != nil {
-						logger.WithFields(logging.Fields{
-							"namespace": cm.GetNamespace(),
-							"name":      cm.GetName(),
-						}).WithError(err).Error(ctx, "failed to convert configmap to plugin")
-						return
-					}
-
-					wfc.executorPlugins[cm.GetNamespace()][cm.GetName()] = p
-					logger.WithFields(logging.Fields{
-						"namespace": cm.GetNamespace(),
-						"name":      cm.GetName(),
-					}).Info(ctx, "Executor plugin updated")
-				},
-				DeleteFunc: func(obj any) {
-					key, _ := cache.DeletionHandlingMetaNamespaceKeyFunc(obj)
-					namespace, name, _ := cache.SplitMetaNamespaceKey(key)
-					delete(wfc.executorPlugins[namespace], name)
-					logger.WithFields(logging.Fields{
-						"namespace": namespace,
-						"name":      name,
-					}).Info(ctx, "Executor plugin removed")
-				},
-			},
-		})
+		cache.NewTypedSharedIndexInformer[*apiv1.ConfigMap](indexInformer).AddTypedEventHandler(wfc.executorPluginEventHandler(ctx))
 	}
 	return indexInformer
+}
+
+// executorPluginEventHandler keeps wfc.executorPlugins in step with the executor plugin configmaps.
+func (wfc *WorkflowController) executorPluginEventHandler(ctx context.Context) cache.TypedFilteringResourceEventHandler[*apiv1.ConfigMap] {
+	logger := logging.RequireLoggerFromContext(ctx)
+	return cache.TypedFilteringResourceEventHandler[*apiv1.ConfigMap]{
+		// A delete the watch missed passes the filter on its last known
+		// state. With no last known state cm is nil, and the delete is dropped.
+		FilterFunc: func(cm *apiv1.ConfigMap) bool {
+			return cm != nil && cm.Labels[common.LabelKeyConfigMapType] == common.LabelValueTypeConfigMapExecutorPlugin
+		},
+		Handler: cache.TypedResourceEventHandlerFuncs[*apiv1.ConfigMap]{
+			AddFunc: func(cm *apiv1.ConfigMap) {
+				p, err := plugin.FromConfigMap(cm)
+				if err != nil {
+					logger.WithFields(logging.Fields{
+						"namespace": cm.GetNamespace(),
+						"name":      cm.GetName(),
+					}).WithError(err).Error(ctx, "failed to convert configmap to plugin")
+					return
+				}
+				if _, ok := wfc.executorPlugins[cm.GetNamespace()]; !ok {
+					wfc.executorPlugins[cm.GetNamespace()] = map[string]*spec.Plugin{}
+				}
+				wfc.executorPlugins[cm.GetNamespace()][cm.GetName()] = p
+				logger.WithFields(logging.Fields{
+					"namespace": cm.GetNamespace(),
+					"name":      cm.GetName(),
+				}).Info(ctx, "Executor plugin added")
+			},
+			UpdateFunc: func(_, cm *apiv1.ConfigMap) {
+				p, err := plugin.FromConfigMap(cm)
+				if err != nil {
+					logger.WithFields(logging.Fields{
+						"namespace": cm.GetNamespace(),
+						"name":      cm.GetName(),
+					}).WithError(err).Error(ctx, "failed to convert configmap to plugin")
+					return
+				}
+
+				wfc.executorPlugins[cm.GetNamespace()][cm.GetName()] = p
+				logger.WithFields(logging.Fields{
+					"namespace": cm.GetNamespace(),
+					"name":      cm.GetName(),
+				}).Info(ctx, "Executor plugin updated")
+			},
+			DeleteFunc: func(obj cache.DeletedObject[*apiv1.ConfigMap]) {
+				namespace, name := obj.GetNamespace(), obj.GetName()
+				delete(wfc.executorPlugins[namespace], name)
+				logger.WithFields(logging.Fields{
+					"namespace": namespace,
+					"name":      name,
+				}).Info(ctx, "Executor plugin removed")
+			},
+		},
+	}
 }
 
 // call this func whenever the configuration changes, or when the workflow informer changes

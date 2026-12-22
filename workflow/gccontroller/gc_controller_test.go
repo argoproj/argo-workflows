@@ -13,8 +13,10 @@ import (
 	"k8s.io/client-go/util/workqueue"
 	testingclock "k8s.io/utils/clock/testing"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
+	testutil "github.com/argoproj/argo-workflows/v4/test/util"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/telemetry"
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
@@ -255,4 +257,28 @@ func TestGetTTLStrategy(t *testing.T) {
 		ttl = wf1.GetTTLStrategy()
 		assert.Nil(t, ttl)
 	})
+}
+
+// The handlers have no DeleteFunc, but client-go still runs their filter on
+// deletes. A delete the watch missed, with no last known state, hands the
+// filter a nil workflow, which it must reject rather than dereference.
+func TestHandlersIgnoreTombstones(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	gcMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
+	require.NoError(t, err)
+	recorder := &testutil.HandlerRecorder{}
+	controller := NewController(ctx, fakewfclientset.NewClientset(), recorder, gcMetrics, &config.RetentionPolicy{Completed: 1})
+	defer controller.workqueue.ShutDown()
+	require.Len(t, recorder.Handlers, 2)
+
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/succeeded-workflow.yaml")
+	un, err := util.ToUnstructured(wf)
+	require.NoError(t, err)
+	for _, h := range recorder.Handlers {
+		assert.NotPanics(t, func() {
+			h.OnDelete(cache.DeletedFinalStateUnknown{Key: "argo/gone"})
+			h.OnDelete(cache.DeletedFinalStateUnknown{Key: "argo/" + un.GetName(), Obj: un})
+		})
+	}
+	assert.Zero(t, controller.workqueue.Len())
 }

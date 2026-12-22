@@ -15,7 +15,6 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	wfextvv1alpha1 "github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions/workflow/v1alpha1"
 	envutil "github.com/argoproj/argo-workflows/v4/util/env"
-	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/indexes"
 	"github.com/argoproj/argo-workflows/v4/workflow/dispatch"
@@ -41,21 +40,20 @@ func (wfc *WorkflowController) newWorkflowTaskResultInformer(ctx context.Context
 				}, tweak)
 		})
 	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
-	informer.AddEventHandler(wfc.taskResultEventHandlers(ctx))
+	cache.NewTypedSharedIndexInformer[*wfv1.WorkflowTaskResult](informer).AddTypedEventHandler(wfc.taskResultEventHandlers(ctx))
 	return informer
 }
 
 // taskResultEventHandlers enqueues the result's workflow for every add and
 // update, and for the deletion of a pooled task's claim.
-func (wfc *WorkflowController) taskResultEventHandlers(ctx context.Context) cache.ResourceEventHandlerFuncs {
-	return cache.ResourceEventHandlerFuncs{
-		AddFunc: func(newObj any) {
-			result := newObj.(*wfv1.WorkflowTaskResult)
+func (wfc *WorkflowController) taskResultEventHandlers(ctx context.Context) cache.TypedResourceEventHandlerFuncs[*wfv1.WorkflowTaskResult] {
+	return cache.TypedResourceEventHandlerFuncs[*wfv1.WorkflowTaskResult]{
+		AddFunc: func(result *wfv1.WorkflowTaskResult) {
 			workflow := result.Labels[common.LabelKeyWorkflow]
 			wfc.wfQueue.AddRateLimited(result.Namespace + "/" + workflow)
 		},
-		UpdateFunc: func(old, newObj any) {
-			wfc.onWorkflowTaskResultUpdate(ctx, old.(*wfv1.WorkflowTaskResult), newObj.(*wfv1.WorkflowTaskResult))
+		UpdateFunc: func(old, result *wfv1.WorkflowTaskResult) {
+			wfc.onWorkflowTaskResultUpdate(ctx, old, result)
 		},
 		DeleteFunc: wfc.enqueueWorkflowOfDeletedClaim,
 	}
@@ -147,10 +145,11 @@ func outputsFinalized(result *wfv1.WorkflowTaskResult) bool {
 // enqueueWorkflowOfDeletedClaim requeues the workflow of a deleted result if
 // it was a pooled task's claim: its worker released it, or it was discarded
 // or interrupted. Deleting a pod's result is ignored, since the workflow
-// doesn't need to react to it.
-func (wfc *WorkflowController) enqueueWorkflowOfDeletedClaim(obj any) {
-	result, ok := informerutil.Untombstone(obj).(*wfv1.WorkflowTaskResult)
-	if !ok {
+// doesn't need to react to it. A delete the watch missed carries the result's
+// last known state, which says whether it was a claim; with none, it is ignored.
+func (wfc *WorkflowController) enqueueWorkflowOfDeletedClaim(obj cache.DeletedObject[*wfv1.WorkflowTaskResult]) {
+	result := obj.OptionalObj
+	if result == nil {
 		return
 	}
 	if _, isClaim := dispatch.ClaimFromResult(result); isClaim {

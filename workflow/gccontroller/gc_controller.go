@@ -61,17 +61,15 @@ func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInf
 		log:             log,
 	}
 
-	_, err := wfInformer.AddEventHandler(cache.FilteringResourceEventHandler{
-		FilterFunc: func(obj any) bool {
-			un, ok := obj.(*unstructured.Unstructured)
-			return ok && common.IsDone(un)
-		},
-		Handler: cache.ResourceEventHandlerFuncs{
-			AddFunc: func(obj any) {
-				controller.enqueueWF(ctx, obj)
+	typedInformer := cache.NewTypedSharedIndexInformer[*unstructured.Unstructured](wfInformer)
+	_, err := typedInformer.AddTypedEventHandler(cache.TypedFilteringResourceEventHandler[*unstructured.Unstructured]{
+		FilterFunc: isDone,
+		Handler: cache.TypedResourceEventHandlerFuncs[*unstructured.Unstructured]{
+			AddFunc: func(un *unstructured.Unstructured) {
+				controller.enqueueWF(ctx, un)
 			},
-			UpdateFunc: func(old, newObj any) {
-				controller.enqueueWF(ctx, newObj)
+			UpdateFunc: func(_, un *unstructured.Unstructured) {
+				controller.enqueueWF(ctx, un)
 			},
 		},
 	})
@@ -80,17 +78,14 @@ func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInf
 		os.Exit(1)
 	}
 
-	_, err = wfInformer.AddEventHandler(cache.FilteringResourceEventHandler{
-		FilterFunc: func(obj any) bool {
-			un, ok := obj.(*unstructured.Unstructured)
-			return ok && common.IsDone(un)
-		},
-		Handler: cache.ResourceEventHandlerFuncs{
-			UpdateFunc: func(old, newObj any) {
-				controller.retentionEnqueue(ctx, newObj)
+	_, err = typedInformer.AddTypedEventHandler(cache.TypedFilteringResourceEventHandler[*unstructured.Unstructured]{
+		FilterFunc: isDone,
+		Handler: cache.TypedResourceEventHandlerFuncs[*unstructured.Unstructured]{
+			UpdateFunc: func(_, un *unstructured.Unstructured) {
+				controller.retentionEnqueue(ctx, un)
 			},
-			AddFunc: func(obj any) {
-				controller.retentionEnqueue(ctx, obj)
+			AddFunc: func(un *unstructured.Unstructured) {
+				controller.retentionEnqueue(ctx, un)
 			},
 		},
 	})
@@ -101,15 +96,16 @@ func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInf
 	return controller
 }
 
-func (c *Controller) retentionEnqueue(ctx context.Context, obj any) {
+// isDone filters the workflow informer's events down to completed workflows.
+// The handlers have no DeleteFunc, but the filter still sees deletes, where un
+// is nil if the informer had no last known state.
+func isDone(un *unstructured.Unstructured) bool {
+	return un != nil && common.IsDone(un)
+}
+
+func (c *Controller) retentionEnqueue(ctx context.Context, un *unstructured.Unstructured) {
 	// No need to queue the workflow if the retention policy is not set
 	if c.retentionPolicy == nil {
-		return
-	}
-
-	un, ok := obj.(*unstructured.Unstructured)
-	if !ok {
-		c.log.WithField("obj", obj).Warn(ctx, "is not an unstructured")
 		return
 	}
 
@@ -188,16 +184,10 @@ func (c *Controller) processNextWorkItem(ctx context.Context) bool {
 }
 
 // enqueueWF conditionally queues a workflow to the ttl queue if it is within the deletion period
-func (c *Controller) enqueueWF(ctx context.Context, obj any) {
-	un, ok := obj.(*unstructured.Unstructured)
-	if !ok {
-		c.log.WithField("obj", obj).Warn(ctx, "is not an unstructured")
-		return
-	}
-
+func (c *Controller) enqueueWF(ctx context.Context, un *unstructured.Unstructured) {
 	wf, err := util.FromUnstructured(un)
 	if err != nil {
-		c.log.WithField("obj", obj).WithError(err).Warn(ctx, "Failed to unmarshal workflow object")
+		c.log.WithField("obj", un).WithError(err).Warn(ctx, "Failed to unmarshal workflow object")
 		return
 	}
 	remaining, ok := c.expiresIn(wf)
@@ -210,7 +200,7 @@ func (c *Controller) enqueueWF(ctx context.Context, obj any) {
 	// Additionally, this allows enough time to make sure the double checking that the workflow is actually expired
 	// truly works.
 	addAfter := remaining + time.Second
-	key, _ := cache.MetaNamespaceKeyFunc(obj)
+	key := cache.MetaObjectToName(un).String()
 	c.log.WithFields(logging.Fields{"phase": wf.Status.Phase, "workflow": key, "addAfter": addAfter.Truncate(time.Second)}).Info(ctx, "Queueing workflow for delete due to TTL")
 	c.workqueue.AddAfter(key, addAfter)
 }

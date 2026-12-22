@@ -110,6 +110,7 @@ func (cc *Controller) Run(ctx context.Context) {
 	cc.cronWfInformer = dynamicinformer.NewFilteredDynamicSharedInformerFactory(cc.dynamicInterface, cronWorkflowResyncPeriod, cc.managedNamespace, func(options *v1.ListOptions) {
 		cronWfInformerListOptionsFunc(options, cc.instanceID)
 	}).ForResource(schema.GroupVersionResource{Group: workflow.Group, Version: workflow.Version, Resource: workflow.CronWorkflowPlural})
+	// The transform must return a *unstructured.Unstructured: the typed handlers assert that type.
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
 	cc.cronWfInformer.Informer().SetTransform(informerutil.StripManagedFields)
 	err := cc.addCronWorkflowInformerHandler(ctx)
@@ -220,34 +221,26 @@ func (cc *Controller) processNextCronItem(ctx context.Context) bool {
 }
 
 func (cc *Controller) addCronWorkflowInformerHandler(ctx context.Context) error {
-	_, err := cc.cronWfInformer.Informer().AddEventHandler(
-		cache.FilteringResourceEventHandler{
-			FilterFunc: func(obj any) bool {
-				un, ok := obj.(*unstructured.Unstructured)
-				if !ok {
-					cc.logger.WithField("obj", obj).Warn(ctx, "Cron Workflow FilterFunc: is not an unstructured")
+	_, err := cache.NewTypedSharedIndexInformer[*unstructured.Unstructured](cc.cronWfInformer.Informer()).AddTypedEventHandler(
+		cache.TypedFilteringResourceEventHandler[*unstructured.Unstructured]{
+			// A delete the watch missed passes the filter on its last known
+			// state. With no last known state un is nil, and the delete is dropped.
+			FilterFunc: func(un *unstructured.Unstructured) bool {
+				if un == nil {
+					cc.logger.Warn(ctx, "Cron Workflow FilterFunc: deleted cron workflow has no last known state")
 					return false
 				}
 				return !isCompleted(un)
 			},
-			Handler: cache.ResourceEventHandlerFuncs{
-				AddFunc: func(obj any) {
-					key, err := cache.MetaNamespaceKeyFunc(obj)
-					if err == nil {
-						cc.cronWfQueue.Add(key)
-					}
+			Handler: cache.TypedResourceEventHandlerFuncs[*unstructured.Unstructured]{
+				AddFunc: func(un *unstructured.Unstructured) {
+					cc.cronWfQueue.Add(cache.MetaObjectToName(un).String())
 				},
-				UpdateFunc: func(old, newObj any) {
-					key, err := cache.MetaNamespaceKeyFunc(newObj)
-					if err == nil {
-						cc.cronWfQueue.Add(key)
-					}
+				UpdateFunc: func(_, un *unstructured.Unstructured) {
+					cc.cronWfQueue.Add(cache.MetaObjectToName(un).String())
 				},
-				DeleteFunc: func(obj any) {
-					key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(obj)
-					if err == nil {
-						cc.cronWfQueue.Add(key)
-					}
+				DeleteFunc: func(obj cache.DeletedObject[*unstructured.Unstructured]) {
+					cc.cronWfQueue.Add(obj.GetKey())
 				},
 			},
 		})
