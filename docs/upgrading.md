@@ -323,12 +323,14 @@ Argo Workflows now publishes the Java SDK without the `v` prefix, so depend on `
 Earlier versions on GitHub Packages, before the 4.2.0 release candidates, keep the prefix, for example `v4.1.7`.
 If your build derives the SDK version from the Argo Workflows release tag, remove the leading `v` from the 4.2.0 release candidates onwards, for example `4.2.0-rc1`.
 
-### Go SDK clients without an Argo Server fail when their context is done
+### Making a Go SDK client without an Argo Server returns more errors
 
-This affects Go programs that make an `apiclient` client that talks to the Kubernetes API directly, with `ArgoKubeOpts` and no Argo Server URL.
-If the context you make the client with is done before the client is ready, making the client now returns the context's error and stops any caching informers it started.
-Before, the program exited, or you got a client whose caching informers had not synced.
-A failed ClusterWorkflowTemplate access check also returns an error now, where the program used to exit.
+This affects Go programs that call `apiclient.NewClientFromOptsWithContext` to talk to the Kubernetes API directly, whether or not they set `ArgoKubeOpts`.
+If the context is done before the client is ready, making the client now returns the context's error and stops any caching informers it started.
+Before, the program exited, or the context was ignored and you got a working client.
+If the ClusterWorkflowTemplate access review itself errors, making the client now returns that error, where the program used to exit.
+If you close `CachingCloseCh` before the template caches have synced, making the client now returns an error, where the program used to exit.
+Handle the error that `NewClientFromOptsWithContext` returns, rather than relying on the program exiting.
 
 ## Upgrading to v4.1.2
 

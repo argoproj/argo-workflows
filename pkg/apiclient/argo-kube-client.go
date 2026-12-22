@@ -2,6 +2,7 @@ package apiclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	events "github.com/argoproj/argo-events/pkg/client/clientset/versioned"
@@ -41,10 +42,11 @@ var (
 )
 
 // ArgoKubeOpts configures a client that talks to the Kubernetes API directly, without an
-// Argo Server. Making the client fails with the context's error if the context it is made
-// with is done before the client is ready, and stops any caching informers it started.
+// Argo Server. If the context the client is made with is done before the client is ready,
+// making it returns the context's error and stops any caching informers it started.
 type ArgoKubeOpts struct {
-	// Closing caching channel will stop caching informers
+	// Closing caching channel will stop caching informers. Closing it before the template
+	// caches have synced makes creating the client return an error.
 	CachingCloseCh chan struct{}
 
 	// Whether to cache Workflows
@@ -149,30 +151,45 @@ func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient
 	// The informers outlive ctx, but a caller that gives up on ctx before the client is
 	// ready stops them, and so does closing CachingCloseCh.
 	cacheCtx, started, stopCaches := cmdutil.StartupContext(ctx)
-	stopOnClose := context.AfterFunc(wait.ContextForChannel(a.opts.CachingCloseCh), stopCaches) //nolint:contextcheck // closing the channel, not ctx, stops the caches
+	closeCtx := wait.ContextForChannel(a.opts.CachingCloseCh)
+	stopOnClose := context.AfterFunc(closeCtx, stopCaches) //nolint:contextcheck // closing the channel, not ctx, stops the caches
 	a.cacheCtx = cacheCtx
-	if err := a.runStores(ctx, cacheCtx, restConfig, started); err != nil {
+	err := a.startTemplateStores(ctx, cacheCtx, restConfig)
+	cachesTemplates := a.opts.CacheWorkflowTemplates || a.opts.CacheClusterWorkflowTemplates
+	switch {
+	case err != nil:
+	case !started():
+		err = ctx.Err()
+	case cachesTemplates && closeCtx.Err() != nil:
+		err = errors.New("CachingCloseCh was closed before the client was ready")
+	default:
+		// Last, so that no failure leaves behind the SQLite store, which has no Close.
+		err = a.openWorkflowStore()
+	}
+	if err != nil {
 		stopOnClose()
 		stopCaches()
+	}
+	return err
+}
+
+func (a *argoKubeClient) openWorkflowStore() error {
+	if !a.opts.CacheWorkflows {
+		a.wfLister = store.NewKubeLister(a.wfClient)
+		return nil
+	}
+	wfStore, err := store.NewSQLiteStore(a.instanceIDService)
+	if err != nil {
 		return err
 	}
+	a.wfStore = wfStore
+	a.wfLister = wfStore
 	return nil
 }
 
-// runStores starts the stores, running any caching informers on cacheCtx, and calls
-// started once they are ready.
-func (a *argoKubeClient) runStores(ctx, cacheCtx context.Context, restConfig *restclient.Config, started func() bool) error {
-	if a.opts.CacheWorkflows {
-		wfStore, err := store.NewSQLiteStore(a.instanceIDService)
-		if err != nil {
-			return err
-		}
-		a.wfStore = wfStore
-		a.wfLister = wfStore
-	} else {
-		a.wfLister = store.NewKubeLister(a.wfClient)
-	}
-
+// startTemplateStores starts the template stores, running any caching informers on
+// cacheCtx, and waits for them to sync.
+func (a *argoKubeClient) startTemplateStores(ctx, cacheCtx context.Context, restConfig *restclient.Config) error {
 	if a.opts.CacheWorkflowTemplates {
 		wftmplInformer, err := workflowtemplateserver.NewInformer(restConfig, a.namespace)
 		if err != nil {
@@ -206,10 +223,6 @@ func (a *argoKubeClient) runStores(ctx, cacheCtx context.Context, restConfig *re
 		a.cwfTmplStore = clusterworkflowtmplserver.NewNullClusterWorkflowTemplate()
 	}
 
-	if !started() {
-		// ctx was done before the client was ready, which stopped the caches
-		return ctx.Err()
-	}
 	return nil
 }
 

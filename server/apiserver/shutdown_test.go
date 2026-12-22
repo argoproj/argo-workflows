@@ -150,21 +150,19 @@ func TestShutdownDrainsGatewayRequests(t *testing.T) {
 
 	shutdownDone := make(chan struct{})
 	go func() {
-		shutdownHTTPServer(ctx, srv, 10*time.Second)
+		shutdown(ctx, srv, grpcServer, func() {})
 		close(shutdownDone)
 	}()
 	<-served // the server no longer accepts connections
 
+	start := time.Now()
 	close(release)
 	r := <-resp
 	require.NoError(t, r.err)
 	assert.Equal(t, http.StatusOK, r.status, r.body)
 	assert.Contains(t, r.body, `"name":"my-wf"`)
 	<-shutdownDone
-
-	start := time.Now()
-	stopGRPCServer(ctx, grpcServer, 5*time.Second)
-	assert.Less(t, time.Since(start), 5*time.Second, "no gateway calls should be left")
+	assert.Less(t, time.Since(start), grpcStopTimeout, "no gateway calls should be left")
 }
 
 // A shutdown signal that arrives just as the server starts can stop the gRPC server

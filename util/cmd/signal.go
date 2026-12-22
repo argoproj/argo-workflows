@@ -20,8 +20,23 @@ func ShutdownContext(ctx context.Context) (context.Context, context.CancelFunc) 
 // StartupContext returns a context with ctx's values that ctx being done cancels until
 // started is called, so a shutdown signal aborts startup. Call started once, when startup
 // is done: it reports whether ctx was still running, and from then on only stop cancels
-// the context. Once started has returned false, the context is being cancelled.
+// the context. If started returns false, the context is cancelled.
 func StartupContext(ctx context.Context) (startupCtx context.Context, started func() bool, stop context.CancelFunc) {
-	startupCtx, stop = context.WithCancel(context.WithoutCancel(ctx))
-	return startupCtx, context.AfterFunc(ctx, stop), stop
+	startupCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	detach := context.AfterFunc(ctx, cancel)
+	started = func() bool {
+		detach()
+		// Not detach's result: ctx is done slightly before it runs its AfterFuncs, and
+		// detach reports success in between.
+		if ctx.Err() != nil {
+			cancel()
+			return false
+		}
+		return true
+	}
+	stop = func() {
+		detach()
+		cancel()
+	}
+	return startupCtx, started, stop
 }

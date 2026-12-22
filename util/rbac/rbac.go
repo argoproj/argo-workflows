@@ -5,6 +5,7 @@ import (
 
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	authutil "github.com/argoproj/argo-workflows/v4/util/auth"
 	errorsutil "github.com/argoproj/argo-workflows/v4/util/errors"
 )
@@ -20,13 +21,5 @@ func HasAccessToClusterWorkflowTemplates(ctx context.Context, kubeclientset kube
 // CanAccessClusterWorkflowTemplates reports whether the client may get, list and watch
 // ClusterWorkflowTemplates, or the error from the access review.
 func CanAccessClusterWorkflowTemplates(ctx context.Context, kubeclientset kubernetes.Interface) (bool, error) {
-	allowedAll := true
-	for _, verb := range []string{"get", "list", "watch"} {
-		allowed, err := authutil.CanIArgo(ctx, kubeclientset, verb, "clusterworkflowtemplates", "", "")
-		if err != nil {
-			return false, err
-		}
-		allowedAll = allowedAll && allowed
-	}
-	return allowedAll, nil
+	return authutil.CanI(ctx, kubeclientset, []string{"get", "list", "watch"}, workflow.Group, "", workflow.ClusterWorkflowTemplatePlural)
 }
