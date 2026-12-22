@@ -77,46 +77,8 @@ func TestMultiInitWithWorkflows(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 
 	wfclientset := fakewfclientset.NewClientset(
-		wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  labels:
-    workflows.argoproj.io/phase: Running
-  name: a
-  namespace: default
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-      command: [cowsay]
-      args: ["hello world"]
-status:
-  phase: Running
-  startedAt: "2020-06-19T17:37:05Z"
-`),
-		wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  labels:
-    workflows.argoproj.io/phase: Running
-  name: b
-  namespace: default
-spec:
-  entrypoint: whalesay
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-      command: [cowsay]
-      args: ["hello world"]
-status:
-  phase: Running
-  startedAt: "2020-06-19T17:37:05Z"
-`))
+		wfv1.MustUnmarshalWorkflow("@testdata/multi_throttler/running-a.yaml"),
+		wfv1.MustUnmarshalWorkflow("@testdata/multi_throttler/running-b.yaml"))
 	wfList, err := wfclientset.ArgoprojV1alpha1().Workflows("default").List(ctx, metav1.ListOptions{})
 	require.NoError(t, err)
 	err = throttler.Init(wfList.Items)
