@@ -8,12 +8,16 @@ metadata:
       This is the minimum recommended permissions needed if you want to use the agent, e.g. for HTTP or plugin templates.
 
       If <= v3.2 you must replace `workflowtasksets/status` with `patch workflowtasksets`.
+
+      Actor templates also need `get` on workflowtasksets, the workflowtaskresults
+      rules, and `get` on every Secret that holds S3 access keys for the artifacts of their steps.
 rules:
   - apiGroups:
       - argoproj.io
     resources:
       - workflowtasksets
     verbs:
+      - get
       - list
       - watch
   - apiGroups:
@@ -22,3 +26,21 @@ rules:
       - workflowtasksets/status
     verbs:
       - patch
+  - apiGroups:
+      - argoproj.io
+    resources:
+      - workflowtaskresults
+    verbs:
+      - create
+      - get
+      - list
+      - watch
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - get
+    resourceNames:
+      - my-minio-cred

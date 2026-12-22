@@ -39,10 +39,26 @@ const pooledNode = {
     }
 } as NodeStatus;
 
+const actorNode = {
+    id: 'my-wf-789',
+    name: 'my-wf[0].c',
+    displayName: 'c',
+    type: 'Actor',
+    templateName: 'act',
+    phase: 'Failed',
+    startedAt: '2026-10-15T00:00:00Z',
+    outputs: {artifacts: [{name: 'main-logs', s3: {key: 'my-wf/my-wf-act-789/main.log'}}]}
+} as NodeStatus;
+
 const workflow = {
     metadata: {name: 'my-wf', namespace: 'argo'},
-    spec: {templates: [{name: 'work', container: {image: 'alpine:3.23'}}]},
-    status: {phase: 'Running', nodes: {[podNode.id]: podNode, [pooledNode.id]: pooledNode}}
+    spec: {
+        templates: [
+            {name: 'work', container: {image: 'alpine:3.23'}},
+            {name: 'act', actor: {image: 'alpine:3.23', command: ['true']}}
+        ]
+    },
+    status: {phase: 'Running', nodes: {[podNode.id]: podNode, [pooledNode.id]: pooledNode, [actorNode.id]: actorNode}}
 } as unknown as Workflow;
 
 function renderViewer(node: NodeStatus, podName: string) {
@@ -114,9 +130,20 @@ describe('WorkflowLogsViewer', () => {
         await waitFor(() => expect(fromArtifact).toHaveBeenCalledWith(workflow, 'my-wf-456', 'main', '', false));
     });
 
+    it('shows the archived logs of an actor step, which runs in no pod', async () => {
+        renderViewer(podNode, 'my-wf-work-123');
+        await waitFor(() => expect(fromCluster).toHaveBeenCalledWith(workflow, 'my-wf-work-123', 'main', ''));
+
+        selectPod('a (my-wf-work-123)', 'c (actor step)');
+
+        await waitFor(() => expect(fromArtifact).toHaveBeenCalledWith(workflow, 'my-wf-789', 'main', '', false));
+        expect(fromCluster).not.toHaveBeenCalledWith(workflow, 'my-wf-act-789', 'main', '');
+    });
+
     it.each([
         ['a pod', podNode, 'my-wf-work-123', true],
-        ['a pooled pod', pooledNode, 'my-wf-work-456', false]
+        ['a pooled pod', pooledNode, 'my-wf-work-456', false],
+        ['an actor step', actorNode, 'my-wf-act-789', false]
     ])('offers the init, wait and supervisor containers only for %s', async (_, node, podName, offered) => {
         renderViewer(node, podName);
         const input = await screen.findByDisplayValue('main');

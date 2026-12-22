@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 
@@ -28,14 +27,9 @@ import (
 // lost (stop the task and report nothing).
 type PooledSink struct {
 	resultRetry
+	mergedResult
 	tracing *tracing.Tracing
 	claim   dispatch.Claimed
-	failure firstFailure
-
-	// mu guards result: the deadline and progress goroutines report
-	// alongside the task's own flow.
-	mu     sync.Mutex
-	result wfv1.NodeResult
 }
 
 var _ ResultSink = &PooledSink{}
@@ -46,28 +40,6 @@ func (p *Process) NewPooledSink(claim dispatch.Claimed) *PooledSink {
 	return &PooledSink{resultRetry: p.resultRetry(), tracing: p.Tracing, claim: claim}
 }
 
-// Start does nothing: the claim created the result.
-func (s *PooledSink) Start(context.Context) error { return nil }
-
-// Report merges r into what Finalize writes, as a pod's sink merges it
-// into its result.
-func (s *PooledSink) Report(_ context.Context, r wfv1.NodeResult) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	merged, err := mergeResults(s.result, r)
-	if err != nil {
-		return err
-	}
-	s.result = *merged
-	return nil
-}
-
-// Send merges r into what Finalize writes, as Report does: the claim's
-// result is written once, and a pool pod's worker always finalizes it.
-func (s *PooledSink) Send(ctx context.Context, r wfv1.NodeResult) error {
-	return s.Report(ctx, r)
-}
-
 func (s *PooledSink) Progress(ctx context.Context, progress wfv1.Progress) error {
 	return s.retry(ctx, s.interimRetryTimeout, func(ctx context.Context) error {
 		ctx, span := s.tracing.StartPatchTaskResult(ctx, false)
@@ -76,36 +48,19 @@ func (s *PooledSink) Progress(ctx context.Context, progress wfv1.Progress) error
 	})
 }
 
-// Fail records the task's first failure, as a worker's task result sink
-// does. A failure of the task's own, such as main exiting non-zero, makes it
-// Failed; any other, the worker's, makes it Error, as a pod's init, wait or
-// supervisor container failing does.
-func (s *PooledSink) Fail(ctx context.Context, err error) {
-	s.failure.record(ctx, s.Report, poolTaskFailurePhase(err), err)
-}
-
 // Finalize completes the claim's result with everything reported, in one
 // write. A task that reported no failure succeeded. A result the API server
 // refuses as too large or invalid can't be reported however often it is
 // tried, so the claim is completed as Error instead, saying why, with none
 // of the task's outputs: the node fails visibly, and nothing is truncated.
 func (s *PooledSink) Finalize(ctx context.Context) error {
-	s.mu.Lock()
-	result := *s.result.DeepCopy()
-	s.mu.Unlock()
-	if result.Phase == "" {
-		result.Phase = wfv1.NodeSucceeded
-	}
+	result := s.final()
 	err := s.complete(ctx, result)
 	if !unreportable(err) {
 		return err
 	}
 	logging.RequireLoggerFromContext(ctx).WithError(err).Error(ctx, "The task's result can't be reported, so its claim is completed as Error without it")
-	return s.complete(ctx, wfv1.NodeResult{
-		Phase:    wfv1.NodeError,
-		Message:  fmt.Sprintf("failed to report the task's result: %v", err),
-		Progress: result.Progress,
-	})
+	return s.complete(ctx, UnreportableResult(result, fmt.Sprintf("failed to report the task's result: %v", err), false))
 }
 
 func (s *PooledSink) complete(ctx context.Context, result wfv1.NodeResult) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	gohttp "net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -34,6 +35,16 @@ func NewDriver(ctx context.Context, art *wfv1.Artifact, ri resource.Interface) (
 		return nil, err
 	}
 	return logging.New(drv), nil
+}
+
+// PresignS3 returns a URL, valid for lifetime, for a request of method to art,
+// an S3 artifact (s3.ArtifactDriver.Presign).
+func PresignS3(ctx context.Context, art *wfv1.S3Artifact, ri resource.Interface, method string, lifetime time.Duration) (*url.URL, error) {
+	drv, err := newDriver(ctx, &wfv1.Artifact{ArtifactLocation: wfv1.ArtifactLocation{S3: art}}, ri)
+	if err != nil {
+		return nil, err
+	}
+	return drv.(*s3.ArtifactDriver).Presign(ctx, method, art.Bucket, art.Key, lifetime)
 }
 
 func newDriver(ctx context.Context, art *wfv1.Artifact, ri resource.Interface) (common.ArtifactDriver, error) {
@@ -105,7 +116,7 @@ func newDriver(ctx context.Context, art *wfv1.Artifact, ri resource.Interface) (
 			AccessKey:             accessKey,
 			SecretKey:             secretKey,
 			SessionToken:          sessionToken,
-			Secure:                art.S3.Insecure == nil || !*art.S3.Insecure,
+			Secure:                art.S3.IsSecure(),
 			TrustedCA:             caKey,
 			Region:                art.S3.Region,
 			RoleARN:               art.S3.RoleARN,

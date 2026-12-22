@@ -46,6 +46,11 @@ func (woc *wfOperationCtx) addArtifactGCFinalizer(ctx context.Context) {
 		if woc.wf.Status.ArtifactGCStatus.NotSpecified {
 			return // we already verified it's not required for this workflow
 		}
+		if woc.wf.Labels[common.LabelKeyCompleted] == "true" {
+			// It got the finalizer before it completed, so the finalizer has been removed since. It is
+			// only reconciled for another one, such as the actors finalizer.
+			return
+		}
 		if woc.HasArtifactGC() {
 			woc.log.Info(ctx, "adding artifact GC finalizer")
 			finalizers := append(woc.wf.GetFinalizers(), common.FinalizerArtifactGC)
@@ -678,7 +683,8 @@ func (woc *wfOperationCtx) processArtifactGCCompletion(ctx context.Context) erro
 		// check if all artifacts have been deleted and if so remove Finalizer
 		removeFinalizer = woc.allArtifactsDeleted()
 	}
-	if removeFinalizer {
+	// A completed workflow without this finalizer is here for its actors.
+	if removeFinalizer && slices.Contains(woc.wf.Finalizers, common.FinalizerArtifactGC) {
 		woc.log.WithField("forceFinalizerRemoval", forceFinalizerRemoval).Info(ctx, "no remaining artifacts to GC, removing artifact GC finalizer")
 		woc.wf.Finalizers = slices.DeleteFunc(woc.wf.Finalizers,
 			func(x string) bool { return x == common.FinalizerArtifactGC })
@@ -698,7 +704,7 @@ func (woc *wfOperationCtx) artifactGCAwaitingDeletion() bool {
 
 func (woc *wfOperationCtx) allArtifactsDeleted() bool {
 	for _, n := range woc.wf.Status.Nodes {
-		if n.Type != wfv1.NodeTypePod {
+		if !n.IsExecutorNode() {
 			continue
 		}
 		for _, a := range n.GetOutputs().GetArtifacts() {
@@ -714,7 +720,7 @@ func (woc *wfOperationCtx) findArtifactsToGC(strategy wfv1.ArtifactGCStrategy) w
 	var results wfv1.ArtifactSearchResults
 
 	for _, n := range woc.wf.Status.Nodes {
-		if n.Type != wfv1.NodeTypePod {
+		if !n.IsExecutorNode() {
 			continue
 		}
 		for _, a := range n.GetOutputs().GetArtifacts() {

@@ -138,8 +138,13 @@ func debugPauseRequested(ctrs []apiv1.Container) bool {
 // template's timeout and pendingTimeout, both measured from the node's
 // StartedAt. pendingDeadline is only set while the node is Pending. It returns
 // ErrTimeout if the node is pending past either deadline as of now.
+//
+// A node whose StartedAt is zero has not started — a node recorded while
+// back-pressure held it back, or a memoized node before its cache lookup
+// (#17511) — and has no deadline to measure: its clock starts when
+// executeProcessedTemplate sets StartedAt.
 func templateTimeoutDeadlines(tmpl *wfv1.Template, node *wfv1.NodeStatus, now time.Time) (deadline, pendingDeadline *time.Time, err error) {
-	if node == nil {
+	if node == nil || node.StartedAt.IsZero() {
 		return nil, nil, nil
 	}
 

@@ -241,4 +241,40 @@ describe('workflow service', () => {
         expect(getClusterLogs).toHaveBeenCalledWith(runningWorkflow, '', 'main', '');
         expect(getArtifactLogs).not.toHaveBeenCalled();
     });
+
+    test('getContainerLogs for an actor step', async () => {
+        const runningWorkflow = {
+            ...workflow('test-workflow-1', 'argo', 'test-uid'),
+            spec: {templates: [{name: 'act', actor: {image: 'alpine', command: ['true']}}]},
+            status: {nodes: {'test-node': {id: 'test-node', phase: 'Running', type: 'Actor', templateName: 'act'}}}
+        } as unknown as Workflow;
+        jest.spyOn(service, 'get').mockResolvedValue(runningWorkflow);
+        const getArtifactLogs = jest.spyOn(service, 'getContainerLogsFromArtifact').mockReturnValue(of({content: 'from artifact', podName: 'test-pod'}));
+        const getClusterLogs = jest.spyOn(service, 'getContainerLogsFromCluster').mockReturnValue(of({content: 'from cluster', podName: 'test-pod'}));
+
+        // a running actor step has no live logs, and calls neither source
+        await expect(firstValueFrom(service.getContainerLogs(runningWorkflow, 'test-workflow-1-act-1', 'test-node', 'main', '', false))).rejects.toThrow(
+            'An actor step has no live logs; its logs are archived when it finishes, if log archiving is enabled'
+        );
+        expect(getArtifactLogs).not.toHaveBeenCalled();
+        expect(getClusterLogs).not.toHaveBeenCalled();
+
+        // once it has finished with main's logs archived, its archived logs
+        const finishedNode = {...runningWorkflow.status.nodes['test-node'], phase: 'Failed', outputs: {artifacts: [{name: 'main-logs'}]}};
+        const finishedWorkflow = {...runningWorkflow, status: {nodes: {'test-node': finishedNode}}} as unknown as Workflow;
+        jest.spyOn(service, 'get').mockResolvedValue(finishedWorkflow);
+
+        const log = await firstValueFrom(service.getContainerLogs(finishedWorkflow, 'test-workflow-1-act-1', 'test-node', 'main', '', false));
+
+        expect(log.content).toBe('from artifact');
+        expect(getArtifactLogs).toHaveBeenCalledWith(finishedWorkflow, 'test-node', 'main', '', false);
+        expect(getClusterLogs).not.toHaveBeenCalled();
+
+        // finished without archived logs
+        const unarchivedWorkflow = {...runningWorkflow, status: {nodes: {'test-node': {...finishedNode, outputs: undefined}}}} as unknown as Workflow;
+        jest.spyOn(service, 'get').mockResolvedValue(unarchivedWorkflow);
+        await expect(firstValueFrom(service.getContainerLogs(unarchivedWorkflow, 'test-workflow-1-act-1', 'test-node', 'main', '', false))).rejects.toThrow(
+            'This actor step has no archived logs'
+        );
+    });
 });

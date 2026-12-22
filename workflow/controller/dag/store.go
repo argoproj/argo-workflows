@@ -26,20 +26,9 @@ func newWorkflowStore(wf *wfv1.Workflow, boundaryID, boundaryName string) *workf
 	}
 }
 
-// TaskNodeName is the node name of a task within a DAG/Steps boundary: DAG
-// tasks are "<boundary>.<task>", Steps tasks (already named "[i].<step>") are
-// "<boundary>[i].<step>". It is the single definition of the convention: the
-// Engine creates nodes with it and the evaluator looks them up with it.
-func TaskNodeName(boundaryName, taskName string) string {
-	if strings.HasPrefix(taskName, "[") {
-		return boundaryName + taskName
-	}
-	return boundaryName + "." + taskName
-}
-
 // TaskNodeID is the node ID of a task within a DAG/Steps boundary.
 func TaskNodeID(wf *wfv1.Workflow, boundaryName, taskName string) string {
-	return wf.ResolveNodeID(TaskNodeName(boundaryName, taskName))
+	return wf.ResolveNodeID(common.TaskNodeName(boundaryName, taskName))
 }
 
 // TaskNode returns the node of a task within a DAG/Steps boundary, or nil

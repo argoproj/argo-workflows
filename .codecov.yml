@@ -24,6 +24,8 @@ ignore:
 - "hack/.*"
 - "test/.*"
 - "util/telemetry/builder/.*"
+- "workflow/actors/fake/.*"
+- "workflow/actors/substrate/fakesubstrate/.*"
 # One flag per kind of test run, so each can be read on its own
 # (e.g. /api/v2/github/argoproj/repos/argo-workflows/flags/) and a new kind
 # doesn't shift the others. e2e and ui are declared ahead of their first upload.

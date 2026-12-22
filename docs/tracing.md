@@ -22,6 +22,33 @@ See [Telemetry Configuration](telemetry-configuration.md#tracing) for setup deta
 
 <!-- Generated documentation BEGIN -->
 
+### Trace: `RunActorTask`
+
+```mermaid
+flowchart TD
+    RunActorTask[<a href='#run_actor_task'>run_actor_task</a>]
+    CaptureScriptResult[<a href='#capture_script_result'>capture_script_result</a>]
+    LoadArtifacts[<a href='#load_artifacts'>load_artifacts</a>]
+    SaveArtifacts[<a href='#save_artifacts'>save_artifacts</a>]
+    SaveLogs[<a href='#save_logs'>save_logs</a>]
+    StageFiles[<a href='#stage_files'>stage_files</a>]
+    LoadArtifact[<a href='#load_artifact'>load_artifact</a>]
+    SaveArtifact[<a href='#save_artifact'>save_artifact</a>]
+    SaveContainerLogs[<a href='#save_container_logs'>save_container_logs</a>]
+    UnarchiveArtifact[<a href='#unarchive_artifact'>unarchive_artifact</a>]
+    ArchiveArtifact[<a href='#archive_artifact'>archive_artifact</a>]
+    RunActorTask --> CaptureScriptResult
+    RunActorTask --> LoadArtifacts
+    RunActorTask --> SaveArtifacts
+    RunActorTask --> SaveLogs
+    RunActorTask --> StageFiles
+    LoadArtifacts --> LoadArtifact
+    SaveArtifacts --> SaveArtifact
+    SaveLogs --> SaveContainerLogs
+    LoadArtifact --> UnarchiveArtifact
+    SaveArtifact --> ArchiveArtifact
+```
+
 ### Trace: `RunAgentTask`
 
 ```mermaid
@@ -260,6 +287,18 @@ This span has no attributes.
 Reconciliation between actual and desired state for a single workflow.
 
 This span has no attributes.
+
+#### `run_actor_task`
+
+Run one attempt of an actor node in an Agent Substrate actor.
+The executor in an actor emits this span once for each node attempt it runs.
+Argo sets no OTLP exporter in an actor, so the span is exported only if the step's image sets `OTEL_EXPORTER_OTLP_ENDPOINT`.
+An actor reaches only argo-agent, its artifact stores and the hosts in `actors.substrate.egress`, so the collector must also be one of those hosts and accept OTLP over TLS on port 443.
+
+|  attribute  |              explanation              |
+|-------------|---------------------------------------|
+| `name`      | The name of the workflow              |
+| `namespace` | The namespace that the Workflow is in |
 
 #### `run_agent_task`
 

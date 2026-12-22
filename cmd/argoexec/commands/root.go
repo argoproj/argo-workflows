@@ -53,6 +53,7 @@ func NewRootCommand() *cobra.Command {
 			cmd.SilenceUsage = true
 		},
 	}
+	command.AddCommand(NewActorCommand())
 	command.AddCommand(NewAgentCommand())
 	command.AddCommand(NewArtifactPluginInitCommand())
 	command.AddCommand(NewArtifactPluginSidecarCommand())

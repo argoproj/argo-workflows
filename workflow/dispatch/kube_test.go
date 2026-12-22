@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/yaml"
@@ -19,6 +20,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 func TestKubeCompleteIsOneTestedPatch(t *testing.T) {
@@ -40,6 +42,27 @@ func TestKubeCompleteIsOneTestedPatch(t *testing.T) {
 	assert.Equal(t, jsonPatchOp{Op: "test", Path: "/metadata/labels/workflows.argoproj.io~1worker-pod-uid", Value: "worker-a-uid"}, ops[0])
 	assert.Equal(t, jsonPatchOp{Op: "test", Path: "/metadata/uid", Value: string(h.Claim().UID)}, ops[1])
 	assert.Contains(t, ops, jsonPatchOp{Op: "add", Path: "/metadata/labels/workflows.argoproj.io~1report-outputs-completed", Value: "true"})
+}
+
+// TestResultPatchIncomplete checks that a patch made only for an incomplete
+// result tests that it still is, so it never overwrites a completed one.
+func TestResultPatchIncomplete(t *testing.T) {
+	p := ResultPatch{UID: "uid-1", Incomplete: true}.Completing(wfv1.NodeResult{Phase: wfv1.NodeSucceeded})
+	data, err := p.jsonPatch()
+	require.NoError(t, err)
+	var ops []jsonPatchOp
+	require.NoError(t, json.Unmarshal(data, &ops))
+	require.GreaterOrEqual(t, len(ops), 2)
+	assert.Equal(t, []jsonPatchOp{
+		{Op: "test", Path: "/metadata/uid", Value: "uid-1"},
+		{Op: "test", Path: "/metadata/labels/workflows.argoproj.io~1report-outputs-completed", Value: "false"},
+	}, ops[:2])
+
+	result := &wfv1.WorkflowTaskResult{ObjectMeta: metav1.ObjectMeta{UID: "uid-1", Labels: map[string]string{common.LabelKeyReportOutputsCompleted: "false"}}}
+	assert.True(t, p.Owns(result))
+	result.Labels[common.LabelKeyReportOutputsCompleted] = "true"
+	assert.False(t, p.Owns(result), "a completed result")
+	assert.True(t, ResultPatch{UID: "uid-1"}.Owns(result), "a patch that doesn't need an incomplete result")
 }
 
 func TestKubeCompleteNeverRecreatesTheResult(t *testing.T) {

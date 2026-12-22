@@ -111,6 +111,7 @@ func (s kubeStore) deleteResult(ctx context.Context, namespace, name string, uid
 	return deleteErr(s.client.ArgoprojV1alpha1().WorkflowTaskResults(namespace).Delete(ctx, name, uidPrecondition(uid)))
 }
 
+// jsonPatchOp is one operation of a JSON patch.
 type jsonPatchOp struct {
 	Op    string `json:"op"`
 	Path  string `json:"path"`
@@ -125,36 +126,46 @@ func labelPath(key string) string {
 
 // jsonPatch is the patch as JSON patch operations: tests first, so the API
 // server applies nothing unless they all pass.
-func (p resultPatch) jsonPatch() ([]byte, error) {
+func (p ResultPatch) jsonPatch() ([]byte, error) {
 	var ops []jsonPatchOp
-	if p.workerPodUID != "" {
-		ops = append(ops, jsonPatchOp{Op: "test", Path: labelPath(common.LabelKeyWorkerPodUID), Value: string(p.workerPodUID)})
+	if p.WorkerPodUID != "" {
+		ops = append(ops, jsonPatchOp{Op: "test", Path: labelPath(common.LabelKeyWorkerPodUID), Value: string(p.WorkerPodUID)})
 	}
-	ops = append(ops, jsonPatchOp{Op: "test", Path: "/metadata/uid", Value: string(p.uid)})
-	for _, key := range slices.Sorted(maps.Keys(p.labels)) {
-		ops = append(ops, jsonPatchOp{Op: "add", Path: labelPath(key), Value: p.labels[key]})
+	ops = append(ops, jsonPatchOp{Op: "test", Path: "/metadata/uid", Value: string(p.UID)})
+	if p.Incomplete {
+		ops = append(ops, jsonPatchOp{Op: "test", Path: labelPath(common.LabelKeyReportOutputsCompleted), Value: "false"})
 	}
-	if p.phase != nil {
-		ops = append(ops, jsonPatchOp{Op: "add", Path: "/phase", Value: *p.phase})
+	for _, key := range slices.Sorted(maps.Keys(p.Labels)) {
+		ops = append(ops, jsonPatchOp{Op: "add", Path: labelPath(key), Value: p.Labels[key]})
 	}
-	if p.message != nil {
-		ops = append(ops, jsonPatchOp{Op: "add", Path: "/message", Value: *p.message})
+	if p.Phase != nil {
+		ops = append(ops, jsonPatchOp{Op: "add", Path: "/phase", Value: *p.Phase})
 	}
-	if p.outputs != nil {
-		ops = append(ops, jsonPatchOp{Op: "add", Path: "/outputs", Value: p.outputs})
+	if p.Message != nil {
+		ops = append(ops, jsonPatchOp{Op: "add", Path: "/message", Value: *p.Message})
 	}
-	if p.progress != nil {
-		ops = append(ops, jsonPatchOp{Op: "add", Path: "/progress", Value: *p.progress})
+	if p.Outputs != nil {
+		ops = append(ops, jsonPatchOp{Op: "add", Path: "/outputs", Value: p.Outputs})
+	}
+	if p.Progress != nil {
+		ops = append(ops, jsonPatchOp{Op: "add", Path: "/progress", Value: *p.Progress})
 	}
 	return json.Marshal(ops)
 }
 
-func (s kubeStore) patchResult(ctx context.Context, namespace, name string, patch resultPatch) error {
+func (s kubeStore) patchResult(ctx context.Context, namespace, name string, patch ResultPatch) error {
+	return PatchResult(ctx, s.client, namespace, name, patch)
+}
+
+// PatchResult writes patch to the task result namespace/name in one JSON
+// patch. It fails with ErrNotFound if the result is gone, and with ErrStale
+// if the patch's tests fail on it.
+func PatchResult(ctx context.Context, client versioned.Interface, namespace, name string, patch ResultPatch) error {
 	data, err := patch.jsonPatch()
 	if err != nil {
 		return err
 	}
-	results := s.client.ArgoprojV1alpha1().WorkflowTaskResults(namespace)
+	results := client.ArgoprojV1alpha1().WorkflowTaskResults(namespace)
 	_, err = results.Patch(ctx, name, types.JSONPatchType, data, metav1.PatchOptions{})
 	if !apierr.IsInvalid(err) {
 		return storeErr(err)
@@ -165,7 +176,7 @@ func (s kubeStore) patchResult(ctx context.Context, namespace, name string, patc
 	switch {
 	case apierr.IsNotFound(getErr):
 		return fmt.Errorf("%w: %w", ErrNotFound, err)
-	case getErr == nil && !patch.owns(live):
+	case getErr == nil && !patch.Owns(live):
 		return fmt.Errorf("%w: %w", ErrStale, err)
 	case getErr != nil:
 		return errors.Join(err, getErr)

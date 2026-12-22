@@ -248,10 +248,12 @@ Note: These variables evaluate to a string type. If using advanced expressions, 
 | `pod.name` | Pod name of the container/script |
 | `node.taskName` | v4.2 and after: Name of this attempt of the container/script, the same as `pod.name`; the default artifact repository key format uses it. For a template that runs on [hot workers](hot-workers.md), which has no pod of its own and can't use `pod.name`, it is the name its pod would have had |
 | `retries` | The retry number of the container/script if `retryStrategy` is specified |
-| `lastRetry` | The last retry is a structure that contains the fields `exitCode`, `status`, `duration` and `message` of the last retry |
+| `lastRetry` | The previous attempt of the container/script if `retryStrategy` is specified, as a structure with the fields `exitCode`, `status`, `duration` and `message`. On the first attempt, `exitCode` and `duration` are `0`, and `status` and `message` are empty |
 | `inputs.artifacts.<NAME>.path` | Local path of the input artifact |
 | `outputs.artifacts.<NAME>.path` | Local path of the output artifact |
 | `outputs.parameters.<NAME>.path` | Local path of the output parameter |
+
+An actor template has no pod: see [which of these variables work in it](actor-template.md#variables).
 
 ### Loops (`withItems` / `withParam`)
 

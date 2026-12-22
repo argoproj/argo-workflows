@@ -42,9 +42,8 @@ type Watches struct {
 	taskSets cache.SharedIndexInformer
 	results  cache.SharedIndexInformer
 
-	mu sync.Mutex
-	// changed is closed and replaced on every event.
-	changed chan struct{}
+	changes Changes
+	mu      sync.Mutex
 	// claims are the watched claims by result name.
 	claims claimWatches
 }
@@ -173,14 +172,13 @@ func newWatches(st store, worker Worker, taskSets, results cache.SharedIndexInfo
 		store:    st,
 		taskSets: taskSets,
 		results:  results,
-		changed:  make(chan struct{}),
 		claims:   claimWatches{},
 	}
 	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started
 	taskSets.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(any) { w.wake() },
-		UpdateFunc: func(any, any) { w.wake() },
-		DeleteFunc: func(any) { w.wake() },
+		AddFunc:    func(any) { w.changes.Wake() },
+		UpdateFunc: func(any, any) { w.changes.Wake() },
+		DeleteFunc: func(any) { w.changes.Wake() },
 	})
 	//nolint:errcheck // as above
 	results.AddEventHandler(cache.ResourceEventHandlerFuncs{
@@ -208,26 +206,57 @@ func (w *Watches) Candidates(ctx context.Context) ([]Candidate, error) {
 	if !cache.WaitForCacheSync(ctx.Done(), w.taskSets.HasSynced, w.results.HasSynced) {
 		return nil, ctx.Err()
 	}
-	next := func() <-chan struct{} {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		return w.changed
-	}
-	return waitForCandidates(ctx, next, w.candidates)
+	return waitForCandidates(ctx, &w.changes, w.candidates)
 }
 
-// waitForCandidates returns what find finds, waiting for the change next's
-// channel signals while it finds nothing. next is called before each find,
-// so a change while finding isn't missed.
-func waitForCandidates(ctx context.Context, next func() <-chan struct{}, find func() []Candidate) ([]Candidate, error) {
+// waitForCandidates returns what find finds, waiting for the next of
+// changes while it finds nothing.
+func waitForCandidates(ctx context.Context, changes *Changes, find func() []Candidate) (found []Candidate, err error) {
+	if ok, _ := changes.Wait(ctx, func() (bool, error) { found = find(); return len(found) > 0, nil }); !ok {
+		return nil, ctx.Err()
+	}
+	return found, nil
+}
+
+// Changes wakes whoever waits for the next change to a cache. The zero
+// value is ready to use.
+type Changes struct {
+	mu sync.Mutex
+	// changed is closed on the next change; nil while nothing waits.
+	changed chan struct{}
+}
+
+// Wake wakes everything waiting for a change.
+func (c *Changes) Wake() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.changed != nil {
+		close(c.changed)
+		c.changed = nil
+	}
+}
+
+func (c *Changes) next() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.changed == nil {
+		c.changed = make(chan struct{})
+	}
+	return c.changed
+}
+
+// Wait runs check now and on every change, until it reports it is done or
+// fails. It reports false if ctx ends first.
+func (c *Changes) Wait(ctx context.Context, check func() (bool, error)) (bool, error) {
 	for {
-		changed := next()
-		if found := find(); len(found) > 0 {
-			return found, nil
+		// Taken before the check, so a change while checking isn't missed.
+		changed := c.next()
+		if done, err := check(); done || err != nil {
+			return done, err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return false, nil
 		case <-changed:
 		}
 	}
@@ -266,14 +295,6 @@ func (w *Watches) candidates() []Candidate {
 	return found
 }
 
-// wake wakes everything waiting for a change.
-func (w *Watches) wake() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	close(w.changed)
-	w.changed = make(chan struct{})
-}
-
 // Watch implements ClaimWatcher. Anything the cache already shows is
 // reported at once.
 func (w *Watches) Watch(ctx context.Context, claim Claim, notify func(StopReason)) func() {
@@ -297,7 +318,7 @@ func (w *Watches) Watch(ctx context.Context, claim Claim, notify func(StopReason
 // labelled for interrupt is interrupted, and one whose name another result
 // holds is checked live.
 func (w *Watches) resultChanged(obj any, deleted bool) {
-	defer w.wake()
+	defer w.changes.Wake()
 	m, err := meta.Accessor(obj)
 	if err != nil || m.GetNamespace() != w.worker.Namespace {
 		return

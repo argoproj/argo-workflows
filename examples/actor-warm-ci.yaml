@@ -1,0 +1,73 @@
+# Warms a Go build environment once, then tests from copies of it: "warm"
+# clones a repository, downloads its modules and builds it in the actor of
+# key "toolchain", and each "test" task runs in a fork of that actor, with the
+# source, the module cache and the build cache already in place. The forks run
+# at the same time, and each is deleted when its task ends. Outside the
+# cluster, the actors reach only the endpoint of the workflow's artifact
+# repository and these hosts, which the actors.substrate.egress list of the
+# workflow-controller-configmap allows with:
+#
+#   egress:
+#   - host: github.com
+#   - host: proxy.golang.org
+#   - host: sum.golang.org
+#
+# Needs Agent Substrate: see
+# https://argo-workflows.readthedocs.io/en/latest/actor-template/
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: warm-ci-
+  labels:
+    workflows.argoproj.io/no-test: "environment"
+  annotations:
+    workflows.argoproj.io/description: |
+      Builds a Go repository once, then tests its packages in parallel forks.
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: warm
+        template: warm
+      - name: test-core
+        template: test
+        depends: warm
+        arguments:
+          parameters:
+          - name: packages
+            value: .
+      - name: test-hooks
+        template: test
+        depends: warm
+        arguments:
+          parameters:
+          - name: packages
+            value: ./hooks/...
+  - name: warm
+    actor:
+      key: toolchain
+      image: golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+      resources:
+        limits:
+          cpu: "1"
+          memory: 1Gi
+      command: [sh]
+      source: |
+        set -e
+        # git does not read SSL_CERT_FILE, which holds the egress gateway's CA.
+        export GIT_SSL_CAINFO="$SSL_CERT_FILE"
+        git -c advice.detachedHead=false clone --depth 1 --branch v1.9.3 https://github.com/sirupsen/logrus /work/src
+        cd /work/src
+        go mod download
+        go build ./...
+  - name: test
+    inputs:
+      parameters:
+      - name: packages
+    actor:
+      # A one-off copy of the actor of key "toolchain", with its caches warm.
+      forkFrom: toolchain
+      workingDir: /work/src
+      command: [go, test, "{{inputs.parameters.packages}}"]

@@ -2,9 +2,11 @@ package resource
 
 import (
 	"maps"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 )
@@ -37,4 +39,23 @@ func DurationForPod(pod *corev1.Pod) wfv1.ResourcesDuration {
 		summaries[c.Name] = Summary{ResourceList: summaries[c.Name].ResourceList, ContainerState: c.State}
 	}
 	return summaries.Duration()
+}
+
+// DurationForActor returns the resources duration of an actor step: the
+// actor's size, its CPU and memory as recorded when it was created, times
+// the time from startedAt to finishedAt. Other resources in size are not
+// counted. Time the actor spends suspended between steps is not counted,
+// since only the step's own run is passed in.
+func DurationForActor(size corev1.ResourceList, startedAt, finishedAt time.Time) wfv1.ResourcesDuration {
+	size = maps.Clone(size)
+	maps.DeleteFunc(size, func(n corev1.ResourceName, _ resource.Quantity) bool {
+		return n != corev1.ResourceCPU && n != corev1.ResourceMemory
+	})
+	return Summaries{"actor": Summary{
+		ResourceList: size,
+		ContainerState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			StartedAt:  metav1.NewTime(startedAt),
+			FinishedAt: metav1.NewTime(finishedAt),
+		}},
+	}}.Duration()
 }

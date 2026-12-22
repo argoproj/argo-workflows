@@ -1,0 +1,44 @@
+# Generates the Go client for Agent Substrate's control API from ateapi.proto
+# with the same protoc-gen-go and protoc-gen-go-grpc as pkg/apiclient. Run by
+# `make codegen`; never edit the generated *.pb.go by hand.
+#
+# buf rather than protoc: ateapi.proto uses `debug_redact`, which needs a
+# newer protoc than the one pkg/apiclient's codegen runs, and buf can
+# generate a part of a proto file.
+#
+# types lists the control API methods the substrate runtime calls. buf
+# generates only them and the messages and enums they use, so the copied
+# proto stays unchanged. A method the runtime starts calling must be added
+# here.
+#
+# The M options map ateapi.proto to this package instead of its go_package,
+# so Argo never imports Substrate's Go module.
+version: v2
+inputs:
+  - directory: .
+    types:
+      - substrate.ateapi.v1.Control.CreateActor
+      - substrate.ateapi.v1.Control.GetActor
+      - substrate.ateapi.v1.Control.ResumeActor
+      - substrate.ateapi.v1.Control.SuspendActor
+      - substrate.ateapi.v1.Control.RevertActor
+      - substrate.ateapi.v1.Control.DeleteActor
+      - substrate.ateapi.v1.Control.CreateActorTemplate
+      - substrate.ateapi.v1.Control.GetActorTemplate
+      - substrate.ateapi.v1.Control.DeleteActorTemplate
+      - substrate.ateapi.v1.Control.CreateActorEgressPolicy
+      - substrate.ateapi.v1.Control.GetActorEgressPolicy
+      - substrate.ateapi.v1.Control.CreateTag
+      - substrate.ateapi.v1.Control.GetTag
+      - substrate.ateapi.v1.Control.DeleteTag
+plugins:
+  - local: protoc-gen-go
+    out: .
+    opt:
+      - paths=source_relative
+      - Mateapi.proto=github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/ateapi;ateapi
+  - local: protoc-gen-go-grpc
+    out: .
+    opt:
+      - paths=source_relative
+      - Mateapi.proto=github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/ateapi;ateapi

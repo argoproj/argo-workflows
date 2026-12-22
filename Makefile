@@ -103,7 +103,7 @@ $(JSON_TEST_OUTPUT):
 define gotest
 	$(TOOL_GOTESTSUM) --rerun-fails-run-root-test --rerun-fails=$(TEST_RETRIES) --jsonfile=$(JSON_TEST_OUTPUT)/$(2).json --format=testname --packages $(1) -- $(3)
 endef
-ALL_BUILD_TAGS        ?= api,cli,cron,executor,examples,corefunctional,functional,plugins,hotworkers
+ALL_BUILD_TAGS        ?= api,cli,cron,executor,examples,corefunctional,functional,plugins,hotworkers,actors,substrate
 BENCHMARK_COUNT       ?= 6
 
 # should we build the static files?
@@ -475,7 +475,7 @@ argo-workflows-crdinstaller-image: ## Build the CRD installer image
 ifneq ($(USE_NIX), true)
 codegen: $(TOOL_MOCKERY) $(TOOL_BUF)
 endif
-codegen: types swagger manifests $(GENERATED_DOCS) vendor/modules.txt ## Generate code via `go generate`, as well as SDKs
+codegen: types swagger manifests $(GENERATED_DOCS) workflow/actors/substrate/ateapi/ateapi.pb.go vendor/modules.txt ## Generate code via `go generate`, as well as SDKs
 	go generate ./...
 	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) $(TOOL_MOCKERY) --config .mockery.yaml
 	make --directory sdks/java USE_NIX=$(USE_NIX) generate
@@ -880,6 +880,22 @@ k3d-up: ## Create the k3d cluster used by Tilt (COVER=true also mounts E2E_COVER
 k3d-down: ## Delete the k3d cluster used by Tilt
 	K3D_CLUSTER_NAME=$(K3D_CLUSTER_NAME) ./hack/tilt/k3d-down.sh
 
+# Opt-in Agent Substrate environment for the real Agent Substrate e2e tests
+# (`make test-substrate`): a k3d cluster of its own with Agent Substrate
+# installed. Nothing else depends on these targets. See docs/running-locally.md.
+.PHONY: substrate-up
+substrate-up: k3d ## Create a k3d cluster with Agent Substrate installed, for the real Agent Substrate e2e tests (opt-in)
+	./hack/substrate/up.sh
+
+.PHONY: substrate-executor-image
+substrate-executor-image: ## Push HEAD's argoexec to the registry `make substrate-up` created, and print its reference by digest
+	@$(MAKE) --no-print-directory argoexec-image IMAGE_NAMESPACE=localhost:5000 DOCKER_PUSH=true K3D=false >&2
+	@docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' localhost:5000/argoexec:$(VERSION) | grep '^localhost:5000/argoexec@'
+
+.PHONY: substrate-down
+substrate-down: k3d ## Delete the cluster `make substrate-up` created
+	./hack/substrate/down.sh
+
 .PHONY: start
 start: tilt k3d-up ## Start the dev stack in-cluster via Tilt
 	# --host=0.0.0.0 binds the Tilt web UI to all interfaces so it is reachable
@@ -888,6 +904,7 @@ start: tilt k3d-up ## Start the dev stack in-cluster via Tilt
 	tilt up --host=0.0.0.0 -- --profile=$(PROFILE) --auth-mode=$(AUTH_MODE) \
 		--secure=$(SECURE) --api=$(API) --initless=$(INITLESS) --base-href=$(BASE_HREF) \
 		--pod-status-capture-finalizer=$(POD_STATUS_CAPTURE_FINALIZER) --coverage=$(COVER) \
+		$(if $(ACTOR_EXECUTOR_IMAGE),--actor-executor-image=$(ACTOR_EXECUTOR_IMAGE)) \
 		$(if $(DEBUG),--debug=$(DEBUG))
 
 .PHONY: postgres-cli
@@ -1255,6 +1272,15 @@ pkg/apiclient/artifact/artifact.swagger.json: $(TYPES) pkg/apiclient/artifact/ar
 
 # Add artifact-proto to swagger dependencies
 swagger: pkg/apiclient/artifact/artifact.swagger.json
+
+# Agent Substrate's control API client, generated with buf from a copy of
+# Substrate's proto; see workflow/actors/substrate/ateapi/buf.gen.yaml. This
+# rule also writes ateapi_grpc.pb.go.
+ifneq ($(USE_NIX), true)
+workflow/actors/substrate/ateapi/ateapi.pb.go: $(TOOL_BUF) $(TOOL_PROTOC_GEN_GO) $(TOOL_PROTOC_GEN_GO_GRPC)
+endif
+workflow/actors/substrate/ateapi/ateapi.pb.go: workflow/actors/substrate/ateapi/ateapi.proto workflow/actors/substrate/ateapi/buf.gen.yaml
+	cd workflow/actors/substrate/ateapi && PATH="$(GOPATH)/bin:$$PATH" $(TOOL_BUF) generate
 
 .PHONY: test-go-sdk
 test-go-sdk: ## Run all Go SDK examples

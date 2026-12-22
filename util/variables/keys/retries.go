@@ -10,7 +10,8 @@ import v "github.com/argoproj/argo-workflows/v4/util/variables"
 // substitutes them into processedTmpl.
 // Empirically verified end-to-end (initial + 2 retries, per-attempt
 // substitution observed) for Container, ContainerSet, Script, Resource,
-// Steps, DAG, HTTP, Data, and Plugin templates.
+// Steps, DAG, HTTP, Data, and Plugin templates. An Actor template is
+// validated with the same scope.
 //
 // Suspend is intentionally excluded: lint accepts retryStrategy on a
 // suspend template, but suspend has no realistic failure path (the
@@ -19,7 +20,7 @@ import v "github.com/argoproj/argo-workflows/v4/util/variables"
 var retryableKinds = []v.TemplateKind{
 	v.TmplContainer, v.TmplContainerSet, v.TmplScript, v.TmplResource,
 	v.TmplSteps, v.TmplDAG,
-	v.TmplHTTP, v.TmplData, v.TmplPlugin,
+	v.TmplHTTP, v.TmplData, v.TmplPlugin, v.TmplActor,
 }
 
 // retries.* — inside retry-strategy templates.

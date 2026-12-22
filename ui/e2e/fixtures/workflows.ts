@@ -3,6 +3,8 @@
 // (rather than YAML files) so they are dependency-free and refactor-safe.
 // All use argosay, the lightweight image the Go e2e suite relies on.
 
+import {randomUUID} from 'crypto';
+
 import {NAMESPACE} from './auth';
 
 export const TEST_LABEL = 'workflows.argoproj.io/test';
@@ -10,6 +12,7 @@ export const TEST_LABEL = 'workflows.argoproj.io/test';
 export interface TestResource {
     metadata: {generateName?: string; name?: string; namespace?: string; labels?: Record<string, string>; annotations?: Record<string, string>};
     spec: unknown;
+    status?: unknown;
 }
 
 function base(generateName: string): Pick<TestResource, 'metadata'> {
@@ -65,6 +68,81 @@ export function dagWorkflow(generateName = 'e2e-dag-'): TestResource {
                 },
                 {name: 'echo', container: {image: ARGOSAY, args: ['echo', 'hello e2e']}}
             ]
+        }
+    };
+}
+
+/**
+ * The actor steps of `completedActorWorkflow`, which double as their graph node
+ * labels: `archived` finished with main's logs archived, `unarchived` without.
+ */
+export const ACTOR_STEPS = {archived: 'archived', unarchived: 'unarchived'};
+
+/**
+ * A DAG workflow whose two tasks ran in actors, created already completed.
+ * Running one needs Agent Substrate, which the dev stack does not have. The
+ * controller leaves a workflow labelled completed alone, apart from archiving
+ * it, and the Argo Server skips the checks that need an actor runtime.
+ */
+export function completedActorWorkflow(): TestResource {
+    // The graph starts from the node whose ID is the workflow's name, so the name cannot be left to the server.
+    const name = `e2e-actor-${randomUUID().slice(0, 8)}`;
+    // It ends now, because the controller's retention policy deletes the workflows that ended longest ago.
+    const now = new Date().toISOString();
+    const ended = {phase: 'Succeeded', startedAt: now, finishedAt: now};
+    const actorNode = (id: string, task: string, outputs?: unknown) => ({
+        ...ended,
+        id,
+        name: `${name}.${task}`,
+        displayName: task,
+        type: 'Actor',
+        templateName: 'act',
+        templateScope: `local/${name}`,
+        boundaryID: name,
+        actorTask: {actorName: `${name}-${task}`, dispatchedAt: now},
+        ...(outputs ? {outputs} : {})
+    });
+    const archivedID = `${name}-1111111111`;
+    const unarchivedID = `${name}-2222222222`;
+    const tasks = Object.values(ACTOR_STEPS);
+    return {
+        metadata: {
+            name,
+            namespace: NAMESPACE,
+            labels: {
+                [TEST_LABEL]: 'true',
+                'workflows.argoproj.io/completed': 'true',
+                'workflows.argoproj.io/phase': 'Succeeded',
+                'workflows.argoproj.io/workflow-archiving-status': 'Pending'
+            }
+        },
+        spec: {
+            entrypoint: 'main',
+            templates: [
+                {name: 'main', dag: {tasks: tasks.map(task => ({name: task, template: 'act'}))}},
+                {name: 'act', actor: {image: `${ARGOSAY}@sha256:${'0'.repeat(64)}`, command: ['/argosay']}}
+            ]
+        },
+        status: {
+            ...ended,
+            progress: '2/2',
+            nodes: {
+                [name]: {
+                    ...ended,
+                    id: name,
+                    name,
+                    displayName: name,
+                    type: 'DAG',
+                    templateName: 'main',
+                    templateScope: `local/${name}`,
+                    children: [archivedID, unarchivedID],
+                    outboundNodes: [archivedID, unarchivedID]
+                },
+                [archivedID]: actorNode(archivedID, ACTOR_STEPS.archived, {
+                    artifacts: [{name: 'main-logs', s3: {key: `${name}/${archivedID}/main.log`}}]
+                }),
+                [unarchivedID]: actorNode(unarchivedID, ACTOR_STEPS.unarchived)
+            }
         }
     };
 }

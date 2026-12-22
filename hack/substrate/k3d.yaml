@@ -1,0 +1,32 @@
+# What the k3d cluster for the real Agent Substrate e2e needs on top of the
+# default one. hack/substrate/up.sh creates it with
+# `K3D_CLUSTER_NAME=argo-substrate K3D_CONFIG=hack/substrate/k3d.yaml hack/tilt/k3d-up.sh`.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+volumes:
+  # atelet mounts each actor's root filesystem as an overlay under
+  # /var/lib/ate, and overlayfs refuses an upper directory on overlayfs, which
+  # is what the node's own filesystem is: a Docker volume gives it a real one.
+  - volume: k3d-argo-substrate-ate:/var/lib/ate
+    nodeFilters: [server:0]
+registries:
+  # Agent Substrate pulls the executor image itself, and its local profile
+  # rewrites localhost:5000 to kind-registry:5000. k3d puts the registry on the
+  # cluster's network and in CoreDNS, and deletes it with the cluster.
+  create:
+    name: kind-registry
+    host: 127.0.0.1
+    hostPort: "5000"
+options:
+  k3s:
+    # Agent Substrate's pod identities need ClusterTrustBundle and
+    # PodCertificateRequest, the gates Agent Substrate's own kind config sets.
+    extraArgs:
+      - arg: --kube-apiserver-arg=feature-gates=ClusterTrustBundle=true,ClusterTrustBundleProjection=true,PodCertificateRequest=true
+        nodeFilters: [server:0]
+      - arg: --kube-apiserver-arg=runtime-config=certificates.k8s.io/v1beta1=true
+        nodeFilters: [server:0]
+      - arg: --kube-controller-manager-arg=feature-gates=ClusterTrustBundle=true,ClusterTrustBundleProjection=true,PodCertificateRequest=true
+        nodeFilters: [server:0]
+      - arg: --kubelet-arg=feature-gates=ClusterTrustBundle=true,ClusterTrustBundleProjection=true,PodCertificateRequest=true
+        nodeFilters: [server:0]

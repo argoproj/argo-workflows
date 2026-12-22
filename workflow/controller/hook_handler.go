@@ -91,10 +91,11 @@ func (h *hookHandler) driveExitHook(ctx context.Context, task dag.Task, refName 
 		return false, err
 	}
 	if shutdown := h.woc.GetShutdownStrategy(); shutdown.Enabled() && shutdown.ShouldExecute(true) && !onExitNode.Fulfilled() {
-		// operate does not hand HTTP/plugin nodes to the agent
+		// operate does not hand HTTP, plugin and actor nodes to the agent
 		// (taskSetReconciliation) while shutting down, but under Stop an exit
-		// hook still runs: hand its HTTP/plugin nodes to the agent here, as the workflow's onExit does. Under Terminate
-		// nothing new is handed to the agent.
+		// hook still runs: hand its HTTP, plugin and actor nodes to the agent
+		// here, as the workflow's onExit does. Under Terminate nothing new is
+		// handed to the agent.
 		h.woc.reconcileTaskSetFor(ctx, onExitNode)
 	}
 	return onExitNode.Fulfilled(), nil

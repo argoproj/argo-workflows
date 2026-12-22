@@ -2,9 +2,12 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	gosync "sync"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/resourceversion"
 )
 
 // outdatedRetries remembers the wfQueue keys ("namespace/name") whose reconcile
@@ -59,6 +62,58 @@ func (wfc *WorkflowController) skipOutdated(ctx context.Context, key string) {
 	}
 	if wf, ok := obj.(metav1.Object); ok {
 		wfc.retryOutdated(ctx, key, wf)
+	}
+}
+
+// actorsCopyOutdated reports whether wf, the informer's copy of a workflow
+// with actors, is outdated when isOutdated cannot tell: this controller knows no
+// version of the workflow, as after it started to lead, or the versions cannot
+// be compared. It then reads the latest version from the API server, and
+// records it, so that this is done once per workflow where versions can be
+// compared. The actors an outdated copy records may since have been deleted, or
+// be in use by a later step, and operating on it would create them again or
+// suspend them. An outdated copy from before the workflow's first actor has no
+// actors finalizer, so is not found here: it starts no actor, and what its
+// operation writes is refused (mergeLosesActors).
+func (wfc *WorkflowController) actorsCopyOutdated(ctx context.Context, wf metav1.Object) (bool, error) {
+	if !hasActorsFinalizer(wf) {
+		return false, nil
+	}
+	wfc.lastWrittenVersions.mutex.RLock()
+	last, known := wfc.lastWrittenVersions.versions[wf.GetUID()]
+	wfc.lastWrittenVersions.mutex.RUnlock()
+	if known {
+		if _, err := resourceversion.CompareResourceVersion(wf.GetResourceVersion(), last.resourceVersion); err == nil {
+			return false, nil
+		}
+	}
+	latest, err := wfc.wfclientset.ArgoprojV1alpha1().Workflows(wf.GetNamespace()).Get(ctx, wf.GetName(), metav1.GetOptions{})
+	if err != nil {
+		return false, err
+	}
+	if latest.UID != wf.GetUID() {
+		return false, fmt.Errorf("workflow has been recreated (%s -> %s)", wf.GetUID(), latest.UID)
+	}
+	wfc.lastWrittenVersions.mutex.Lock()
+	defer wfc.lastWrittenVersions.mutex.Unlock()
+	// The informer may have reported the workflow completed or deleted
+	// meanwhile.
+	if _, known := wfc.lastWrittenVersions.versions[latest.UID]; !known {
+		wfc.lastWrittenVersions.versions[latest.UID] = lastWrittenVersion{resourceVersion: latest.ResourceVersion, actors: hasActorsFinalizer(latest)}
+	}
+	return latest.ResourceVersion != wf.GetResourceVersion(), nil
+}
+
+// retryOutdatedActors queues a key skipped as outdated again soon if the
+// version the controller last wrote has actors: an actor step takes several
+// reconciles, each of which needs what the one before it wrote. It does not
+// depend on COMPLETED_REQUEUE_TIME_MS.
+func (wfc *WorkflowController) retryOutdatedActors(key string, uid types.UID) {
+	wfc.lastWrittenVersions.mutex.RLock()
+	hasActors := wfc.lastWrittenVersions.versions[uid].actors
+	wfc.lastWrittenVersions.mutex.RUnlock()
+	if hasActors {
+		wfc.wfQueue.AddAfter(key, wfc.shortActorRequeueDelay())
 	}
 }
 

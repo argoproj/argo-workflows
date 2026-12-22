@@ -58,20 +58,33 @@ func (woc *wfOperationCtx) mergePatchTaskSet(ctx context.Context, patch any, sub
 	return nil
 }
 
+// taskSetNodeEnded reports whether node is an HTTP, plugin or actor node that
+// has ended, so its task leaves the task set. An interrupted actor node has,
+// though it isn't fulfilled while it waits for its task's final result: its
+// task's leaving is the interrupt.
+func taskSetNodeEnded(node *wfv1.NodeStatus) bool {
+	return node.IsTaskSetNode() && node.Phase.Fulfilled(nil)
+}
+
 func (woc *wfOperationCtx) getDeleteTaskAndNodePatch(nodes wfv1.Nodes) (tasksPatch map[string]any, nodesPatch map[string]any) {
 	deletedNode := make(map[string]any)
+	deletedDispatch := make(map[string]any)
 	for _, node := range nodes {
-		if node.IsTaskSetNode() && node.Fulfilled() {
+		if taskSetNodeEnded(&node) {
 			deletedNode[node.ID] = nil
+			if isActorNode(&node) {
+				deletedDispatch[node.ID] = nil
+			}
 		}
 	}
 
-	// Delete the completed Tasks and nodes status
-	tasksPatch = map[string]any{
-		"spec": map[string]any{
-			"tasks": deletedNode,
-		},
+	// Delete the completed Tasks, the hand-out settings of the actor ones,
+	// and nodes status
+	spec := map[string]any{"tasks": deletedNode}
+	if len(deletedDispatch) > 0 {
+		spec["actorDispatch"] = deletedDispatch
 	}
+	tasksPatch = map[string]any{"spec": spec}
 	nodesPatch = map[string]any{
 		"status": map[string]any{
 			"nodes": deletedNode,
@@ -80,10 +93,14 @@ func (woc *wfOperationCtx) getDeleteTaskAndNodePatch(nodes wfv1.Nodes) (tasksPat
 	return
 }
 
+// markTaskSetNodesError ends the unended HTTP, plugin and actor nodes with err,
+// as their agent pod has failed for good or can't be created. An actor runs its
+// task's command outside that pod, so the task of an actor node is interrupted.
 func (woc *wfOperationCtx) markTaskSetNodesError(ctx context.Context, err error) {
 	for _, node := range woc.wf.Status.Nodes {
-		if node.IsTaskSetNode() && !node.Fulfilled() {
-			woc.markNodeError(ctx, node.Name, err)
+		if node.IsTaskSetNode() && !taskSetNodeEnded(&node) {
+			woc.log.WithError(err).WithField("nodeName", node.Name).Error(ctx, "marking node as error")
+			woc.endNode(ctx, &node, wfv1.NodeError, err.Error())
 		}
 	}
 }
@@ -126,7 +143,7 @@ func (woc *wfOperationCtx) hasTaskSetNodes() bool {
 func (woc *wfOperationCtx) removeCompletedTaskSetStatus(ctx context.Context, nodes wfv1.Nodes) error {
 	// Avoid sending empty patches when there are no completed taskset nodes to remove.
 	if !nodes.Any(func(node wfv1.NodeStatus) bool {
-		return node.IsTaskSetNode() && node.Fulfilled()
+		return taskSetNodeEnded(&node)
 	}) {
 		return nil
 	}
@@ -189,7 +206,7 @@ func (woc *wfOperationCtx) taskSetResultReconciliation(ctx context.Context) {
 	}
 }
 
-// taskSetReconciliation hands the unfinished HTTP and plugin nodes this
+// taskSetReconciliation hands the unfinished HTTP, plugin and actor nodes this
 // operation visited (woc.taskSet) to the agent: it writes them to the
 // WorkflowTaskSet and makes sure the agent pod exists. It runs after
 // reconcileTemplate, which creates the new ones.
@@ -200,7 +217,7 @@ func (woc *wfOperationCtx) taskSetReconciliation(ctx context.Context) {
 		// fit rather than leave them pending with no message.
 		switch {
 		case argokubeerr.IsRequestEntityTooLargeErr(err):
-			woc.markUnwrittenTaskSetNodesError(ctx, fmt.Errorf("WorkflowTaskSet would exceed the Kubernetes object size limit; reduce the number or size of HTTP and plugin templates running at once: %w", err))
+			woc.markUnwrittenTaskSetNodesError(ctx, fmt.Errorf("WorkflowTaskSet would exceed the Kubernetes object size limit; reduce the number or size of HTTP, plugin and actor templates running at once: %w", err))
 		case errors.Is(err, errPooledTaskSetName):
 			woc.markUnwrittenTaskSetNodesError(ctx, err)
 		}
@@ -218,12 +235,12 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 	if err != nil {
 		return false
 	}
-	// If this node is of type HTTP, it will need an HTTP reconciliation
+	// A taskset node (HTTP, plugin or actor) needs a taskset reconciliation
 	if node.IsTaskSetNode() {
 		return true
 	}
 	for _, child := range node.Children {
-		// If any of the node's children need an HTTP reconciliation, the parent node will also need one
+		// If any of the node's children need a taskset reconciliation, the parent node will also need one
 		childNodeName, err := woc.wf.Status.Nodes.GetName(child)
 		if err != nil {
 			woc.log.WithField("nodeID", child).Error(ctx, "was unable to get child node name for nodeID")
@@ -233,7 +250,7 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 			return true
 		}
 	}
-	// If neither of the children need one -- or if there are no children -- no HTTP reconciliation is needed.
+	// If neither of the children need one -- or if there are no children -- no taskset reconciliation is needed.
 	return false
 }
 
@@ -315,7 +332,8 @@ func (woc *wfOperationCtx) createTaskSet(ctx context.Context) error {
 			},
 		},
 		Spec: wfv1.WorkflowTaskSetSpec{
-			Tasks: woc.taskSet,
+			Tasks:         woc.taskSet,
+			ActorDispatch: woc.actorDispatch,
 		},
 	}
 	woc.log.Debug(ctx, "creating new taskset")
@@ -330,7 +348,7 @@ func (woc *wfOperationCtx) createTaskSet(ctx context.Context) error {
 					common.LabelKeyCompleted: strconv.FormatBool(woc.wf.Status.Fulfilled()),
 				},
 			},
-			"spec": wfv1.WorkflowTaskSetSpec{Tasks: woc.taskSet},
+			"spec": wfv1.WorkflowTaskSetSpec{Tasks: woc.taskSet, ActorDispatch: woc.actorDispatch},
 		}
 		// patch the new templates into taskset
 		err = woc.mergePatchTaskSet(ctx, spec)

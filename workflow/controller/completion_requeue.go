@@ -111,6 +111,7 @@ func (wfc *WorkflowController) enqueueNodeCompletion(ctx context.Context, key st
 const (
 	requeueTriggerCompletion    = "completion"
 	requeueTriggerOutdatedRetry = "outdated_retry"
+	requeueTriggerActorCall     = "actor_call"
 )
 
 // enqueueAfterCompletionDelay enqueues a key after the workflow's duty-cycled

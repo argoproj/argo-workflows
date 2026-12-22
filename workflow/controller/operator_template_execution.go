@@ -112,7 +112,9 @@ func (woc *wfOperationCtx) resolveTimeoutWithRetries(ctx context.Context, tmpl *
 	return common.SubstituteParams(ctx, tmpl.DeepCopy(), allParams, nil)
 }
 
-// markTimeoutError marks a node as failed/error due to timeout and returns the error
+// markTimeoutError marks a node as failed/error due to timeout and returns the
+// error, or nil for an actor node whose task turns out to be out: it waits for
+// the task's final result, or has it.
 func (woc *wfOperationCtx) markTimeoutError(ctx context.Context, processedTmpl *wfv1.Template, node *wfv1.NodeStatus, nodeName string, err error) error {
 	woc.log.WithField("template", processedTmpl.Name).Warn(ctx, "Template exceeded its deadline")
 	if node != nil && node.Type == wfv1.NodeTypePod {
@@ -122,11 +124,11 @@ func (woc *wfOperationCtx) markTimeoutError(ctx context.Context, processedTmpl *
 			woc.controller.PodController.DeletePodByUID(ctx, pod.Namespace, pod.Name, string(pod.UID))
 		}
 	}
-	phase := wfv1.NodeFailed
-	if node != nil {
-		phase = timedOutPhase(node)
+	if node == nil {
+		_ = woc.markNodePhase(ctx, nodeName, wfv1.NodeFailed, err.Error())
+	} else if woc.endNode(ctx, node, timedOutPhase(node), err.Error()) {
+		return nil
 	}
-	_ = woc.markNodePhase(ctx, nodeName, phase, err.Error())
 	return err
 }
 
@@ -175,13 +177,19 @@ func (woc *wfOperationCtx) handleSynchronization(ctx context.Context, nodeName s
 	return true, node, nil
 }
 
-// handleMemoization checks the cache.
+// handleMemoization checks the cache. It never does for an actor template,
+// which doesn't support memoize: a cache hit would make the step succeed
+// before executeActor refuses it.
 func (woc *wfOperationCtx) handleMemoization(ctx context.Context, nodeName string, node *wfv1.NodeStatus, processedTmpl *wfv1.Template, templateScope string, orgTmpl wfv1.TemplateReferenceHolder, boundaryID string, nodeFlag *wfv1.NodeFlag, unlockedNode bool) (bool, *wfv1.NodeStatus, error) {
-	if processedTmpl.Memoize == nil {
+	if processedTmpl.Memoize == nil || processedTmpl.GetType() == wfv1.TemplateTypeActor {
 		return false, node, nil
 	}
 
-	if node == nil || unlockedNode {
+	// A node that exists but carries no MemoizationStatus has not consulted the
+	// cache yet: a hook node recorded while back-pressure held it back is
+	// created before this point (#17511), so the cache must still be loaded
+	// here rather than treated as already checked.
+	if node == nil || unlockedNode || node.MemoizationStatus == nil {
 		if processedTmpl.Memoize.Cache == nil || processedTmpl.Memoize.Cache.ConfigMap == nil || processedTmpl.Memoize.Cache.ConfigMap.Name == "" {
 			err := fmt.Errorf("memoize.cache.configMap.name is required")
 			return true, woc.initializeNodeOrMarkError(ctx, node, nodeName, templateScope, orgTmpl, boundaryID, nodeFlag, err), err
@@ -349,13 +357,26 @@ func (woc *wfOperationCtx) handleRetries(ctx context.Context, node *wfv1.NodeSta
 	duration := "0"
 	message := ""
 
-	if lastChildNode != nil {
-		if lastChildNode.Outputs != nil && lastChildNode.Outputs.ExitCode != nil {
-			exitCode = *lastChildNode.Outputs.ExitCode
+	// lastRetry is the attempt before the one that runs now. An attempt that
+	// is re-entered, such as a pod not created yet or a Steps or DAG template
+	// still running, is the last child itself.
+	lastRetryNode := lastChildNode
+	if node != nil && lastChildNode != nil && node.ID == lastChildNode.ID {
+		lastRetryNode = nil
+		if len(childNodeIDs) > 1 {
+			lastRetryNode, err = woc.wf.Status.Nodes.Get(childNodeIDs[len(childNodeIDs)-2])
+			if err != nil {
+				return node, err
+			}
 		}
-		status = string(lastChildNode.Phase)
-		duration = fmt.Sprint(lastChildNode.GetDuration().Seconds())
-		message = lastChildNode.Message
+	}
+	if lastRetryNode != nil {
+		if lastRetryNode.Outputs != nil && lastRetryNode.Outputs.ExitCode != nil {
+			exitCode = *lastRetryNode.Outputs.ExitCode
+		}
+		status = string(lastRetryNode.Phase)
+		duration = fmt.Sprint(lastRetryNode.GetDuration().Seconds())
+		message = lastRetryNode.Message
 	}
 
 	localParams[varkeys.RetriesLastExitCode.Template()] = exitCode
