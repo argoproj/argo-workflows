@@ -186,7 +186,7 @@ func convertDocument(data []byte, outputFormat string, isJSON bool, names conver
 }
 
 func warnArtifactRepositoryRef(name string, ref *wfv1.ArtifactRepositoryRef) {
-	if _, problem := convert.ConvertArtifactRepositoryRef(ref); problem != "" {
+	if _, problem := convert.ArtifactRepositoryRef(ref); problem != "" {
 		fmt.Fprintf(os.Stderr, "warning: %s: %s\n", name, problem)
 	}
 }

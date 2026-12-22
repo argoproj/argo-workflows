@@ -115,11 +115,11 @@ func newWorkflowArtifactRepository(namespace, name, data string) (*wfv1.Workflow
 	return repo, nil
 }
 
-// ConvertArtifactRepositoryRef returns the ref that replaces a deprecated artifactRepositoryRef key by the name of the
+// ArtifactRepositoryRef returns the ref that replaces a deprecated artifactRepositoryRef key by the name of the
 // WorkflowArtifactRepository that ArtifactRepositoryConfigMap writes for it.
 // Only a ref to the artifact-repositories config map can be converted, because only that one is converted.
 // Any other ref is returned unchanged, with the reason in problem.
-func ConvertArtifactRepositoryRef(ref *wfv1.ArtifactRepositoryRef) (converted *wfv1.ArtifactRepositoryRef, problem string) {
+func ArtifactRepositoryRef(ref *wfv1.ArtifactRepositoryRef) (converted *wfv1.ArtifactRepositoryRef, problem string) {
 	switch {
 	case ref == nil, ref.Name != "", ref.ConfigMap == "" && ref.Key == "":
 		return ref, ""

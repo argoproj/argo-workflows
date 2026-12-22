@@ -175,7 +175,7 @@ func TestRepositoryNames(t *testing.T) {
 	require.ErrorContains(t, names.Add(repo("argo", "default")), `WorkflowArtifactRepository "default" in namespace "argo"`)
 }
 
-func TestConvertArtifactRepositoryRef(t *testing.T) {
+func TestArtifactRepositoryRef(t *testing.T) {
 	for name, tt := range map[string]struct {
 		in, want *wfv1.ArtifactRepositoryRef
 		problem  string
@@ -191,7 +191,7 @@ func TestConvertArtifactRepositoryRef(t *testing.T) {
 		"KeyNotAResourceName":        {&wfv1.ArtifactRepositoryRef{Key: "My_Key"}, &wfv1.ArtifactRepositoryRef{Key: "My_Key"}, `"My_Key" is not a valid resource name`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, problem := ConvertArtifactRepositoryRef(tt.in)
+			got, problem := ArtifactRepositoryRef(tt.in)
 			assert.Equal(t, tt.want, got)
 			if tt.problem == "" {
 				assert.Empty(t, problem)
