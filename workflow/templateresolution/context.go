@@ -291,7 +291,7 @@ func (tplCtx *TemplateContext) WithClusterWorkflowTemplate(ctx context.Context, 
 // addPodMetadata add podMetadata in workflow template level to template.
 // An actor template runs no pod, so it gets none.
 func (tplCtx *TemplateContext) addPodMetadata(podMetadata *wfv1.Metadata, tmpl *wfv1.Template) {
-	if podMetadata == nil || tmpl.Actor != nil {
+	if podMetadata == nil || tmpl.GetType() == wfv1.TemplateTypeActor {
 		return
 	}
 	if len(podMetadata.Annotations) > 0 {

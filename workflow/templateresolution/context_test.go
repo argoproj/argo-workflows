@@ -341,6 +341,9 @@ spec:
     actor: {command: ["true"]}
   - name: pod
     container: {image: alpine}
+  - name: both # invalid, but if it is stored anyway it runs as a pod
+    container: {image: alpine}
+    actor: {command: ["true"]}
 `)
 	_, err := wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault).Create(ctx, wftmpl, metav1.CreateOptions{})
 	require.NoError(t, err)
@@ -352,7 +355,7 @@ spec:
 		logging.RequireLoggerFromContext(ctx),
 	)
 	podMetadata := wfv1.Metadata{Labels: map[string]string{"a": "b"}, Annotations: map[string]string{"c": "d"}}
-	for name, want := range map[string]wfv1.Metadata{"actor": {}, "pod": podMetadata} {
+	for name, want := range map[string]wfv1.Metadata{"actor": {}, "pod": podMetadata, "both": podMetadata} {
 		byName, err := tplCtx.GetTemplateByName(ctx, name)
 		require.NoError(t, err)
 		assert.Equal(t, want, byName.Metadata, name)
