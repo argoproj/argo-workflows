@@ -132,7 +132,9 @@ func ValidateUserOverrides(userSpec *wfv1.WorkflowSpec) error {
 // ValidateUserParameterOverrides checks, for templateReferencing Strict/Secure, each
 // argument parameter of mergedSpec, the result of JoinWorkflowSpec with the user's spec.
 // A parameter that reads a ConfigMap must read the ConfigMap name and key the
-// WorkflowTemplate and workflow defaults gave it. Otherwise the user could have the
+// baseline gives it. wftSpec is the baseline: on the first merge the WorkflowTemplate spec,
+// and on a later merge, such as after a suspend or shutdown change, the stored workflow spec
+// that setStoredWfSpec passes in its place. wfDefaultSpec is layered under it. Otherwise the user could have the
 // controller read any parameter ConfigMap in the namespace into their workflow.
 func ValidateUserParameterOverrides(mergedSpec, wftSpec, wfDefaultSpec *wfv1.WorkflowSpec) error {
 	if mergedSpec == nil || len(mergedSpec.Arguments.Parameters) == 0 {
