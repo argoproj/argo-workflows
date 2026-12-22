@@ -21,8 +21,14 @@ import (
 	waitutil "github.com/argoproj/argo-workflows/v4/util/wait"
 )
 
-// DefaultName is the name of the WorkflowArtifactRepository used when a workflow has no artifactRepositoryRef.
-const DefaultName = "default"
+const (
+	// DefaultName is the name of the WorkflowArtifactRepository used when a workflow has no artifactRepositoryRef.
+	DefaultName = "default"
+	// ConfigMapName is the name of the deprecated artifact repository config map read when a ref has no configMap.
+	ConfigMapName = "artifact-repositories"
+	// DefaultKeyAnnotation names the key of a deprecated artifact repository config map that is used when a ref has no key.
+	DefaultKeyAnnotation = "workflows.argoproj.io/default-artifact-repository"
+)
 
 type Interface interface {
 	// Resolve Figures out the correct repository to for a workflow.
@@ -45,15 +51,10 @@ type artifactRepositories struct {
 func (s *artifactRepositories) Resolve(ctx context.Context, ref *wfv1.ArtifactRepositoryRef, workflowNamespace string) (*wfv1.ArtifactRepositoryRefStatus, error) {
 	var refs []*wfv1.ArtifactRepositoryRefStatus
 	switch {
-	case ref != nil && ref.Name != "":
-		refs = []*wfv1.ArtifactRepositoryRefStatus{
-			{Namespace: workflowNamespace, ArtifactRepositoryRef: wfv1.ArtifactRepositoryRef{Name: ref.Name}},
-			{Namespace: s.namespace, ArtifactRepositoryRef: wfv1.ArtifactRepositoryRef{Name: ref.Name}},
-		}
 	case ref != nil:
 		refs = []*wfv1.ArtifactRepositoryRefStatus{
-			{Namespace: workflowNamespace, ArtifactRepositoryRef: wfv1.ArtifactRepositoryRef{ConfigMap: ref.ConfigMap, Key: ref.Key}},
-			{Namespace: s.namespace, ArtifactRepositoryRef: wfv1.ArtifactRepositoryRef{ConfigMap: ref.ConfigMap, Key: ref.Key}},
+			{Namespace: workflowNamespace, ArtifactRepositoryRef: *ref},
+			{Namespace: s.namespace, ArtifactRepositoryRef: *ref},
 		}
 	default:
 		refs = []*wfv1.ArtifactRepositoryRefStatus{
@@ -66,11 +67,16 @@ func (s *artifactRepositories) Resolve(ctx context.Context, ref *wfv1.ArtifactRe
 	logger := logging.RequireLoggerFromContext(ctx)
 	for _, r := range refs {
 		resolvedRef, err := s.get(ctx, r)
-		// Forbidden: the controller or server may not yet have RBAC for WorkflowArtifactRepositories.
-		if err != nil && (apierr.IsNotFound(err) || (r.Name != "" && apierr.IsForbidden(err)) || strings.Contains(err.Error(), "config map missing key")) {
+		switch {
+		case err == nil:
+		case apierr.IsNotFound(err) || strings.Contains(err.Error(), "config map missing key"):
 			continue
-		}
-		if err != nil {
+		case apierr.IsForbidden(err) && ref == nil && r.Name != "":
+			// The controller or server may not yet have RBAC for WorkflowArtifactRepositories.
+			// A named ref has nothing to fall back to, so only the default lookup skips Forbidden.
+			logger.WithField("artifactRepositoryRef", r).WithError(err).Warn(ctx, "not allowed to get the WorkflowArtifactRepository, skipping it")
+			continue
+		default:
 			return nil, fmt.Errorf(`error getting artifact repository ref "%v": %w`, r, err)
 		}
 		logger.WithField("artifactRepositoryRef", r).Info(ctx, "resolved artifact repository")
@@ -128,7 +134,7 @@ func (s *artifactRepositories) get(ctx context.Context, ref *wfv1.ArtifactReposi
 	}
 	var cm *v1.ConfigMap
 	namespace := ref.Namespace
-	configMap := ref.GetConfigMapOr("artifact-repositories")
+	configMap := ref.GetConfigMapOr(ConfigMapName)
 	err := waitutil.Backoff(retry.DefaultRetry(ctx), func() (bool, error) {
 		var err error
 		cm, err = s.kubernetesInterface.CoreV1().ConfigMaps(namespace).Get(ctx, configMap, metav1.GetOptions{})
@@ -137,7 +143,7 @@ func (s *artifactRepositories) get(ctx context.Context, ref *wfv1.ArtifactReposi
 	if err != nil {
 		return nil, err
 	}
-	key := ref.GetKeyOr(cm.Annotations["workflows.argoproj.io/default-artifact-repository"])
+	key := ref.GetKeyOr(cm.Annotations[DefaultKeyAnnotation])
 	value, ok := cm.Data[key]
 	if !ok {
 		return nil, fmt.Errorf(`config map missing key "%s" for artifact repository ref "%v"`, key, ref)
