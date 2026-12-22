@@ -94,7 +94,7 @@ type SubstrateConfig struct {
 
 	// Egress lets every actor reach these hosts over HTTPS on port 443, besides argo-agent and the artifact repository's S3 store.
 	// An actor step's artifacts may be in an S3 store other than the artifact repository's only if its host is listed here.
-	// The egress gateway intercepts the TLS connection, so actors trust its certificate authority: the gateway's and the public trust bundles are mounted into every actor.
+	// The egress gateway intercepts the TLS connection, so when any rule is set, the gateway's and the public trust bundles are mounted into every actor and SSL_CERT_FILE points at them.
 	// An actor's egress is fixed when it first runs.
 	Egress []SubstrateEgressRule `json:"egress,omitempty"`
 }
