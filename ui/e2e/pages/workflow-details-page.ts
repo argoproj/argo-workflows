@@ -93,8 +93,12 @@ export class WorkflowDetailsPage {
         await expect(this.nodeInfo).toBeVisible();
     }
 
+    async openContainersTab(): Promise<void> {
+        await this.nodeInfo.getByText('CONTAINERS', {exact: true}).click();
+    }
+
     /**
-     * The value cell for `title` in the node-info summary grid. AttributeRows
+     * The value cell for `title` in the active node-info tab. AttributeRows
      * renders each pair as two sibling `<div>`s with nothing to tell them apart,
      * so the value is addressed as the label's next sibling. Only the selected
      * tab's content is mounted, so titles shared with other tabs stay unambiguous.

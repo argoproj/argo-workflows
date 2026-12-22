@@ -16,4 +16,9 @@ test('renders every DAG node and opens the node-info panel', async ({api, workfl
     await workflowDetailsPage.openNode('process-a');
     await expect(workflowDetailsPage.nodeAttribute('NAME')).toContainText(`${name}.process-a`);
     await expect(workflowDetailsPage.nodeAttribute('PHASE')).toContainText('Succeeded');
+
+    await workflowDetailsPage.openContainersTab();
+    await expect(workflowDetailsPage.nodeAttribute('ENV')).toContainText('MODE=test');
+    await expect(workflowDetailsPage.nodeAttribute('ENV FROM')).toContainText('ConfigMap/e2e-settings (prefix APP_)');
+    await expect(workflowDetailsPage.nodeAttribute('ENV FROM')).toContainText('Secret/e2e-credentials');
 });
