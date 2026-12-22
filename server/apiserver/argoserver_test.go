@@ -12,11 +12,31 @@ import (
 	"net/http"
 
 	"github.com/argoproj/argo-workflows/v4/config"
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	wffake "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
 	"github.com/argoproj/argo-workflows/v4/server/types"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
+
+func TestArtifactRepositoriesUseServerNamespace(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	repo := &wfv1.WorkflowArtifactRepository{
+		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "argo"},
+		Spec:       wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{KeyFormat: "server"}},
+	}
+	as := &argoServer{
+		namespace:        "argo",
+		managedNamespace: "managed",
+		clients:          &types.Clients{Kubernetes: fake.NewClientset(), Workflow: wffake.NewSimpleClientset(repo)},
+	}
+	ref, err := as.newArtifactRepositories(&wfv1.ArtifactRepository{}).Resolve(ctx, nil, "workflows")
+	require.NoError(t, err)
+	assert.Equal(t, "argo", ref.Namespace)
+	assert.Equal(t, "default", ref.Name)
+	assert.Equal(t, "server", ref.ArtifactRepository.S3.KeyFormat)
+}
 
 func TestNewArgoServerIgnoresLogoutRedirectOutsideSSO(t *testing.T) {
 	for _, tt := range []struct {
