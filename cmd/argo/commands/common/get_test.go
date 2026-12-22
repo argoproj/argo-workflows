@@ -3,6 +3,7 @@ package common
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"testing"
 	"text/tabwriter"
 	"time"
@@ -212,6 +213,33 @@ func TestConvertToRenderTrees_ExpandedItemsUnderStepGroup(t *testing.T) {
 	require.Len(t, sg1.children, 2, "the TaskGroup's items print under their StepGroup, in order")
 	assert.Equal(t, "itemA", sg1.children[0].getID())
 	assert.Equal(t, "itemB", sg1.children[1].getID())
+}
+
+func TestPrintWorkflowHelper_ContainerSet(t *testing.T) {
+	// Only the first container is a direct child of the pod. The last
+	// container depends on both branches and should appear just once.
+	wf := &wfv1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "graph"},
+		Status: wfv1.WorkflowStatus{
+			Nodes: wfv1.Nodes{
+				"graph": {ID: "graph", Name: "graph", DisplayName: "graph", Type: wfv1.NodeTypePod, Phase: wfv1.NodeRunning, Children: []string{"a"}},
+				"a":     {ID: "a", Name: "graph.a", DisplayName: "a", Type: wfv1.NodeTypeContainer, BoundaryID: "graph", Phase: wfv1.NodeSucceeded, Children: []string{"b", "c"}},
+				"b":     {ID: "b", Name: "graph.b", DisplayName: "b", Type: wfv1.NodeTypeContainer, BoundaryID: "graph", Phase: wfv1.NodeRunning, Children: []string{"d"}},
+				"c":     {ID: "c", Name: "graph.c", DisplayName: "c", Type: wfv1.NodeTypeContainer, BoundaryID: "graph", Phase: wfv1.NodeRunning, Children: []string{"d"}},
+				"d":     {ID: "d", Name: "graph.d", DisplayName: "d", Type: wfv1.NodeTypeContainer, BoundaryID: "graph", Phase: wfv1.NodePending},
+			},
+		},
+	}
+
+	output := PrintWorkflowHelper(wf, GetFlags{})
+	for _, id := range []string{"a", "b", "c", "d"} {
+		row := JobStatusIconMap[wf.Status.Nodes[id].Phase] + " " + id
+		assert.Equal(t, 1, strings.Count(output, row), "container %s in output:\n%s", id, output)
+	}
+
+	filtered := PrintWorkflowHelper(wf, GetFlags{NodeFieldSelectorString: "phase=Pending"})
+	assert.Contains(t, filtered, JobStatusIconMap[wfv1.NodePending]+" d")
+	assert.NotContains(t, filtered, JobStatusIconMap[wfv1.NodeSucceeded]+" a")
 }
 
 func TestStatusToNodeFieldSelector(t *testing.T) {
