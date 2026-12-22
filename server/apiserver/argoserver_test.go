@@ -23,7 +23,7 @@ import (
 func TestArtifactRepositoriesUseServerNamespace(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	repo := &wfv1.WorkflowArtifactRepository{
-		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "argo"},
+		ObjectMeta: metav1.ObjectMeta{Name: "install-default", Namespace: "argo"},
 		Spec:       wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{KeyFormat: "server"}},
 	}
 	as := &argoServer{
@@ -31,10 +31,10 @@ func TestArtifactRepositoriesUseServerNamespace(t *testing.T) {
 		managedNamespace: "managed",
 		clients:          &types.Clients{Kubernetes: fake.NewClientset(), Workflow: wffake.NewSimpleClientset(repo)},
 	}
-	ref, err := as.newArtifactRepositories(&wfv1.ArtifactRepository{}).Resolve(ctx, nil, "workflows")
+	ref, err := as.newArtifactRepositories("install-default", &wfv1.ArtifactRepository{}).Resolve(ctx, nil, "workflows")
 	require.NoError(t, err)
 	assert.Equal(t, "argo", ref.Namespace)
-	assert.Equal(t, "default", ref.Name)
+	assert.Equal(t, "install-default", ref.Name)
 	assert.Equal(t, "server", ref.ArtifactRepository.S3.KeyFormat)
 }
 

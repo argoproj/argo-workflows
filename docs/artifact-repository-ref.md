@@ -51,8 +51,19 @@ A workflow without `artifactRepositoryRef` uses the first of these that exists:
 
 1. A WorkflowArtifactRepository named `default` in the workflow's namespace.
 1. The deprecated `artifact-repositories` config map in the workflow's namespace, if its `workflows.argoproj.io/default-artifact-repository` annotation names one of its keys.
-1. A WorkflowArtifactRepository named `default` in the controller's namespace.
+1. The WorkflowArtifactRepository in the controller's namespace that `artifactRepositoryRef.name` in the `workflow-controller-configmap` names, if you set one.
 1. The deprecated `artifactRepository` in the `workflow-controller-configmap`.
+
+A WorkflowArtifactRepository named `default` only applies to the namespace it is in, including the controller's namespace.
+To make a repository the default for every namespace that has no default of its own, create it in the controller's namespace and name it in the `workflow-controller-configmap`:
+
+```yaml
+data:
+  artifactRepositoryRef: |
+    name: my-install-default
+```
+
+Controllers that share a namespace each have their own `workflow-controller-configmap`, so each can name a different repository and they don't collide.
 
 The controller stores the resolved repository in the workflow's `status.artifactRepositoryRef`, so changing or deleting a WorkflowArtifactRepository doesn't affect workflows that have already started.
 

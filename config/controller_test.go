@@ -30,6 +30,18 @@ func Test_parseConfigMap(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEmpty(t, c.ArtifactRepository)
 	})
+	t.Run("ArtifactRepositoryRef", func(t *testing.T) {
+		for name, data := range map[string]map[string]string{
+			"Key":    {"artifactRepositoryRef": "name: my-repo\n"},
+			"Config": {"config": "artifactRepositoryRef:\n  name: my-repo\n"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				c := &Config{}
+				require.NoError(t, parseConfigMap(&apiv1.ConfigMap{Data: data}, c))
+				assert.Equal(t, "my-repo", c.ArtifactRepositoryRef.Name)
+			})
+		}
+	})
 	t.Run("Garbage", func(t *testing.T) {
 		c := &Config{}
 		err := parseConfigMap(&apiv1.ConfigMap{Data: map[string]string{"garbage": "garbage"}}, c)

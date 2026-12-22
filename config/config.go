@@ -43,8 +43,12 @@ type Config struct {
 	KubeConfig *KubeConfig `json:"kubeConfig,omitempty"`
 
 	// ArtifactRepository contains the default location of an artifact repository for container artifacts.
-	// This is deprecated in v4.2, use a WorkflowArtifactRepository named `default` in the controller's namespace.
+	// This is deprecated in v4.2, use artifactRepositoryRef with a WorkflowArtifactRepository in the controller's namespace.
 	ArtifactRepository wfv1.ArtifactRepository `json:"artifactRepository,omitzero"`
+
+	// ArtifactRepositoryRef names the WorkflowArtifactRepository in the controller's namespace that is the default for every namespace
+	// that has no default of its own. A WorkflowArtifactRepository named `default` only applies to its own namespace.
+	ArtifactRepositoryRef ArtifactRepositoryRef `json:"artifactRepositoryRef,omitzero"`
 
 	// Namespace is a label selector filter to limit the controller's watch to a specific namespace
 	Namespace string `json:"namespace,omitempty"`
@@ -427,6 +431,12 @@ func (c *Config) Sanitize(allowedProtocol []string) error {
 type PodSpecLogStrategy struct {
 	FailedPod bool `json:"failedPod,omitempty"`
 	AllPods   bool `json:"allPods,omitempty"`
+}
+
+// ArtifactRepositoryRef refers to a WorkflowArtifactRepository by name.
+type ArtifactRepositoryRef struct {
+	// Name is the name of the WorkflowArtifactRepository.
+	Name string `json:"name,omitempty"`
 }
 
 // KubeConfig is used for wait & init sidecar containers to communicate with a k8s apiserver by an out-of-cluster method;

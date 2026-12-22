@@ -37,14 +37,17 @@ type Interface interface {
 	Get(ctx context.Context, ref *wfv1.ArtifactRepositoryRefStatus) (*wfv1.ArtifactRepository, error)
 }
 
-func New(kubernetesInterface kubernetes.Interface, wfClientset versioned.Interface, namespace string, defaultArtifactRepository *wfv1.ArtifactRepository) Interface {
-	return &artifactRepositories{kubernetesInterface, wfClientset, namespace, defaultArtifactRepository}
+// New returns an Interface. defaultName is the name of the WorkflowArtifactRepository in namespace that is the default for every
+// namespace (artifactRepositoryRef.name in the controller config), or empty if there is none.
+func New(kubernetesInterface kubernetes.Interface, wfClientset versioned.Interface, namespace, defaultName string, defaultArtifactRepository *wfv1.ArtifactRepository) Interface {
+	return &artifactRepositories{kubernetesInterface, wfClientset, namespace, defaultName, defaultArtifactRepository}
 }
 
 type artifactRepositories struct {
 	kubernetesInterface       kubernetes.Interface
 	wfClientset               versioned.Interface
 	namespace                 string
+	defaultName               string
 	defaultArtifactRepository *wfv1.ArtifactRepository
 }
 
@@ -60,9 +63,11 @@ func (s *artifactRepositories) Resolve(ctx context.Context, ref *wfv1.ArtifactRe
 		refs = []*wfv1.ArtifactRepositoryRefStatus{
 			{Namespace: workflowNamespace, ArtifactRepositoryRef: wfv1.ArtifactRepositoryRef{Name: DefaultName}},
 			{Namespace: workflowNamespace},
-			{Namespace: s.namespace, ArtifactRepositoryRef: wfv1.ArtifactRepositoryRef{Name: DefaultName}},
-			{Default: true},
 		}
+		if s.defaultName != "" {
+			refs = append(refs, &wfv1.ArtifactRepositoryRefStatus{Namespace: s.namespace, ArtifactRepositoryRef: wfv1.ArtifactRepositoryRef{Name: s.defaultName}})
+		}
+		refs = append(refs, &wfv1.ArtifactRepositoryRefStatus{Default: true})
 	}
 	logger := logging.RequireLoggerFromContext(ctx)
 	for _, r := range refs {
@@ -82,7 +87,7 @@ func (s *artifactRepositories) Resolve(ctx context.Context, ref *wfv1.ArtifactRe
 		logger.WithField("artifactRepositoryRef", r).Info(ctx, "resolved artifact repository")
 		switch {
 		case resolvedRef.Default && resolvedRef.ArtifactRepository.Get() != nil:
-			logger.Warn(ctx, "artifactRepository in the workflow-controller-configmap is deprecated, use a WorkflowArtifactRepository named default instead")
+			logger.Warn(ctx, "artifactRepository in the workflow-controller-configmap is deprecated, use a WorkflowArtifactRepository named by artifactRepositoryRef instead")
 			deprecation.Record(ctx, deprecation.ControllerConfigArtifactRepository)
 		case !resolvedRef.Default && resolvedRef.Name == "":
 			logger.WithField("artifactRepositoryRef", r).Warn(ctx, "artifact repository config maps are deprecated, use a WorkflowArtifactRepository instead")

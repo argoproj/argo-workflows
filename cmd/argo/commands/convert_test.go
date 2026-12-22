@@ -66,7 +66,8 @@ func TestConvertConfigMap(t *testing.T) {
 	assert.Contains(t, out, "kind: ConfigMap")
 	assert.NotContains(t, out, "artifactRepository:")
 	assert.Contains(t, out, "kind: WorkflowArtifactRepository")
-	assert.Contains(t, out, "name: default")
+	assert.Contains(t, out, "name: workflow-controller-configmap")
+	assert.Contains(t, out, "artifactRepositoryRef:")
 	assert.Contains(t, out, "bucket: my-bucket")
 }
 
@@ -123,7 +124,8 @@ items:
 	assert.NotContains(t, out, "key: my-key")
 }
 
-func TestConvertDefaultClash(t *testing.T) {
-	_, err := runConvertOn(t, convertControllerConfigMap+"---\n"+convertRepositoriesConfigMap)
-	require.ErrorContains(t, err, `WorkflowArtifactRepository "default" in namespace "argo"`)
+func TestConvertControllerRepositoryNameClash(t *testing.T) {
+	repositories := strings.Replace(convertRepositoriesConfigMap, "v2:", "workflow-controller-configmap:", 1)
+	_, err := runConvertOn(t, convertControllerConfigMap+"---\n"+repositories)
+	require.ErrorContains(t, err, `WorkflowArtifactRepository "workflow-controller-configmap" in namespace "argo"`)
 }

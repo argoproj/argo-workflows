@@ -698,7 +698,9 @@ You can also use a [Shared Access Signature (SAS)](https://learn.microsoft.com/e
 
 In order for Argo to use your artifact repository, you can configure it as the default repository.
 Create a WorkflowArtifactRepository named `default` with the correct endpoint and access/secret keys for your repository.
-Create it in the controller's namespace to make it the default for every namespace that has no default of its own, or in a workflow's namespace to make it the default for that namespace.
+Create it in a workflow's namespace to make it the default for that namespace.
+A repository named `default` in the controller's namespace is only the default for the controller's own namespace.
+To make a repository the default for every namespace that has no default of its own, create it in the controller's namespace with any name and set `artifactRepositoryRef.name` to that name in the `workflow-controller-configmap`.
 See [the lookup order](artifact-repository-ref.md#default-artifact-repository).
 The `artifactRepository` in the `workflow-controller-configmap` is [deprecated](deprecations.md#controller-configmap-artifactrepository).
 

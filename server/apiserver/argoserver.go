@@ -353,7 +353,7 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 		cwftmplInformer = clusterworkflowtemplate.NewNullClusterWorkflowTemplate()
 	}
 	eventRecorderManager := events.NewEventRecorderManager(as.clients.Kubernetes)
-	artifactRepositories := as.newArtifactRepositories(&config.ArtifactRepository)
+	artifactRepositories := as.newArtifactRepositories(config.ArtifactRepositoryRef.Name, &config.ArtifactRepository)
 	artifactServer := artifacts.NewArtifactServer(as.gatekeeper, hydrator.New(offloadRepo), wfArchive, instanceIDService, artifactRepositories, log)
 	eventServer := event.NewController(ctx, instanceIDService, eventRecorderManager, as.eventQueueSize, as.eventWorkerCount, as.eventAsyncDispatch, as.excludedHeaders)
 	// The server has no ConfigMap informer, so namespace defaults are listed by label per
@@ -513,8 +513,8 @@ func shutdownHTTPServer(ctx context.Context, srv *http.Server, timeout time.Dura
 
 // newArtifactRepositories looks for artifact repositories in the namespace the server runs in,
 // not the managed namespace, which is where the controller looks too.
-func (as *argoServer) newArtifactRepositories(defaultRepository *v1alpha1.ArtifactRepository) artifactrepositories.Interface {
-	return artifactrepositories.New(as.clients.Kubernetes, as.clients.Workflow, as.namespace, defaultRepository)
+func (as *argoServer) newArtifactRepositories(defaultName string, defaultRepository *v1alpha1.ArtifactRepository) artifactrepositories.Interface {
+	return artifactrepositories.New(as.clients.Kubernetes, as.clients.Workflow, as.namespace, defaultName, defaultRepository)
 }
 
 func (as *argoServer) newGRPCServer(ctx context.Context, instanceIDService instanceid.Service, workflowServer workflowpkg.WorkflowServiceServer, wftmplStore types.WorkflowTemplateStore, cwftmplStore types.ClusterWorkflowTemplateStore, wfArchiveServer workflowarchivepkg.ArchivedWorkflowServiceServer, syncServer syncpkg.SyncServiceServer, eventServer *event.Controller, links []*v1alpha1.Link, columns []*v1alpha1.Column, navColor string, wfDefaults namespacedefaults.Func, controllerDefaults *v1alpha1.Workflow) *grpc.Server {

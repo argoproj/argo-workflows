@@ -32,7 +32,7 @@ func (n RepositoryNames) Add(repo *wfv1.WorkflowArtifactRepository) error {
 
 // ArtifactRepositoryConfigMap moves deprecated artifact repositories out of a config map into WorkflowArtifactRepositories.
 // The artifactRepository key of a controller config map, or the artifactRepository field of its config key,
-// becomes a WorkflowArtifactRepository named default.
+// becomes a WorkflowArtifactRepository named after the config map, which artifactRepositoryRef.name in the config then refers to.
 // An artifact repository config map becomes one WorkflowArtifactRepository per key,
 // and its default key is also written as one named default.
 // Any other config map is returned unchanged.
@@ -40,6 +40,7 @@ func ArtifactRepositoryConfigMap(cm *corev1.ConfigMap) ([]any, error) {
 	if data, ok := cm.Data["artifactRepository"]; ok {
 		out := cm.DeepCopy()
 		delete(out.Data, "artifactRepository")
+		out.Data["artifactRepositoryRef"] = "name: " + cm.Name + "\n"
 		return controllerConfigMap(cm, out, data)
 	}
 	if config, ok := cm.Data["config"]; ok {
@@ -53,16 +54,13 @@ func ArtifactRepositoryConfigMap(cm *corev1.ConfigMap) ([]any, error) {
 				return nil, err
 			}
 			delete(fields, "artifactRepository")
+			fields["artifactRepositoryRef"] = map[string]any{"name": cm.Name}
 			out := cm.DeepCopy()
-			if len(fields) == 0 {
-				delete(out.Data, "config")
-			} else {
-				rest, err := yaml.Marshal(fields)
-				if err != nil {
-					return nil, err
-				}
-				out.Data["config"] = string(rest)
+			rest, err := yaml.Marshal(fields)
+			if err != nil {
+				return nil, err
 			}
+			out.Data["config"] = string(rest)
 			return controllerConfigMap(cm, out, string(data))
 		}
 	}
@@ -94,7 +92,7 @@ func ArtifactRepositoryConfigMap(cm *corev1.ConfigMap) ([]any, error) {
 }
 
 func controllerConfigMap(cm, without *corev1.ConfigMap, data string) ([]any, error) {
-	repo, err := newWorkflowArtifactRepository(cm.Namespace, artifactrepositories.DefaultName, data)
+	repo, err := newWorkflowArtifactRepository(cm.Namespace, cm.Name, data)
 	if err != nil {
 		return nil, err
 	}

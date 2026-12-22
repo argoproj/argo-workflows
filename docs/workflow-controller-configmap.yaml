@@ -110,9 +110,15 @@ data:
   #  - name: another-plugin
   #    image: docker.io/myorg/another-plugin:v2.1.0
 
+  # artifactRepositoryRef names the WorkflowArtifactRepository in the controller's namespace that is the
+  # default for every namespace that has no default of its own.
+  # A WorkflowArtifactRepository named default only applies to its own namespace.
+  artifactRepositoryRef: |
+    name: my-default-repository
+
   # artifactRepository defines the default location to be used as the artifact repository for
   # container artifacts.
-  # This is deprecated in v4.2, use a WorkflowArtifactRepository named default in the controller's namespace.
+  # This is deprecated in v4.2, use artifactRepositoryRef with a WorkflowArtifactRepository in the controller's namespace.
   artifactRepository: |
     # archiveLogs will archive the main container logs as an artifact
     archiveLogs: true

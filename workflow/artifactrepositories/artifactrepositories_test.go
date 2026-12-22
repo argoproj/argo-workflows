@@ -31,7 +31,7 @@ func TestArtifactRepositories(t *testing.T) {
 	}
 	k := kubefake.NewClientset()
 	wf := wffake.NewSimpleClientset()
-	i := New(k, wf, "my-ctrl-ns", defaultArtifactRepository)
+	i := New(k, wf, "my-ctrl-ns", "install-default", defaultArtifactRepository)
 	createRepo := func(t *testing.T, namespace, name, keyFormat string) {
 		t.Helper()
 		ctx := logging.TestContext(t.Context())
@@ -104,7 +104,7 @@ func TestArtifactRepositories(t *testing.T) {
 	})
 	t.Run("DefaultRepo.ConfigMapBeatsControllerNamespace", func(t *testing.T) {
 		ctx := logging.TestContext(t.Context())
-		createRepo(t, "my-ctrl-ns", "default", "ctrl-ns")
+		createRepo(t, "my-ctrl-ns", "install-default", "ctrl-ns")
 		createConfigMap(t, "my-wf-ns")
 
 		ref, err := i.Resolve(ctx, nil, "my-wf-ns")
@@ -114,13 +114,48 @@ func TestArtifactRepositories(t *testing.T) {
 	})
 	t.Run("DefaultRepo.ControllerNamespaceBeatsControllerConfig", func(t *testing.T) {
 		ctx := logging.TestContext(t.Context())
-		createRepo(t, "my-ctrl-ns", "default", "ctrl-ns")
+		createRepo(t, "my-ctrl-ns", "install-default", "ctrl-ns")
 
 		ref, err := i.Resolve(ctx, nil, "my-wf-ns")
 		require.NoError(t, err)
 		assert.Equal(t, "my-ctrl-ns", ref.Namespace)
 		assert.False(t, ref.Default)
 		assert.Equal(t, "ctrl-ns", ref.ArtifactRepository.S3.KeyFormat)
+	})
+	t.Run("DefaultRepo.NamedDefaultInControllerNamespaceIsNotInstallWide", func(t *testing.T) {
+		ctx := logging.TestContext(t.Context())
+		createRepo(t, "my-ctrl-ns", "default", "ctrl-ns")
+
+		ref, err := i.Resolve(ctx, nil, "my-wf-ns")
+		require.NoError(t, err)
+		assert.True(t, ref.Default, "default in the controller namespace is not the default for other namespaces")
+		ref, err = i.Resolve(ctx, nil, "my-ctrl-ns")
+		require.NoError(t, err)
+		assert.Equal(t, "my-ctrl-ns", ref.Namespace)
+		assert.Equal(t, "ctrl-ns", ref.ArtifactRepository.S3.KeyFormat, "it is the default of its own namespace")
+	})
+	t.Run("DefaultRepo.NoConfigName", func(t *testing.T) {
+		ctx := logging.TestContext(t.Context())
+		createRepo(t, "my-ctrl-ns", "install-default", "ctrl-ns")
+		noName := New(k, wf, "my-ctrl-ns", "", defaultArtifactRepository)
+
+		ref, err := noName.Resolve(ctx, nil, "my-wf-ns")
+		require.NoError(t, err)
+		assert.True(t, ref.Default, "without artifactRepositoryRef.name nothing in the controller namespace is the install-wide default")
+	})
+	t.Run("DefaultRepo.TwoControllersInOneNamespace", func(t *testing.T) {
+		ctx := logging.TestContext(t.Context())
+		createRepo(t, "my-ctrl-ns", "ctrl-a", "a")
+		createRepo(t, "my-ctrl-ns", "ctrl-b", "b")
+		a := New(k, wf, "my-ctrl-ns", "ctrl-a", nil)
+		b := New(k, wf, "my-ctrl-ns", "ctrl-b", nil)
+
+		refA, err := a.Resolve(ctx, nil, "my-wf-ns")
+		require.NoError(t, err)
+		assert.Equal(t, "a", refA.ArtifactRepository.S3.KeyFormat)
+		refB, err := b.Resolve(ctx, nil, "my-wf-ns")
+		require.NoError(t, err)
+		assert.Equal(t, "b", refB.ArtifactRepository.S3.KeyFormat)
 	})
 	t.Run("Explicit.WorkflowNamespace", func(t *testing.T) {
 		ctx := logging.TestContext(t.Context())
@@ -234,7 +269,7 @@ s3:
 
 func TestGetNilRef(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	i := New(kubefake.NewClientset(), wffake.NewSimpleClientset(), "my-ctrl-ns", nil)
+	i := New(kubefake.NewClientset(), wffake.NewSimpleClientset(), "my-ctrl-ns", "install-default", nil)
 	ar, err := i.Get(ctx, nil)
 	require.Error(t, err)
 	assert.Nil(t, ar)
@@ -249,7 +284,7 @@ func TestArtifactRepositoriesForbidden(t *testing.T) {
 		ctx := logging.TestContext(t.Context())
 		wf := wffake.NewSimpleClientset()
 		wf.PrependReactor("get", "workflowartifactrepositories", forbidden)
-		i := New(kubefake.NewClientset(), wf, "my-ctrl-ns", defaultArtifactRepository)
+		i := New(kubefake.NewClientset(), wf, "my-ctrl-ns", "install-default", defaultArtifactRepository)
 
 		ref, err := i.Resolve(ctx, nil, "my-wf-ns")
 		require.NoError(t, err)
@@ -270,7 +305,7 @@ func TestArtifactRepositoriesForbidden(t *testing.T) {
 			}
 			return false, nil, nil
 		})
-		i := New(kubefake.NewClientset(), wf, "my-ctrl-ns", nil)
+		i := New(kubefake.NewClientset(), wf, "my-ctrl-ns", "install-default", nil)
 
 		_, err := i.Resolve(ctx, &wfv1.ArtifactRepositoryRef{Name: "my-repo"}, "my-wf-ns")
 		require.Error(t, err)
@@ -280,7 +315,7 @@ func TestArtifactRepositoriesForbidden(t *testing.T) {
 		ctx := logging.TestContext(t.Context())
 		wf := wffake.NewSimpleClientset()
 		wf.PrependReactor("get", "workflowartifactrepositories", forbidden)
-		i := New(kubefake.NewClientset(), wf, "my-ctrl-ns", defaultArtifactRepository)
+		i := New(kubefake.NewClientset(), wf, "my-ctrl-ns", "install-default", defaultArtifactRepository)
 
 		_, err := i.Resolve(ctx, &wfv1.ArtifactRepositoryRef{Name: "my-repo"}, "my-wf-ns")
 		require.Error(t, err)
@@ -298,7 +333,7 @@ func TestArtifactRepositoriesOtherErrorsStopResolution(t *testing.T) {
 				Spec:       wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{KeyFormat: "ctrl-ns"}},
 			},
 			&wfv1.WorkflowArtifactRepository{
-				ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "my-ctrl-ns"},
+				ObjectMeta: metav1.ObjectMeta{Name: "install-default", Namespace: "my-ctrl-ns"},
 				Spec:       wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{KeyFormat: "ctrl-ns"}},
 			},
 		)
@@ -308,7 +343,7 @@ func TestArtifactRepositoriesOtherErrorsStopResolution(t *testing.T) {
 			}
 			return false, nil, nil
 		})
-		return New(kubefake.NewClientset(), wf, "my-ctrl-ns", defaultArtifactRepository)
+		return New(kubefake.NewClientset(), wf, "my-ctrl-ns", "install-default", defaultArtifactRepository)
 	}
 	t.Run("Named", func(t *testing.T) {
 		ctx := logging.TestContext(t.Context())
@@ -331,7 +366,7 @@ func TestArtifactRepositoriesOtherErrorsStopResolution(t *testing.T) {
 		k.PrependReactor("get", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
 			return true, nil, boom
 		})
-		i := New(k, wffake.NewSimpleClientset(), "my-ctrl-ns", defaultArtifactRepository)
+		i := New(k, wffake.NewSimpleClientset(), "my-ctrl-ns", "install-default", defaultArtifactRepository)
 		_, err := i.Resolve(ctx, &wfv1.ArtifactRepositoryRef{Key: "my-key"}, "my-wf-ns")
 		require.ErrorIs(t, err, boom)
 	})
@@ -345,7 +380,7 @@ func TestArtifactRepositoriesDeprecations(t *testing.T) {
 	t.Run("ControllerConfig", func(t *testing.T) {
 		recorded = nil
 		ctx := logging.TestContext(t.Context())
-		i := New(kubefake.NewClientset(), wffake.NewSimpleClientset(), "my-ctrl-ns", defaultArtifactRepository)
+		i := New(kubefake.NewClientset(), wffake.NewSimpleClientset(), "my-ctrl-ns", "install-default", defaultArtifactRepository)
 		_, err := i.Resolve(ctx, nil, "my-wf-ns")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"controller configmap artifactRepository"}, recorded)
@@ -357,7 +392,7 @@ func TestArtifactRepositoriesDeprecations(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "artifact-repositories", Namespace: "my-wf-ns"},
 			Data:       map[string]string{"my-key": "s3:\n  keyFormat: bar\n"},
 		})
-		i := New(k, wffake.NewSimpleClientset(), "my-ctrl-ns", nil)
+		i := New(k, wffake.NewSimpleClientset(), "my-ctrl-ns", "install-default", nil)
 		_, err := i.Resolve(ctx, &wfv1.ArtifactRepositoryRef{Key: "my-key"}, "my-wf-ns")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"artifact repository configmap"}, recorded)
@@ -369,7 +404,7 @@ func TestArtifactRepositoriesDeprecations(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "my-wf-ns"},
 			Spec:       wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{KeyFormat: "wf-ns"}},
 		})
-		i := New(kubefake.NewClientset(), wf, "my-ctrl-ns", defaultArtifactRepository)
+		i := New(kubefake.NewClientset(), wf, "my-ctrl-ns", "install-default", defaultArtifactRepository)
 		_, err := i.Resolve(ctx, nil, "my-wf-ns")
 		require.NoError(t, err)
 		assert.Empty(t, recorded, "an artifactRepository hidden by a default WorkflowArtifactRepository is not counted")
