@@ -253,7 +253,7 @@ func (c *SubstrateConfig) validate() error {
 	if n, err := strconv.ParseUint(port, 10, 16); host == "" || err != nil || n == 0 {
 		return fmt.Errorf("actors.substrate.address must be host:port with a port from 1 to 65535, got %q", c.Address)
 	}
-	if u, err := url.Parse(c.Issuer.URL); err != nil || u.Scheme != "https" || u.Host == "" {
+	if u, err := url.Parse(c.Issuer.URL); err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return fmt.Errorf("actors.substrate.issuer.url must be an https URL, got %q", c.Issuer.URL)
 	}
 	if err := CheckImageDigest(c.ExecutorImage); err != nil {

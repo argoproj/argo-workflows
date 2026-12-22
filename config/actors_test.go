@@ -138,6 +138,7 @@ func TestActorsConfigValidate(t *testing.T) {
 		{"no token", func(c *ActorsConfig) { c.Substrate.TokenFile = "" }, "actors.substrate.tokenFile is required"},
 		{"no issuer", func(c *ActorsConfig) { c.Substrate.Issuer.URL = "" }, "actors.substrate.issuer.url is required"},
 		{"http issuer", func(c *ActorsConfig) { c.Substrate.Issuer.URL = "http://x" }, `actors.substrate.issuer.url must be an https URL, got "http://x"`},
+		{"issuer without hostname", func(c *ActorsConfig) { c.Substrate.Issuer.URL = "https://:443" }, `actors.substrate.issuer.url must be an https URL, got "https://:443"`},
 		{"no signer", func(c *ActorsConfig) { c.Substrate.Issuer.TrustBundle.SignerName = "" }, "actors.substrate.issuer.trustBundle.signerName is required"},
 		{"no executor", func(c *ActorsConfig) { c.Substrate.ExecutorImage = "" }, "actors.substrate.executorImage is required"},
 		{"executor by tag", func(c *ActorsConfig) { c.Substrate.ExecutorImage = "quay.io/argoproj/argoexec:v4.2.0" }, `actors.substrate.executorImage: image "quay.io/argoproj/argoexec:v4.2.0" must be pinned by digest`},
