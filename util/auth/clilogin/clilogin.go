@@ -37,9 +37,9 @@ const (
 	// TokenIssuer is the `iss` claim of the SSO tokens the Argo Server mints.
 	// The `GetUserInfo` response carries it only when the request used such a token.
 	TokenIssuer = "argo-server"
-	// CookiePrefix marks an OAuth state cookie that holds an encoded CLI login
+	// cookiePrefix marks an OAuth state cookie that holds an encoded CLI login
 	// request rather than a UI redirect path. It cannot start a valid redirect path.
-	CookiePrefix = "cli."
+	cookiePrefix = "cli."
 	// LoginTimeout is how long the Argo Server's login state cookie lives and how
 	// long the CLI waits for the browser login to finish.
 	LoginTimeout = 3 * time.Minute
@@ -55,7 +55,7 @@ const (
 // Query parameters the server adds to the loopback callback URL.
 const (
 	ResponseParamState = "state"
-	ResponseParamToken = "token"
+	responseParamToken = "token"
 )
 
 const (
@@ -113,17 +113,37 @@ func (r *Request) Validate() error {
 	if len(r.State) < minStateLength {
 		return fmt.Errorf("%s is shorter than %d characters", ParamState, minStateLength)
 	}
-	if err := ValidateRedirectURL(r.RedirectURL); err != nil {
+	if !isSafeState(r.State) {
+		return fmt.Errorf("%s contains invalid characters", ParamState)
+	}
+	if strings.ContainsFunc(r.Key, isControlRune) {
+		return fmt.Errorf("%s contains invalid characters", ParamKey)
+	}
+	if err := validateRedirectURL(r.RedirectURL); err != nil {
 		return err
 	}
 	_, err := r.publicKey()
 	return err
 }
 
-// ValidateRedirectURL accepts only plain-HTTP loopback IP addresses with an
+func isSafeState(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func isControlRune(r rune) bool {
+	return r < 0x20 || r == 0x7f
+}
+
+// validateRedirectURL accepts only plain-HTTP loopback IP addresses with an
 // explicit port, as described in RFC 8252 section 7.3. Host names, including
 // "localhost", are rejected because they can resolve elsewhere.
-func ValidateRedirectURL(raw string) error {
+func validateRedirectURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("invalid %s: %w", ParamRedirect, err)
@@ -163,8 +183,8 @@ func (r *Request) publicKey() (*ecdsa.PublicKey, error) {
 	return key, nil
 }
 
-// Encode serializes the request for storage in a cookie.
-func (r *Request) Encode() (string, error) {
+// EncodeCookie serializes the request with cookiePrefix for storage in the OAuth state cookie.
+func (r *Request) EncodeCookie() (string, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	// Disable HTML escaping so <, >, and & aren't expanded 6x and push the cookie past 4KB.
@@ -172,47 +192,32 @@ func (r *Request) Encode() (string, error) {
 	if err := enc.Encode(r); err != nil {
 		return "", err
 	}
-	return base64.RawURLEncoding.EncodeToString(bytes.TrimSuffix(buf.Bytes(), []byte("\n"))), nil
-}
-
-// EncodeCookie serializes the request with CookiePrefix for storage in the OAuth state cookie.
-func (r *Request) EncodeCookie() (string, error) {
-	encoded, err := r.Encode()
-	if err != nil {
-		return "", err
-	}
-	return CookiePrefix + encoded, nil
+	return cookiePrefix + base64.RawURLEncoding.EncodeToString(bytes.TrimSuffix(buf.Bytes(), []byte("\n"))), nil
 }
 
 // IsCookieValue reports whether an OAuth state cookie value carries a CLI login request.
 func IsCookieValue(value string) bool {
-	return strings.HasPrefix(value, CookiePrefix)
+	return strings.HasPrefix(value, cookiePrefix)
 }
 
 // DecodeCookie reverses EncodeCookie. It returns nil, false, nil when value is not a CLI login cookie.
 func DecodeCookie(value string) (*Request, bool, error) {
-	encoded, ok := strings.CutPrefix(value, CookiePrefix)
+	encoded, ok := strings.CutPrefix(value, cookiePrefix)
 	if !ok {
 		return nil, false, nil
 	}
-	r, err := DecodeRequest(encoded)
-	return r, true, err
-}
-
-// DecodeRequest reverses Encode and re-validates the request.
-func DecodeRequest(s string) (*Request, error) {
-	b, err := base64.RawURLEncoding.DecodeString(s)
+	b, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	r := &Request{}
 	if err := json.Unmarshal(b, r); err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	if err := r.Validate(); err != nil {
-		return nil, err
+		return nil, true, err
 	}
-	return r, nil
+	return r, true, nil
 }
 
 // Seal encrypts p to the request's key and returns the loopback URL to
@@ -244,7 +249,7 @@ func (r *Request) Seal(p Payload) (string, error) {
 	}
 	q := u.Query()
 	q.Set(ResponseParamState, r.State)
-	q.Set(ResponseParamToken, compact)
+	q.Set(responseParamToken, compact)
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }
@@ -283,7 +288,7 @@ func (s *Session) Open(q url.Values) (*Payload, error) {
 	if subtle.ConstantTimeCompare([]byte(q.Get(ResponseParamState)), []byte(s.state)) != 1 {
 		return nil, errors.New("state does not match this login")
 	}
-	obj, err := jose.ParseEncryptedCompact(q.Get(ResponseParamToken), []jose.KeyAlgorithm{keyAlgorithm}, []jose.ContentEncryption{contentEncryption})
+	obj, err := jose.ParseEncryptedCompact(q.Get(responseParamToken), []jose.KeyAlgorithm{keyAlgorithm}, []jose.ContentEncryption{contentEncryption})
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse token: %w", err)
 	}

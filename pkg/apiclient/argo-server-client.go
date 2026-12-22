@@ -79,7 +79,7 @@ func newClientConn(opts ArgoServerOpts) (*grpc.ClientConn, error) {
 	conn, err := grpc.NewClient(opts.URL,
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(MaxClientGRPCMessageSize)),
 		creds,
-		grpc.WithChainUnaryInterceptor(grpcutil.GetVersionHeaderClientUnaryInterceptor),
+		grpc.WithUnaryInterceptor(grpcutil.GetVersionHeaderClientUnaryInterceptor),
 	)
 	if err != nil {
 		return nil, err

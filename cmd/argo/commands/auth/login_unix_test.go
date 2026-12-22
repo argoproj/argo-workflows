@@ -66,21 +66,20 @@ func TestReadSecretTerminalLongLineWithoutEcho(t *testing.T) {
 	assert.Equal(t, "\r\n", stderr.String())
 
 	// Verify the PTY master received no echoed token bytes.
-	pollFds := []unix.PollFd{{Fd: int32(ptmx.Fd()), Events: unix.POLLIN}}
-	ready, pollErr := unix.Poll(pollFds, 20)
+	ready, pollErr := pollReadable(int32(ptmx.Fd()), 20)
 	require.NoError(t, pollErr)
-	assert.Zero(t, ready, "expected no echoed bytes on PTY master (revents=%#x)", pollFds[0].Revents)
+	assert.False(t, ready, "expected no echoed bytes on PTY master")
 }
 
 func TestReadSecretTerminalMultiLineSnippetDrainsTrailingLines(t *testing.T) {
 	ptmx, tty := ptyOpenFiles(t)
 	token := "Bearer v2:" + strings.Repeat("b", 1500)
-	snippet := "export ARGO_SERVER='localhost:8080'\r" +
+	firstPart := "export ARGO_SERVER='localhost:8080'\r" +
 		"export ARGO_HTTP1=true\r" +
 		"export ARGO_SECURE=false\r" +
 		"export ARGO_BASE_HREF=\r" +
-		"export ARGO_TOKEN='" + token + "'\r" +
-		"export ARGO_NAMESPACE=argo ;# or whatever your namespace is\r" +
+		"export ARGO_TOKEN='" + token + "'\r"
+	trailingPart := "export ARGO_NAMESPACE=argo ;# or whatever your namespace is\r" +
 		"export KUBECONFIG=/dev/null ;# recommended\r\r" +
 		"# check it works:\r" +
 		"argo list\r"
@@ -98,7 +97,13 @@ func TestReadSecretTerminalMultiLineSnippetDrainsTrailingLines(t *testing.T) {
 	}()
 
 	waitForRawMode(t, tty)
-	_, err := io.WriteString(ptmx, snippet)
+	_, err := io.WriteString(ptmx, firstPart)
+	require.NoError(t, err)
+
+	// Wait briefly so readSecretTerminal finishes reading firstPart and enters
+	// drainTerminalInput before the trailing lines arrive on the PTY.
+	time.Sleep(15 * time.Millisecond)
+	_, err = io.WriteString(ptmx, trailingPart)
 	require.NoError(t, err)
 
 	res := <-done
@@ -115,6 +120,31 @@ func TestReadSecretTerminalMultiLineSnippetDrainsTrailingLines(t *testing.T) {
 	n, err := tty.Read(buf)
 	require.NoError(t, err)
 	assert.Equal(t, "AFTER\n", string(buf[:n]))
+}
+
+func TestReadSecretTerminalPrefersArgoTokenLine(t *testing.T) {
+	ptmx, tty := ptyOpenFiles(t)
+	done := make(chan struct {
+		val string
+		err error
+	}, 1)
+	go func() {
+		val, err := readSecret(tty, io.Discard)
+		done <- struct {
+			val string
+			err error
+		}{val, err}
+	}()
+
+	waitForRawMode(t, tty)
+	_, err := io.WriteString(ptmx, "Copy these lines:\rexport ARGO_TOKEN='Bearer v2:preferred'\rargo list\r")
+	require.NoError(t, err)
+
+	res := <-done
+	require.NoError(t, err)
+	got, err := normalizeToken(res.val)
+	require.NoError(t, err)
+	assert.Equal(t, "Bearer v2:preferred", got)
 }
 
 func TestReadSecretTerminalBackspaceCtrlCAndCtrlD(t *testing.T) {

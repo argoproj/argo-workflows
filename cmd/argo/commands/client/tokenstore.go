@@ -87,6 +87,37 @@ func LoadToken(server string) (*StoredToken, error) {
 	return &t, nil
 }
 
+const (
+	tokenStoreLockTimeout       = 5 * time.Second
+	tokenStoreLockRetryInterval = 10 * time.Millisecond
+)
+
+func withTokenStoreLock(ctx context.Context, path string, fn func() error) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	lockPath := path + ".lock"
+	deadline := time.Now().Add(tokenStoreLockTimeout)
+	for {
+		lockFile, err := osspecific.Acquire(lockPath)
+		if err == nil {
+			err = fn()
+			_ = lockFile.Close()
+			return err
+		}
+		if errors.Is(err, fs.ErrPermission) || !time.Now().Before(deadline) {
+			return err
+		}
+		timer := time.NewTimer(tokenStoreLockRetryInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 // SaveToken saves the token for server, replacing any previous one. If an
 // existing store file is corrupt or unreadable, it warns and overwrites it so
 // `argo auth login` can repair the file.
@@ -95,13 +126,15 @@ func SaveToken(ctx context.Context, server string, t StoredToken) error {
 	if err != nil {
 		return err
 	}
-	tokens, err := readTokenStoreAt(path)
-	if err != nil {
-		logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "Replacing unreadable saved token store")
-		tokens = map[string]StoredToken{}
-	}
-	tokens[server] = t
-	return writeTokenStore(path, tokens)
+	return withTokenStoreLock(ctx, path, func() error {
+		tokens, err := readTokenStoreAt(path)
+		if err != nil {
+			logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "Replacing unreadable saved token store")
+			tokens = map[string]StoredToken{}
+		}
+		tokens[server] = t
+		return writeTokenStore(path, tokens)
+	})
 }
 
 // DeleteToken removes the saved token for server and reports whether there was
@@ -112,17 +145,22 @@ func DeleteToken(ctx context.Context, server string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	tokens, err := readTokenStoreAt(path)
-	if err != nil {
-		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
-			return false, err
+	var deleted bool
+	err = withTokenStoreLock(ctx, path, func() error {
+		tokens, readErr := readTokenStoreAt(path)
+		if readErr != nil {
+			if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+				return readErr
+			}
+			logging.RequireLoggerFromContext(ctx).WithError(readErr).Warn(ctx, "Removed unreadable saved token store")
+			return nil
 		}
-		logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "Removed unreadable saved token store")
-		return false, nil
-	}
-	if _, ok := tokens[server]; !ok {
-		return false, nil
-	}
-	delete(tokens, server)
-	return true, writeTokenStore(path, tokens)
+		if _, ok := tokens[server]; !ok {
+			return nil
+		}
+		delete(tokens, server)
+		deleted = true
+		return writeTokenStore(path, tokens)
+	})
+	return deleted, err
 }

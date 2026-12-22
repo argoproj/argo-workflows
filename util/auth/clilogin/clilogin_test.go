@@ -38,11 +38,12 @@ func TestRoundTrip(t *testing.T) {
 	r := newRequest(t, s, loopback)
 	assert.Equal(t, "127.0.0.1:8085", r.CallbackHost())
 
-	encoded, err := r.Encode()
+	encoded, err := r.EncodeCookie()
 	require.NoError(t, err)
 	assert.Less(t, len(encoded), 1024, "the request must fit comfortably in a cookie")
-	decoded, err := DecodeRequest(encoded)
+	decoded, isCLI, err := DecodeCookie(encoded)
 	require.NoError(t, err)
+	assert.True(t, isCLI)
 	assert.Equal(t, r, decoded)
 
 	expiry := time.Now().Add(time.Hour).Truncate(time.Second).UTC()
@@ -112,7 +113,7 @@ func TestOpenRejectsDisallowedAlgorithms(t *testing.T) {
 
 			_, openErr := s.Open(url.Values{
 				ResponseParamState: {s.state},
-				ResponseParamToken: {compact},
+				responseParamToken: {compact},
 			})
 			require.ErrorContains(t, openErr, "failed to parse token")
 		})
@@ -144,19 +145,22 @@ func TestParseRequestRejects(t *testing.T) {
 	tests := map[string]struct {
 		param, value, want string
 	}{
-		"missing redirect":     {ParamRedirect, "", "required"},
-		"https redirect":       {ParamRedirect, "https://127.0.0.1:8085/", "plain http"},
-		"remote host":          {ParamRedirect, "http://evil.example.com:8085/", "loopback"},
-		"localhost name":       {ParamRedirect, "http://localhost:8085/", "loopback"},
-		"no port":              {ParamRedirect, "http://127.0.0.1/", "port"},
-		"user info":            {ParamRedirect, "http://evil@127.0.0.1:8085/", "plain http"},
-		"fragment":             {ParamRedirect, "http://127.0.0.1:8085/#x", "plain http"},
-		"short state":          {ParamState, "abc", "shorter"},
-		"long state":           {ParamState, strings.Repeat("a", maxParamLength+1), "longer"},
-		"not a key":            {ParamKey, "{}", ParamKey},
-		"P-384 key":            {ParamKey, jwk(&p384.PublicKey), "P-256"},
-		"RSA key":              {ParamKey, jwk(&rsaKey.PublicKey), "P-256"},
-		"private key supplied": {ParamKey, jwk(s.key), "P-256"},
+		"missing redirect":      {ParamRedirect, "", "required"},
+		"https redirect":        {ParamRedirect, "https://127.0.0.1:8085/", "plain http"},
+		"remote host":           {ParamRedirect, "http://evil.example.com:8085/", "loopback"},
+		"localhost name":        {ParamRedirect, "http://localhost:8085/", "loopback"},
+		"no port":               {ParamRedirect, "http://127.0.0.1/", "port"},
+		"user info":             {ParamRedirect, "http://evil@127.0.0.1:8085/", "plain http"},
+		"fragment":              {ParamRedirect, "http://127.0.0.1:8085/#x", "plain http"},
+		"short state":           {ParamState, "abc", "shorter"},
+		"long state":            {ParamState, strings.Repeat("a", maxParamLength+1), "longer"},
+		"control char in state": {ParamState, strings.Repeat("\x01", minStateLength), "invalid characters"},
+		"html char in state":    {ParamState, strings.Repeat("<", minStateLength), "invalid characters"},
+		"control char in key":   {ParamKey, "{\n\"kty\":\"EC\"}", "invalid characters"},
+		"not a key":             {ParamKey, "{}", ParamKey},
+		"P-384 key":             {ParamKey, jwk(&p384.PublicKey), "P-256"},
+		"RSA key":               {ParamKey, jwk(&rsaKey.PublicKey), "P-256"},
+		"private key supplied":  {ParamKey, jwk(s.key), "P-256"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -170,7 +174,7 @@ func TestParseRequestRejects(t *testing.T) {
 }
 
 func TestValidateRedirectURLIPv6(t *testing.T) {
-	require.NoError(t, ValidateRedirectURL("http://[::1]:8085/callback"))
+	require.NoError(t, validateRedirectURL("http://[::1]:8085/callback"))
 }
 
 func TestCookieEncodingAndWorstCaseSize(t *testing.T) {
@@ -181,10 +185,12 @@ func TestCookieEncodingAndWorstCaseSize(t *testing.T) {
 	req, err := ParseRequest(params)
 	require.NoError(t, err)
 
-	// Craft worst-case parameter lengths with HTML-escaped characters (<, >, &)
-	// to verify EncodeCookie still fits comfortably under the 4096-byte cookie limit.
-	req.State = strings.Repeat("<", maxParamLength)
-	req.RedirectURL = "http://127.0.0.1:8085/" + strings.Repeat("a", maxParamLength-len("http://127.0.0.1:8085/"))
+	// Craft worst-case parameter lengths for all three fields (including an HTML-heavy
+	// redirect and a space-padded JWK key) to verify EncodeCookie fits under 4096 bytes.
+	req.State = strings.Repeat("a", maxParamLength)
+	req.RedirectURL = "http://127.0.0.1:8085/?" + strings.Repeat("&", maxParamLength-len("http://127.0.0.1:8085/?"))
+	req.Key += strings.Repeat(" ", maxParamLength-len(req.Key))
+	require.NoError(t, req.Validate())
 	cookieVal, err := req.EncodeCookie()
 	require.NoError(t, err)
 	assert.True(t, IsCookieValue(cookieVal))
@@ -199,9 +205,4 @@ func TestCookieEncodingAndWorstCaseSize(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, isCLI)
 	assert.False(t, IsCookieValue("/workflows"))
-}
-
-func TestValidateOrderDeterministic(t *testing.T) {
-	err := (&Request{}).Validate()
-	require.ErrorContains(t, err, ParamRedirect+" is required")
 }

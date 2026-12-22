@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,12 +37,14 @@ func useTempTokenStore(t *testing.T) string {
 	originalOpts := ArgoServerOpts
 	originalOverrides := overrides
 	originalExplicitPath := explicitPath
+	originalEnvKubeFlags := envKubeFlags
 	originalOffline := Offline
 	originalOfflineFiles := OfflineFiles
 	tokenStorePath = func() (string, error) { return path, nil }
 	ArgoServerOpts = apiclient.ArgoServerOpts{URL: "argo.example.com:443", Path: "/argo/", Secure: true}
 	overrides = clientcmd.ConfigOverrides{}
 	explicitPath = ""
+	envKubeFlags = map[string]string{}
 	Offline = false
 	OfflineFiles = nil
 	t.Cleanup(func() {
@@ -49,6 +52,7 @@ func useTempTokenStore(t *testing.T) string {
 		ArgoServerOpts = originalOpts
 		overrides = originalOverrides
 		explicitPath = originalExplicitPath
+		envKubeFlags = originalEnvKubeFlags
 		Offline = originalOffline
 		OfflineFiles = originalOfflineFiles
 	})
@@ -194,8 +198,17 @@ func TestGetAuthStringPrecedence(t *testing.T) {
 		assert.Equal(t, "Bearer v2:env-token", authString)
 	})
 
-	t.Run("explicit --token beats saved token and ARGO_TOKEN", func(t *testing.T) {
+	t.Run("ARGO_TOKEN beats explicit --token", func(t *testing.T) {
 		t.Setenv("ARGO_TOKEN", "Bearer v2:env-token")
+		overrides = clientcmd.ConfigOverrides{}
+		overrides.AuthInfo.Token = "explicit-flag"
+		authString, err := GetAuthString(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "Bearer v2:env-token", authString)
+	})
+
+	t.Run("explicit --token beats saved token", func(t *testing.T) {
+		unsetArgoToken(t)
 		overrides = clientcmd.ConfigOverrides{}
 		overrides.AuthInfo.Token = "explicit-flag"
 		authString, err := GetAuthString(ctx)
@@ -259,10 +272,14 @@ func TestGetAuthStringPrecedence(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, strings.HasPrefix(authString, "Basic "))
 
+		basicUserKC := filepath.Join(t.TempDir(), "basic-user-kubeconfig")
+		require.NoError(t, os.WriteFile(basicUserKC, []byte("apiVersion: v1\nkind: Config\nclusters:\n- name: test\n  cluster:\n    server: https://127.0.0.1:6443\nusers:\n- name: basic\n  user:\n    username: alice\ncontexts:\n- name: default\n  context:\n    cluster: test\n    user: basic\ncurrent-context: default\n"), 0o600))
+		t.Setenv("KUBECONFIG", basicUserKC)
 		overrides = clientcmd.ConfigOverrides{}
 		overrides.AuthInfo.Password = "secret"
-		_, err = GetAuthString(ctx)
-		require.Error(t, err)
+		authString, err = GetAuthString(ctx)
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(authString, "Basic "))
 	})
 
 	t.Run("ARGO_TOKEN beats explicit kubeconfig flags without double Bearer", func(t *testing.T) {
@@ -387,7 +404,7 @@ func TestNewAPIClientHintsOnRejectedSavedToken(t *testing.T) {
 		require.ErrorContains(t, err, "argo auth login")
 
 		// Non-gRPC 401 errors (such as argo cp) also receive the hint.
-		err = WithSavedTokenHint(errors.New("request failed 401 Unauthorized"))
+		err = WithSavedTokenHint(&HTTPStatusError{StatusCode: http.StatusUnauthorized, Status: "401 Unauthorized"})
 		require.ErrorContains(t, err, "argo auth login")
 
 		// Explicit --token should not claim a saved login token failed.
@@ -469,4 +486,36 @@ func TestNewHTTPClientSharesTLSAndProxyConfig(t *testing.T) {
 		_ = resp.Body.Close()
 		assert.True(t, proxied)
 	})
+}
+
+func TestSaveAndDeleteTokenConcurrent(t *testing.T) {
+	useTempTokenStore(t)
+	ctx := logging.TestContext(t.Context())
+	const workers = 12
+	var wg sync.WaitGroup
+	for i := range workers {
+		server := "https://server-" + string(rune('a'+i))
+		require.NoError(t, SaveToken(ctx, server+"-del", StoredToken{Token: "Bearer v2:del"}))
+	}
+	for i := range workers {
+		server := "https://server-" + string(rune('a'+i))
+		wg.Go(func() {
+			assert.NoError(t, SaveToken(ctx, server, StoredToken{Token: "Bearer v2:" + server}))
+		})
+		wg.Go(func() {
+			_, err := DeleteToken(ctx, server+"-del")
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+	for i := range workers {
+		server := "https://server-" + string(rune('a'+i))
+		stored, err := LoadToken(server)
+		require.NoError(t, err)
+		require.NotNil(t, stored, "concurrent SaveToken lost %s", server)
+		assert.Equal(t, "Bearer v2:"+server, stored.Token)
+		deleted, err := LoadToken(server + "-del")
+		require.NoError(t, err)
+		assert.Nil(t, deleted, "concurrent DeleteToken lost deletion of %s-del", server)
+	}
 }

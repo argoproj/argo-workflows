@@ -64,19 +64,22 @@ func NewFacade(config FacadeConfig) (Facade, error) {
 
 // NewHTTPClient builds an *http.Client using the same TLS, proxy, and custom
 // HTTPClient settings as Facade.
-func NewHTTPClient(config FacadeConfig, disableKeepAlives bool, checkRedirect func(*http.Request, []*http.Request) error) (*http.Client, error) {
-	if config.HTTPClient != nil {
-		c := *config.HTTPClient
-		c.CheckRedirect = checkRedirect
-		return &c, nil
-	}
-	tlsConfig, err := tls.GetClientTLSConfig(config.ClientCert, config.ClientKey, config.CACert, config.InsecureSkipVerify)
+func NewHTTPClient(config FacadeConfig, checkRedirect func(*http.Request, []*http.Request) error) (*http.Client, error) {
+	f, err := NewFacade(config)
 	if err != nil {
 		return nil, err
 	}
-	proxy := config.Proxy
-	if proxy == nil {
-		proxy = http.ProxyFromEnvironment
+	return newHTTPClient(f.httpClient, f.tlsConfig, f.proxyFunc(), true, checkRedirect), nil
+}
+
+func newHTTPClient(httpClient *http.Client, tlsConfig *cryptotls.Config, proxy func(*http.Request) (*url.URL, error), disableKeepAlives bool, checkRedirect func(*http.Request, []*http.Request) error) *http.Client {
+	if httpClient != nil {
+		if checkRedirect == nil {
+			return httpClient
+		}
+		c := *httpClient
+		c.CheckRedirect = checkRedirect
+		return &c
 	}
 	return &http.Client{
 		Transport: &http.Transport{
@@ -85,7 +88,7 @@ func NewHTTPClient(config FacadeConfig, disableKeepAlives bool, checkRedirect fu
 			DisableKeepAlives: disableKeepAlives,
 		},
 		CheckRedirect: checkRedirect,
-	}, nil
+	}
 }
 
 func (h Facade) proxyFunc() func(*http.Request) (*url.URL, error) {
@@ -138,7 +141,7 @@ func (h Facade) EventStreamReader(ctx context.Context, in any, path string) (*bu
 	if err != nil {
 		return nil, err
 	}
-	err = h.errFromResponse(resp)
+	err = errFromResponse(resp)
 	if err != nil {
 		resp.Body.Close()
 		return nil, err
@@ -180,7 +183,7 @@ func (h Facade) do(ctx context.Context, in any, out any, method string, path str
 		return err
 	}
 	defer resp.Body.Close()
-	err = h.errFromResponse(resp)
+	err = errFromResponse(resp)
 	if err != nil {
 		return err
 	}
@@ -195,16 +198,7 @@ func (h Facade) client(req *http.Request, disableKeepAlives bool) (*http.Client,
 	if err != nil {
 		return nil, err
 	}
-	if h.httpClient != nil {
-		return h.httpClient, nil
-	}
-	return &http.Client{
-		Transport: &http.Transport{
-			Proxy:             http.ProxyURL(proxyURL),
-			TLSClientConfig:   h.tlsConfig,
-			DisableKeepAlives: disableKeepAlives,
-		},
-	}, nil
+	return newHTTPClient(h.httpClient, h.tlsConfig, http.ProxyURL(proxyURL), disableKeepAlives, nil), nil
 }
 
 func (h Facade) url(method, path string, in any) (*url.URL, error) {
@@ -222,7 +216,7 @@ func (h Facade) url(method, path string, in any) (*url.URL, error) {
 	return url.Parse(h.baseURL + path + "?" + query.Encode())
 }
 
-func (h Facade) errFromResponse(r *http.Response) error {
+func errFromResponse(r *http.Response) error {
 	if r.StatusCode == http.StatusOK {
 		return nil
 	}

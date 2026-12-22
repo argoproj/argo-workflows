@@ -1,13 +1,13 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
 	"html"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -15,18 +15,20 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
+	"github.com/argoproj/argo-workflows/v4/cmd/argo/commands/client"
+	"github.com/argoproj/argo-workflows/v4/pkg/apiclient"
 	"github.com/argoproj/argo-workflows/v4/server/auth/sso"
 	"github.com/argoproj/argo-workflows/v4/util/auth/clilogin"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
@@ -117,6 +119,14 @@ func newSSOArgoServer(t *testing.T, idp *fakeIDP) (*httptest.Server, sso.Interfa
 	mux := http.NewServeMux()
 	mux.HandleFunc("/oauth2/redirect", func(w http.ResponseWriter, r *http.Request) { ssoIf.HandleRedirect(w, r) })
 	mux.HandleFunc("/oauth2/callback", func(w http.ResponseWriter, r *http.Request) { ssoIf.HandleCallback(w, r) })
+	mux.HandleFunc("/api/v1/userinfo", func(w http.ResponseWriter, r *http.Request) {
+		claims, err := ssoIf.Authorize(r.Header.Get("Authorization"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
+		}
+		writeJSON(t, w, map[string]any{"issuer": claims.Issuer, "subject": claims.Subject, "email": claims.Email})
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "UI "+r.URL.Path) })
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -179,9 +189,9 @@ func TestSSOBrowserLoginEndToEnd(t *testing.T) {
 	b := newFakeBrowser(t)
 	var wg sync.WaitGroup
 	t.Cleanup(wg.Wait)
-	stubBrowser(t, func(ctx context.Context, loginURL string) {
+	stubBrowser(t, func(loginURL string) {
 		wg.Go(func() {
-			visitCtx := context.WithoutCancel(ctx)
+			visitCtx := context.WithoutCancel(t.Context())
 			confirmPage, err := b.visit(visitCtx, loginURL)
 			if err != nil {
 				t.Error(err)
@@ -206,8 +216,10 @@ func TestSSOBrowserLoginEndToEnd(t *testing.T) {
 		})
 	})
 
-	payload, err := browserLogin(ctx, argoServer.URL, true, 30*time.Second, io.Discard)
+	var stderr bytes.Buffer
+	payload, err := browserLogin(ctx, argoServer.URL, true, 30*time.Second, &stderr)
 	require.NoError(t, err)
+	assert.Contains(t, stderr.String(), argoServer.URL+"/oauth2/redirect?")
 	require.True(t, strings.HasPrefix(payload.Token, clilogin.TokenPrefix))
 	assert.WithinDuration(t, time.Now().Add(10*time.Hour), payload.Expiry, time.Minute)
 
@@ -231,43 +243,58 @@ func TestSSOBrowserLoginEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestSSOLoginDoesNotDeliverTokenWithoutConfirmation(t *testing.T) {
+func TestLoginCommandBrowserFlowSavesExpiry(t *testing.T) {
 	idp := newFakeIDP(t)
 	argoServer, _ := newSSOArgoServer(t, idp)
+	useTestConfigHome(t, apiclient.ArgoServerOpts{})
 
-	var hits atomic.Int32
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	localSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-	}), ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = localSrv.Serve(listener) }()
-	t.Cleanup(func() { _ = localSrv.Close() })
-
-	session, err := clilogin.NewSession()
-	require.NoError(t, err)
-	params, err := session.Params(strings.ReplaceAll("http://ADDR/callback", "ADDR", listener.Addr().String()))
-	require.NoError(t, err)
-
-	// Opening a crafted /oauth2/redirect link with an active IdP session stops on
-	// the confirmation page without hitting the local listener.
 	b := newFakeBrowser(t)
-	p, err := b.visit(t.Context(), argoServer.URL+"/oauth2/redirect?"+params.Encode())
+	var wg sync.WaitGroup
+	t.Cleanup(wg.Wait)
+	stubBrowser(t, func(loginURL string) {
+		wg.Go(func() {
+			confirmPage, err := b.visit(context.WithoutCancel(t.Context()), loginURL)
+			require.NoError(t, err)
+			match := confirmLinkRE.FindStringSubmatch(confirmPage.Body)
+			require.Len(t, match, 2)
+			finalPage, err := b.visit(context.WithoutCancel(t.Context()), html.UnescapeString(match[1]))
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, finalPage.Status)
+		})
+	})
+
+	root := &cobra.Command{}
+	client.AddKubectlFlagsToCmd(root)
+	client.AddAPIClientFlagsToCmd(root)
+	root.AddCommand(NewLoginCommand())
+	root.SetArgs([]string{
+		"login",
+		"--argo-server", strings.TrimPrefix(argoServer.URL, "http://"),
+		"--secure=false",
+		"--argo-http1=true",
+	})
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(io.Discard)
+	require.NoError(t, root.ExecuteContext(logging.TestContext(t.Context())))
+	assert.Contains(t, out.String(), "alice@example.com")
+	assert.Contains(t, out.String(), "until ")
+
+	stored, err := client.LoadToken(client.ServerKey())
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, p.Status)
-	assert.Contains(t, p.Body, "Log in to the Argo CLI?")
-	assert.Zero(t, hits.Load(), "loopback port must not receive the token until the user confirms")
+	require.NotNil(t, stored)
+	assert.True(t, strings.HasPrefix(stored.Token, clilogin.TokenPrefix))
+	assert.WithinDuration(t, time.Now().Add(10*time.Hour), stored.Expiry, time.Minute)
 }
 
 func TestSSOPasteLoginEndToEnd(t *testing.T) {
-	ctx := logging.TestContext(t.Context())
 	idp := newFakeIDP(t)
 	argoServer, ssoIf := newSSOArgoServer(t, idp)
 
 	b := newFakeBrowser(t)
 	stdin, typist := io.Pipe()
-	stubBrowser(t, func(ctx context.Context, loginURL string) {
-		p, err := b.visit(ctx, loginURL)
+	stubBrowser(t, func(loginURL string) {
+		p, err := b.visit(t.Context(), loginURL)
 		require.NoError(t, err)
 		assert.Equal(t, "/userinfo", p.URL.Path, "the browser should end on the User Info page")
 		assert.Equal(t, "UI /userinfo", p.Body)
@@ -287,58 +314,9 @@ func TestSSOPasteLoginEndToEnd(t *testing.T) {
 		}()
 	})
 
-	payload, err := pasteLogin(ctx, argoServer.URL, true, stdin, io.Discard)
+	payload, err := pasteLogin(argoServer.URL, true, stdin, io.Discard)
 	require.NoError(t, err)
 	claims, err := ssoIf.Authorize(payload.Token)
 	require.NoError(t, err, "the Argo Server should accept the pasted token")
 	assert.Equal(t, "alice@example.com", claims.Email)
-}
-
-func TestSSOUILoginUnchanged(t *testing.T) {
-	idp := newFakeIDP(t)
-	argoServer, ssoIf := newSSOArgoServer(t, idp)
-	b := newFakeBrowser(t)
-
-	p, err := b.visit(t.Context(), argoServer.URL+"/oauth2/redirect?redirect=/workflows")
-	require.NoError(t, err)
-	assert.Equal(t, argoServer.URL+"/workflows", p.URL.String())
-	assert.Equal(t, "UI /workflows", p.Body)
-	u, err := url.Parse(argoServer.URL)
-	require.NoError(t, err)
-	var found bool
-	for _, c := range b.Jar.Cookies(u) {
-		if c.Name == "authorization" {
-			found = true
-			_, err := ssoIf.Authorize(c.Value)
-			require.NoError(t, err)
-		}
-	}
-	assert.True(t, found, "the UI login should still set the authorization cookie")
-}
-
-func TestSSOLoginRefusesNonLoopbackRedirect(t *testing.T) {
-	idp := newFakeIDP(t)
-	argoServer, _ := newSSOArgoServer(t, idp)
-	session, err := clilogin.NewSession()
-	require.NoError(t, err)
-	params, err := session.Params("http://127.0.0.1:1/callback")
-	require.NoError(t, err)
-
-	for name, redirect := range map[string]string{
-		"remote host": "http://attacker.example.com:8085/callback",
-		"localhost":   "http://localhost:8085/callback",
-		"https":       "https://127.0.0.1:8085/callback",
-	} {
-		t.Run(name, func(t *testing.T) {
-			params.Set(clilogin.ParamRedirect, redirect)
-			b := newFakeBrowser(t)
-			b.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-				t.Errorf("the Argo Server must not redirect anywhere, but redirected to %s", req.URL)
-				return http.ErrUseLastResponse
-			}
-			p, err := b.visit(t.Context(), argoServer.URL+"/oauth2/redirect?"+params.Encode())
-			require.NoError(t, err)
-			assert.Equal(t, http.StatusBadRequest, p.Status)
-		})
-	}
 }

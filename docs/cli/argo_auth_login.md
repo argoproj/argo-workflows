@@ -9,14 +9,14 @@ Log in to an Argo Server that uses SSO, and save the token for later commands.
 By default, the CLI opens your browser at the Argo Server's SSO login page and listens on a loopback port for the result.
 After you sign in and confirm CLI access in the browser, the Argo Server sends the token encrypted to a key that only this command holds.
 This also signs your browser into the Argo UI.
-The login must finish within 3 minutes (including clicking to confirm in your browser), before both the CLI and the login state cookie time out.
+The login must finish within 3 minutes: the login state cookie expires 3 minutes after opening /oauth2/redirect (it is read at /oauth2/callback before the confirmation page), and the CLI waits up to 3 minutes including clicking to confirm.
 
 With --paste, the browser login ends on the User Info page of the UI instead, where you can click "Copy to clipboard" and paste at the prompt.
 Use --paste when your browser runs on a different machine, for example over SSH, or with an Argo Server older than v4.2, and add --no-browser to only print the login URL.
 
 The CLI saves the token for the server given by --argo-server, --argo-base-href and --secure, so pass the same flags on later commands.
 If you don't have a kubeconfig, also set ARGO_NAMESPACE (or pass -n/--namespace) on later commands.
-Later commands for that server use the saved token when neither explicit credential/kubeconfig flags (--token, --username, --password, --kubeconfig, --context, --user, --cluster) nor ARGO_TOKEN are set.
+Later commands for that server use the saved token when neither ARGO_TOKEN nor explicit CLI credential/kubeconfig flags (--token, --username, --password, --kubeconfig, --context, --user, --cluster) are set.
 "argo auth token" prints it, so other tools can use it too.
 
 ```
@@ -51,8 +51,8 @@ argo auth login [flags]
 
 ```
       --argo-base-href string                   Path to use with HTTP client due to Base HREF. Defaults to the ARGO_BASE_HREF environment variable.
-      --argo-http1[=true|false]                 If true, use the HTTP client. Defaults to the ARGO_HTTP1 environment variable.
-  -s, --argo-server host:port                   API server host:port. e.g. localhost:2746. Defaults to the ARGO_SERVER environment variable.
+      --argo-http1[=true|false]                 If true, use the HTTP client. Defaults to the ARGO_HTTP1 environment variable. (default true)
+  -s, --argo-server host:port                   API server host:port. e.g. localhost:2746. Defaults to the ARGO_SERVER environment variable. (default "argoworkflows.crwd.dev:443")
       --as string                               Username to impersonate for the operation
       --as-group stringArray                    Group to impersonate for the operation, this flag can be repeated to specify multiple groups.
       --as-uid string                           UID to impersonate for the operation
@@ -63,7 +63,7 @@ argo auth login [flags]
       --context string                          The name of the kubeconfig context to use
       --disable-compression[=true|false]        If true, opt-out of response compression for all requests to the server
       --gloglevel int                           Set the glog logging level
-  -H, --header strings                          Sets additional header to all requests made by Argo CLI. (Can be repeated multiple times to add multiple headers, also supports comma separated headers) Used only when either ARGO_HTTP1 or --argo-http1 is set to true.
+  -H, --header strings                          Sets additional header to all requests made by Argo CLI. (Can be repeated multiple times to add multiple headers, also supports comma separated headers) Used when ARGO_HTTP1 or --argo-http1 is set to true, and for HTTP requests such as 'argo auth login' preflight.
       --insecure-skip-tls-verify[=true|false]   If true, the server's certificate will not be checked for validity. This will make your HTTPS connections insecure
   -k, --insecure-skip-verify[=true|false]       If true, the Argo Server's certificate will not be checked for validity. This will make your HTTPS connections insecure. Defaults to the ARGO_INSECURE_SKIP_VERIFY environment variable.
       --instanceid string                       submit with a specific controller's instance id label. Default to the ARGO_INSTANCEID environment variable.

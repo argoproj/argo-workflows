@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -31,7 +30,10 @@ var (
 	usedSavedToken bool
 )
 
-var overrides = clientcmd.ConfigOverrides{}
+var (
+	overrides    = clientcmd.ConfigOverrides{}
+	envKubeFlags = map[string]string{}
+)
 
 var (
 	explicitPath string
@@ -39,7 +41,19 @@ var (
 	OfflineFiles []string
 )
 
+// RecordEnvFlag records a persistent flag value that came from an ARGO_*
+// environment variable rather than a CLI flag.
+func RecordEnvFlag(name, val string) {
+	if envKubeFlags == nil {
+		envKubeFlags = map[string]string{}
+	}
+	envKubeFlags[name] = val
+}
+
 func AddKubectlFlagsToCmd(cmd *cobra.Command) {
+	overrides = clientcmd.ConfigOverrides{}
+	explicitPath = ""
+	envKubeFlags = map[string]string{}
 	kflags := clientcmd.RecommendedConfigOverrideFlags("")
 	cmd.PersistentFlags().StringVar(&explicitPath, "kubeconfig", "", "Path to a kube config. Only required if out-of-cluster")
 	clientcmd.BindOverrideFlags(&overrides, cmd.PersistentFlags(), kflags)
@@ -58,7 +72,7 @@ func AddAPIClientFlagsToCmd(cmd *cobra.Command) {
 	cmd.PersistentFlags().StringVarP(&ArgoServerOpts.URL, "argo-server", "s", os.Getenv("ARGO_SERVER"), "API server `host:port`. e.g. localhost:2746. Defaults to the ARGO_SERVER environment variable.")
 	cmd.PersistentFlags().StringVar(&ArgoServerOpts.Path, "argo-base-href", os.Getenv("ARGO_BASE_HREF"), "Path to use with HTTP client due to Base HREF. Defaults to the ARGO_BASE_HREF environment variable.")
 	cmd.PersistentFlags().BoolVar(&ArgoServerOpts.HTTP1, "argo-http1", os.Getenv("ARGO_HTTP1") == "true", "If true, use the HTTP client. Defaults to the ARGO_HTTP1 environment variable.")
-	cmd.PersistentFlags().StringSliceVarP(&ArgoServerOpts.Headers, "header", "H", []string{}, "Sets additional header to all requests made by Argo CLI. (Can be repeated multiple times to add multiple headers, also supports comma separated headers) Used only when either ARGO_HTTP1 or --argo-http1 is set to true.")
+	cmd.PersistentFlags().StringSliceVarP(&ArgoServerOpts.Headers, "header", "H", []string{}, "Sets additional header to all requests made by Argo CLI. (Can be repeated multiple times to add multiple headers, also supports comma separated headers) Used when ARGO_HTTP1 or --argo-http1 is set to true, and for HTTP requests such as 'argo auth login' preflight.")
 	// "-e" for encrypted - like zip
 	cmd.PersistentFlags().BoolVarP(&ArgoServerOpts.Secure, "secure", "e", os.Getenv("ARGO_SECURE") != "false", "Whether or not the server is using TLS with the Argo Server. Defaults to the ARGO_SECURE environment variable.")
 	// "-k" like curl
@@ -76,18 +90,21 @@ func NewHTTPClient(checkRedirect func(*http.Request, []*http.Request) error) (*h
 	if err != nil {
 		return nil, nil, err
 	}
-	httpClient, err := http1.NewHTTPClient(http1.FacadeConfig{
-		InsecureSkipVerify: opts.InsecureSkipVerify,
-		HTTPClient:         opts.HTTP1Client,
-		Proxy:              proxy,
-		ClientCert:         opts.ClientCert,
-		ClientKey:          opts.ClientKey,
-		CACert:             opts.CACert,
-	}, true, checkRedirect)
+	httpClient, err := http1.NewHTTPClient(apiclient.NewFacadeConfig(opts, "", proxy), checkRedirect)
 	if err != nil {
 		return nil, nil, err
 	}
 	return httpClient, headers, nil
+}
+
+// HTTPStatusError represents a non-200 HTTP response from the Argo Server.
+type HTTPStatusError struct {
+	StatusCode int
+	Status     string
+}
+
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("request failed %s", e.Status)
 }
 
 // WithSavedTokenHint appends guidance to re-authenticate when the current command
@@ -97,28 +114,30 @@ func WithSavedTokenHint(err error) error {
 		return err
 	}
 	if s, ok := status.FromError(err); ok && s.Code() == codes.Unauthenticated {
-		return status.Errorf(codes.Unauthenticated, "%s (%s)", s.Message(), savedTokenUnauthenticatedHint)
+		return fmt.Errorf("%w (%s)", err, savedTokenUnauthenticatedHint)
 	}
-	if strings.Contains(err.Error(), "401 Unauthorized") {
+	var httpErr *HTTPStatusError
+	if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusUnauthorized {
 		return fmt.Errorf("%w (%s)", err, savedTokenUnauthenticatedHint)
 	}
 	return err
 }
 
 func NewAPIClient(ctx context.Context) (context.Context, apiclient.Client, error) {
-	var resolvedAuth string
 	usedSavedToken = false
-	if !Offline && (ArgoServerOpts.HTTP1 || ArgoServerOpts.URL != "") &&
-		(overrides.AuthInfo.ClientCertificate == "") == (overrides.AuthInfo.ClientKey == "") {
-		var err error
-		resolvedAuth, err = GetAuthString(ctx)
+	var authErr error
+	ctxOut, apiClient, err := newAPIClient(ctx, func() string {
+		authString, err := GetAuthString(ctx)
 		if err != nil {
-			logger := logging.RequireLoggerFromContext(ctx)
-			logger.WithError(err).Error(ctx, "Failed to get auth string")
-			os.Exit(1)
+			authErr = err
+			return ""
 		}
+		return authString
+	})
+	if authErr != nil {
+		return nil, nil, authErr
 	}
-	return newAPIClient(ctx, func() string { return resolvedAuth })
+	return ctxOut, apiClient, err
 }
 
 // NewAPIClientWithAuth is like NewAPIClient, but authenticates with authString
@@ -185,40 +204,42 @@ func Namespace(ctx context.Context) string {
 	return namespace
 }
 
+func isExplicitKubeFlag(flagName, val string) bool {
+	if val == "" {
+		return false
+	}
+	envVal, fromEnv := envKubeFlags[flagName]
+	return !fromEnv || val != envVal
+}
+
 // hasExplicitKubeAuth reports whether explicit kubectl credential or context
 // flags were set that should take precedence over a saved token.
 func hasExplicitKubeAuth() bool {
-	return overrides.AuthInfo.Token != "" ||
-		explicitPath != "" ||
-		overrides.CurrentContext != "" ||
-		overrides.Context.AuthInfo != "" ||
-		overrides.Context.Cluster != "" ||
-		overrides.AuthInfo.Username != "" ||
-		overrides.AuthInfo.Password != ""
+	return isExplicitKubeFlag("token", overrides.AuthInfo.Token) ||
+		isExplicitKubeFlag("kubeconfig", explicitPath) ||
+		isExplicitKubeFlag("context", overrides.CurrentContext) ||
+		isExplicitKubeFlag("user", overrides.Context.AuthInfo) ||
+		isExplicitKubeFlag("cluster", overrides.Context.Cluster) ||
+		isExplicitKubeFlag("username", overrides.AuthInfo.Username) ||
+		isExplicitKubeFlag("password", overrides.AuthInfo.Password)
 }
 
 func GetAuthString(ctx context.Context) (string, error) {
 	usedSavedToken = false
-	envToken, hasEnvToken := os.LookupEnv("ARGO_TOKEN")
-	// An explicit --token flag beats ARGO_TOKEN; root.go mirrors ARGO_TOKEN into
-	// overrides.AuthInfo.Token when --token was not passed on the command line.
-	hasExplicitTokenFlag := overrides.AuthInfo.Token != "" && (!hasEnvToken || overrides.AuthInfo.Token != envToken)
-	if !hasExplicitTokenFlag {
-		if hasEnvToken {
-			return envToken, nil
-		}
-		if ArgoServerOpts.URL != "" && !hasExplicitKubeAuth() {
-			server := ServerKey()
-			stored, err := LoadToken(server)
-			if err != nil {
-				logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "Failed to read saved tokens; falling back to kubeconfig")
-			} else if stored != nil {
-				if stored.Expired(time.Now()) {
-					return "", fmt.Errorf("the token saved by 'argo auth login' for %s has expired: %s", server, savedTokenUnauthenticatedHint)
-				}
-				usedSavedToken = true
-				return stored.Token, nil
+	if envToken, ok := os.LookupEnv("ARGO_TOKEN"); ok {
+		return envToken, nil
+	}
+	if ArgoServerOpts.URL != "" && !hasExplicitKubeAuth() {
+		server := ServerKey()
+		stored, err := LoadToken(server)
+		if err != nil {
+			logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "Failed to read saved tokens; falling back to kubeconfig")
+		} else if stored != nil {
+			if stored.Expired(time.Now()) {
+				return "", fmt.Errorf("the token saved by 'argo auth login' for %s has expired: %s", server, savedTokenUnauthenticatedHint)
 			}
+			usedSavedToken = true
+			return stored.Token, nil
 		}
 	}
 	restConfig, err := GetConfig().ClientConfig()

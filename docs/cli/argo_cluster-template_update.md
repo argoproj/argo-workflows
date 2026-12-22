@@ -32,8 +32,8 @@ argo cluster-template update FILE1 FILE2... [flags]
 
 ```
       --argo-base-href string                   Path to use with HTTP client due to Base HREF. Defaults to the ARGO_BASE_HREF environment variable.
-      --argo-http1[=true|false]                 If true, use the HTTP client. Defaults to the ARGO_HTTP1 environment variable.
-  -s, --argo-server host:port                   API server host:port. e.g. localhost:2746. Defaults to the ARGO_SERVER environment variable.
+      --argo-http1[=true|false]                 If true, use the HTTP client. Defaults to the ARGO_HTTP1 environment variable. (default true)
+  -s, --argo-server host:port                   API server host:port. e.g. localhost:2746. Defaults to the ARGO_SERVER environment variable. (default "argoworkflows.crwd.dev:443")
       --as string                               Username to impersonate for the operation
       --as-group stringArray                    Group to impersonate for the operation, this flag can be repeated to specify multiple groups.
       --as-uid string                           UID to impersonate for the operation
@@ -44,7 +44,7 @@ argo cluster-template update FILE1 FILE2... [flags]
       --context string                          The name of the kubeconfig context to use
       --disable-compression[=true|false]        If true, opt-out of response compression for all requests to the server
       --gloglevel int                           Set the glog logging level
-  -H, --header strings                          Sets additional header to all requests made by Argo CLI. (Can be repeated multiple times to add multiple headers, also supports comma separated headers) Used only when either ARGO_HTTP1 or --argo-http1 is set to true.
+  -H, --header strings                          Sets additional header to all requests made by Argo CLI. (Can be repeated multiple times to add multiple headers, also supports comma separated headers) Used when ARGO_HTTP1 or --argo-http1 is set to true, and for HTTP requests such as 'argo auth login' preflight.
       --insecure-skip-tls-verify[=true|false]   If true, the server's certificate will not be checked for validity. This will make your HTTPS connections insecure
   -k, --insecure-skip-verify[=true|false]       If true, the Argo Server's certificate will not be checked for validity. This will make your HTTPS connections insecure. Defaults to the ARGO_INSECURE_SKIP_VERIFY environment variable.
       --instanceid string                       submit with a specific controller's instance id label. Default to the ARGO_INSTANCEID environment variable.

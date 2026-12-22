@@ -2,6 +2,14 @@
 
 package auth
 
-import "os"
+import (
+	"os"
 
-func drainTerminalInput(*os.File) {}
+	"golang.org/x/sys/windows"
+)
+
+func hasPendingTerminalInput(*os.File) bool { return false }
+
+func drainTerminalInput(f *os.File) {
+	_ = windows.FlushConsoleInputBuffer(windows.Handle(f.Fd()))
+}

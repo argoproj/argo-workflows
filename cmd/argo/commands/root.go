@@ -177,8 +177,9 @@ If your server is behind an ingress with a path (running "argo server --base-hre
 	// workaround for handling required flags (https://github.com/spf13/viper/issues/397#issuecomment-544272457)
 	command.PersistentFlags().VisitAll(func(f *pflag.Flag) {
 		if !f.Changed && viper.IsSet(f.Name) {
-			val := viper.Get(f.Name)
-			if err := command.PersistentFlags().Set(f.Name, fmt.Sprintf("%v", val)); err != nil {
+			val := fmt.Sprintf("%v", viper.Get(f.Name))
+			client.RecordEnvFlag(f.Name, val)
+			if err := command.PersistentFlags().Set(f.Name, val); err != nil {
 				log.WithError(err).Error(cctx, "Failed to set flag")
 				os.Exit(1)
 			}

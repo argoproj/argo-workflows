@@ -41,7 +41,7 @@ const (
 )
 
 // openBrowser is a variable so that tests can replace it.
-var openBrowser = func(_ context.Context, u string) {
+var openBrowser = func(u string) {
 	// Keep stdout for the login result: Chrome on Linux prints a message there.
 	browser.Stdout = os.Stderr
 	// OpenURL waits for the opener to exit, which xdg-open may not do until the
@@ -62,14 +62,14 @@ func NewLoginCommand() *cobra.Command {
 By default, the CLI opens your browser at the Argo Server's SSO login page and listens on a loopback port for the result.
 After you sign in and confirm CLI access in the browser, the Argo Server sends the token encrypted to a key that only this command holds.
 This also signs your browser into the Argo UI.
-The login must finish within 3 minutes (including clicking to confirm in your browser), before both the CLI and the login state cookie time out.
+The login must finish within 3 minutes: the login state cookie expires 3 minutes after opening /oauth2/redirect (it is read at /oauth2/callback before the confirmation page), and the CLI waits up to 3 minutes including clicking to confirm.
 
 With --paste, the browser login ends on the User Info page of the UI instead, where you can click "Copy to clipboard" and paste at the prompt.
 Use --paste when your browser runs on a different machine, for example over SSH, or with an Argo Server older than v4.2, and add --no-browser to only print the login URL.
 
 The CLI saves the token for the server given by --argo-server, --argo-base-href and --secure, so pass the same flags on later commands.
 If you don't have a kubeconfig, also set ARGO_NAMESPACE (or pass -n/--namespace) on later commands.
-Later commands for that server use the saved token when neither explicit credential/kubeconfig flags (--token, --username, --password, --kubeconfig, --context, --user, --cluster) nor ARGO_TOKEN are set.
+Later commands for that server use the saved token when neither ARGO_TOKEN nor explicit CLI credential/kubeconfig flags (--token, --username, --password, --kubeconfig, --context, --user, --cluster) are set.
 "argo auth token" prints it, so other tools can use it too.`,
 		Example: `# Log in with your browser
   argo auth login --argo-server argo.example.com:443
@@ -91,7 +91,7 @@ Later commands for that server use the saved token when neither explicit credent
 			ctx := cmd.Context()
 			var payload *clilogin.Payload
 			if paste {
-				payload, err = pasteLogin(ctx, server, !noBrowser, cmd.InOrStdin(), cmd.ErrOrStderr())
+				payload, err = pasteLogin(server, !noBrowser, cmd.InOrStdin(), cmd.ErrOrStderr())
 			} else {
 				payload, err = browserLogin(ctx, server, !noBrowser, clilogin.LoginTimeout, cmd.ErrOrStderr())
 			}
@@ -152,9 +152,9 @@ func ssoUser(info *infopkg.GetUserInfoResponse) (string, error) {
 	return cmp.Or(info.Email, info.Name, info.Subject, "unknown user"), nil
 }
 
-func showLoginURL(ctx context.Context, loginURL string, launch bool, stderr io.Writer) {
+func showLoginURL(loginURL string, launch bool, stderr io.Writer) {
 	if launch {
-		openBrowser(ctx, loginURL)
+		openBrowser(loginURL)
 		_, _ = fmt.Fprintf(stderr, "Opening your browser. If it doesn't open, visit this URL:\n\n  %s\n\n", loginURL)
 		return
 	}
@@ -211,7 +211,7 @@ func browserLogin(ctx context.Context, server string, launch bool, timeout time.
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	showLoginURL(ctx, loginURL, launch, stderr)
+	showLoginURL(loginURL, launch, stderr)
 
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -276,9 +276,9 @@ func preflightCLILogin(ctx context.Context, loginURL string) error {
 }
 
 // pasteLogin sends you to the UI's User Info page, then reads the token you paste.
-func pasteLogin(ctx context.Context, server string, launch bool, stdin io.Reader, stderr io.Writer) (*clilogin.Payload, error) {
+func pasteLogin(server string, launch bool, stdin io.Reader, stderr io.Writer) (*clilogin.Payload, error) {
 	userInfoPath := path.Join("/", client.ArgoServerOpts.Path, "userinfo")
-	showLoginURL(ctx, server+"/oauth2/redirect?"+url.Values{"redirect": {userInfoPath}}.Encode(), launch, stderr)
+	showLoginURL(server+"/oauth2/redirect?"+url.Values{"redirect": {userInfoPath}}.Encode(), launch, stderr)
 	_, _ = fmt.Fprint(stderr, "After you log in, click \"Copy to clipboard\" on the User Info page and paste here: ")
 	pasted, err := readSecret(stdin, stderr)
 	if err != nil {
@@ -321,7 +321,7 @@ func isIgnorableLine(line string) bool {
 	return looksLikeEnvAssignment(s)
 }
 
-// normalizeToken accepts an SSO token or an ARGO_TOKEN= line copied by the UI's
+// normalizeToken accepts a token or an ARGO_TOKEN= line copied by the UI's
 // User Info "Copy to clipboard" button, with or without quotes and `Bearer `.
 func normalizeToken(s string) (string, error) {
 	if after, ok := cutArgoTokenAssignment(strings.TrimSpace(s)); ok {
@@ -330,16 +330,13 @@ func normalizeToken(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	s = strings.Trim(s, `'"`)
 	s = strings.TrimSpace(s)
-	if s == "" || s == "Bearer" || s == "Basic" {
+	if s == "" || s == "Bearer" {
 		return "", errors.New("no token was pasted")
 	}
-	if !strings.HasPrefix(s, "Bearer ") && !strings.HasPrefix(s, "Basic ") {
+	if !strings.HasPrefix(s, "Bearer ") {
 		s = "Bearer " + s
 	}
-	if !strings.HasPrefix(s, clilogin.TokenPrefix) {
-		return "", fmt.Errorf("that isn't an Argo Server SSO token, which starts with %q", clilogin.TokenPrefix)
-	}
-	rest := strings.TrimSpace(strings.TrimPrefix(s, clilogin.TokenPrefix))
+	rest := strings.TrimSpace(strings.TrimPrefix(s, "Bearer "))
 	if rest == "" || strings.ContainsAny(rest, " \t\r\n") {
 		return "", errors.New("that doesn't look like an Argo token")
 	}
@@ -353,7 +350,6 @@ func readSecret(stdin io.Reader, stderr io.Writer) (string, error) {
 	f, ok := stdin.(*os.File)
 	if !ok || !term.IsTerminal(int(f.Fd())) {
 		scanner := bufio.NewScanner(io.LimitReader(stdin, maxPastedBytes))
-		scanner.Buffer(make([]byte, 4096), maxPastedBytes)
 		var fallback string
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -380,42 +376,66 @@ func readSecretTerminal(f *os.File, stderr io.Writer) (string, error) {
 	}
 	defer func() { _ = term.Restore(fd, state) }()
 
+	finish := func(s string) string {
+		drainTerminalInput(f)
+		_, _ = fmt.Fprint(stderr, "\r\n")
+		return s
+	}
+
 	var line []byte
+	var fallback string
 	buf := make([]byte, 4096)
 	for {
 		n, err := f.Read(buf)
 		if err != nil {
-			if errors.Is(err, io.EOF) && len(line) > 0 && !isIgnorableLine(string(line)) {
-				_, _ = fmt.Fprint(stderr, "\r\n")
-				return string(line), nil
+			if errors.Is(err, io.EOF) {
+				if len(line) > 0 {
+					s := string(line)
+					if _, isToken := cutArgoTokenAssignment(s); isToken {
+						return finish(s), nil
+					}
+					if fallback == "" && !isIgnorableLine(s) {
+						fallback = s
+					}
+				}
+				if fallback != "" {
+					return finish(fallback), nil
+				}
 			}
 			return "", err
 		}
-		for _, c := range buf[:n] {
+		for i, c := range buf[:n] {
 			switch c {
 			case '\r', '\n':
 				s := string(line)
 				line = line[:0]
-				if isIgnorableLine(s) {
-					continue
+				if _, isToken := cutArgoTokenAssignment(s); isToken {
+					return finish(s), nil
 				}
-				drainTerminalInput(f)
-				_, _ = fmt.Fprint(stderr, "\r\n")
-				return s, nil
+				if !isIgnorableLine(s) && fallback == "" {
+					fallback = s
+				}
+				if fallback != "" && i == n-1 && !hasPendingTerminalInput(f) {
+					return finish(fallback), nil
+				}
 			case 3: // Ctrl-C
 				_, _ = fmt.Fprint(stderr, "\r\n")
 				return "", errors.New("interrupted")
 			case 4: // Ctrl-D
-				if len(line) == 0 {
-					_, _ = fmt.Fprint(stderr, "\r\n")
-					return "", nil
+				if len(line) > 0 {
+					s := string(line)
+					if _, isToken := cutArgoTokenAssignment(s); isToken {
+						return finish(s), nil
+					}
+					if !isIgnorableLine(s) && fallback == "" {
+						fallback = s
+					}
 				}
-				s := string(line)
-				if !isIgnorableLine(s) {
-					_, _ = fmt.Fprint(stderr, "\r\n")
-					return s, nil
+				if fallback != "" {
+					return finish(fallback), nil
 				}
-				line = line[:0]
+				_, _ = fmt.Fprint(stderr, "\r\n")
+				return "", nil
 			case 8, 127: // Backspace
 				if len(line) > 0 {
 					line = line[:len(line)-1]

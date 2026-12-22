@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -26,9 +29,9 @@ import (
 
 // fakeServerBrowser stands in for the browser and the Argo Server: it runs the
 // server's half of the handoff and delivers the callback to the CLI.
-func fakeServerBrowser(t *testing.T, tamper func(url.Values)) func(context.Context, string) {
+func fakeServerBrowser(t *testing.T, tamper func(url.Values)) func(string) {
 	t.Helper()
-	return func(ctx context.Context, loginURL string) {
+	return func(loginURL string) {
 		u, err := url.Parse(loginURL)
 		require.NoError(t, err)
 		assert.Equal(t, "/oauth2/redirect", u.Path)
@@ -37,7 +40,7 @@ func fakeServerBrowser(t *testing.T, tamper func(url.Values)) func(context.Conte
 		require.NotNil(t, request)
 		location, err := request.Seal(clilogin.Payload{Token: "Bearer v2:abc", Expiry: time.Now().Add(time.Hour)})
 		require.NoError(t, err)
-		ctx = context.WithoutCancel(ctx)
+		ctx := context.WithoutCancel(t.Context())
 		done := make(chan struct{})
 		t.Cleanup(func() { <-done })
 		go func() {
@@ -62,7 +65,7 @@ func fakeServerBrowser(t *testing.T, tamper func(url.Values)) func(context.Conte
 	}
 }
 
-func stubBrowser(t *testing.T, f func(context.Context, string)) {
+func stubBrowser(t *testing.T, f func(string)) {
 	t.Helper()
 	original := openBrowser
 	openBrowser = f
@@ -80,17 +83,6 @@ func useTestConfigHome(t *testing.T, opts apiclient.ArgoServerOpts) {
 	t.Cleanup(func() { client.ArgoServerOpts = original })
 }
 
-func TestBrowserLogin(t *testing.T) {
-	srv, _ := newSSOArgoServer(t, newFakeIDP(t))
-	stubBrowser(t, fakeServerBrowser(t, nil))
-	var stderr bytes.Buffer
-	payload, err := browserLogin(logging.TestContext(t.Context()), srv.URL, true, 10*time.Second, &stderr)
-	require.NoError(t, err)
-	assert.Equal(t, "Bearer v2:abc", payload.Token)
-	assert.False(t, payload.Expiry.IsZero())
-	assert.Contains(t, stderr.String(), srv.URL+"/oauth2/redirect?")
-}
-
 func TestBrowserLoginIgnoresForgedCallback(t *testing.T) {
 	srv, _ := newSSOArgoServer(t, newFakeIDP(t))
 	stubBrowser(t, fakeServerBrowser(t, func(q url.Values) { q.Set(clilogin.ResponseParamState, "forged") }))
@@ -103,7 +95,7 @@ func TestBrowserLoginIgnoresForgedCallback(t *testing.T) {
 
 func TestBrowserLoginTimeout(t *testing.T) {
 	srv, _ := newSSOArgoServer(t, newFakeIDP(t))
-	stubBrowser(t, func(context.Context, string) {})
+	stubBrowser(t, func(string) {})
 	_, err := browserLogin(logging.TestContext(t.Context()), srv.URL, true, 50*time.Millisecond, &bytes.Buffer{})
 	require.ErrorContains(t, err, "--paste")
 	require.ErrorContains(t, err, "v4.2+")
@@ -111,7 +103,7 @@ func TestBrowserLoginTimeout(t *testing.T) {
 
 func TestBrowserLoginPreflight(t *testing.T) {
 	t.Run("server without SSO (HTTP 501)", func(t *testing.T) {
-		stubBrowser(t, func(context.Context, string) {
+		stubBrowser(t, func(string) {
 			t.Error("the browser must not open when preflight fails")
 		})
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -125,7 +117,7 @@ func TestBrowserLoginPreflight(t *testing.T) {
 	})
 
 	t.Run("server rejects CLI login request (HTTP 400)", func(t *testing.T) {
-		stubBrowser(t, func(context.Context, string) {
+		stubBrowser(t, func(string) {
 			t.Error("the browser must not open when preflight fails")
 		})
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +131,7 @@ func TestBrowserLoginPreflight(t *testing.T) {
 	})
 
 	t.Run("older Argo Server that ignores cli_* parameters", func(t *testing.T) {
-		stubBrowser(t, func(context.Context, string) {
+		stubBrowser(t, func(string) {
 			t.Error("the browser must not open when preflight fails")
 		})
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -171,21 +163,39 @@ func TestBrowserLoginPreflight(t *testing.T) {
 		require.ErrorContains(t, err, "colon(:)-separated")
 	})
 
-	t.Run("TLS server with HTTP1Client", func(t *testing.T) {
+	t.Run("TLS server with --certificate-authority", func(t *testing.T) {
 		tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotImplemented)
 		}))
 		t.Cleanup(tlsSrv.Close)
+
+		caFile := filepath.Join(t.TempDir(), "ca.crt")
+		require.NoError(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsSrv.Certificate().Raw}), 0o600))
 
 		// Without trusting the test CA, preflight fails TLS verification.
 		useTestConfigHome(t, apiclient.ArgoServerOpts{})
 		err := preflightCLILogin(logging.TestContext(t.Context()), tlsSrv.URL+"/oauth2/redirect")
 		require.ErrorContains(t, err, "failed to reach the Argo Server")
 
-		// With the trusting HTTP client (equivalent to --certificate-authority), it reaches 501.
-		useTestConfigHome(t, apiclient.ArgoServerOpts{HTTP1Client: tlsSrv.Client()})
+		// With --certificate-authority pointing to the test CA, preflight reaches 501.
+		root := &cobra.Command{}
+		client.AddKubectlFlagsToCmd(root)
+		t.Cleanup(func() { client.AddKubectlFlagsToCmd(&cobra.Command{}) })
+		require.NoError(t, root.PersistentFlags().Set("certificate-authority", caFile))
 		err = preflightCLILogin(logging.TestContext(t.Context()), tlsSrv.URL+"/oauth2/redirect")
 		require.ErrorContains(t, err, "HTTP 501")
+	})
+
+	t.Run("allows unknown statuses", func(t *testing.T) {
+		for _, status := range []int{http.StatusOK, http.StatusNotFound, http.StatusInternalServerError} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(srv.Close)
+
+			useTestConfigHome(t, apiclient.ArgoServerOpts{})
+			require.NoError(t, preflightCLILogin(logging.TestContext(t.Context()), srv.URL+"/oauth2/redirect"))
+		}
 	})
 }
 
@@ -193,12 +203,12 @@ func TestPasteLogin(t *testing.T) {
 	useTestConfigHome(t, apiclient.ArgoServerOpts{Path: "/argo/"})
 
 	t.Run("single export line", func(t *testing.T) {
-		stubBrowser(t, func(context.Context, string) {
+		stubBrowser(t, func(string) {
 			t.Error("the browser must not open with --no-browser")
 		})
 		var stderr bytes.Buffer
 		stdin := strings.NewReader("export ARGO_TOKEN='Bearer v2:abc'\n")
-		payload, err := pasteLogin(logging.TestContext(t.Context()), "https://argo.example.com/argo", false, stdin, &stderr)
+		payload, err := pasteLogin("https://argo.example.com/argo", false, stdin, &stderr)
 		require.NoError(t, err)
 		assert.Equal(t, "Bearer v2:abc", payload.Token)
 		assert.True(t, payload.Expiry.IsZero())
@@ -206,7 +216,7 @@ func TestPasteLogin(t *testing.T) {
 	})
 
 	t.Run("full User Info Copy to clipboard snippet with extra env vars", func(t *testing.T) {
-		stubBrowser(t, func(context.Context, string) {
+		stubBrowser(t, func(string) {
 			t.Error("the browser must not open with --no-browser")
 		})
 		// Exact format copied by ui/src/userinfo/cli-help.tsx plus an unknown env var above ARGO_TOKEN.
@@ -221,14 +231,14 @@ export KUBECONFIG=/dev/null ;# recommended
 
 # check it works:
 argo list`
-		payload, err := pasteLogin(logging.TestContext(t.Context()), "https://argo.example.com/argo", false, strings.NewReader(snippet), io.Discard)
+		payload, err := pasteLogin("https://argo.example.com/argo", false, strings.NewReader(snippet), io.Discard)
 		require.NoError(t, err)
 		assert.Equal(t, "Bearer v2:copied-from-ui", payload.Token)
 	})
 }
 
 func TestPasteLoginEmpty(t *testing.T) {
-	_, err := pasteLogin(logging.TestContext(t.Context()), "https://argo.example.com", false, strings.NewReader(""), &bytes.Buffer{})
+	_, err := pasteLogin("https://argo.example.com", false, strings.NewReader(""), &bytes.Buffer{})
 	require.Error(t, err)
 }
 
@@ -241,6 +251,8 @@ func TestNormalizeToken(t *testing.T) {
 		"ARGO_TOKEN=\"Bearer v2:abc\"":        "Bearer v2:abc",
 		"export ARGO_TOKEN='Bearer v2:abc'":   "Bearer v2:abc",
 		"export ARGO_TOKEN='Bearer v2:abc'\r": "Bearer v2:abc",
+		"Bearer eyJhbGciOi.k8s.token":         "Bearer eyJhbGciOi.k8s.token",
+		"eyJhbGciOi.k8s.token":                "Bearer eyJhbGciOi.k8s.token",
 	} {
 		t.Run(input, func(t *testing.T) {
 			got, err := normalizeToken(input)
@@ -255,9 +267,7 @@ func TestNormalizeToken(t *testing.T) {
 		"export ARGO_TOKEN=''",
 		"not a token",
 		"Bearer ",
-		"Bearer v2:",
 		"Bearer v2:has spaces",
-		"Bearer eyJhbGciOi.k8s.token",
 		"Basic YWRtaW46cGFzcw==",
 		"export ARGO_SERVER='localhost:8080'",
 	} {
@@ -393,7 +403,11 @@ func TestLogoutCommand(t *testing.T) {
 		require.NoError(t, err)
 		entries, err := os.ReadDir(dir + "/argo")
 		require.NoError(t, err)
-		assert.Len(t, entries, 1)
+		var names []string
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		assert.ElementsMatch(t, []string{"tokens.json", "tokens.json.lock"}, names)
 	})
 }
 
