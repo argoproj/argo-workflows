@@ -454,7 +454,7 @@ func schema_pkg_apis_workflow_v1alpha1_ActorTemplate(ref common.ReferenceCallbac
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ActorTemplate runs a command in an actor instead of a pod: a sandbox of the workflow controller's actor runtime, which keeps its memory, files and processes from one step to the next. The workflow controller has no actor runtime, so it fails every workflow with an actor template, which `argo lint` and the Argo Server may have accepted. Beta: can change incompatibly between minor releases.",
+				Description: "ActorTemplate runs a command in an actor instead of a pod: a sandbox of the workflow controller's actor runtime, which keeps its memory, files and processes from one step to the next. This feature is not complete yet, and can't be used: the workflow controller can't run actor steps, so it fails every workflow with an actor template, even one that `argo lint` or the Argo Server accepted. Beta: can change incompatibly between minor releases.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"key": {
@@ -8097,7 +8097,7 @@ func schema_pkg_apis_workflow_v1alpha1_Template(ref common.ReferenceCallback) co
 					},
 					"actor": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod. Beta: the workflow controller has no actor runtime, so it fails every workflow with an actor template.",
+							Description: "Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod. This feature is not complete yet, and can't be used: the workflow controller fails every workflow with an actor template. Beta: can change incompatibly between minor releases.",
 							Ref:         ref("github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ActorTemplate"),
 						},
 					},

@@ -2330,7 +2330,7 @@ Template is a reusable and composable unit of execution in a workflow
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
 |`activeDeadlineSeconds`|[`IntOrString`](#intorstring)|Optional duration in seconds relative to the StartTime that the pod may be active on a node before the system actively tries to terminate the pod; value must be positive integer This field is only applicable to container and script templates.|
-|`actor`|[`ActorTemplate`](#actortemplate)|Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod. Beta: the workflow controller has no actor runtime, so it fails every workflow with an actor template.|
+|`actor`|[`ActorTemplate`](#actortemplate)|Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod. This feature is not complete yet, and can't be used: the workflow controller fails every workflow with an actor template. Beta: can change incompatibly between minor releases.|
 |`affinity`|[`Affinity`](#affinity)|Affinity sets the pod's scheduling constraints Overrides the affinity set at the workflow level (if any)|
 |`annotations`|`Map< string , string >`|Annotations is a list of annotations to add to the template at runtime|
 |`archiveLocation`|[`ArtifactLocation`](#artifactlocation)|Location in which all files related to the step will be stored (logs, artifacts, etc...). Can be overridden by individual items in Outputs. If omitted, will use the default artifact repository location configured in the controller, appended with the <workflowname>/<nodename> in the key.|
@@ -3205,7 +3205,7 @@ SemaphoreRef is a reference of Semaphore
 
 ## ActorTemplate
 
-ActorTemplate runs a command in an actor instead of a pod: a sandbox of the workflow controller's actor runtime, which keeps its memory, files and processes from one step to the next. The workflow controller has no actor runtime, so it fails every workflow with an actor template, which `argo lint` and the Argo Server may have accepted. Beta: can change incompatibly between minor releases.
+ActorTemplate runs a command in an actor instead of a pod: a sandbox of the workflow controller's actor runtime, which keeps its memory, files and processes from one step to the next. This feature is not complete yet, and can't be used: the workflow controller can't run actor steps, so it fails every workflow with an actor template, even one that `argo lint` or the Argo Server accepted. Beta: can change incompatibly between minor releases.
 
 ### Fields
 | Field Name | Field Type | Description   |

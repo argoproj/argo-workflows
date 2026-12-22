@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -117,7 +118,7 @@ type SubstrateEgressCredential struct {
 	// Default is `Authorization`.
 	Header string `json:"header,omitempty"`
 
-	// Prefix goes before the credential in the header's value, for example `Bearer ` (with its space).
+	// Prefix goes before the credential in the header's value, for example `Bearer` followed by a space.
 	Prefix string `json:"prefix,omitempty"`
 
 	// SecretKeyRef is the Secret key that holds the credential, in the namespace of the workflow whose actor sends the request.
@@ -245,8 +246,12 @@ func (c *SubstrateConfig) validate() error {
 			return fmt.Errorf("actors.substrate.%s is required", f.key)
 		}
 	}
-	if _, _, err := net.SplitHostPort(c.Address); err != nil {
+	host, port, err := net.SplitHostPort(c.Address)
+	if err != nil {
 		return fmt.Errorf("actors.substrate.address must be host:port: %w", err)
+	}
+	if n, err := strconv.ParseUint(port, 10, 16); host == "" || err != nil || n == 0 {
+		return fmt.Errorf("actors.substrate.address must be host:port with a port from 1 to 65535, got %q", c.Address)
 	}
 	if u, err := url.Parse(c.Issuer.URL); err != nil || u.Scheme != "https" || u.Host == "" {
 		return fmt.Errorf("actors.substrate.issuer.url must be an https URL, got %q", c.Issuer.URL)

@@ -88,6 +88,7 @@ func TestActorStoresAtSubmit(t *testing.T) {
 		"unknown":                        {wfv1.S3Bucket{Endpoint: "s3.other.example", Bucket: "b"}, ""},
 		"templated":                      {wfv1.S3Bucket{Endpoint: "{{workflow.name}}.example", Bucket: "b"}, ""},
 		"templated bucket":               {wfv1.S3Bucket{Endpoint: "s3.amazonaws.com", Bucket: "{{workflow.name}}"}, ""},
+		"templated region":               {wfv1.S3Bucket{Endpoint: "s3.eu-west-1.amazonaws.com", Bucket: "b", Region: "{{workflow.name}}"}, ""},
 		"templated AWS endpoint":         {wfv1.S3Bucket{Endpoint: "s3-{{workflow.name}}.amazonaws.com", Bucket: "b"}, ""},
 		"listed, over plain HTTP":        {wfv1.S3Bucket{Endpoint: "s3.listed.example:443", Bucket: "b", Insecure: new(true)}, "only over HTTPS"},
 		"AWS endpoint of no region":      {wfv1.S3Bucket{Endpoint: "s3.amazonaws.com", Bucket: "b"}, "actor steps need a regional S3 endpoint"},

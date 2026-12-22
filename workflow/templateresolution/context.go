@@ -288,9 +288,10 @@ func (tplCtx *TemplateContext) WithClusterWorkflowTemplate(ctx context.Context, 
 	return tplCtx.WithTemplateBase(cwftmpl), nil
 }
 
-// addPodMetadata add podMetadata in workflow template level to template
+// addPodMetadata add podMetadata in workflow template level to template.
+// An actor template runs no pod, so it gets none.
 func (tplCtx *TemplateContext) addPodMetadata(podMetadata *wfv1.Metadata, tmpl *wfv1.Template) {
-	if podMetadata == nil {
+	if podMetadata == nil || tmpl.Actor != nil {
 		return
 	}
 	if len(podMetadata.Annotations) > 0 {

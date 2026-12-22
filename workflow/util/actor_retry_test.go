@@ -183,6 +183,15 @@ func TestFormulateRetryWorkflowActor(t *testing.T) {
 		assertBadRequest(t, err, rerunRefusal)
 	})
 
+	t.Run("step without a display name is named by its node", func(t *testing.T) {
+		wf := actorWorkflow(t, wfv1.WorkflowFailed, wfv1.NodeFailed, "keyed")
+		build := wf.Status.Nodes["wf-build"]
+		build.DisplayName = ""
+		wf.Status.Nodes["wf-build"] = build
+		_, _, err := FormulateRetryWorkflow(ctx, wf, false, "", nil)
+		assertBadRequest(t, err, `re-running actor step "wf.build" with actor.key or actor.forkFrom is not supported. Use argo resubmit to run the workflow again`)
+	})
+
 	t.Run("failed fork", func(t *testing.T) {
 		wf := actorWorkflow(t, wfv1.WorkflowFailed, wfv1.NodeFailed, "fork")
 		_, _, err := FormulateRetryWorkflow(ctx, wf, false, "", nil)

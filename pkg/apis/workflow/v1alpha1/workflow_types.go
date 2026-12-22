@@ -919,7 +919,8 @@ type Template struct {
 	Pool *Pool `json:"pool,omitempty" protobuf:"bytes,48,opt,name=pool"`
 
 	// Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod.
-	// Beta: the workflow controller has no actor runtime, so it fails every workflow with an actor template.
+	// This feature is not complete yet, and can't be used: the workflow controller fails every workflow with an actor template.
+	// Beta: can change incompatibly between minor releases.
 	// +optional
 	Actor *ActorTemplate `json:"actor,omitempty" protobuf:"bytes,49,opt,name=actor"`
 }
@@ -1494,10 +1495,7 @@ func (a *ArtifactLocation) Get() (ArtifactLocationType, error) {
 // Kind returns the JSON name of the location's kind, as Get chooses it, for
 // example "s3", or "" if it has none.
 func (a *ArtifactLocation) Kind() string {
-	loc, err := a.Get()
-	if err != nil {
-		return ""
-	}
+	loc, _ := a.Get() // nil if it has none
 	switch loc.(type) {
 	case *ArtifactoryArtifact:
 		return "artifactory"

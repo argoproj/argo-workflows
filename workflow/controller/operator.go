@@ -2581,6 +2581,13 @@ func (woc *wfOperationCtx) executeProcessedTemplate(ctx context.Context, nodeNam
 		return node, err
 	}
 
+	// Validation refuses actor templates, but can't see one behind a
+	// templateRef that holds a variable. It is refused before memoization, so
+	// a cache hit can't make it look successful.
+	if processedTmpl.GetType() == wfv1.TemplateTypeActor {
+		return node, errors.New(validate.ActorRuntimeNotConfiguredMessage)
+	}
+
 	// Determine the template scope for node creation.
 	// When opts.templateScope is set, it represents the parent scope (where the template reference was made from).
 	// The tmplCtx may be the resolved context (for child template resolution within DAG/Steps).
@@ -2645,10 +2652,6 @@ func (woc *wfOperationCtx) executeProcessedTemplate(ctx context.Context, nodeNam
 			dispatchNode = woc.executePluginTemplate(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
 		case wfv1.TemplateTypeSuspend:
 			dispatchNode, dispatchErr = woc.executeSuspend(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
-		case wfv1.TemplateTypeActor:
-			// Validation refuses actor templates, but can't see one behind a
-			// templateRef that holds a variable.
-			return nil, errors.New(validate.ActorRuntimeNotConfiguredMessage)
 		default:
 			return nil, fmt.Errorf("unsupported type %s in executeProcessedTemplate", tmpl.GetType())
 		}

@@ -18460,7 +18460,8 @@ spec:
                     actor:
                       description: |-
                         Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod.
-                        Beta: the workflow controller has no actor runtime, so it fails every workflow with an actor template.
+                        This feature is not complete yet, and can't be used: the workflow controller fails every workflow with an actor template.
+                        Beta: can change incompatibly between minor releases.
                       properties:
                         args:
                           description: Args are the command's arguments, as for a
