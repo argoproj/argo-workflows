@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apiv1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -61,7 +62,7 @@ func TestPoolHashFormat(t *testing.T) {
 	in, x := poolTestInputs()
 	_, hash := mustPoolHash(ctx, t, in, x)
 	assert.Regexp(t, `^[a-z2-7]{52}$`, hash)
-	assert.Empty(t, validation.IsValidLabelValue(hash))
+	assert.Empty(t, content.IsLabelValue(hash))
 	assert.Empty(t, validation.IsDNS1123Label("pool-"+hash[:10]))
 }
 

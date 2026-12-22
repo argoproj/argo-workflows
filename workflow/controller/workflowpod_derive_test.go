@@ -184,8 +184,14 @@ func TestArtifactLocationSecrets(t *testing.T) {
 					ClientSecretSecret: secretRef("http", "client-secret"),
 					TokenURLSecret:     secretRef("http", "token-url"),
 				},
+				Bearer: wfv1.BearerAuth{TokenSecret: secretRef("http", "token")},
 			}}},
-			want: []string{"http/user", "http/password", "http/cert", "http/key", "http/client-id", "http/client-secret", "http/token-url"},
+			want: []string{"http/user", "http/password", "http/cert", "http/key", "http/client-id", "http/client-secret", "http/token-url", "http/token"},
+		},
+		{
+			name:     "HTTP bearer",
+			location: &wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{Auth: &wfv1.HTTPAuth{Bearer: wfv1.BearerAuth{TokenSecret: secretRef("http", "token")}}}},
+			want:     []string{"http/token"},
 		},
 		{
 			name:     "HTTP OAuth2",

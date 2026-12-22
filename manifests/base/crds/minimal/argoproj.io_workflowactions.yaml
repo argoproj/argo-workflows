@@ -62,6 +62,7 @@ spec:
                 - Resume
                 - Stop
                 - Terminate
+                - Set
                 type: string
               resume:
                 description: 'Resume parameters, only for action: Resume'
@@ -81,6 +82,38 @@ spec:
                 - message: outputParameters requires a nodeFieldSelector
                   rule: '!has(self.outputParameters) || (has(self.nodeFieldSelector)
                     && size(self.nodeFieldSelector) > 0)'
+              set:
+                description: 'Set parameters, required for action: Set'
+                properties:
+                  message:
+                    description: Message to set on the selected nodes
+                    type: string
+                  nodeFieldSelector:
+                    description: NodeFieldSelector selects the suspend nodes to set
+                    minLength: 1
+                    type: string
+                  outputParameters:
+                    additionalProperties:
+                      type: string
+                    description: OutputParameters sets supplied (valueFrom.supplied)
+                      output parameters of the selected nodes
+                    type: object
+                  phase:
+                    description: Phase to set the selected nodes to. Empty leaves
+                      them suspended.
+                    enum:
+                    - Succeeded
+                    - Failed
+                    - Error
+                    type: string
+                required:
+                - nodeFieldSelector
+                type: object
+                x-kubernetes-validations:
+                - message: set requires at least one of phase, message or outputParameters
+                  rule: has(self.phase) || (has(self.message) && size(self.message)
+                    > 0) || (has(self.outputParameters) && size(self.outputParameters)
+                    > 0)
               stop:
                 description: 'Stop parameters, only for action: Stop'
                 properties:
@@ -123,6 +156,10 @@ spec:
               rule: '!has(self.resume) || self.action == ''Resume'''
             - message: 'stop parameters require action: Stop'
               rule: '!has(self.stop) || self.action == ''Stop'''
+            - message: 'set parameters require action: Set'
+              rule: '!has(self.set) || self.action == ''Set'''
+            - message: 'action: Set requires set parameters'
+              rule: self.action != 'Set' || has(self.set)
           status:
             description: WorkflowActionStatus is the observed outcome of the action
             properties:
