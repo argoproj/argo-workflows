@@ -1155,10 +1155,10 @@ google.golang.org/genproto v0.0.0-20200423170343-7949de9c1215/go.mod h1:55QSHmfG
 google.golang.org/genproto v0.0.0-20200513103714-09dca8ec2884/go.mod h1:55QSHmfGQM9UVYDPBsyGGes0y52j32PQ3BqQfXhyH3c=
 google.golang.org/genproto v0.0.0-20261012220534-4341edf3f941 h1:CXq2XEi5aEyLjjPZIwqrmQH8ZY4ctUwK7uyAx3mjX/U=
 google.golang.org/genproto v0.0.0-20261012220534-4341edf3f941/go.mod h1:3gK0ehnhP0V7/x3ypGoLyT3d0n6TSi/EcsphIjHrcz4=
-google.golang.org/genproto/googleapis/api v0.0.0-20261214173527-5f09e1c32006 h1:2o5OG+L1DByEsDnC2WPk0oeamQwoe3t0wSuzV98TP1Y=
-google.golang.org/genproto/googleapis/api v0.0.0-20261214173527-5f09e1c32006/go.mod h1:4rm6tBr5/CUOIKCFF4hN0hp5j1J65VnIJ3eyHrkNv5s=
-google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb h1:Pv75o/IxG1jCEKnH/tjhqX6zHQaPnAnhiYqDpHPdrcA=
-google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb/go.mod h1:OaIUM3+LpYcK2GXM4FTmhWoIq371Owdr+Cc7/BsYHHc=
+google.golang.org/genproto/googleapis/api v0.0.0-20261221170044-6871568f69e5 h1:SCUscxltruAv9d1xZrQZRcU11xTov1ByMVxf9OzS9Fw=
+google.golang.org/genproto/googleapis/api v0.0.0-20261221170044-6871568f69e5/go.mod h1:W4+nAxTW67bbz+mMW2NDKwjmsZjBJwutnCYLPXqgLjE=
+google.golang.org/genproto/googleapis/rpc v0.0.0-20261214173527-5f09e1c32006 h1:nRxGKu/bucda0fwCwhBvJczVLFHRq7grKdRizz2j/r4=
+google.golang.org/genproto/googleapis/rpc v0.0.0-20261214173527-5f09e1c32006/go.mod h1:OaIUM3+LpYcK2GXM4FTmhWoIq371Owdr+Cc7/BsYHHc=
 google.golang.org/grpc v1.19.0/go.mod h1:mqu4LbDTu4XGKhr4mRzUsmM4RtVoemTSY81AxZiDr8c=
 google.golang.org/grpc v1.23.0/go.mod h1:Y5yQAOtifL1yxbo5wqy6BxZv8vAUGQwXBOALyacEbxg=
 google.golang.org/grpc v1.25.1/go.mod h1:c3i+UQWmh7LiEpx4sFZnkU36qjEYZ0imhYfXVyQciAY=
