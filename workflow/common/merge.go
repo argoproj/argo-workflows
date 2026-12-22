@@ -35,6 +35,11 @@ func MergeTo(patch, target *wfv1.Workflow) error {
 		return nil
 	}
 
+	// The artifact repository ref is one unit: a ref set in the target wins whole, so a name inherited from the patch
+	// can't override the key or configMap of the target, and the other way round.
+	// It is left out of the patch that is marshalled and added to the result afterwards.
+	patchArtifactRepositoryRef := patch.Spec.ArtifactRepositoryRef
+
 	// Hooks and labelsFrom don't merge, so they are left out of the patch that is marshalled and added to the result
 	// afterwards. The patch can be shared between goroutines, e.g. the workflow defaults of the controller, so work on
 	// a shallow copy and never write to the patch itself.
@@ -42,6 +47,7 @@ func MergeTo(patch, target *wfv1.Workflow) error {
 	var patchLabelsFrom map[string]wfv1.LabelValueFrom
 	patchWithoutUnmergeable := *patch
 	patchWithoutUnmergeable.Spec.Hooks = nil
+	patchWithoutUnmergeable.Spec.ArtifactRepositoryRef = nil
 	if patch.Spec.WorkflowMetadata != nil {
 		patchLabelsFrom = patch.Spec.WorkflowMetadata.LabelsFrom
 		workflowMetadata := *patch.Spec.WorkflowMetadata
@@ -70,6 +76,10 @@ func MergeTo(patch, target *wfv1.Workflow) error {
 	err = json.Unmarshal(mergedWfByte, target)
 	if err != nil {
 		return err
+	}
+
+	if target.Spec.ArtifactRepositoryRef == nil {
+		target.Spec.ArtifactRepositoryRef = patchArtifactRepositoryRef.DeepCopy()
 	}
 
 	if len(patchHooks) != 0 && target.Spec.Hooks == nil {

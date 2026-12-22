@@ -122,3 +122,32 @@ func TestMergeWorkflowSpecs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, got, "nothing to merge into")
 }
+
+func TestMergeWorkflowSpecsArtifactRepositoryRef(t *testing.T) {
+	ref := func(name, configMap, key string) *wfv1.ArtifactRepositoryRef {
+		return &wfv1.ArtifactRepositoryRef{Name: name, ConfigMap: configMap, Key: key}
+	}
+	for name, tt := range map[string]struct {
+		specs []*wfv1.ArtifactRepositoryRef
+		want  *wfv1.ArtifactRepositoryRef
+	}{
+		"WorkflowKeyBeatsInheritedName":         {[]*wfv1.ArtifactRepositoryRef{ref("", "", "mine"), ref("inherited", "", ""), nil}, ref("", "", "mine")},
+		"WorkflowKeyBeatsDefaultsName":          {[]*wfv1.ArtifactRepositoryRef{ref("", "", "mine"), nil, ref("inherited", "", "")}, ref("", "", "mine")},
+		"WorkflowConfigMapBeatsInheritedName":   {[]*wfv1.ArtifactRepositoryRef{ref("", "my-cm", ""), ref("inherited", "", "")}, ref("", "my-cm", "")},
+		"WorkflowNameBeatsInheritedKey":         {[]*wfv1.ArtifactRepositoryRef{ref("mine", "", ""), ref("", "other-cm", "key")}, ref("mine", "", "")},
+		"TemplateRefBeatsDefaultsRef":           {[]*wfv1.ArtifactRepositoryRef{nil, ref("", "", "template"), ref("default-name", "", "")}, ref("", "", "template")},
+		"InheritedWhenWorkflowHasNone":          {[]*wfv1.ArtifactRepositoryRef{nil, ref("inherited", "", "")}, ref("inherited", "", "")},
+		"InheritedFromDefaultsWhenOthersAreNil": {[]*wfv1.ArtifactRepositoryRef{nil, nil, ref("", "my-cm", "key")}, ref("", "my-cm", "key")},
+		"NoneAnywhere":                          {[]*wfv1.ArtifactRepositoryRef{nil, nil}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var specs []*wfv1.WorkflowSpec
+			for _, r := range tt.specs {
+				specs = append(specs, &wfv1.WorkflowSpec{ArtifactRepositoryRef: r})
+			}
+			got, err := MergeWorkflowSpecs(specs...)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got.ArtifactRepositoryRef)
+		})
+	}
+}

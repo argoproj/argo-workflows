@@ -72,6 +72,19 @@ func TestJoinWfSpecs(t *testing.T) {
 	assert.Equal("whalesay", targetWf.Spec.Entrypoint)
 }
 
+func TestJoinWorkflowSpecArtifactRepositoryRef(t *testing.T) {
+	wfSpec := &wfv1.WorkflowSpec{ArtifactRepositoryRef: &wfv1.ArtifactRepositoryRef{Key: "mine"}}
+	inherited := &wfv1.WorkflowSpec{ArtifactRepositoryRef: &wfv1.ArtifactRepositoryRef{Name: "inherited"}}
+
+	targetWf, err := JoinWorkflowSpec(wfSpec, inherited, nil)
+	require.NoError(t, err)
+	assert.Equal(t, &wfv1.ArtifactRepositoryRef{Key: "mine"}, targetWf.Spec.ArtifactRepositoryRef, "a template name does not override the workflow key")
+
+	targetWf, err = JoinWorkflowSpec(wfSpec, nil, inherited)
+	require.NoError(t, err)
+	assert.Equal(t, &wfv1.ArtifactRepositoryRef{Key: "mine"}, targetWf.Spec.ArtifactRepositoryRef, "a default name does not override the workflow key")
+}
+
 func TestJoinWfSpecArguments(t *testing.T) {
 	assert := assert.New(t)
 	wf := wfv1.MustUnmarshalWorkflow("@testdata/merge/wf-arguments.yaml")
