@@ -127,8 +127,7 @@ func (c *Controller) Run(ctx context.Context, workers int) {
 	if !cache.WaitFor(ctx, "pod controller workflow cache", c.wfInformer.HasSyncedChecker()) {
 		return
 	}
-	go c.podInformer.RunWithContext(ctx)
-	if !cache.WaitFor(ctx, "pod controller pod cache", c.HasSyncedChecker()) {
+	if !informerutil.RunAndSync(ctx, c.podInformer, "pod controller pod cache") {
 		return
 	}
 	for range workers {

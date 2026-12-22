@@ -876,10 +876,8 @@ func (wfc *WorkflowController) createClusterWorkflowTemplateInformer(ctx context
 		// Controller's copy only; see the comment on wftmplInformer above.
 		//nolint:errcheck // only errors once the informer has started, and it hasn't
 		wfc.cwftmplInformer.Informer().SetTransform(informerutil.StripTemplateCacheFields)
-		go wfc.cwftmplInformer.Informer().RunWithContext(ctx)
-
-		// since the above call is asynchronous, make sure we populate our cache before we try to use it later
-		if !cache.WaitFor(ctx, "cluster workflow template cache", wfc.cwftmplInformer.Informer().HasSyncedChecker()) {
+		// make sure we populate our cache before we try to use it later
+		if !informerutil.RunAndSync(ctx, wfc.cwftmplInformer.Informer(), "cluster workflow template cache") {
 			logger.Error(ctx, "Timed out waiting for ClusterWorkflowTemplate cache to sync")
 			os.Exit(1)
 		}
