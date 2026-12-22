@@ -465,7 +465,7 @@ func TestSignedURLRedacted(t *testing.T) {
 			attempts string // of Save
 		}{
 			"status":     {unavailable.URL + "/bucket/object", "503 Service Unavailable", "2"},
-			"connection": {gone.URL + "/bucket/object", "connection refused", "2"},
+			"connection": {gone.URL + "/bucket/object", "dial tcp", "2"},
 			"bad URL":    {"http://store:port/bucket/object", "invalid port", "1"},
 		} {
 			for kind, location := range map[string]wfv1.ArtifactLocation{

@@ -378,10 +378,8 @@ func (c *resultChannel) Interrupted() <-chan struct{} { return nil }
 // An actor's task whose directories can't be removed ends in Error, though
 // its command succeeded: a later step in the actor would find them.
 func TestActorRole_RemovalFailureErrorsTask(t *testing.T) {
-	// Nothing beneath a file can be removed, even by root.
-	file := filepath.Join(t.TempDir(), "file")
-	require.NoError(t, os.WriteFile(file, nil, 0o600))
-	paths, err := ActorTaskPaths(file, "wf-1")
+	// No operating system accepts a path with a NUL, not even from root.
+	paths, err := ActorTaskPaths(filepath.Join(t.TempDir(), "a\x00b"), "wf-1")
 	require.NoError(t, err)
 	ch := &resultChannel{}
 	ctx, h, _ := newTestHarness(t, &sliceSource{tasks: []Task{{Config: TaskConfig{NodeID: "wf-1"}, Paths: paths}}},
