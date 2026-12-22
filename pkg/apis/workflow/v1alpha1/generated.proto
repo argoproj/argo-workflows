@@ -235,7 +235,7 @@ message ArtifactRepositoryRefStatus {
   // The namespace of the config map or WorkflowArtifactRepository. Defaults to the workflow's namespace, or the controller's namespace (if found).
   optional string namespace = 2;
 
-  // If this ref represents the default artifact repository, rather than a config map.
+  // If this ref represents the artifactRepository in the controller config, rather than a WorkflowArtifactRepository or a config map.
   optional bool default = 3;
 
   // The repository the workflow will use.
@@ -1778,7 +1778,6 @@ message S3Artifact {
 // S3ArtifactRepository defines the controller configuration for an S3 artifact repository
 // +kubebuilder:validation:XValidation:rule="has(self.bucket) && size(self.bucket) > 0 && has(self.endpoint) && size(self.endpoint) > 0",message="bucket and endpoint are required"
 // +kubebuilder:validation:XValidation:rule="!has(self.accessKeySecret) || size(self.accessKeySecret.name) == 0 || (has(self.secretKeySecret) && size(self.secretKeySecret.name) > 0)",message="secretKeySecret with a name is required with accessKeySecret"
-// +kubebuilder:validation:XValidation:rule="!has(self.sessionTokenSecret) || size(self.sessionTokenSecret.name) == 0 || (has(self.accessKeySecret) && size(self.accessKeySecret.name) > 0)",message="sessionTokenSecret requires accessKeySecret, otherwise it is ignored"
 // +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || !has(self.encryptionOptions.kmsKeyId) || size(self.encryptionOptions.kmsKeyId) == 0",message="serverSideCustomerKeySecret and kmsKeyId cannot be set together"
 // +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || !has(self.insecure) || !self.insecure",message="serverSideCustomerKeySecret requires TLS, so insecure cannot be true"
 // +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || (has(self.encryptionOptions.enableEncryption) && self.encryptionOptions.enableEncryption)",message="serverSideCustomerKeySecret requires enableEncryption, otherwise the secret is not mounted"

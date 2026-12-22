@@ -1612,7 +1612,7 @@ type ArtifactRepositoryRefStatus struct {
 	ArtifactRepositoryRef `json:",inline" protobuf:"bytes,1,opt,name=artifactRepositoryRef"`
 	// The namespace of the config map or WorkflowArtifactRepository. Defaults to the workflow's namespace, or the controller's namespace (if found).
 	Namespace string `json:"namespace,omitempty" protobuf:"bytes,2,opt,name=namespace"`
-	// If this ref represents the default artifact repository, rather than a config map.
+	// If this ref represents the artifactRepository in the controller config, rather than a WorkflowArtifactRepository or a config map.
 	Default bool `json:"default,omitempty" protobuf:"varint,3,opt,name=default"`
 	// The repository the workflow will use.
 	ArtifactRepository *ArtifactRepository `json:"artifactRepository,omitempty" protobuf:"bytes,4,opt,name=artifactRepository"`

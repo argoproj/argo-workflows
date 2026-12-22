@@ -58,11 +58,16 @@ rules:
   - workflowtemplates/finalizers
   - clusterworkflowtemplates
   - clusterworkflowtemplates/finalizers
-  - workflowartifactrepositories
   verbs:
   - get
   - list
   - watch
+- apiGroups:
+  - argoproj.io
+  resources:
+  - workflowartifactrepositories
+  verbs:
+  - get
 - apiGroups:
     - argoproj.io
   resources:

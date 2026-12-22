@@ -43,7 +43,7 @@ type Config struct {
 	KubeConfig *KubeConfig `json:"kubeConfig,omitempty"`
 
 	// ArtifactRepository contains the default location of an artifact repository for container artifacts.
-	// This is deprecated in v4.2, use a WorkflowArtifactRepository named default in the controller's namespace.
+	// This is deprecated in v4.2, use a WorkflowArtifactRepository named `default` in the controller's namespace.
 	ArtifactRepository wfv1.ArtifactRepository `json:"artifactRepository,omitzero"`
 
 	// Namespace is a label selector filter to limit the controller's watch to a specific namespace

@@ -85,7 +85,6 @@ func (wfc *WorkflowController) updateConfig(ctx context.Context) error {
 	logger.Info(ctx, "Configuration updated")
 	wfc.warnHotWorkersFlagChange(ctx)
 	wfc.artifactRepositories = artifactrepositories.New(wfc.kubeclientset, wfc.wfclientset, wfc.namespace, &wfc.Config.ArtifactRepository)
-
 	wfc.namespaceDefaults = namespacedefaults.New(func() cache.Indexer {
 		if wfc.typedConfigMapInformer == nil {
 			return nil

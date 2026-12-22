@@ -2464,7 +2464,7 @@ ArtifactRepositoryRefStatus is the resolved artifact repository reference with n
 |:----------:|:----------:|---------------|
 |`artifactRepository`|[`ArtifactRepository`](#artifactrepository)|The repository the workflow will use.|
 |`configMap`|`string`|The name of the config map. Defaults to "artifact-repositories". The config map is deprecated in v4.2, use name instead.|
-|`default`|`boolean`|If this ref represents the default artifact repository, rather than a config map.|
+|`default`|`boolean`|If this ref represents the artifactRepository in the controller config, rather than a WorkflowArtifactRepository or a config map.|
 |`key`|`string`|The config map key. Defaults to the value of the "workflows.argoproj.io/default-artifact-repository" annotation. The config map is deprecated in v4.2, use name instead.|
 |`name`|`string`|The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace. If nonempty, configMap and key are ignored.|
 |`namespace`|`string`|The namespace of the config map or WorkflowArtifactRepository. Defaults to the workflow's namespace, or the controller's namespace (if found).|

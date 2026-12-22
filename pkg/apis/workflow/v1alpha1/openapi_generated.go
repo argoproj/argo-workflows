@@ -1010,7 +1010,7 @@ func schema_pkg_apis_workflow_v1alpha1_ArtifactRepositoryRefStatus(ref common.Re
 					},
 					"default": {
 						SchemaProps: spec.SchemaProps{
-							Description: "If this ref represents the default artifact repository, rather than a config map.",
+							Description: "If this ref represents the artifactRepository in the controller config, rather than a WorkflowArtifactRepository or a config map.",
 							Type:        []string{"boolean"},
 							Format:      "",
 						},

@@ -8814,7 +8814,7 @@
           "type": "string"
         },
         "default": {
-          "description": "If this ref represents the default artifact repository, rather than a config map.",
+          "description": "If this ref represents the artifactRepository in the controller config, rather than a WorkflowArtifactRepository or a config map.",
           "type": "boolean"
         },
         "key": {

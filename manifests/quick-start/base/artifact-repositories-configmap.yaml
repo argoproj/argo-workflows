@@ -2,7 +2,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   # Deprecated in v4.2, use a WorkflowArtifactRepository instead.
-  # This config map is kept to test the deprecated artifactRepositoryRef.configMap, artifactRepositoryRef.key and the default key annotation.
+  # This config map is kept to test the deprecated artifactRepositoryRef.configMap, artifactRepositoryRef.key.
   name: artifact-repositories
   annotations:
     workflows.argoproj.io/default-artifact-repository: default-v1

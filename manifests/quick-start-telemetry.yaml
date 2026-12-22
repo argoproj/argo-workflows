@@ -93223,11 +93223,6 @@ spec:
                   rule: '!has(self.accessKeySecret) || size(self.accessKeySecret.name)
                     == 0 || (has(self.secretKeySecret) && size(self.secretKeySecret.name)
                     > 0)'
-                - message: sessionTokenSecret requires accessKeySecret, otherwise
-                    it is ignored
-                  rule: '!has(self.sessionTokenSecret) || size(self.sessionTokenSecret.name)
-                    == 0 || (has(self.accessKeySecret) && size(self.accessKeySecret.name)
-                    > 0)'
                 - message: serverSideCustomerKeySecret and kmsKeyId cannot be set
                     together
                   rule: '!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret)
@@ -203223,11 +203218,16 @@ rules:
   - workflowtemplates/finalizers
   - clusterworkflowtemplates
   - clusterworkflowtemplates/finalizers
-  - workflowartifactrepositories
   verbs:
   - get
   - list
   - watch
+- apiGroups:
+  - argoproj.io
+  resources:
+  - workflowartifactrepositories
+  verbs:
+  - get
 - apiGroups:
   - argoproj.io
   resources:
