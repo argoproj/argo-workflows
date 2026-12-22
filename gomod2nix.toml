@@ -1262,11 +1262,11 @@ schema = 3
     hash = 'sha256-PRWLHicmBVEsKML70Ndhbig3G7eHRsXMVRo0v/ZRjQo='
 
   [mod.'google.golang.org/genproto/googleapis/api']
-    version = 'v0.0.0-20261214173527-5f09e1c32006'
-    hash = 'sha256-M+gqcfql9AkAfTq8FsmRzBP9x/qO8Pvu3/zHqabvJ1Q='
+    version = 'v0.0.0-20261221170044-6871568f69e5'
+    hash = 'sha256-iP6CtwiRxU3+CEkk9so8n51ghCy0YyKCGV9cihL8FH4='
 
   [mod.'google.golang.org/genproto/googleapis/rpc']
-    version = 'v0.0.0-20261208174415-ec42e8b014cb'
+    version = 'v0.0.0-20261214173527-5f09e1c32006'
     hash = 'sha256-qBJJ3Go2HqyEE+jp6FMafhXbMBbA/PIXvbdROnLPAYA='
 
   [mod.'google.golang.org/grpc']
