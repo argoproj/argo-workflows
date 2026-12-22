@@ -333,7 +333,9 @@ The Argo Server now looks for the deprecated artifact repository config maps in 
 The quick-start manifests now configure an S3 (MinIO) artifact repository rather than the `test` plugin.
 
 If you roll back, an earlier workflow controller ignores `artifactRepositoryRef.name` and WorkflowArtifactRepositories.
-Workflows that use them then use the default `artifact-repositories` config map or `artifactRepository` instead, so keep one of those until the rollback is no longer possible.
+A workflow that uses `name` then looks like it has an empty `artifactRepositoryRef`, so the earlier controller only tries the `artifact-repositories` config maps and fails the workflow if none has a default, without reaching `artifactRepository`.
+A workflow without `artifactRepositoryRef` still falls back to `artifactRepository`.
+Keep an `artifact-repositories` config map with a default until the rollback is no longer possible.
 
 ### Java SDK versions no longer have a `v` prefix
 
