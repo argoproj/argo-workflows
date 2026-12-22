@@ -1,7 +1,6 @@
 # Builds a custom golangci-lint binary with module plugins compiled in.
 # Built by `make lint` (target $(TOOL_CUSTOM_GCL) in the Makefile), which
-# overrides name and destination. Keep `version` in step with the Makefile.
-version: v2.15.0
+# sets version, name and destination.
 name: custom-gcl
 destination: ./dist
 plugins:

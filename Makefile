@@ -17,6 +17,28 @@ ifeq ($(USE_NIX), true)
 GOPATH ?= .go
 endif
 
+nix_tool_version = $(shell sed -n 's/^ *$(1) = "\(.*\)";/\1/p' dev/nix/flake.nix)
+MOCKERY_VERSION             := $(call nix_tool_version,mockery)
+CONTROLLER_TOOLS_VERSION    := $(call nix_tool_version,controllerTools)
+CODE_GENERATOR_VERSION      := $(call nix_tool_version,codeGenerator)
+PROTOC_GEN_GO_VERSION       := $(call nix_tool_version,protocGenGo)
+PROTOC_GEN_GO_GRPC_VERSION  := $(call nix_tool_version,protocGenGoGrpc)
+GRPC_GATEWAY_VERSION        := $(call nix_tool_version,grpcGateway)
+KUBE_OPENAPI_VERSION        := $(call nix_tool_version,kubeOpenapi)
+GO_SWAGGER_VERSION          := $(call nix_tool_version,goSwagger)
+GOIMPORTS_VERSION           := $(call nix_tool_version,goimports)
+GOTESTSUM_VERSION           := $(call nix_tool_version,gotestsum)
+BUF_VERSION                 := $(call nix_tool_version,buf)
+GOLANGCI_LINT_VERSION       := $(call nix_tool_version,golangciLint)
+CSPELL_VERSION              := $(call nix_tool_version,cspell)
+TYPOS_VERSION               := $(call nix_tool_version,typos)
+MARKDOWNLINT_CLI_VERSION    := $(call nix_tool_version,markdownlintCli)
+MARKDOWN_LINK_CHECK_VERSION := $(call nix_tool_version,markdownLinkCheck)
+DEVCONTAINER_VERSION        := $(call nix_tool_version,devcontainer)
+PROPERDOCS_VERSION          := $(call nix_tool_version,properdocs)
+TILT_VERSION                := $(call nix_tool_version,tilt)
+K3D_VERSION                 := $(call nix_tool_version,k3d)
+
 ifndef GOPATH
 	GOPATH := $(shell go env GOPATH)
 	export GOPATH
@@ -218,10 +240,6 @@ TOOL_PROPERDOCS_DIR         := $(HOME)/.venv/properdocs
 TOOL_PROPERDOCS             := $(TOOL_PROPERDOCS_DIR)/bin/properdocs
 endif
 
-# Spell-check tool versions. Sourced from nixpkgs under USE_NIX; pinned here for
-# the npm/binary installs below. Keep aligned with dev/nix when bumping.
-CSPELL_VERSION              := 9.7.0
-TYPOS_VERSION               := 1.47.0
 # Map `uname` output to the target triple used by typos' release tarballs.
 TYPOS_UNAME_ARCH            := $(shell uname -m)
 ifeq ($(TYPOS_UNAME_ARCH),arm64)
@@ -520,74 +538,61 @@ swagger: \
 # which deepcopy-gen resolves). Build and run the affected codegen tools with it.
 GOMOD_TOOLCHAIN := go$(shell sed -n 's/^go //p' go.mod)
 
-$(TOOL_MOCKERY): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_MOCKERY): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install github.com/vektra/mockery/v3@v3.8.1
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install github.com/vektra/mockery/v3@v$(MOCKERY_VERSION)
 endif
-$(TOOL_CONTROLLER_GEN): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_CONTROLLER_GEN): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	go install sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
+	go install sigs.k8s.io/controller-tools/cmd/controller-gen@v$(CONTROLLER_TOOLS_VERSION)
 endif
-$(TOOL_GO_TO_PROTOBUF): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_GO_TO_PROTOBUF): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	go install k8s.io/code-generator/cmd/go-to-protobuf@v0.38.0
+	go install k8s.io/code-generator/cmd/go-to-protobuf@v$(CODE_GENERATOR_VERSION)
 endif
 # go-to-protobuf shells out to `protoc --gogo_out`, so protoc-gen-gogo is still
 # required to generate the (gogo-based) pkg/apis/workflow/v1alpha1 types, even
 # though pkg/apiclient codegen no longer uses gogo. gogo/protobuf is archived;
 # this pin is final.
-$(TOOL_PROTOC_GEN_GOGO): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_PROTOC_GEN_GOGO): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install github.com/gogo/protobuf/protoc-gen-gogo@v1.3.2
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install k8s.io/code-generator/cmd/go-to-protobuf/protoc-gen-gogo@v$(CODE_GENERATOR_VERSION)
 endif
-$(TOOL_PROTOC_GEN_GO): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_PROTOC_GEN_GO): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install google.golang.org/protobuf/cmd/protoc-gen-go@v$(PROTOC_GEN_GO_VERSION)
 endif
-$(TOOL_PROTOC_GEN_GO_GRPC): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_PROTOC_GEN_GO_GRPC): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v$(PROTOC_GEN_GO_GRPC_VERSION)
 endif
-$(TOOL_PROTOC_GEN_GRPC_GATEWAY): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_PROTOC_GEN_GRPC_GATEWAY): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-grpc-gateway@v2.35.0
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-grpc-gateway@v$(GRPC_GATEWAY_VERSION)
 endif
-$(TOOL_PROTOC_GEN_OPENAPIV2): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_PROTOC_GEN_OPENAPIV2): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2@v2.35.0
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2@v$(GRPC_GATEWAY_VERSION)
 endif
-$(TOOL_OPENAPI_GEN): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_OPENAPI_GEN): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install k8s.io/kube-openapi/cmd/openapi-gen@v0.0.0-20260821135717-be32def86098
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install k8s.io/kube-openapi/cmd/openapi-gen@v$(KUBE_OPENAPI_VERSION)
 endif
-$(TOOL_SWAGGER): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_SWAGGER): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	go install github.com/go-swagger/go-swagger/cmd/swagger@v0.33.1
+	go install github.com/go-swagger/go-swagger/cmd/swagger@v$(GO_SWAGGER_VERSION)
 endif
-$(TOOL_GOIMPORTS): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_GOIMPORTS): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	go install golang.org/x/tools/cmd/goimports@v0.35.0
+	go install golang.org/x/tools/cmd/goimports@v$(GOIMPORTS_VERSION)
 endif
-$(TOOL_GOTESTSUM): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_GOTESTSUM): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	go install gotest.tools/gotestsum@v1.12.3
+	go install gotest.tools/gotestsum@v$(GOTESTSUM_VERSION)
 endif
-$(TOOL_BUF): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_BUF): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	go install github.com/bufbuild/buf/cmd/buf@v1.65.0
+	go install github.com/bufbuild/buf/cmd/buf@v$(BUF_VERSION)
 endif
 
 $(TOOL_EMBEDDOC): hack/embeddoc/main.go hack/embeddoc/go.mod
@@ -709,20 +714,19 @@ dist/manifests/%: manifests/%
 manifests-validate:
 	kubectl apply --server-side --validate=strict --dry-run=server -f 'manifests/*.yaml'
 
-# Keep this version in step with `version:` in .custom-gcl.yml.
-$(TOOL_GOLANGCI_LINT): Makefile
-	curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/v2.15.0/install.sh | sh -s -- -b `go env GOPATH`/bin v2.15.0
+$(TOOL_GOLANGCI_LINT): Makefile dev/nix/flake.nix
+	curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/v$(GOLANGCI_LINT_VERSION)/install.sh | sh -s -- -b `go env GOPATH`/bin v$(GOLANGCI_LINT_VERSION)
 
 # golangci-lint with the module plugins in .custom-gcl.yml (gohawk) compiled in.
 # It must be built with the go.mod toolchain, as golangci-lint refuses to lint
 # code targeting a newer Go than it was built with; the toolchain is in the name
 # so a go.mod bump triggers a rebuild.
-TOOL_CUSTOM_GCL := dist/custom-gcl-$(GOMOD_TOOLCHAIN)
+TOOL_CUSTOM_GCL := dist/custom-gcl-$(GOMOD_TOOLCHAIN)-v$(GOLANGCI_LINT_VERSION)
 ifneq ($(USE_NIX), true)
 $(TOOL_CUSTOM_GCL): $(TOOL_GOLANGCI_LINT)
 endif
 $(TOOL_CUSTOM_GCL): .custom-gcl.yml
-	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) $(TOOL_GOLANGCI_LINT) custom --destination dist --name $(notdir $@)
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) $(TOOL_GOLANGCI_LINT) custom --version v$(GOLANGCI_LINT_VERSION) --destination dist --name $(notdir $@)
 
 .PHONY: lint lint-go lint-ui
 lint: lint-go lint-ui features-validate ## Lint the project
@@ -837,8 +841,6 @@ dist/argosay:
 	mkdir -p dist
 	cp test/e2e/images/argosay/v2/argosay dist/
 
-# renovate: datasource=github-releases depName=tilt-dev/tilt
-TILT_VERSION          ?= 0.37.3
 
 .PHONY: tilt
 tilt: ## Install the pinned Tilt to $(GOPATH)/bin if not already present
@@ -861,15 +863,15 @@ tilt: ## Install the pinned Tilt to $(GOPATH)/bin if not already present
 
 .PHONY: k3d
 k3d: ## Install the pinned k3d to $(GOPATH)/bin if not already present
-	@. hack/k8s-versions.sh && if k3d version 2>/dev/null | grep -q "k3d version v$${K3D_VERSION}" ; then \
-		echo "k3d v$${K3D_VERSION} already installed" ; \
+	@if k3d version 2>/dev/null | grep -q "k3d version v$(K3D_VERSION)" ; then \
+		echo "k3d v$(K3D_VERSION) already installed" ; \
 	else \
-		echo "installing k3d v$${K3D_VERSION}" ; \
+		echo "installing k3d v$(K3D_VERSION)" ; \
 		: "go install pulls from the module proxy (proxy.golang.org), which is" ; \
 		: "far more reliable under CI load than GitHub's release-asset CDN. The" ; \
 		: "ldflags stamp the version k3d reports and uses to tag its helper image" ; \
-		go install -ldflags "-X github.com/k3d-io/k3d/v5/version.Version=v$${K3D_VERSION}" \
-			github.com/k3d-io/k3d/v5@v$${K3D_VERSION} ; \
+		go install -ldflags "-X github.com/k3d-io/k3d/v5/version.Version=v$(K3D_VERSION)" \
+			github.com/k3d-io/k3d/v5@v$(K3D_VERSION) ; \
 	fi
 
 .PHONY: k3d-up
@@ -1009,7 +1011,7 @@ pkg/apis/workflow/v1alpha1/zz_generated.deepcopy.go: $(TOOL_GO_TO_PROTOBUF)
 endif
 pkg/apis/workflow/v1alpha1/zz_generated.deepcopy.go: $(TYPES) vendor/modules.txt
 	export GOTOOLCHAIN=$(GOMOD_TOOLCHAIN); \
-	CODEGEN_DIR=$$(go list -mod=mod -m -f '{{.Dir}}' k8s.io/code-generator@v0.38.0); \
+	CODEGEN_DIR=$$(go list -mod=mod -m -f '{{.Dir}}' k8s.io/code-generator@v$(CODE_GENERATOR_VERSION)); \
 	bash -c "source $$CODEGEN_DIR/kube_codegen.sh && \
 		kube::codegen::gen_helpers \
 			--boilerplate ./hack/custom-boilerplate.go.txt \
@@ -1075,14 +1077,12 @@ docs/cli/argo.md: $(CLI_PKG_FILES) go.sum ui/dist/app/index.html hack/docs/cli.g
 docs/go-sdk-guide.md: $(TOOL_EMBEDDOC)
 	$(TOOL_EMBEDDOC)
 
-$(TOOL_CSPELL): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_CSPELL): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
 	npm list -g cspell@$(CSPELL_VERSION) > /dev/null || npm i -g cspell@$(CSPELL_VERSION)
 endif
 
-$(TOOL_TYPOS): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_TYPOS): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
 	# typos has no npm package; install the prebuilt static binary
 	mkdir -p $(GOPATH)/bin
@@ -1103,10 +1103,9 @@ docs-spellcheck: $(QUICK_GENERATED_DOCS) ## Spell check docs
 	# dictionary-based spell check of prose docs (config: .cspell.json)
 	$(TOOL_CSPELL) lint --no-progress --config .cspell.json "docs/**/*.md"
 
-$(TOOL_MARKDOWN_LINK_CHECK): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_MARKDOWN_LINK_CHECK): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	npm list -g markdown-link-check@3.11.1 > /dev/null || npm i -g markdown-link-check@3.11.1
+	npm list -g markdown-link-check@$(MARKDOWN_LINK_CHECK_VERSION) > /dev/null || npm i -g markdown-link-check@$(MARKDOWN_LINK_CHECK_VERSION)
 endif
 
 .PHONY: docs-linkcheck
@@ -1117,10 +1116,9 @@ docs-linkcheck:
 	# check docs for broken links
 	$(TOOL_MARKDOWN_LINK_CHECK) -q -c .mlc_config.json $(shell find docs -name '*.md' -not -name fields.md -not -name executor_swagger.md)
 
-$(TOOL_MARKDOWNLINT): Makefile
-# update this in Nix when upgrading it here
+$(TOOL_MARKDOWNLINT): Makefile dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
-	npm list -g markdownlint-cli@0.33.0 > /dev/null || npm i -g markdownlint-cli@0.33.0
+	npm list -g markdownlint-cli@$(MARKDOWNLINT_CLI_VERSION) > /dev/null || npm i -g markdownlint-cli@$(MARKDOWNLINT_CLI_VERSION)
 endif
 
 .PHONY: docs-lint
@@ -1131,11 +1129,10 @@ docs-lint: $(QUICK_GENERATED_DOCS)
 	# lint docs
 	$(TOOL_MARKDOWNLINT) docs --fix --ignore docs/fields.md --ignore docs/executor_swagger.md --ignore docs/cli --ignore docs/walk-through/the-structure-of-workflow-specs.md --ignore docs/tested-kubernetes-versions.md --ignore docs/go-sdk-guide.md --ignore docs/database-migrations.md
 
-$(TOOL_PROPERDOCS): docs/requirements.txt
-# update this in Nix when upgrading it here
+$(TOOL_PROPERDOCS): docs/requirements.txt dev/nix/flake.nix
 ifneq ($(USE_NIX), true)
 	python3 -m venv $(TOOL_PROPERDOCS_DIR)
-	$(TOOL_PROPERDOCS_DIR)/bin/pip install --no-cache-dir -r $<
+	$(TOOL_PROPERDOCS_DIR)/bin/pip install --no-cache-dir properdocs==$(PROPERDOCS_VERSION) -r $<
 endif
 
 .PHONY: docs
@@ -1230,9 +1227,9 @@ hack/featuregen/featuregen: hack/featuregen/main.go hack/featuregen/contents.go 
 
 # dev container
 
-$(TOOL_DEVCONTAINER): Makefile
+$(TOOL_DEVCONTAINER): Makefile dev/nix/flake.nix
 ifeq (, $(shell command -v devcontainer 2>/dev/null))
-	npm list -g @devcontainers/cli@0.75.0 > /dev/null || npm i -g @devcontainers/cli@0.75.0
+	npm list -g @devcontainers/cli@$(DEVCONTAINER_VERSION) > /dev/null || npm i -g @devcontainers/cli@$(DEVCONTAINER_VERSION)
 endif
 
 .PHONY: devcontainer-build
