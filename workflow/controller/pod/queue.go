@@ -92,14 +92,11 @@ func (c *Controller) patchPodForCleanup(ctx context.Context, pods typedv1.PodInt
 		return nil
 	}
 
-	patched, err := pods.Patch(ctx, podName, types.MergePatchType, patch, metav1.PatchOptions{})
-	if err != nil {
-		if apierr.IsNotFound(err) {
-			return nil
-		}
+	_, err = pods.Patch(ctx, podName, types.MergePatchType, patch, metav1.PatchOptions{})
+	if err != nil && !apierr.IsNotFound(err) {
 		return err
 	}
-	c.recordWrite(pod, patched)
+
 	return nil
 }
 
@@ -226,10 +223,6 @@ func (c *Controller) processNextPodCleanupItem(ctx context.Context) bool {
 			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false, ""); err != nil {
 				return err
 			}
-			// The typed client's Delete returns no resource version, so unlike
-			// the patch above, a delete is not recorded for ConsistencyStore, and
-			// a reconcile can still see the pod for a while, as it could before
-			// ConsistencyStore.
 			propagation := metav1.DeletePropagationBackground
 			err := pods.Delete(ctx, podName, metav1.DeleteOptions{
 				PropagationPolicy:  &propagation,
@@ -244,7 +237,6 @@ func (c *Controller) processNextPodCleanupItem(ctx context.Context) bool {
 			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false, podUID); err != nil {
 				return err
 			}
-			// As for deletePod, the delete is not recorded.
 			propagation := metav1.DeletePropagationBackground
 			err := pods.Delete(ctx, podName, metav1.DeleteOptions{
 				PropagationPolicy:  &propagation,

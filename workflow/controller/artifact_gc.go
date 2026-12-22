@@ -615,15 +615,13 @@ func (woc *wfOperationCtx) createArtifactGCPod(ctx context.Context, strategy wfv
 		pod.Labels[common.EnvVarInstanceID] = v
 	}
 
-	created, err := woc.controller.kubeclientset.CoreV1().Pods(woc.wf.Namespace).Create(ctx, pod, metav1.CreateOptions{})
+	_, err = woc.createPod(ctx, pod)
 
 	if err != nil {
 		if !apierr.IsAlreadyExists(err) {
 			return nil, fmt.Errorf("failed to create pod: %w", err)
 		}
 		woc.log.WithField("name", pod.Name).Warn(ctx, "Artifact GC Pod already exists")
-	} else {
-		woc.controller.recordPodWrite(woc.wf, created)
 	}
 	return pod, nil
 }

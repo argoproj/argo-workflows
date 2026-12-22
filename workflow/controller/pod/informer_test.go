@@ -2,6 +2,7 @@ package pod
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/watch"
 	clientfeatures "k8s.io/client-go/features"
 	clientfeaturestesting "k8s.io/client-go/features/testing"
@@ -20,6 +22,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/config"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
 )
 
 func watchedPod(resourceVersion string) *apiv1.Pod {
@@ -38,7 +41,7 @@ func watchedPod(resourceVersion string) *apiv1.Pod {
 // when no watched pod changes.
 func TestInformerStoreResourceVersion(t *testing.T) {
 	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.AtomicFIFO, true)
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(logging.TestContext(t.Context()))
 	defer cancel()
 	// The fake does not support watch-list, so the reflector lists and then
 	// watches.
@@ -54,7 +57,7 @@ func TestInformerStoreResourceVersion(t *testing.T) {
 	recorded := func() []metav1.ListOptions {
 		mutex.Lock()
 		defer mutex.Unlock()
-		return append([]metav1.ListOptions(nil), watches...)
+		return slices.Clone(watches)
 	}
 	informer := newInformer(client, new(""), new(""))
 	go informer.RunWithContext(ctx)
@@ -80,7 +83,12 @@ func TestInformerStoreResourceVersion(t *testing.T) {
 }
 
 func TestWatches(t *testing.T) {
-	c := &Controller{namespace: "ns", selector: informerSelector("instance")}
+	newController := func(namespace string) *Controller {
+		m, _, err := metrics.CreateDefaultTestMetrics(logging.TestContext(t.Context()))
+		require.NoError(t, err)
+		return NewController(logging.TestContext(t.Context()), &config.Config{InstanceID: "instance"}, nil, namespace, fake.NewClientset(), nil, m, nil)
+	}
+	c := newController("ns")
 	watched := func() *apiv1.Pod {
 		p := watchedPod("1")
 		p.Labels[common.LabelKeyControllerInstanceID] = "instance"
@@ -106,50 +114,29 @@ func TestWatches(t *testing.T) {
 			assert.Equal(t, tt.watch, c.Watches(p))
 		})
 	}
-	assert.False(t, c.Watches(nil))
-	assert.True(t, (&Controller{selector: informerSelector("")}).Watches(watchedPod("1")), "every namespace")
+	assert.True(t, newController("").Watches(watched()), "every namespace")
 }
 
-// TestPatchPodForCleanupRecordsWrite checks that a cleanup patch is passed to
-// podWritten as the API server returned it, including one that labels the pod
-// completed, which takes it out of the informer's selector: the informer sees
-// that as a deletion.
-func TestPatchPodForCleanupRecordsWrite(t *testing.T) {
-	t.Setenv(common.EnvVarPodStatusCaptureFinalizer, "true")
-	for _, tt := range []struct {
-		name          string
-		labelComplete bool
-		finalizers    []string
-		want          *apiv1.Pod
-	}{
-		{name: "label completed", labelComplete: true, want: func() *apiv1.Pod {
-			p := watchedPod("")
-			p.Labels[common.LabelKeyCompleted] = "true"
-			return p
-		}()},
-		{name: "remove finalizer", finalizers: []string{common.FinalizerPodStatus}, want: watchedPod("")},
-		{name: "nothing to patch"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := logging.TestContext(t.Context())
-			p := watchedPod("")
-			p.Finalizers = tt.finalizers
-			client := fake.NewClientset(p)
-			informer := newInformer(client, new(""), new(""))
-			require.NoError(t, informer.GetStore().Add(p))
-			var written []*apiv1.Pod
-			c := &Controller{
-				config: &config.Config{}, kubeclientset: client, podInformer: informer, log: logging.RequireLoggerFromContext(ctx),
-				selector: informerSelector(""), podWritten: func(p *apiv1.Pod) { written = append(written, p) },
-			}
-			require.NoError(t, c.patchPodForCleanup(ctx, client.CoreV1().Pods("ns"), "ns", "step", tt.labelComplete, ""))
-			if tt.want == nil {
-				assert.Empty(t, written)
-				return
-			}
-			require.Len(t, written, 1)
-			assert.Equal(t, tt.want.Labels, written[0].Labels)
-			assert.Empty(t, written[0].Finalizers)
-		})
-	}
+// TestPaginatedListResourceVersion checks that a pod list that takes more than
+// one page has every page's pods and keeps the list's resource version.
+func TestPaginatedListResourceVersion(t *testing.T) {
+	client := fake.NewClientset()
+	client.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		page := &apiv1.PodList{ListMeta: metav1.ListMeta{ResourceVersion: "42"}}
+		switch action.(k8stesting.ListActionImpl).GetListOptions().Continue {
+		case "":
+			page.Continue = "next"
+			page.Items = []apiv1.Pod{*watchedPod("1")}
+		case "next":
+			second := watchedPod("2")
+			second.Name = "second"
+			page.Items = []apiv1.Pod{*second}
+		}
+		return true, page, nil
+	})
+	list, err := newWorkflowPodWatch(client, new(""), new("")).ListWithContext(logging.TestContext(t.Context()), metav1.ListOptions{})
+	require.NoError(t, err)
+	pods := list.(*apiv1.PodList)
+	assert.Len(t, pods.Items, 2)
+	assert.Equal(t, "42", pods.ResourceVersion)
 }

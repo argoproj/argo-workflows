@@ -23,7 +23,8 @@ import (
 // (woc.createPodFromBuild / woc.submitPod, workflowpod_submit.go), by the
 // dispatch layer woc.createWorkflowPod, and by the agent path
 // (woc.createAgentPod, agent.go — createPodFromBuild and, for rate-limited
-// recovery, getPod).
+// recovery, getPod), and by artifact GC (woc.createArtifactGCPod,
+// artifact_gc.go — createPod).
 
 // compile-time assertion that *wfOperationCtx satisfies podBuilderDeps.
 var _ podBuilderDeps = (*wfOperationCtx)(nil)
@@ -129,12 +130,13 @@ func (woc *wfOperationCtx) reserveRateLimiter(ctx context.Context) error {
 	return nil
 }
 
-// createPod creates the workflow pod, and records the write for the
-// writeTracker. Side effect — called by woc.createPodFromBuild.
+// createPod creates a pod of the workflow, and records the write for the
+// writeTracker. Create every pod of a workflow through it. Side effect — called
+// by woc.createPodFromBuild and woc.createArtifactGCPod.
 func (woc *wfOperationCtx) createPod(ctx context.Context, pod *apiv1.Pod) (*apiv1.Pod, error) {
 	created, err := woc.controller.kubeclientset.CoreV1().Pods(woc.wf.ObjectMeta.Namespace).Create(ctx, pod, metav1.CreateOptions{})
 	if err == nil {
-		woc.controller.recordPodWrite(woc.wf, created)
+		woc.controller.recordPodCreate(woc.wf, created)
 	}
 	return created, err
 }

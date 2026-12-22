@@ -8,8 +8,9 @@ import (
 )
 
 // outdatedRetries remembers the wfQueue keys ("namespace/name") whose reconcile
-// was skipped because the workflow informer had not yet seen the controller's
-// last write, so that once it catches up they run again after the workflow's
+// was skipped because an informer, for workflows or for pods, had not yet seen
+// the controller's own writes, so that once it catches up, on an event of the
+// workflow or of one of its pods, they run again after the workflow's
 // duty-cycled completion delay instead of after DEFAULT_REQUEUE_TIME. The next
 // dequeue of a key clears its record, so a record does not outlive a deleted
 // workflow. Keys are only marked with COMPLETED_REQUEUE_TIME_MS set, so with it
@@ -69,15 +70,15 @@ func (wfc *WorkflowController) skipOutdated(ctx context.Context, key string) {
 // retry replaces the rate-limited one queued at the skip, because the queue
 // keeps the earlier of the two times for a key.
 //
-// wf was read before the check starts here, and from the update handler it may
-// be older than the informer's store. With ConsistencyStore that does not
-// matter: its answer is about the store now, and the retried reconcile reads
-// the workflow again.
+// wf was read before the check starts here, and from the workflow informer's
+// update handler it may be older than the informer's store. With
+// ConsistencyStore that does not matter: its answer is about the store now, and
+// the retried reconcile reads the workflow again.
 func (wfc *WorkflowController) retryOutdated(ctx context.Context, key string, wf metav1.Object) bool {
 	if !wfc.outdatedRetries.isSkipped(key) {
 		return false
 	}
-	behind := wfc.writeTracker.beginRead(ctx, key)
+	behind := wfc.writeTracker.beginReconcile(ctx, key)
 	if outdated, _ := wfc.checkOutdated(ctx, wf, behind); outdated {
 		return false
 	}

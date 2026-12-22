@@ -40,7 +40,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/config"
 	argoErr "github.com/argoproj/argo-workflows/v4/errors"
 	"github.com/argoproj/argo-workflows/v4/persist/sqldb"
-	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	wfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions"
@@ -235,16 +234,16 @@ type WorkflowController struct {
 	lastUnreconciledWorkflows map[string]*wfv1.Workflow
 
 	lastWrittenVersions lastWrittenVersions
-	// writeTracker says whether the workflow informer has caught up with the
-	// controller's own writes, using client-go's ConsistencyStore when the
-	// AtomicFIFO feature gate is on. See writeTracker.
+	// writeTracker says whether the workflow informer, and with the AtomicFIFO
+	// feature gate on the pod informer too, has caught up with the controller's
+	// own writes. See writeTracker.
 	writeTracker writeTracker
 	// Protected by lastWrittenVersions.mutex so completion/deletion cannot race
 	// with a finishing operation and resurrect its timing record.
 	reconcileTimings map[types.UID]workflowReconcileTiming
-	// outdatedRetries remembers reconciles that were skipped because the workflow
-	// informer had not yet seen the controller's last write, so they run again
-	// after the duty-cycled completion delay once it catches up.
+	// outdatedRetries remembers reconciles that were skipped because an informer
+	// had not yet seen the controller's own writes, so they run again after the
+	// duty-cycled completion delay once it catches up.
 	outdatedRetries outdatedRetries
 }
 
@@ -524,7 +523,7 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 		os.Exit(1)
 	}
 	wfc.PodController = pod.NewController(ctx, &wfc.Config, wfc.restConfig, wfc.GetManagedNamespace(), wfc.kubeclientset, wfc.wfInformer, wfc.metrics,
-		wfc.enqueueWfFromPodLabel, wfc.recordCleanupPodWrite)
+		wfc.enqueueWfFromPodLabel)
 
 	wfc.updateEstimatorFactory(ctx)
 
@@ -1112,8 +1111,8 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 	// key again below.
 	wfc.outdatedRetries.clearSkipped(key)
 	// Start the outdated check before reading the workflow, so the copy read is
-	// at least as new as what the check saw (see writeTracker.beginRead).
-	behind := wfc.writeTracker.beginRead(ctx, key)
+	// at least as new as what the check saw (see writeTracker.beginReconcile).
+	behind := wfc.writeTracker.beginReconcile(ctx, key)
 	obj, ok := wfc.getWorkflowByKey(ctx, key)
 	if !ok {
 		return true
@@ -1265,7 +1264,8 @@ func (wfc *WorkflowController) processNextArchiveItem(ctx context.Context) bool 
 	wfc.workflowKeyLock.Lock(key)
 	defer wfc.workflowKeyLock.Unlock(key)
 
-	// As in processNextItem, start the outdated check before reading.
+	// As in processNextItem, start the outdated check before reading. Archiving
+	// does not read pods, so it does not wait for the pod informer.
 	behind := wfc.writeTracker.beginRead(ctx, key)
 	obj, exists, err := wfc.wfInformer.GetIndexer().GetByKey(key)
 	if err != nil {
@@ -1362,7 +1362,9 @@ func reconciliationNeeded(wf metav1.Object) bool {
 
 // enqueueWfFromPodLabel will extract the workflow name from pod label and
 // enqueue workflow for processing. A pod that finishes its node uses the
-// completion delay; oldPod is nil for adds and deletes.
+// completion delay, and so does any pod event that brings the pod informer up to
+// the controller's own writes when a reconcile was skipped waiting for it.
+// oldPod is nil for adds and deletes.
 func (wfc *WorkflowController) enqueueWfFromPodLabel(ctx context.Context, oldPod, newPod *apiv1.Pod) error {
 	if newPod.Labels == nil {
 		return fmt.Errorf("pod did not have labels")
@@ -1375,6 +1377,9 @@ func (wfc *WorkflowController) enqueueWfFromPodLabel(ctx context.Context, oldPod
 	key := newPod.Namespace + "/" + workflowName
 	if wfc.nodeCompletedByPodUpdate(oldPod, newPod) {
 		wfc.enqueueNodeCompletion(ctx, key, newPod.OwnerReferences)
+		return nil
+	}
+	if wf, ok := wfc.informerCopy(key); ok && wfc.retryOutdated(ctx, key, wf) {
 		return nil
 	}
 	wfc.wfQueue.AddRateLimited(key)
@@ -1495,43 +1500,13 @@ func (wfc *WorkflowController) recordWorkflowWrite(wf metav1.Object) {
 	wfc.lastWrittenVersions.versions[wf.GetUID()] = lastWrittenVersion{resourceVersion: wf.GetResourceVersion()}
 }
 
-// recordPodWrite records a write of pod, one of wf's pods, that the controller
-// has just made, if the pod informer watches the pod as written: the informer
-// would never see a write of a pod it does not watch, and the check would wait
-// for a bookmark.
-func (wfc *WorkflowController) recordPodWrite(wf metav1.Object, pod *apiv1.Pod) {
-	if wfc.PodController == nil || !wfc.PodController.Watches(pod) {
-		return
+// recordPodCreate records the controller's create of pod, one of wf's pods, if
+// the pod informer watches it: the informer would never see a pod it does not
+// watch, and the check would wait for a bookmark.
+func (wfc *WorkflowController) recordPodCreate(wf metav1.Object, pod *apiv1.Pod) {
+	if wfc.PodController.Watches(pod) {
+		wfc.writeTracker.recordPodCreate(wf, pod)
 	}
-	wfc.writeTracker.recordPodWrite(wf, pod)
-}
-
-// recordCleanupPodWrite records a write of a pod that the pod controller's
-// cleanup workers have just made, which the pod informer will see, against
-// the pod's workflow. It records nothing unless that workflow is still
-// reconciled, because nothing checks the record of a workflow that has
-// completed or been deleted, and the cleanup workers write most pods after
-// their workflow completes: such a record would last until the workflow's next
-// event. A workflow that completes after the check here can still get one,
-// which its next event or its deletion clears.
-func (wfc *WorkflowController) recordCleanupPodWrite(pod *apiv1.Pod) {
-	name, ok := pod.Labels[common.LabelKeyWorkflow]
-	if !ok {
-		return
-	}
-	wf, ok := wfc.informerCopy(pod.Namespace + "/" + name)
-	if !ok || !reconciliationNeeded(wf) {
-		return
-	}
-	// A pod left over from an earlier workflow of the same name. Artifact GC
-	// pods are owned by their WorkflowArtifactGCTask, so have no workflow
-	// owner to compare.
-	for _, ref := range pod.OwnerReferences {
-		if ref.Kind == workflow.WorkflowKind && ref.UID != wf.GetUID() {
-			return
-		}
-	}
-	wfc.writeTracker.recordPodWrite(wf, pod)
 }
 
 // recordWorkflowCompleted marks a workflow as completed or deleted, retaining

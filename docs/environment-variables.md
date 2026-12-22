@@ -135,7 +135,8 @@ env:
 This is a completion scheduling delay, not a minimum interval between all reconciliations: other events may enqueue a workflow sooner.
 The [per-workflow duty cycle](#completed_requeue_duty_cycle_percent) increases the delay for workflows with expensive reconciliations.
 If the workflow informer has not yet seen the controller's last write, the controller skips the reconcile as outdated.
-When the informer catches up, the controller schedules the reconcile again after the same duty-cycled completion delay; the `DEFAULT_REQUEUE_TIME` retry queued at the skip still runs it if that comes first.
+With the client-go `AtomicFIFO` feature gate on, which is the default, it also skips the reconcile if the pod informer has not yet seen a pod the controller created for the workflow.
+When an event for the workflow or one of its pods shows that both informers have caught up, the controller schedules the reconcile again after the same duty-cycled completion delay; the `DEFAULT_REQUEUE_TIME` retry queued at the skip still runs it if that comes first.
 This applies to every reconcile skipped as outdated, not only one that follows a node completion.
 
 ### COMPLETED_REQUEUE_DUTY_CYCLE_PERCENT

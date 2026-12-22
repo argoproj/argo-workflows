@@ -96,9 +96,9 @@ func workflowOwnerUID(refs []metav1.OwnerReference) types.UID {
 // COMPLETED_REQUEUE_TIME_MS unset it behaves like any other event (AddRateLimited);
 // otherwise it waits the duty-cycled completion delay for the owning workflow.
 // The workqueue coalesces pending keys and serializes work per key. If the
-// informer is still behind the controller's last write, processNextItem skips the
-// reconcile and retries it once the informer catches up (see skipOutdated), with
-// a rate-limited retry as the fallback.
+// workflow or pod informer is still behind the controller's own writes,
+// processNextItem skips the reconcile and retries it once the informer catches up
+// (see skipOutdated), with a rate-limited retry as the fallback.
 func (wfc *WorkflowController) enqueueNodeCompletion(ctx context.Context, key string, owners []metav1.OwnerReference) {
 	if wfc.minCompletionRequeueDelay == nil {
 		wfc.wfQueue.AddRateLimited(key)

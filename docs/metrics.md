@@ -118,8 +118,8 @@ Any disagreement that remains after the controller re-checks is a bug, either in
 A counter of the times client-go's ConsistencyStore said an informer had not caught up with the controller's writes.
 Only recorded when the client-go `AtomicFIFO` feature gate is on.
 Each check counts, so a reconcile skipped because the informer is behind usually counts more than once: once when the worker skips it, and again when the controller checks whether to retry it.
-The controller records its writes of a workflow's pods against the workflow, and a workflow is ready once both the workflow and pod informers have caught up.
-When both are behind, a check counts only one of them, whichever `ConsistencyStore` looks at first.
+For `pods`, the writes are the pods the controller creates for a workflow; it doesn't check for its later changes to them, or for their deletion.
+When both informers are behind, a check counts each of them.
 
 |    attribute     |                                                       explanation                                                        |
 |------------------|--------------------------------------------------------------------------------------------------------------------------|
@@ -129,10 +129,8 @@ When both are behind, a check counts only one of them, whichever `ConsistencySto
 
 A histogram of how long an informer took to catch up with the controller's writes, according to client-go's ConsistencyStore.
 Only recorded when the client-go `AtomicFIFO` feature gate is on.
-Measured per workflow, from the first check that found an informer behind to the first check that found both the workflow and pod informers caught up.
+Measured per workflow and resource, from the first check that found the resource's informer behind to the first check that found it caught up.
 A workflow that was never found behind records nothing, and neither does one that completed or was deleted while still behind.
-`group_resource` is the resource the last check before that found behind, so the one the workflow waited on last.
-If the workflow informer caught up first, the time includes the wait for it too.
 
 |    attribute     |                                                       explanation                                                        |
 |------------------|--------------------------------------------------------------------------------------------------------------------------|

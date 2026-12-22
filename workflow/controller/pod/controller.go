@@ -47,10 +47,6 @@ var (
 // podEventCallback is called for every pod event. oldPod is nil for adds and deletes.
 type podEventCallback func(ctx context.Context, oldPod, newPod *apiv1.Pod) error
 
-// podWriteCallback is called after the controller writes a pod in a way the pod
-// informer will see, with the pod as written.
-type podWriteCallback func(pod *apiv1.Pod)
-
 // Controller is a controller for pods
 type Controller struct {
 	config        *argoConfig.Config
@@ -59,9 +55,6 @@ type Controller struct {
 	workqueue     workqueue.TypedRateLimitingInterface[string]
 	podInformer   cache.SharedIndexInformer
 	callBack      podEventCallback
-	// podWritten, if set, is told about the cleanup workers' writes of pods
-	// the informer watches.
-	podWritten podWriteCallback
 	// namespace and selector are the pod informer's namespace ("" for all) and
 	// label selector.
 	namespace  string
@@ -75,9 +68,8 @@ type Controller struct {
 	cleanupSequence uint64
 }
 
-// NewController creates a pod controller. callback is called for pod events,
-// and podWritten, which may be nil, after the cleanup workers write a pod.
-func NewController(ctx context.Context, config *argoConfig.Config, restConfig *rest.Config, namespace string, clientSet kubernetes.Interface, wfInformer cache.SharedIndexInformer, metrics *metrics.Metrics, callback podEventCallback, podWritten podWriteCallback) *Controller {
+// NewController creates a pod controller
+func NewController(ctx context.Context, config *argoConfig.Config, restConfig *rest.Config, namespace string, clientSet kubernetes.Interface, wfInformer cache.SharedIndexInformer, metrics *metrics.Metrics, callback podEventCallback) *Controller {
 	ctx, log := logging.RequireLoggerFromContext(ctx).WithField("component", "pod_controller").InContext(ctx)
 	podController := &Controller{
 		config:        config,
@@ -87,7 +79,6 @@ func NewController(ctx context.Context, config *argoConfig.Config, restConfig *r
 		podInformer:   newInformer(clientSet, &config.InstanceID, &namespace),
 		log:           log,
 		callBack:      callback,
-		podWritten:    podWritten,
 		namespace:     namespace,
 		selector:      informerSelector(config.InstanceID),
 		restConfig:    restConfig,
@@ -145,27 +136,8 @@ func (c *Controller) LastStoreSyncResourceVersion() string {
 
 // Watches reports whether the pod informer watches pod: it is in the
 // informer's namespace and matches its label selector.
-// The informer sees a write if the pod matched before it or matches after it:
-// the API server sends a write that takes a pod out of a watch's label
-// selector to that watch as a deletion, at the write's resource version.
 func (c *Controller) Watches(pod *apiv1.Pod) bool {
-	if pod == nil || c.selector == nil {
-		return false
-	}
 	return (c.namespace == "" || pod.Namespace == c.namespace) && c.selector.Matches(labels.Set(pod.Labels))
-}
-
-// recordWrite tells podWritten about a write of a pod, from the copy before
-// (from the informer) and after (from the API server), if the informer will see
-// it. A write the informer never sees would leave ConsistencyStore waiting for
-// a bookmark.
-func (c *Controller) recordWrite(before, after *apiv1.Pod) {
-	if c.podWritten == nil || after == nil {
-		return
-	}
-	if c.Watches(before) || c.Watches(after) {
-		c.podWritten(after)
-	}
 }
 
 // Run runs the pod controller
