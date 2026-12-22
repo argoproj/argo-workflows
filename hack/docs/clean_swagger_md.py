@@ -124,7 +124,9 @@ def build_validation_section(annotations):
             parts.append(f"{label}: {annotations[key]}")
 
     if annotations.get('pattern'):
-        parts.append(f"Validation regex: `{annotations['pattern']}`")
+        # Both GitHub and Python-Markdown render the pipe entity outside code spans.
+        pattern = annotations['pattern'].replace('&#124;', '`&#124;`')
+        parts.append(f"Validation regex: `{pattern}`")
 
     if not parts:
         return ''
@@ -150,7 +152,9 @@ def process_line(line):
     """Process a single line, handling table rows specially."""
     # Check if this is a table row
     if line.startswith('|') and '|' in line[1:]:
-        # Split into cells
+        # A regex alternation is part of the pattern, not a column separator.
+        line = re.sub(r'\+kubebuilder:validation:Pattern=`[^`]+`',
+                      lambda match: match[0].replace('|', '&#124;'), line)
         cells = line.split('|')
         # Process each cell (skip first and last which are empty due to leading/trailing |)
         processed_cells = []
