@@ -1,0 +1,27 @@
+metadata:
+  name: pooled-timeout
+  namespace: default
+  uid: wf-uid
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: a
+        template: work
+      - name: r
+        template: retried
+  - name: work
+    pool: {}
+    timeout: 2h
+    pendingTimeout: 1h
+    container:
+      image: my-image
+  - name: retried
+    pool: {}
+    timeout: 2h
+    pendingTimeout: 1h
+    retryStrategy:
+      limit: 1
+    container:
+      image: my-image

@@ -1,0 +1,17 @@
+metadata:
+  name: pooled-pair
+  namespace: default
+  uid: wf-uid
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: one
+        template: work
+      - name: two
+        template: work
+  - name: work
+    pool: {}
+    container:
+      image: my-image

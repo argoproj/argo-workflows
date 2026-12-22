@@ -26,25 +26,7 @@ func TestPooledResultSQLMemoization(t *testing.T) {
 		{"failed task", wfv1.NodeFailed, nil, wfv1.NodeFailed, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			wf := wfv1.MustUnmarshalWorkflow(`
-metadata:
-  name: pooled-sql-memoized
-  namespace: default
-  uid: wf-uid
-spec:
-  entrypoint: work
-  templates:
-  - name: work
-    pool: {}
-    memoize:
-      key: my-key
-      maxAge: 1h
-      cache:
-        configMap:
-          name: pooled-cache
-    container:
-      image: my-image
-`)
+			wf := wfv1.MustUnmarshalWorkflow("@testdata/memoization_pooled/sql-memoized.yaml")
 			ctx, controller, dispatcher := newPooledDispatchController(t, true, wf)
 			saves := 0
 			controller.cacheFactory.SetQueries(ctx, &recordingMemoizationDB{

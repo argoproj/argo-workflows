@@ -13,23 +13,7 @@ import (
 	wfutil "github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
-const pooledRetryWf = `
-metadata:
-  name: pooled-retry
-  namespace: default
-  uid: wf-uid
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: a
-        template: work
-  - name: work
-    pool: {}
-    container:
-      image: my-image
-`
+const pooledRetryWf = "@testdata/pooled_retry/pooled-retry.yaml"
 
 // TestPooledRetryRunsTheNodeAgain checks that `argo retry` of a failed pooled
 // node, which touches no TaskSet or result, runs it again: the next reconcile
