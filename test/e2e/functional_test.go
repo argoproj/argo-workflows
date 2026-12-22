@@ -408,9 +408,13 @@ func (s *FunctionalSuite) TestEventOnPVCFail() {
 		)
 }
 
-func (s *FunctionalSuite) TestArtifactRepositoryRefName() {
+// testArtifactRepository runs a workflow with the given artifactRepositoryRef, nil for none,
+// and checks that the controller resolved it to want.
+func (s *FunctionalSuite) testArtifactRepository(ref *wfv1.ArtifactRepositoryRef, want wfv1.ArtifactRepositoryRef) {
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/artifact-repository.yaml")
+	wf.Spec.ArtifactRepositoryRef = ref
 	s.Given().
-		Workflow("@testdata/artifact-repository-ref-name.yaml").
+		WorkflowWorkflow(wf).
 		When().
 		SubmitWorkflow().
 		WaitForWorkflow().
@@ -419,41 +423,7 @@ func (s *FunctionalSuite) TestArtifactRepositoryRefName() {
 			assert.Equal(t, wfv1.WorkflowSucceeded, status.Phase)
 			require.NotEmpty(t, status.ArtifactRepositoryRef)
 			assert.Equal(t, "argo", status.ArtifactRepositoryRef.Namespace)
-			assert.Equal(t, "my-repo", status.ArtifactRepositoryRef.Name)
-			assert.Empty(t, status.ArtifactRepositoryRef.ConfigMap)
-			assert.False(t, status.ArtifactRepositoryRef.Default)
-		})
-}
-
-func (s *FunctionalSuite) TestDefaultWorkflowArtifactRepository() {
-	s.Given().
-		Workflow("@testdata/artifact-repository-default.yaml").
-		When().
-		SubmitWorkflow().
-		WaitForWorkflow().
-		Then().
-		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
-			assert.Equal(t, wfv1.WorkflowSucceeded, status.Phase)
-			require.NotEmpty(t, status.ArtifactRepositoryRef)
-			assert.Equal(t, "argo", status.ArtifactRepositoryRef.Namespace)
-			assert.Equal(t, "default", status.ArtifactRepositoryRef.Name)
-			assert.False(t, status.ArtifactRepositoryRef.Default)
-		})
-}
-
-func (s *FunctionalSuite) TestArtifactRepositoryRef() {
-	s.Given().
-		Workflow("@testdata/artifact-repository-ref.yaml").
-		When().
-		SubmitWorkflow().
-		WaitForWorkflow().
-		Then().
-		ExpectWorkflow(func(t *testing.T, metadata *metav1.ObjectMeta, status *wfv1.WorkflowStatus) {
-			assert.Equal(t, wfv1.WorkflowSucceeded, status.Phase)
-			require.NotEmpty(t, status.ArtifactRepositoryRef)
-			assert.Equal(t, "argo", status.ArtifactRepositoryRef.Namespace)
-			assert.Equal(t, "artifact-repositories", status.ArtifactRepositoryRef.ConfigMap)
-			assert.Equal(t, "my-key", status.ArtifactRepositoryRef.Key)
+			assert.Equal(t, want, status.ArtifactRepositoryRef.ArtifactRepositoryRef)
 			assert.False(t, status.ArtifactRepositoryRef.Default)
 
 			// these should never be set because we must get them from the artifactRepositoryRef
@@ -464,6 +434,20 @@ func (s *FunctionalSuite) TestArtifactRepositoryRef() {
 			assert.Empty(t, consumed.Bucket)
 			assert.NotEmpty(t, consumed.Key)
 		})
+}
+
+func (s *FunctionalSuite) TestArtifactRepositoryRefName() {
+	ref := wfv1.ArtifactRepositoryRef{Name: "my-repo"}
+	s.testArtifactRepository(&ref, ref)
+}
+
+func (s *FunctionalSuite) TestDefaultWorkflowArtifactRepository() {
+	s.testArtifactRepository(nil, wfv1.ArtifactRepositoryRef{Name: "default"})
+}
+
+func (s *FunctionalSuite) TestArtifactRepositoryRef() {
+	ref := wfv1.ArtifactRepositoryRef{Key: "my-key"}
+	s.testArtifactRepository(&ref, wfv1.ArtifactRepositoryRef{ConfigMap: "artifact-repositories", Key: "my-key"})
 }
 
 func (s *FunctionalSuite) TestLoopEmptyParam() {
