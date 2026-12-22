@@ -1011,6 +1011,9 @@ message MemoizationStatus {
 
   // Cache is the name of the cache that was used
   optional string cacheName = 3;
+
+  // MaxAge is the resolved maximum age used when saving this node's cache entry.
+  optional string maxAge = 4;
 }
 
 // Memoize enables caching for the Outputs of the template.
@@ -1211,6 +1214,11 @@ message NodeStatus {
   // This prevents duplicate restart attempts when the controller processes the same failed pod multiple times.
   // Cleared when the replacement pod starts running.
   optional string restartingPodUID = 30;
+
+  // PooledTask records the task of a node whose template has a pool, which
+  // runs on a pool's worker pod instead of its own pod. Nil for other nodes.
+  // +optional
+  optional PooledTaskStatus pooledTask = 31;
 }
 
 // NodeSynchronizationStatus stores the status of a node
@@ -1403,6 +1411,234 @@ message PodGC {
   optional string deleteDelayDuration = 3;
 }
 
+// Pool runs a container or script template's tasks on a pool of long-lived
+// worker pods, one task at a time per worker pod, instead of a pod per task.
+message Pool {
+  // Name of the pool. Templates with the same pool name and the same pod
+  // settings share a pool. Defaults to `<workflowtemplate>-<template>` for a
+  // template from a WorkflowTemplate or ClusterWorkflowTemplate, otherwise to
+  // the template's name. It must be a DNS label of at most 35 characters. It
+  // may hold a template variable, such as `inputs.parameters.pool`, and is
+  // then checked once substituted.
+  // +optional
+  optional string name = 1;
+
+  // InitialReplicas is the number of worker pods a new pool starts with, at
+  // least 1. It applies only when the pool is created. Defaults to 1. It is a
+  // whole number, or a template variable that resolves to one.
+  // +optional
+  optional .k8s.io.apimachinery.pkg.util.intstr.IntOrString initialReplicas = 2;
+
+  // RetentionSeconds is how long the pool is kept once no task uses it, at
+  // least 0. The most recently dispatched task's value applies. Defaults to
+  // the controller's hot workers retention. It is a whole number, or a
+  // template variable that resolves to one.
+  // +optional
+  optional .k8s.io.apimachinery.pkg.util.intstr.IntOrString retentionSeconds = 3;
+}
+
+// PoolArtifactPlugin is an artifact driver plugin run as a sidecar of a
+// pool's pods.
+message PoolArtifactPlugin {
+  // Name of the artifact driver plugin.
+  optional string name = 1;
+
+  // Image of the artifact driver plugin.
+  optional string image = 2;
+
+  // ConnectionTimeoutSeconds is the timeout for connecting to the plugin.
+  // +optional
+  optional int32 connectionTimeoutSeconds = 3;
+
+  // Command is the image's entrypoint, which the plugin's sidecar runs,
+  // looked up at dispatch as a pod's plugin containers look it up.
+  // +listType=atomic
+  // +optional
+  repeated string command = 4;
+}
+
+// PoolKubeConfig is the kubeconfig Secret the argoexec containers of a pool's
+// pods mount.
+message PoolKubeConfig {
+  // SecretName of the kubeconfig Secret.
+  optional string secretName = 1;
+
+  // SecretKey of the kubeconfig in the Secret.
+  optional string secretKey = 2;
+
+  // VolumeName of the kubeconfig volume.
+  optional string volumeName = 3;
+
+  // MountPath of the kubeconfig.
+  optional string mountPath = 4;
+}
+
+// PoolSpec is everything a pool's worker pods are built from, resolved by the
+// controller when it dispatches a pooled task. The pool's hash is computed
+// from it, excluding InitialReplicas and RetentionSeconds.
+message PoolSpec {
+  // Name is the resolved pool name.
+  optional string name = 1;
+
+  // InitialReplicas is the number of worker pods a new pool starts with.
+  optional int32 initialReplicas = 2;
+
+  // RetentionSeconds is how long the pool is kept once no task uses it.
+  optional int64 retentionSeconds = 3;
+
+  // Template holds the merged template's fields that are the same for every
+  // task in the pool. Per-task fields are cleared.
+  // +kubebuilder:pruning:PreserveUnknownFields
+  // +kubebuilder:validation:Schemaless
+  // +optional
+  optional Template template = 4;
+
+  // WorkflowSpec holds the workflow-level fields that feed the pool's pods.
+  // +kubebuilder:pruning:PreserveUnknownFields
+  // +kubebuilder:validation:Schemaless
+  // +optional
+  optional WorkflowSpec workflowSpec = 5;
+
+  // ServiceAccountName is the resolved service account the pool's pods run as.
+  // +optional
+  optional string serviceAccountName = 6;
+
+  // AutomountServiceAccountToken is the resolved automountServiceAccountToken.
+  // +optional
+  optional bool automountServiceAccountToken = 7;
+
+  // ExecutorServiceAccountTokenSecretName is the Secret holding the executor
+  // service account's token, set when the executor runs as its own service
+  // account. It is mounted only in the worker container.
+  // +optional
+  optional string executorServiceAccountTokenSecretName = 8;
+
+  // ArtifactRepository is the selected artifact repository, with its key
+  // format as written.
+  // +kubebuilder:pruning:PreserveUnknownFields
+  // +kubebuilder:validation:Schemaless
+  // +optional
+  optional ArtifactRepository artifactRepository = 9;
+
+  // ArtifactSecrets are the secrets the artifact repository and the
+  // template's input, output and data-source artifacts read. They are
+  // mounted only in the worker container.
+  // +listType=atomic
+  // +optional
+  repeated .k8s.io.api.core.v1.SecretKeySelector artifactSecrets = 10;
+
+  // ArtifactPlugins are the artifact driver plugins the template's artifacts
+  // use, run as sidecars of the pool's pods.
+  // +listType=atomic
+  // +optional
+  repeated PoolArtifactPlugin artifactPlugins = 11;
+
+  // InstanceID is the controller instance ID.
+  // +optional
+  optional string instanceID = 12;
+
+  // ControllerVersion is the version of the controller that dispatched the task.
+  optional string controllerVersion = 13;
+
+  // Executor is the effective executor container configuration.
+  // +kubebuilder:pruning:PreserveUnknownFields
+  // +kubebuilder:validation:Schemaless
+  // +optional
+  optional .k8s.io.api.core.v1.Container executor = 14;
+
+  // MainContainer is the controller's main container defaults.
+  // +kubebuilder:pruning:PreserveUnknownFields
+  // +kubebuilder:validation:Schemaless
+  // +optional
+  optional .k8s.io.api.core.v1.Container mainContainer = 15;
+
+  // ExecutorImage is the effective argoexec image.
+  optional string executorImage = 16;
+
+  // ExecutorImagePullPolicy is the effective argoexec image pull policy.
+  // +optional
+  optional string executorImagePullPolicy = 17;
+
+  // ExecutorLogArgs are the log flags passed to every argoexec container.
+  // +listType=atomic
+  // +optional
+  repeated string executorLogArgs = 18;
+
+  // KubeConfig is the kubeconfig the argoexec containers use, when the
+  // controller is configured with one.
+  // +optional
+  optional PoolKubeConfig kubeConfig = 19;
+
+  // InitlessPod selects the init-less pod layout.
+  // +optional
+  optional bool initlessPod = 20;
+
+  // TerminationGracePeriodSeconds is the worker pods' termination grace period.
+  optional int64 terminationGracePeriodSeconds = 21;
+
+  // ReleaseReserveSeconds is how long before the end of the grace period a
+  // worker stops a running task so it can release it.
+  optional int64 releaseReserveSeconds = 22;
+}
+
+// PooledTaskStatus is the controller's record of a pooled node's task.
+message PooledTaskStatus {
+  // PoolName is the name of the pool the task was dispatched to.
+  optional string poolName = 1;
+
+  // PoolHash is the hash of the pool the task was dispatched to.
+  optional string poolHash = 2;
+
+  // TaskName is the task's `node.taskName`.
+  optional string taskName = 3;
+
+  // TaskSetUID is the UID of the task's WorkflowTaskSet. Only results that
+  // carry it are applied to the node.
+  optional string taskSetUID = 5;
+
+  // EnqueuedAt is when the task's WorkflowTaskSet was created or adopted.
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Time enqueuedAt = 6;
+
+  // Deadline is the task's absolute deadline, as dispatched.
+  // +optional
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Time deadline = 7;
+
+  // ActiveDeadlineSeconds limits how long the task may run once claimed, as dispatched.
+  // +optional
+  optional int64 activeDeadlineSeconds = 8;
+
+  // ClaimUID is the UID of the WorkflowTaskResult the claiming worker created.
+  // +optional
+  optional string claimUID = 9;
+
+  // WorkerPodName is the name of the claiming worker pod.
+  // +optional
+  optional string workerPodName = 11;
+
+  // WorkerPodUID is the UID of the claiming worker pod.
+  // +optional
+  optional string workerPodUID = 12;
+
+  // WorkerRestartCount is the claiming pod's worker container restart count
+  // when the claim was first seen.
+  // +optional
+  optional int32 workerRestartCount = 13;
+
+  // Conditions record the task's hand-off to a worker: Claimed and
+  // Interrupted. Its state is derived from them (State). Change them only
+  // through Enqueue, Claim, Release and Interrupt.
+  // +optional
+  // +patchMergeKey=type
+  // +patchStrategy=merge
+  // +listType=map
+  // +listMapKey=type
+  repeated .k8s.io.apimachinery.pkg.apis.meta.v1.Condition conditions = 15;
+
+  // Releases is how many times a worker has released the task.
+  // +optional
+  optional int32 releases = 16;
+}
+
 // Prometheus is a prometheus metric to be emitted
 message Prometheus {
   // Name is the name of the metric
@@ -1471,6 +1707,16 @@ message ResourceTemplate {
   // 	"--validate=false"  # disable resource validation
   // ]
   repeated string flags = 7;
+}
+
+// ResumeAction parameterizes a Resume action
+// +kubebuilder:validation:XValidation:rule="!has(self.outputParameters) || (has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="outputParameters requires a nodeFieldSelector"
+message ResumeAction {
+  // NodeFieldSelector selects suspended nodes to resume. Empty resumes the whole workflow.
+  optional string nodeFieldSelector = 1;
+
+  // OutputParameters sets raw output parameters on the resumed suspend nodes
+  map<string, string> outputParameters = 2;
 }
 
 // RetryAffinity prevents running steps on the same host.
@@ -1572,6 +1818,17 @@ message S3Bucket {
   //
   // +kubebuilder:validation:Enum="";path;virtual-hosted
   optional string addressingStyle = 13;
+
+  // TokenExpirationSeconds specifies the expiration time, in seconds, for the token
+  // obtained via AWS STS. It only applies to STS assumed-role credentials (when RoleARN is
+  // set) and STS web-identity credentials (when UseSDKCreds is set and web-identity
+  // environment variables are configured, e.g. EKS IRSA); it is forwarded as the STS
+  // DurationSeconds and must be between 900 and 43200 seconds, matching the AWS STS allowed
+  // range, otherwise the request is rejected. It has no effect on static credentials or
+  // other SDK-resolved credential providers.
+  // +kubebuilder:validation:Minimum=900
+  // +kubebuilder:validation:Maximum=43200
+  optional int32 tokenExpirationSeconds = 14;
 }
 
 // S3EncryptionOptions used to determine encryption options during s3 operations
@@ -1641,6 +1898,37 @@ message Sequence {
 
   // Format is a printf format string to format the value in the sequence
   optional string format = 4;
+}
+
+// SetAction parameterizes a Set action, which sets the phase, message or supplied output
+// parameters of the active suspend nodes selected by nodeFieldSelector. Without a phase the nodes
+// stay suspended, so outputs and a message can be set ahead of a later Resume.
+// +kubebuilder:validation:XValidation:rule="has(self.phase) || (has(self.message) && size(self.message) > 0) || (has(self.outputParameters) && size(self.outputParameters) > 0)",message="set requires at least one of phase, message or outputParameters"
+message SetAction {
+  // NodeFieldSelector selects the suspend nodes to set
+  // +kubebuilder:validation:MinLength=1
+  optional string nodeFieldSelector = 1;
+
+  // Phase to set the selected nodes to. Empty leaves them suspended.
+  // +kubebuilder:validation:Enum=Succeeded;Failed;Error
+  optional string phase = 2;
+
+  // Message to set on the selected nodes
+  optional string message = 3;
+
+  // OutputParameters sets supplied (valueFrom.supplied) output parameters of the selected nodes
+  map<string, string> outputParameters = 4;
+}
+
+// StopAction parameterizes a Stop action
+// +kubebuilder:validation:XValidation:rule="!has(self.message) || (has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="message requires a nodeFieldSelector"
+message StopAction {
+  // Message set on the stopped suspended nodes selected by nodeFieldSelector. It has no effect
+  // when stopping the whole workflow, so it requires a nodeFieldSelector.
+  optional string message = 1;
+
+  // NodeFieldSelector selects suspended nodes to fail instead of stopping the whole workflow
+  optional string nodeFieldSelector = 2;
 }
 
 // StopStrategy defines if the CronWorkflow should stop scheduling based on an expression.
@@ -1754,6 +2042,53 @@ message TarStrategy {
   // CompressionLevel specifies the gzip compression level to use for the artifact.
   // Defaults to gzip.DefaultCompression.
   optional int32 compressionLevel = 1;
+}
+
+// TaskDispatch is the per-task part of a pooled task that a pod would get
+// from its spec and environment.
+message TaskDispatch {
+  // TaskName is the task's `node.taskName`: the name its pod would have.
+  optional string taskName = 1;
+
+  // IncludeScriptOutput captures the task's stdout as its result.
+  // +optional
+  optional bool includeScriptOutput = 3;
+
+  // InputArtifactPlugins are the artifact driver plugins the task's input
+  // artifacts use.
+  // +listType=atomic
+  // +optional
+  repeated string inputArtifactPlugins = 5;
+
+  // Command is the command to run when the template's container has no
+  // command: the image's entrypoint, followed by the image's cmd when the
+  // task has no arguments of its own.
+  // +listType=atomic
+  // +optional
+  repeated string command = 7;
+
+  // Deadline is the task's absolute deadline: the earliest of the workflow
+  // deadline (except for exit handler tasks), the retry strategy's
+  // maxDuration, and the node's start plus the template's timeout.
+  // +optional
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Time deadline = 8;
+
+  // ActiveDeadlineSeconds limits how long the task may run once claimed.
+  // +optional
+  optional int64 activeDeadlineSeconds = 10;
+
+  // TraceContext is the W3C trace context the task's spans continue.
+  // +optional
+  map<string, string> traceContext = 11;
+
+  // ProgressPatchTickDuration is how often the task's progress is reported.
+  // Progress is not reported when this or ProgressFileTickDuration is unset.
+  // +optional
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Duration progressPatchTickDuration = 12;
+
+  // ProgressFileTickDuration is how often the task's progress file is read.
+  // +optional
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Duration progressFileTickDuration = 13;
 }
 
 // Template is a reusable and composable unit of execution in a workflow
@@ -1931,6 +2266,13 @@ message Template {
   // +listType=atomic
   // +optional
   repeated .k8s.io.api.core.v1.PodResourceClaim resourceClaims = 47;
+
+  // Pool runs this template's tasks on a pool of long-lived worker pods
+  // instead of a pod per task. Only container and script templates can be pooled.
+  // Experimental: it needs hotWorkers.enabled in the workflow controller configmap when the controller starts, and without it the template's nodes fail.
+  // See https://argo-workflows.readthedocs.io/en/latest/hot-workers/
+  // +optional
+  optional Pool pool = 48;
 }
 
 // TemplateRef is a reference of template resource.
@@ -2030,6 +2372,81 @@ message Workflow {
   optional WorkflowSpec spec  = 2;
 
   optional WorkflowStatus status = 3;
+}
+
+// WorkflowAction requests the workflow controller to perform a lifecycle action on a Workflow.
+// The controller applies the action during reconciliation and reports the outcome on status.
+// +genclient
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+// +kubebuilder:resource:shortName=wfa
+// +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Target",type=string,JSONPath=`.spec.workflowRef.name`
+// +kubebuilder:printcolumn:name="Action",type=string,JSONPath=`.spec.action`
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+message WorkflowAction {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ObjectMeta metadata = 1;
+
+  optional WorkflowActionSpec spec = 2;
+
+  optional WorkflowActionStatus status = 3;
+}
+
+// WorkflowActionList is a list of WorkflowAction resources.
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+message WorkflowActionList {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ListMeta metadata = 1;
+
+  repeated WorkflowAction items = 2;
+}
+
+// WorkflowActionRef identifies the target Workflow
+message WorkflowActionRef {
+  // Name of the target Workflow in the same namespace
+  optional string name = 1;
+
+  // UID optionally pins the target across name reuse: when set, the action fails if the named
+  // workflow's UID differs. Leave empty to target whichever workflow currently holds the name.
+  optional string uid = 2;
+}
+
+// WorkflowActionSpec is the requested action. It is immutable after creation.
+// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable"
+// +kubebuilder:validation:XValidation:rule="!has(self.resume) || self.action == 'Resume'",message="resume parameters require action: Resume"
+// +kubebuilder:validation:XValidation:rule="!has(self.stop) || self.action == 'Stop'",message="stop parameters require action: Stop"
+// +kubebuilder:validation:XValidation:rule="!has(self.set) || self.action == 'Set'",message="set parameters require action: Set"
+// +kubebuilder:validation:XValidation:rule="self.action != 'Set' || has(self.set)",message="action: Set requires set parameters"
+message WorkflowActionSpec {
+  // WorkflowRef is the target Workflow
+  optional WorkflowActionRef workflowRef = 1;
+
+  // Action to perform on the target
+  // +kubebuilder:validation:Enum=Suspend;Resume;Stop;Terminate;Set
+  optional string action = 2;
+
+  // Resume parameters, only for action: Resume
+  optional ResumeAction resume = 3;
+
+  // Stop parameters, only for action: Stop
+  optional StopAction stop = 4;
+
+  // Set parameters, required for action: Set
+  optional SetAction set = 5;
+}
+
+// WorkflowActionStatus is the observed outcome of the action
+message WorkflowActionStatus {
+  // Phase of the action: Pending, Succeeded or Failed. Empty means Pending.
+  optional string phase = 1;
+
+  // Reason is a machine-readable reason for a Failed phase
+  optional string reason = 2;
+
+  // Message is a human-readable elaboration of Reason
+  optional string message = 3;
+
+  // CompletionTime is when the action reached a terminal phase
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Time completionTime = 4;
 }
 
 // WorkflowArtifactGCTask specifies the Artifacts that need to be deleted as well as the status of deletion
@@ -2156,8 +2573,19 @@ message WorkflowSpec {
   // ArtifactRepositoryRef specifies the configMap name and key containing the artifact repository config.
   optional ArtifactRepositoryRef artifactRepositoryRef = 8;
 
-  // Suspend will suspend the workflow and prevent execution of any future steps in the workflow
+  // Suspend will suspend the workflow and prevent execution of any future steps in it.
+  // Setting it on a started Workflow is deprecated: suspend or resume a running Workflow with a
+  // WorkflowAction instead. Setting it at creation time still works and is not deprecated, but
+  // startSuspended is preferred for that. It is still honored for now, and the controller keeps
+  // it in sync with status.suspended.
   optional bool suspend = 9;
+
+  // StartSuspended creates the workflow in the suspended state. It is honored exactly once, when
+  // the workflow is first reconciled, before anything has run; changing it on a started workflow
+  // has no effect, and retrying the workflow sets it to false. Resume the workflow with a
+  // WorkflowAction. Setting it to false overrides a true from workflowDefaults or a
+  // WorkflowTemplate.
+  optional bool startSuspended = 48;
 
   // NodeSelector is a selector which will result in all pods of the workflow
   // to be scheduled on the selected node(s). This is able to be overridden by
@@ -2249,7 +2677,9 @@ message WorkflowSpec {
   // Metrics are a list of metrics emitted from this Workflow
   optional Metrics metrics = 32;
 
-  // Shutdown will shutdown the workflow according to its ShutdownStrategy
+  // Shutdown will shutdown the workflow according to its ShutdownStrategy.
+  // Setting it is deprecated: stop or terminate a Workflow with a WorkflowAction instead. It is
+  // still honored for now, unless status.shutdown is set.
   optional string shutdown = 33;
 
   // WorkflowTemplateRef holds a reference to a WorkflowTemplate for execution
@@ -2375,6 +2805,20 @@ message WorkflowStatus {
 
   // TaskResultsCompletionStatus tracks task result completion status (mapped by node ID). Used to prevent premature archiving and garbage collection.
   map<string, bool> taskResultsCompletionStatus = 20;
+
+  // Shutdown is the shutdown strategy the controller accepted from a Stop or Terminate
+  // WorkflowAction. When set it supersedes spec.shutdown.
+  optional string shutdown = 21;
+
+  // AppliedActions records the UIDs of WorkflowActions whose effects have been persisted on this
+  // workflow but whose own status may not have been written yet (a write-ahead record for crash
+  // recovery). Entries are pruned once the action's status is recorded.
+  repeated string appliedActions = 22;
+
+  // Suspended is the workflow-level suspension state the controller accepted from
+  // spec.startSuspended or a Suspend WorkflowAction. The deprecated spec.suspend also suspends
+  // the workflow when its value is true; the workflow is suspended if either is in effect.
+  optional bool suspended = 23;
 }
 
 // WorkflowStep is a reference to a template to execute in a series of step
@@ -2476,6 +2920,16 @@ message WorkflowTaskSetList {
 
 message WorkflowTaskSetSpec {
   map<string, Template> tasks = 1;
+
+  // Pool is set on a pooled task's WorkflowTaskSet: the pool that runs it,
+  // resolved when the task was dispatched.
+  // +optional
+  optional PoolSpec pool = 2;
+
+  // Dispatch is set on a pooled task's WorkflowTaskSet: the per-task
+  // settings a pod would get from its spec and environment.
+  // +optional
+  optional TaskDispatch dispatch = 3;
 }
 
 message WorkflowTaskSetStatus {

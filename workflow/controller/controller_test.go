@@ -50,6 +50,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/estimation"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/indexes"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/pod"
+	"github.com/argoproj/argo-workflows/v4/workflow/dispatch"
 	"github.com/argoproj/argo-workflows/v4/workflow/events"
 	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
@@ -93,6 +94,9 @@ var defaultServiceAccount = &apiv1.ServiceAccount{
 // test exporter extract metric values from the metrics subsystem
 var testExporter *telemetry.TestMetricsExporter
 
+// newController builds a test controller from fake API objects and configuration
+// callbacks, then starts and syncs its informers. The returned cancel function
+// stops background work and shuts down the workflow and workflow action queues.
 func newController(ctx context.Context, options ...any) (context.CancelFunc, *WorkflowController) {
 	// get all the objects and add to the fake
 	var objects, coreObjects []runtime.Object
@@ -136,6 +140,7 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		dynamicInterface:           dynamicClient,
 		metadataInterface:          metadataClient,
 		wfclientset:                wfclientset,
+		dispatcher:                 dispatch.NewDispatcher(wfclientset),
 		workflowKeyLock:            sync.NewKeyLock(),
 		wfArchive:                  sqldb.NullWorkflowArchive,
 		hydrator:                   hydratorfake.Noop,
@@ -153,6 +158,7 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		healthzAge:                 5 * time.Minute,
 		maxOperationTime:           30 * time.Second,
 		requeueTime:                10 * time.Second,
+		completionDutyCyclePercent: 20,
 		lastWrittenVersions: lastWrittenVersions{
 			versions: make(map[types.UID]lastWrittenVersion),
 		},
@@ -179,6 +185,8 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		wfc.entrypoint = entrypoint.New(kube, wfc.Config.Images)
 		wfc.wfQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.wfArchiveQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+		wfc.wfActionQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+		wfc.wfActionGCQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.throttler = wfc.newThrottler()
 		wfc.rateLimiter = wfc.newRateLimiter()
 	}
@@ -190,9 +198,18 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		wfc.wfTaskSetInformer = informerFactory.Argoproj().V1alpha1().WorkflowTaskSets()
 		wfc.artGCTaskInformer = informerFactory.Argoproj().V1alpha1().WorkflowArtifactGCTasks()
 		wfc.taskResultInformer = wfc.newWorkflowTaskResultInformer(ctx)
+		wfc.pooledTaskSetInformer = newTestPooledTaskSetInformer(wfc)
+		wfc.poolPodInformer = wfc.newPoolPodInformer(ctx)
+		wfc.recordHotWorkers()
+		_ = wfc.registerPoolGauges()
+		wfc.wfActionInformer = wfc.newWorkflowActionInformer(ctx)
 		wfc.wftmplInformer = informerFactory.Argoproj().V1alpha1().WorkflowTemplates()
-		_ = wfc.addWorkflowInformerHandlers(ctx)
-		wfc.PodController = pod.NewController(ctx, &wfc.Config, wfc.restConfig, "", wfc.kubeclientset, wfc.wfInformer, wfc.metrics, wfc.enqueueWfFromPodLabel)
+		queueHandler, err := wfc.addWorkflowInformerHandlers(ctx)
+		if err != nil {
+			panic(err)
+		}
+		wfc.PodController = pod.NewController(ctx, &wfc.Config, wfc.restConfig, "", wfc.kubeclientset, wfc.wfInformer, wfc.metrics,
+			wfc.enqueueWfFromPodLabel)
 
 		wfc.typedConfigMapInformer = wfc.newTypedConfigMapInformer(ctx)
 		wfc.createSynchronizationManager(ctx)
@@ -204,6 +221,9 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		go wfc.wfTaskSetInformer.Informer().Run(ctx.Done())
 		go wfc.artGCTaskInformer.Informer().Run(ctx.Done())
 		go wfc.taskResultInformer.Run(ctx.Done())
+		go wfc.pooledTaskSetInformer.Run(ctx.Done())
+		go wfc.poolPodInformer.Run(ctx.Done())
+		go wfc.wfActionInformer.Run(ctx.Done())
 		wfc.cwftmplInformer = informerFactory.Argoproj().V1alpha1().ClusterWorkflowTemplates()
 		go wfc.cwftmplInformer.Informer().Run(ctx.Done())
 		go wfc.typedConfigMapInformer.Run(ctx.Done())
@@ -216,16 +236,27 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 			wfc.wfTaskSetInformer.Informer(),
 			wfc.artGCTaskInformer.Informer(),
 			wfc.taskResultInformer,
+			wfc.pooledTaskSetInformer,
+			wfc.poolPodInformer,
+			wfc.wfActionInformer,
 			wfc.typedConfigMapInformer,
 		} {
 			for !c.HasSynced() {
 				time.Sleep(5 * time.Millisecond)
 			}
 		}
+		// the informer syncs before its handlers have run for the initial adds; wait for the
+		// queueing handler too, so every workflow is in both the queue and the throttler
+		// before a test dequeues
+		for !queueHandler.HasSynced() {
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
 	return func() {
 		cancel()
 		wfc.wfQueue.ShutDown()
+		wfc.wfActionQueue.ShutDown()
+		wfc.wfActionGCQueue.ShutDown()
 	}, wfc
 }
 
@@ -286,6 +317,34 @@ func newControllerWithDefaultsVolumeClaimTemplate(ctx context.Context) (context.
 		}
 	})
 	return cancel, controller
+}
+
+// operateWorkflow starts a controller holding wf and any further newController options, stopped when the
+// test ends, and operates wf once.
+func operateWorkflow(ctx context.Context, t *testing.T, wf *wfv1.Workflow, options ...any) (*WorkflowController, *wfOperationCtx) {
+	t.Helper()
+	cancel, controller := newController(ctx, append([]any{wf}, options...)...)
+	t.Cleanup(cancel)
+	return controller, operate(ctx, wf, controller)
+}
+
+// createAndOperateWorkflow starts an empty controller, stopped when the test ends, creates wf through its
+// clientset and operates the created workflow once.
+func createAndOperateWorkflow(ctx context.Context, t *testing.T, wf *wfv1.Workflow) (*WorkflowController, *wfOperationCtx) {
+	t.Helper()
+	cancel, controller := newController(ctx)
+	t.Cleanup(cancel)
+	wf, err := controller.wfclientset.ArgoprojV1alpha1().Workflows("").Create(ctx, wf, metav1.CreateOptions{})
+	require.NoError(t, err)
+	return controller, operate(ctx, wf, controller)
+}
+
+// operate runs one operation of wf in a new operation context, as the controller does each time it
+// reconciles a workflow.
+func operate(ctx context.Context, wf *wfv1.Workflow, controller *WorkflowController) *wfOperationCtx {
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	return woc
 }
 
 func unmarshalArtifact(yamlStr string) *wfv1.Artifact {
@@ -1153,6 +1212,9 @@ func TestReleaseAllWorkflowLocks(t *testing.T) {
 
 	cancel, controller := newController(logging.TestContext(t.Context()))
 	defer cancel()
+	// The "otherObject" case this used to carry is gone: the parameter is
+	// typed now, so a non-workflow cannot reach here for the function to
+	// warn about. What is left is what it can still be handed.
 	t.Run("nilObject", func(t *testing.T) {
 		controller.releaseAllWorkflowLocks(ctx, nil)
 	})
@@ -1160,9 +1222,17 @@ func TestReleaseAllWorkflowLocks(t *testing.T) {
 		un := &unstructured.Unstructured{}
 		controller.releaseAllWorkflowLocks(ctx, un)
 	})
-	t.Run("otherObject", func(t *testing.T) {
-		un := &wfv1.Workflow{}
-		controller.releaseAllWorkflowLocks(ctx, un)
+	t.Run("releasesAHeldSemaphore", func(t *testing.T) {
+		wf := wfv1.MustUnmarshalWorkflow(wfWithSema)
+		wf.Status.Synchronization = &wfv1.SynchronizationStatus{
+			Semaphore: &wfv1.SemaphoreStatus{
+				Holding: []wfv1.SemaphoreHolding{{
+					Semaphore: "default/configmap/my-config/workflow",
+					Holders:   []string{wf.Name},
+				}},
+			},
+		}
+		controller.releaseAllWorkflowLocks(ctx, unstructuredWorkflow(t, wf))
 	})
 }
 
@@ -1319,6 +1389,7 @@ func TestControllerConfigMapInformer(t *testing.T) {
 		kubeclientset:    fake.NewClientset(),
 		configController: cc,
 	}
+	controller.cacheFactory = controllercache.NewCacheFactory(controller.kubeclientset, "default")
 	allowSelfSubjectAccessReviews(controller.kubeclientset.(*fake.Clientset))
 
 	cm := &apiv1.ConfigMap{
@@ -1584,8 +1655,7 @@ spec:
 	ctx := logging.TestContext(t.Context())
 	assert.True(t, controller.processNextItem(ctx))
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
 
@@ -1614,8 +1684,7 @@ spec:
 	ctx := logging.TestContext(t.Context())
 	assert.True(t, controller.processNextItem(ctx))
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 	makePodsPhase(ctx, woc, apiv1.PodPending)
 	woc.execWf.Spec.Shutdown = wfv1.ShutdownStrategyTerminate
@@ -1640,8 +1709,7 @@ func TestPendingPodWhenTerminate(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	assert.True(t, controller.processNextItem(ctx))
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 	assert.Equal(t, wfv1.WorkflowFailed, woc.wf.Status.Phase)
 	for _, node := range woc.wf.Status.Nodes {
 		assert.Equal(t, wfv1.NodeFailed, node.Phase)
@@ -1656,8 +1724,7 @@ func TestWorkflowReferItselfFromExpression(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	assert.True(t, controller.processNextItem(ctx))
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
 
@@ -1674,8 +1741,7 @@ func TestWorkflowWithLongArguments(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	assert.True(t, controller.processNextItem(ctx))
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 
 	cms, err := controller.kubeclientset.CoreV1().ConfigMaps(woc.wf.ObjectMeta.Namespace).List(ctx, metav1.ListOptions{LabelSelector: common.LabelKeyWorkflow + "=" + woc.wf.Name})
@@ -1753,8 +1819,7 @@ func TestPodSpecPatchTemplateLevel(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	assert.True(t, controller.processNextItem(ctx))
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 
 	podcs := woc.controller.kubeclientset.CoreV1().Pods(woc.wf.GetNamespace())
@@ -1846,6 +1911,158 @@ func TestExpireCompletedVersions(t *testing.T) {
 	assert.True(t, outdated, "in-flight records must not expire")
 }
 
+// A delete delivered after a watch gap arrives as a cache.DeletedFinalStateUnknown
+// holding the last known object. Before #14750 the workflow informer's FilterFunc
+// asserted *unstructured.Unstructured directly and returned false for a tombstone,
+// which made client-go's FilteringResourceEventHandler.OnDelete return early, so
+// DeleteFunc never ran and throttler.Remove was never called. The workflow then
+// counted against total parallelism for as long as the controller lived.
+func TestWorkflowFromInformerObj(t *testing.T) {
+	wf := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "argoproj.io/v1alpha1",
+		"kind":       "Workflow",
+		"metadata":   map[string]any{"name": "my-wf", "namespace": "argo"},
+	}}
+
+	t.Run("unstructured", func(t *testing.T) {
+		got, ok := workflowFromInformerObj(wf)
+		require.True(t, ok)
+		assert.Same(t, wf, got)
+	})
+	t.Run("tombstone carrying the last known workflow", func(t *testing.T) {
+		got, ok := workflowFromInformerObj(cache.DeletedFinalStateUnknown{Key: "argo/my-wf", Obj: wf})
+		require.True(t, ok, "a tombstone delete must not be dropped, or the throttler slot leaks")
+		assert.Same(t, wf, got)
+		assert.Equal(t, "my-wf", got.GetName(), "DeleteFunc needs the name to clear pod finalizers")
+	})
+	t.Run("tombstone carrying something else", func(t *testing.T) {
+		_, ok := workflowFromInformerObj(cache.DeletedFinalStateUnknown{Key: "argo/my-wf", Obj: "not a workflow"})
+		assert.False(t, ok)
+	})
+	t.Run("neither", func(t *testing.T) {
+		_, ok := workflowFromInformerObj("not a workflow")
+		assert.False(t, ok)
+	})
+}
+
+// recordingInformer captures the handlers addWorkflowInformerHandlers registers
+// so a test can deliver an event to the real ones.
+type recordingInformer struct {
+	cache.SharedIndexInformer
+	handlers []cache.ResourceEventHandler
+}
+
+func (r *recordingInformer) AddEventHandler(h cache.ResourceEventHandler) (cache.ResourceEventHandlerRegistration, error) {
+	r.handlers = append(r.handlers, h)
+	return nil, nil
+}
+
+func unstructuredWorkflow(t *testing.T, wf *wfv1.Workflow) *unstructured.Unstructured {
+	t.Helper()
+	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(wf)
+	require.NoError(t, err)
+	return &unstructured.Unstructured{Object: obj}
+}
+
+// TestTombstoneDeleteReleasesThrottlerSlot drives the handler the controller
+// actually registers, with a tombstone of the kind a watch gap produces.
+//
+// The earlier version of this test only exercised client-go: it checked that
+// DeletionHandlingMetaNamespaceKeyFunc returns the tombstone's Key, which it
+// does by construction, so the test could not fail even with the bare type
+// assertion back in FilterFunc.
+func TestTombstoneDeleteReleasesThrottlerSlot(t *testing.T) {
+	deliverTombstone := func(t *testing.T, running *wfv1.Workflow) *WorkflowController {
+		t.Helper()
+		ctx := logging.TestContext(t.Context())
+		cancel, controller := newController(ctx, func(c *WorkflowController) {
+			c.Config.Parallelism = 1
+		})
+		defer cancel()
+
+		recorder := &recordingInformer{SharedIndexInformer: controller.wfInformer}
+		controller.wfInformer = recorder
+		_, err := controller.addWorkflowInformerHandlers(ctx)
+		require.NoError(t, err)
+		require.NotEmpty(t, recorder.handlers)
+
+		un := unstructuredWorkflow(t, running)
+		key, err := cache.MetaNamespaceKeyFunc(un)
+		require.NoError(t, err)
+		controller.throttler.Add(key, 0, time.Now())
+		controller.throttler.Add("argo/wf-2", 0, time.Now())
+		require.True(t, controller.throttler.Admit(key), "wf-1 should hold the only slot")
+		require.False(t, controller.throttler.Admit("argo/wf-2"), "wf-2 should be throttled behind it")
+
+		// The shape a delete takes when the watch missed it: the object is
+		// gone from the API server and client-go hands over its last known
+		// state wrapped in a tombstone.
+		recorder.handlers[0].OnDelete(cache.DeletedFinalStateUnknown{Key: key, Obj: un})
+		return controller
+	}
+
+	t.Run("running workflow", func(t *testing.T) {
+		controller := deliverTombstone(t, wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: wf-1
+  namespace: argo
+status:
+  phase: Running
+`))
+		assert.True(t, controller.throttler.Admit("argo/wf-2"),
+			"the tombstone should have released wf-1's slot")
+	})
+
+	// A mutex rather than a semaphore, so the lock is really held in the
+	// sync manager and the release is observable: no ConfigMap is needed to
+	// give a mutex its capacity of one.
+	t.Run("releases synchronization locks", func(t *testing.T) {
+		mutex := func(name string) *wfv1.Workflow {
+			return wfv1.MustUnmarshalWorkflow(fmt.Sprintf(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: %s
+  namespace: argo
+spec:
+  synchronization:
+    mutexes:
+    - name: my-mutex
+status:
+  phase: Running
+`, name))
+		}
+		wf1, wf2 := mutex("wf-1"), mutex("wf-2")
+
+		ctx := logging.TestContext(t.Context())
+		cancel, controller := newController(ctx, func(c *WorkflowController) {
+			c.Config.Parallelism = 1
+		})
+		defer cancel()
+		recorder := &recordingInformer{SharedIndexInformer: controller.wfInformer}
+		controller.wfInformer = recorder
+		_, err := controller.addWorkflowInformerHandlers(ctx)
+		require.NoError(t, err)
+
+		acquired, _, _, _, err := controller.syncManager.TryAcquire(ctx, wf1, "", wf1.Spec.Synchronization)
+		require.NoError(t, err)
+		require.True(t, acquired, "wf-1 should take the mutex")
+		acquired, _, _, _, err = controller.syncManager.TryAcquire(ctx, wf2, "", wf2.Spec.Synchronization)
+		require.NoError(t, err)
+		require.False(t, acquired, "wf-2 should be blocked while wf-1 holds it")
+
+		recorder.handlers[0].OnDelete(cache.DeletedFinalStateUnknown{
+			Key: "argo/wf-1", Obj: unstructuredWorkflow(t, wf1),
+		})
+
+		acquired, _, _, _, err = controller.syncManager.TryAcquire(ctx, wf2, "", wf2.Spec.Synchronization)
+		require.NoError(t, err)
+		assert.True(t, acquired, "the tombstone should have released wf-1's mutex")
+	})
+}
+
 func TestNamespaceWorkflowDefaults(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	// newControllerWithDefaults sets hostNetwork: true at the controller level. The
@@ -1911,8 +2128,7 @@ func TestNamespaceWorkflowDefaultsWithWorkflowTemplateRef(t *testing.T) {
 	addNamespaceDefaults(t, controller, wf.Namespace, "my-defaults",
 		"spec:\n  activeDeadlineSeconds: 5\n")
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 
 	require.NotNil(t, woc.execWf.Spec.ActiveDeadlineSeconds,
 		"namespace defaults must reach workflows using workflowTemplateRef")
@@ -1953,8 +2169,7 @@ func TestNamespaceWorkflowDefaultsCannotMarkWorkflowCompleted(t *testing.T) {
 	addNamespaceDefaults(t, controller, wf.Namespace, "my-defaults",
 		"metadata:\n  labels:\n    "+common.LabelKeyCompleted+": \"true\"\n")
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 
 	// Error rather than Running: the document is rejected, so the workflow fails with a
 	// message naming the label instead of being quietly treated as already finished. The
