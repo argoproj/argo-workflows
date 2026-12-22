@@ -45,8 +45,8 @@ The image index is a [configuration item](workflow-controller-configmap.yaml), c
 The controller creates a cache entry using the image with version as key and command as value.
 It reuses this cache for specific image:version combinations, so you may get surprising behavior if you update the command in an image without changing its version tag.
 
-If the controller cannot get the command from the container image, the node's message gives only the status the registry responded with, or says that the request to the registry failed.
-It gives no status when the failing response came from another host, such as the registry's token service or a host it redirected to.
+If the controller cannot get the command from the container image, the node's message gives only the status the registry responded with, or says that the controller could not read the image's command from the registry.
+It gives no status when the failing response came from another host, such as the registry's token service or a host it redirected to, or when no response came back, or when the registry answered but gave no usable command.
 The controller logs the full error as a warning.
 
 ### Troubleshooting

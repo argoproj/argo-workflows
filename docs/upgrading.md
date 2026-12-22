@@ -317,7 +317,8 @@ If your build derives the SDK version from the Argo Workflows release tag, remov
 
 When a container has no `command`, the controller looks up the image's command from its registry.
 If that lookup fails, the node's message now gives only the status the registry responded with, such as `the registry responded with status 404 Not Found`.
-When the failing response came from another host, such as the registry's token service or a host it redirected to, or no response came back, the message is `the request to the registry failed`.
+When the failing response came from another host, such as the registry's token service or a host it redirected to, or no response came back, the message is `could not read the image's command from the registry`.
+That message also covers a registry that answered but gave no usable command, such as an image with no manifest for the platform.
 In v4.1.7, v4.0.16 and earlier, the message held the whole error from the registry client, including any response body.
 The controller logs the full error as a warning, so look there to debug a failed lookup, such as one caused by a wrong image pull secret.
 

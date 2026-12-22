@@ -60,7 +60,7 @@ func (i *containerRegistryIndex) Lookup(ctx context.Context, image string, optio
 func registryError(ctx context.Context, registry string, err error) error {
 	// Only operators read the controller log, so the full error, with whatever was sent back, goes there for them to debug with.
 	logging.RequireLoggerFromContext(ctx).WithField("registry", registry).WithError(err).Warn(ctx, "failed to look up the image's entrypoint in its registry")
-	msg := "the request to the registry failed"
+	msg := "could not read the image's command from the registry"
 	if transportErr, ok := errors.AsType[*transport.Error](err); ok && transportErr.Request != nil && transportErr.Request.URL.Host == registry {
 		msg = fmt.Sprintf("the registry responded with status %d %s", transportErr.StatusCode, http.StatusText(transportErr.StatusCode))
 	}

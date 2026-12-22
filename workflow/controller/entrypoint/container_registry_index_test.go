@@ -24,7 +24,7 @@ func registry(t *testing.T, handler http.Handler) string {
 	return server.Listener.Addr().String()
 }
 
-const fallbackMessage = "the request to the registry failed"
+const fallbackMessage = "could not read the image's command from the registry"
 
 func lookup(ctx context.Context, t *testing.T, registry string) error {
 	t.Helper()
