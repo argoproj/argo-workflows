@@ -2,7 +2,7 @@
 
 # IoArgoprojWorkflowV1alpha1ActorResourceLimits
 
-ActorResourceLimits are the CPU and memory to give an actor, each more than 0.
+ActorResourceLimits are the CPU and memory to give an actor, each more than 0, and at most the largest actor size the workflow controller allows.
 
 ## Properties
 

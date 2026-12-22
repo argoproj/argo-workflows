@@ -303,6 +303,26 @@ exec_cmd = ' && '.join(([exec_prebuild] if exec_prebuild else []) + [
 ])
 local_resource('argoexec-image', cmd=exec_cmd, deps=exec_src, labels=['images'])
 
+# The actors profile runs actor templates on a fake Agent Substrate
+# (test/e2e/fakesubstrate), compiled on the host and built like the
+# controller: Tilt tracks it with custom_build and rewrites the Deployment's
+# image to each build's ref, so a rebuilt fake is rolled out.
+if install_profile == 'actors':
+    # Kubernetes before v1.37 does not serve this API by default, and the
+    # fake could not write the ClusterTrustBundle of its CA.
+    served = str(local('kubectl api-resources --api-group=certificates.k8s.io -o name 2>/dev/null || true', quiet=True))
+    if 'clustertrustbundles.certificates.k8s.io' not in served.split():
+        fail("The actors profile needs a cluster that serves the ClusterTrustBundle API, as Kubernetes v1.37 does. Recreate the cluster with 'make k3d-down' then 'K8S_VERSION=max make k3d-up'.")
+    fake_cmd = ' && '.join([
+        'mkdir -p dist/fakesubstrate',
+        'CGO_ENABLED=0 GOOS=linux go build -o dist/fakesubstrate/fakesubstrate ./test/e2e/fakesubstrate',
+        'docker build -f test/e2e/fakesubstrate/Dockerfile -t $EXPECTED_REF dist/fakesubstrate',
+        k3d_import('$EXPECTED_REF'),
+    ])
+    custom_build('argoproj/fakesubstrate', fake_cmd,
+        deps=['test/e2e/fakesubstrate', 'workflow/actors/substrate'], skips_local_docker=True)
+    k8s_resource('fake-substrate', labels=['services'])
+
 # Bind the forwards to 0.0.0.0 (not Tilt's default 127.0.0.1) so they are
 # reachable via the container's IP — e.g. when running in a devcontainer via the
 # devcontainer CLI, which (unlike the VS Code extension) doesn't forward ports.

@@ -48,8 +48,6 @@ func GenerateMarkdown() string {
 	mdoc.PlainText("")
 	mdoc.PlainText("Which variables are in scope for each template type. `•` = in scope, blank = not in scope.")
 	mdoc.PlainText("")
-	mdoc.PlainText("Actor templates are not complete, and can't run: the `actor` column shows only the variables that are declared for them.")
-	mdoc.PlainText("")
 	writeMatrix(mdoc, all)
 
 	mdoc.H2("4. Grouped by LifecyclePhase")

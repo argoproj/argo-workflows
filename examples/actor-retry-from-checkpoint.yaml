@@ -1,0 +1,60 @@
+# Retries an actor task from a checkpoint: before the first attempt of
+# "migrate" the actor of key "db" is checkpointed, and each failed attempt
+# reverts it, so every attempt starts from the files "prepare" left. The first
+# attempt rewrites part of the data and then fails; the second finds the data
+# as "prepare" left it, and succeeds. The attempt number comes from
+# {{retries}}, not from a file in the actor, since the revert undoes files.
+# Needs Agent Substrate: see https://argo-workflows.readthedocs.io/en/latest/actor-template/
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: retry-from-checkpoint-
+  labels:
+    workflows.argoproj.io/no-test: "environment"
+  annotations:
+    workflows.argoproj.io/description: |
+      Retries a step in a shared actor from a checkpoint, after a half-done first attempt.
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: prepare
+        template: prepare
+      - name: migrate
+        template: migrate
+        depends: prepare
+  - name: prepare
+    actor:
+      key: db
+      image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+      resources:
+        limits:
+          cpu: 250m
+          memory: 256Mi
+      command: [sh]
+      source: |
+        mkdir -p /work
+        printf 'id,name\n1,ada\n2,grace\n3,linus\n' > /work/users.csv
+  - name: migrate
+    retryStrategy:
+      limit: "1"
+      backoff:
+        duration: 5s
+    actor:
+      key: db
+      workingDir: /work
+      command: [sh]
+      source: |
+        set -e
+        # Only data that no attempt has touched still starts with "id,name".
+        head -n 1 users.csv | grep -qx 'id,name' || { echo "users.csv is half migrated"; exit 1; }
+        if [ {{retries}} -eq 0 ]; then
+          sed -i '1,2s/,/;/' users.csv
+          echo "attempt 0: migrated the first two lines, then failed"
+          exit 1
+        fi
+        sed -i 's/,/;/' users.csv
+        echo "attempt {{retries}}: found users.csv as prepare left it, and migrated it"
+        cat users.csv

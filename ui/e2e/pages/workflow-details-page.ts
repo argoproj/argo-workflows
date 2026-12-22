@@ -84,6 +84,15 @@ export class WorkflowDetailsPage {
     }
 
     /**
+     * Unticks or ticks `label` (a node type such as `Pod`, or a phase) in the
+     * graph's filter menu, which shows only the nodes whose boxes are ticked.
+     */
+    async toggleGraphFilter(label: string): Promise<void> {
+        await this.page.locator('.graph-options-panel .top-bar__filter').click();
+        await this.page.locator('.top-bar__filter-item label', {hasText: new RegExp(`^${quote(label)}$`)}).click();
+    }
+
+    /**
      * Opens the node-info panel for `label`. Pass `animated` for a running or
      * suspended node: its icon is animated, so the node is never "stable" enough
      * for a normal click, and the click must be forced.
@@ -101,5 +110,10 @@ export class WorkflowDetailsPage {
      */
     nodeAttribute(title: string): Locator {
         return this.nodeInfo.locator(`xpath=.//div[normalize-space()="${title}"]/following-sibling::div[1]`);
+    }
+
+    /** The node-info button `name` (`LOGS`, `ARCHIVED LOGS`, `EVENTS`, ...), matched exactly. */
+    nodeButton(name: string): Locator {
+        return this.nodeInfo.getByRole('button', {name, exact: true});
     }
 }

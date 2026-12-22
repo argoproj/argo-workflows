@@ -15,7 +15,7 @@ import {execSpec} from '../../../shared/models';
 import {getPodName, getPooledTaskPodName, getTemplateNameFromNode} from '../../../shared/pod-name';
 import {ScopedLocalStorage} from '../../../shared/scoped-local-storage';
 import {services} from '../../../shared/services';
-import {hasArtifactLogs} from '../../../shared/services/workflows-service';
+import {hasArtifactLogs, hasOnlyArchivedLogs} from '../../../shared/services/workflows-service';
 import {useLocalStorage} from '../../../shared/use-local-storage';
 import {FullHeightLogsViewer} from './full-height-logs-viewer';
 import {extractJsonValue, JsonLogsFieldSelector, SelectedJsonFields} from './json-logs-field-selector';
@@ -107,13 +107,14 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
     const podNamesToNodeIDs = new Map<string, string>();
     const podNames = [{value: '', label: 'All'}].concat(
         Object.values(workflow.status.nodes || {})
-            .filter(x => x.type === 'Pod')
+            .filter(models.isExecutorNode)
             .map(targetNode => {
                 const {name, id, displayName} = targetNode;
                 const targetPodName = getPodName(workflow, targetNode);
                 podNamesToNodeIDs.set(targetPodName, id);
-                // a pooled node is labelled with its task or claimant worker pod, but keeps its own pod name as a unique value
-                const shownPodName = targetNode.pooledTask ? getPooledTaskPodName(targetNode.pooledTask, false).name : targetPodName;
+                // a pooled node is labelled with its task or claimant worker pod, and an actor step, which runs in no pod, as
+                // one, but both keep their own pod name as a unique value
+                const shownPodName = targetNode.type === 'Actor' ? 'actor step' : targetNode.pooledTask ? getPooledTaskPodName(targetNode.pooledTask, false).name : targetPodName;
                 return {value: targetPodName, label: (displayName || name) + ' (' + shownPodName + ')'};
             })
     );
@@ -121,10 +122,10 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
     // the node of the selected pod, which decides between archived and live logs; the initial node for All, or if its pod isn't listed
     const nodeId = podName ? (podNamesToNodeIDs.get(podName) ?? (podName === initialPodName ? initialNodeId : undefined)) : initialNodeId;
     const node = workflow.status.nodes[nodeId];
-    // a pooled node has no pod of its own to link to
-    const selectedPooled = !!podName && !!node?.pooledTask;
-    // a pooled node's logs are only archived ones, which can arrive after its phase changes: reload when they do
-    const pooledLogsArchived = selectedPooled && !!hasArtifactLogs(workflow, nodeId, selectedContainer);
+    // a pooled node or an actor step has no pod of its own to link to
+    const selectedArchivedOnly = !!podName && hasOnlyArchivedLogs(node);
+    // their logs are only archived ones, which can arrive after their phase changes: reload when they do
+    const logsArchived = selectedArchivedOnly && !!hasArtifactLogs(workflow, nodeId, selectedContainer);
 
     useEffect(() => {
         setError(null);
@@ -176,7 +177,7 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
         );
         setLogsObservable(source);
         return () => subscription.unsubscribe();
-    }, [workflow.metadata.namespace, workflow.metadata.name, podName, nodeId, selectedContainer, grep, archived, selectedJsonFields, timezone, pooledLogsArchived]);
+    }, [workflow.metadata.namespace, workflow.metadata.name, podName, nodeId, selectedContainer, grep, archived, selectedJsonFields, timezone, logsArchived]);
 
     useEffect(() => {
         if (!node || !node.templateRef) {
@@ -210,8 +211,8 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
         templates = [templateFromRef];
     }
 
-    // a pooled template has only main, and only main's logs are archived
-    const containers = selectedPooled
+    // a pooled or actor template has only main, and only main's logs are archived
+    const containers = selectedArchivedOnly
         ? ['main']
         : [
               ...new Set(
@@ -343,7 +344,7 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
                     archive logs
                 </a>{' '}
                 enabled.{' '}
-                {selectedPooled ? null : podName ? (
+                {selectedArchivedOnly ? null : podName ? (
                     <Links
                         object={{
                             metadata: {

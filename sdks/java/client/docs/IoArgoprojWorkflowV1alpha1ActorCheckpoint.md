@@ -2,7 +2,7 @@
 
 # IoArgoprojWorkflowV1alpha1ActorCheckpoint
 
-ActorCheckpoint records the checkpoint a retried step restarts from. It is never set: actor templates are not complete, and can't be used.
+ActorCheckpoint records the checkpoint a retried step restarts from.
 
 ## Properties
 

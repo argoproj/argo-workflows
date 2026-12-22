@@ -40,7 +40,7 @@ spec:
 
 ### `template` Types
 
-There are 9 types of templates, divided into two different categories.
+There are 10 types of templates, divided into two different categories.
 
 #### Template Definitions
 
@@ -135,6 +135,11 @@ A [container set template](container-set-template.md) is similar to a normal con
 ##### [HTTP](fields.md#http)
 
 An [HTTP Template](http-template.md) is a type of template which can execute HTTP Requests. The body of the response is automatically exported into the result output parameter.
+
+##### [Actor](fields.md#actortemplate)
+
+An [actor template](actor-template.md) runs a command or a script in an Agent Substrate actor, a long-lived sandbox that several steps can share, instead of a pod.
+Actor templates are a beta feature, and are off by default.
 
 #### Template Invocators
 

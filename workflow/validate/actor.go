@@ -54,7 +54,7 @@ func ActorAdminHosts(cfg *config.ActorsConfig) actors.AdminHosts {
 
 // ActorRuntimeNotConfiguredMessage refuses an actor template when the
 // workflow controller has no actor runtime.
-const ActorRuntimeNotConfiguredMessage = "actor templates are not available: the workflow controller has no actor runtime"
+const ActorRuntimeNotConfiguredMessage = "actor templates are not available: the workflow controller has no actor runtime (actors.substrate in workflow-controller-configmap)"
 
 // ActorMemoizeMessage refuses memoize on the actor template template.
 func ActorMemoizeMessage(template string) string {

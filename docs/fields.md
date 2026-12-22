@@ -7,6 +7,14 @@ Workflow is the definition of a workflow resource
 <details markdown>
 <summary>Examples (click to open)</summary>
 
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
+
 - [`archive-location.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/archive-location.yaml)
 
 - [`arguments-artifacts.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/arguments-artifacts.yaml)
@@ -510,6 +518,14 @@ WorkflowSpec is the specification of a Workflow.
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
+
 - [`archive-location.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/archive-location.yaml)
 
 - [`arguments-artifacts.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/arguments-artifacts.yaml)
@@ -923,7 +939,7 @@ WorkflowSpec is the specification of a Workflow.
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
 |`activeDeadlineSeconds`|`integer`|Optional duration in seconds relative to the workflow start time which the workflow is allowed to run before the controller terminates the io.argoproj.workflow.v1alpha1. A value of zero is used to terminate a Running workflow|
-|`actorGC`|[`ActorGC`](#actorgc)|ActorGC says what happens to the workflow's keyed actors when it completes. Defaults to deleting them. It has no effect: actor templates are not complete, and can't be used.|
+|`actorGC`|[`ActorGC`](#actorgc)|ActorGC says what happens to the workflow's keyed actors when it completes. Defaults to deleting them.|
 |`affinity`|[`Affinity`](#affinity)|Affinity sets the scheduling constraints for all pods in the io.argoproj.workflow.v1alpha1. Can be overridden by an affinity specified in the template|
 |`archiveLogs`|`boolean`|ArchiveLogs indicates if the container logs should be archived|
 |`arguments`|[`Arguments`](#arguments)|Arguments contain the parameters and artifacts sent to the workflow entrypoint Parameters are referencable globally using the 'workflow' variable prefix. e.g. io.argoproj.workflow.v1alpha1.parameters.myparam|
@@ -976,7 +992,7 @@ WorkflowStatus contains overall status information about a workflow
 ### Fields
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
-|`actors`|`Array<`[`ActorStatus`](#actorstatus)`>`|Actors records every actor the workflow is responsible for. Each is recorded before it starts. It is never set: actor templates are not complete, and can't be used.|
+|`actors`|`Array<`[`ActorStatus`](#actorstatus)`>`|Actors records every actor the workflow is responsible for. Each is recorded before it starts.|
 |`appliedActions`|`Array< string >`|AppliedActions records the UIDs of WorkflowActions whose effects have been persisted on this workflow but whose own status may not have been written yet (a write-ahead record for crash recovery). Entries are pruned once the action's status is recorded.|
 |`artifactGCStatus`|[`ArtGCStatus`](#artgcstatus)|ArtifactGCStatus maintains the status of Artifact Garbage Collection|
 |`artifactRepositoryRef`|[`ArtifactRepositoryRefStatus`](#artifactrepositoryrefstatus)|ArtifactRepositoryRef is used to cache the repository to use so we do not need to determine it everytime we reconcile.|
@@ -1006,6 +1022,14 @@ CronWorkflowSpec is the specification of a CronWorkflow
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
 - [`archive-location.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/archive-location.yaml)
 
@@ -1480,12 +1504,12 @@ Link is a link to another app.
 
 ## ActorGC
 
-ActorGC says what happens to a workflow's keyed actors when it completes, or is deleted before that. An actor without a key is always deleted when its step finishes. It has no effect: actor templates are not complete, and can't be used.
+ActorGC says what happens to a workflow's keyed actors when it completes, or is deleted before that. An actor without a key is always deleted when its step finishes.
 
 ### Fields
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
-|`strategy`|`string`|Strategy is `OnWorkflowCompletion`, the default, or `Retain`. With `OnWorkflowCompletion`, the keyed actors are deleted when the workflow completes. With `Retain`, they are suspended and left in the actor runtime, so they use storage only, and `status.actors` records them as `Released`. Argo never touches a released actor again: nothing deletes it, and no other workflow can use it. An actor that has crashed can't be suspended: it is left as it is, and stays recorded as `Crashed`.|
+|`strategy`|`string`|Strategy is `OnWorkflowCompletion`, the default, or `Retain`. With `OnWorkflowCompletion`, the keyed actors are deleted when the workflow completes. With `Retain`, they are suspended and left in the actor runtime, so they use storage only, and `status.actors` records them as `Released`. Argo never touches a released actor again: nothing deletes it, and no other workflow can use it. `argo retry` refuses a workflow that released an actor. An actor that has crashed can't be suspended: it is left as it is, and stays recorded as `Crashed`.|
 
 ## Arguments
 
@@ -1493,6 +1517,10 @@ Arguments to a template
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
 - [`arguments-artifacts.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/arguments-artifacts.yaml)
 
@@ -1856,6 +1884,8 @@ RetryStrategy provides controls on how to retry a workflow step
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
 - [`clustertemplates.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/cluster-workflow-template/clustertemplates.yaml)
 
 - [`dag-daemon-retry-strategy.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/dag-daemon-retry-strategy.yaml)
@@ -1930,6 +1960,14 @@ Template is a reusable and composable unit of execution in a workflow
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
 - [`archive-location.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/archive-location.yaml)
 
@@ -2330,7 +2368,7 @@ Template is a reusable and composable unit of execution in a workflow
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
 |`activeDeadlineSeconds`|[`IntOrString`](#intorstring)|Optional duration in seconds relative to the StartTime that the pod may be active on a node before the system actively tries to terminate the pod; value must be positive integer This field is only applicable to container and script templates.|
-|`actor`|[`ActorTemplate`](#actortemplate)|Actor runs a command or a script in an Agent Substrate actor, a long-lived sandbox, instead of a pod. This feature is not complete, and can't be used: the workflow controller refuses every actor template. Beta: can change incompatibly between minor releases.|
+|`actor`|[`ActorTemplate`](#actortemplate)|Actor runs a command or a script in an Agent Substrate actor, a long-lived sandbox, instead of a pod. Beta: it needs `actors.substrate` in the workflow-controller-configmap, and without it the controller refuses every actor template. See https://argo-workflows.readthedocs.io/en/latest/actor-template/|
 |`affinity`|[`Affinity`](#affinity)|Affinity sets the pod's scheduling constraints Overrides the affinity set at the workflow level (if any)|
 |`annotations`|`Map< string , string >`|Annotations is a list of annotations to add to the template at runtime|
 |`archiveLocation`|[`ArtifactLocation`](#artifactlocation)|Location in which all files related to the step will be stored (logs, artifacts, etc...). Can be overridden by individual items in Outputs. If omitted, will use the default artifact repository location configured in the controller, appended with the <workflowname>/<nodename> in the key.|
@@ -2451,7 +2489,7 @@ WorkflowTemplateRef is a reference to a WorkflowTemplate resource.
 
 ## ActorStatus
 
-ActorStatus records an actor the workflow is responsible for. A workflow holds one record per key, which a re-created actor of the key replaces, and one per running actor without a key, dropped when it is deleted. It is never set: actor templates are not complete, and can't be used.
+ActorStatus records an actor the workflow is responsible for. A workflow holds one record per key, which a re-created actor of the key replaces, and one per running actor without a key, dropped when it is deleted.
 
 ### Fields
 | Field Name | Field Type | Description   |
@@ -2513,7 +2551,7 @@ NodeStatus contains status information about an individual node in the workflow
 ### Fields
 | Field Name | Field Type | Description   |
 |:----------:|:----------:|---------------|
-|`actorTask`|[`ActorTaskStatus`](#actortaskstatus)|ActorTask records how the step of a node whose template is an actor template was given to its actor, which runs it instead of a pod. It is never set: actor templates are not complete, and can't be used.|
+|`actorTask`|[`ActorTaskStatus`](#actortaskstatus)|ActorTask records how the step of a node whose template is an actor template was given to its actor, which runs it instead of a pod. Nil for other nodes.|
 |`boundaryID`|`string`|BoundaryID indicates the node ID of the associated template root node in which this node belongs to|
 |`children`|`Array< string >`|Children is a list of child node IDs|
 |`daemoned`|`boolean`|Daemoned tracks whether or not this node was daemoned and need to be terminated|
@@ -2550,6 +2588,8 @@ Outputs hold parameters, artifacts, and results from a step
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
 
 - [`artifact-disable-archive.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/artifact-disable-archive.yaml)
 
@@ -2849,6 +2889,10 @@ Parameter indicate a passed string parameter to a service template with an optio
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
+
 - [`arguments-parameters-from-configmap.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/arguments-parameters-from-configmap.yaml)
 
 - [`arguments-parameters.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/arguments-parameters.yaml)
@@ -3146,6 +3190,8 @@ Backoff is a backoff strategy to use within retryStrategy
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
 - [`retry-backoff.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/retry-backoff.yaml)
 </details>
 
@@ -3205,7 +3251,19 @@ SemaphoreRef is a reference of Semaphore
 
 ## ActorTemplate
 
-ActorTemplate runs a command or a script in an Agent Substrate actor instead of a pod: a long-lived sandbox that keeps its memory, processes and files from one step to the next. This feature is not complete, and can't be used: the workflow controller can't run actor steps, so it refuses every actor template, even one that `argo lint` or the Argo Server accepted. Don't add one to a WorkflowTemplate that other workflows use: every workflow that references it with `workflowTemplateRef` then fails, even if it doesn't run the actor template. `memoize`, `parallelism`, `failFast` and the template fields that only apply to pods are refused, and so are artifacts other than S3, except raw inputs. A workflow with an actor template can't set `actor` or `memoize` in `templateDefaults`. Beta: can change incompatibly between minor releases.
+ActorTemplate runs a command or a script in an Agent Substrate actor instead of a pod: a long-lived sandbox that keeps its memory, processes and files from one step to the next. Actor templates are available only when the workflow controller has `actors.substrate` in the workflow-controller-configmap; otherwise the controller refuses every actor template, even one that `argo lint` or the Argo Server accepted. Without it, don't add one to a WorkflowTemplate that other workflows use: every workflow that references it with `workflowTemplateRef` then fails, even if it doesn't run the actor template. `memoize`, `parallelism`, `failFast` and the template fields that only apply to pods are refused, and so are artifacts other than S3, except raw inputs. A workflow with an actor template can't set `actor` or `memoize` in `templateDefaults`. Beta: can change incompatibly between minor releases. See https://argo-workflows.readthedocs.io/en/latest/actor-template/
+
+<details markdown>
+<summary>Examples with this field (click to open)</summary>
+
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
+</details>
 
 ### Fields
 | Field Name | Field Type | Description   |
@@ -3215,7 +3273,7 @@ ActorTemplate runs a command or a script in an Agent Substrate actor instead of 
 |`env`|`Array<`[`ActorEnvVar`](#actorenvvar)`>`|Env are the environment variables of the command. Only literal values are allowed.|
 |`forkFrom`|`string`|ForkFrom starts this step's actor as a copy of the actor of that key, which must differ from `key`. With `key`, the copy becomes that key's actor, or that key's actor is reused if it exists. Without `key`, the copy is a one-off actor. The step fails if no step has created the actor to copy.|
 |`image`|`string`|Image is the image the actor is created from, pinned by digest, as in `name@sha256:<digest>`. If the step reuses an existing actor, it must be the image that actor was created from. It is required when the step has neither `key` nor `forkFrom`, and can't be set with `forkFrom`.|
-|`key`|`string`|Key names the workflow's actor this step runs in. Each workflow has its own keys. Steps that use the same key must run one after another, by `depends` or by steps order. With `image` or `forkFrom`, the step creates the actor if it does not exist and reuses it if it does. Without them, the step reuses the actor, and fails if no step has created it. An actor that a step has run in is not created again if it goes missing: the step then fails. Without `key`, the step runs in a one-off actor, deleted when the step finishes.|
+|`key`|`string`|Key names the workflow's actor this step runs in. Each workflow has its own keys, at most 100. Steps that use the same key must run one after another, by `depends` or by steps order. With `image` or `forkFrom`, the step creates the actor if it does not exist and reuses it if it does. Without them, the step reuses the actor, and fails if no step has created it. An actor that a step has run in is not created again if it goes missing: the step then fails. Without `key`, the step runs in a one-off actor, deleted when the step finishes. `argo retry` and `argo resubmit --memoized` refuse to run a step with `key` or `forkFrom` again. `argo retry` also refuses a workflow whose exit handler ran such a step, or that released an actor (`actorGC.strategy: Retain`). `argo resubmit --memoized` also refuses to keep a step that used a key, as the new workflow has none of the old one's actors. `argo resubmit` without `--memoized` always works.|
 |`resources`|[`ActorResourceRequirements`](#actorresourcerequirements)|Resources are the CPU and memory of the actor created from `image`, and can only be set with it. Unset, the actor gets 1 CPU and `1Gi` of memory. The whole size is reserved for the actor for as long as it runs, whether or not the step uses it.|
 |`source`|`string`|Source is a script, saved to a file whose path is the command's last argument, as for a script template.|
 |`workingDir`|`string`|WorkingDir is the command's working directory, as for a container.|
@@ -3278,6 +3336,10 @@ DAGTemplate is a template subtype for directed acyclic graph templates
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
 - [`buildkit-template.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/buildkit-template.yaml)
 
@@ -3496,6 +3558,8 @@ Inputs are the mechanism for passing parameters, artifacts, volumes from one tem
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
 - [`arguments-artifacts.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/arguments-artifacts.yaml)
 
@@ -3888,6 +3952,8 @@ WorkflowStep is a reference to a template to execute in a series of step Note: C
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
 - [`artifact-disable-archive.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/artifact-disable-archive.yaml)
 
 - [`artifact-passing-explicit-plugin.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/artifact-passing-explicit-plugin.yaml)
@@ -4100,6 +4166,8 @@ SuspendTemplate is a template subtype to suspend a workflow at a predetermined p
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
 - [`cron-workflow-multiple-schedules.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/cron-workflow-multiple-schedules.yaml)
 
 - [`cron-workflow.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/cron-workflow.yaml)
@@ -4133,7 +4201,13 @@ _No description available_
 
 ## ActorCheckpoint
 
-ActorCheckpoint records the checkpoint a retried step restarts from. It is never set: actor templates are not complete, and can't be used.
+ActorCheckpoint records the checkpoint a retried step restarts from.
+
+<details markdown>
+<summary>Examples with this field (click to open)</summary>
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+</details>
 
 ### Fields
 | Field Name | Field Type | Description   |
@@ -4147,6 +4221,14 @@ ActorResources are an actor's CPU and memory.
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
 - [`buildkit-template.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/buildkit-template.yaml)
 
@@ -4201,7 +4283,7 @@ ArtifactRepository represents an artifact repository in which a controller will 
 
 ## ActorTaskStatus
 
-ActorTaskStatus records how the step of a node whose template is an actor template was given to its actor. It is never set: actor templates are not complete, and can't be used.
+ActorTaskStatus records how the step of a node whose template is an actor template was given to its actor.
 
 ### Fields
 | Field Name | Field Type | Description   |
@@ -4587,6 +4669,8 @@ ValueFrom describes a location in which to obtain the value to a parameter
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
 - [`arguments-parameters-from-configmap.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/arguments-parameters-from-configmap.yaml)
 
 - [`artifact-path-placeholders.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/artifact-path-placeholders.yaml)
@@ -4809,6 +4893,14 @@ ActorResourceRequirements are the resources of an actor, as for a container but 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
+
 - [`buildkit-template.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/buildkit-template.yaml)
 
 - [`ci-output-artifact.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/ci-output-artifact.yaml)
@@ -4905,6 +4997,8 @@ ContainerSetRetryStrategy provides controls on how to retry a container set
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
 - [`clustertemplates.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/cluster-workflow-template/clustertemplates.yaml)
 
 - [`dag-daemon-retry-strategy.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/dag-daemon-retry-strategy.yaml)
@@ -4946,6 +5040,10 @@ DAGTask represents a node in the graph during DAG execution Note: CEL validation
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
 - [`buildkit-template.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/buildkit-template.yaml)
 
@@ -5048,6 +5146,14 @@ DataSource sources external data into a data template
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
 - [`coinflip-recursive.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/coinflip-recursive.yaml)
 
@@ -5575,10 +5681,18 @@ Amount represent a numeric amount.
 
 ## ActorResourceLimits
 
-ActorResourceLimits are the CPU and memory to give an actor, each more than 0.
+ActorResourceLimits are the CPU and memory to give an actor, each more than 0, and at most the largest actor size the workflow controller allows.
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
 - [`dns-config.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/dns-config.yaml)
 
@@ -5642,6 +5756,8 @@ _No description available_
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
 
 - [`arguments-parameters-from-configmap.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/arguments-parameters-from-configmap.yaml)
 
@@ -5780,6 +5896,14 @@ ObjectMeta is metadata that all persisted resources must have, which includes al
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
 - [`archive-location.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/archive-location.yaml)
 
@@ -6289,6 +6413,14 @@ ResourceRequirements describes the compute resource requirements.
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
+
 - [`buildkit-template.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/buildkit-template.yaml)
 
 - [`ci-output-artifact.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/ci-output-artifact.yaml)
@@ -6523,6 +6655,8 @@ _No description available_
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
 
 - [`clustertemplates.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/cluster-workflow-template/clustertemplates.yaml)
 
@@ -7174,6 +7308,14 @@ Quantity is a fixed-point representation of a number. It provides convenient mar
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
+
 - [`buildkit-template.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/buildkit-template.yaml)
 
 - [`ci-output-artifact.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/ci-output-artifact.yaml)
@@ -7668,6 +7810,14 @@ ImageVolumeSource represents a image volume resource.
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
 - [`archive-location.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/archive-location.yaml)
 
@@ -8236,6 +8386,8 @@ EnvVarSource represents a source for the value of an EnvVar.
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
 
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
 - [`arguments-parameters-from-configmap.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/arguments-parameters-from-configmap.yaml)
 
 - [`artifact-path-placeholders.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/artifact-path-placeholders.yaml)
@@ -8529,6 +8681,14 @@ VolumeResourceRequirements describes the storage resource requirements for a vol
 
 <details markdown>
 <summary>Examples with this field (click to open)</summary>
+
+- [`actor-egress.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-egress.yaml)
+
+- [`actor-plan-approve-implement.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-plan-approve-implement.yaml)
+
+- [`actor-retry-from-checkpoint.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-retry-from-checkpoint.yaml)
+
+- [`actor-warm-ci.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/actor-warm-ci.yaml)
 
 - [`buildkit-template.yaml`](https://github.com/argoproj/argo-workflows/blob/main/examples/buildkit-template.yaml)
 

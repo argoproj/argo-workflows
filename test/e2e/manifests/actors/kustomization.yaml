@@ -1,0 +1,23 @@
+# minimal profile + actor templates on a fake Agent Substrate. Used by CI for
+# the test-actors matrix entry. Deploys the fake (test/e2e/fakesubstrate),
+# which Tilt builds for this profile, sets `actors` in the workflow
+# controller ConfigMap, gives the controller the fake's CA and a projected
+# token, and prepares the namespace for actor steps with the actors
+# component. The fake writes its CA, to the Secret the controller mounts and
+# to the ClusterTrustBundle argo-agent projects, at start-up, so the cluster
+# must serve the ClusterTrustBundle API (Kubernetes v1.37).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../minimal
+  - fake-substrate.yaml
+
+components:
+  - ../../../../manifests/components/actors
+
+patches:
+  - path: workflow-controller-configmap.yaml
+  - path: workflow-controller-deployment.yaml
+
+namespace: argo

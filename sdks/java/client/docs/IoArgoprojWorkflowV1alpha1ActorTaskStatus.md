@@ -2,7 +2,7 @@
 
 # IoArgoprojWorkflowV1alpha1ActorTaskStatus
 
-ActorTaskStatus records how the step of a node whose template is an actor template was given to its actor. It is never set: actor templates are not complete, and can't be used.
+ActorTaskStatus records how the step of a node whose template is an actor template was given to its actor.
 
 ## Properties
 

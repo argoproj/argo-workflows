@@ -1,0 +1,80 @@
+# Plan, approve and implement in one Agent Substrate actor: "plan" clones a
+# repository into the actor of key "session", upgrades a dependency, and
+# outputs the diff for a person to review. The actor is suspended, and holds
+# no CPU or memory, while the workflow waits at "approve"; the workflow's
+# argo-agent pod keeps running. "implement" finds the uncommitted change and
+# the module cache that "plan" left, tests the change and commits it. Outside
+# the cluster, the actor reaches only the endpoint of the workflow's artifact
+# repository and these hosts, which the actors.substrate.egress list of the
+# workflow-controller-configmap allows with:
+#
+#   egress:
+#   - host: github.com
+#   - host: proxy.golang.org
+#   - host: sum.golang.org
+#
+# Needs Agent Substrate: see
+# https://argo-workflows.readthedocs.io/en/latest/actor-template/
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: plan-approve-implement-
+  labels:
+    workflows.argoproj.io/no-test: "environment"
+  annotations:
+    workflows.argoproj.io/description: |
+      Proposes a change in an actor, waits for approval, then commits it in the same actor.
+spec:
+  entrypoint: main
+  arguments:
+    parameters:
+    - name: upgrade
+      value: github.com/stretchr/testify@v1.9.0
+  templates:
+  - name: main
+    steps:
+    - - name: plan
+        template: plan
+    - - name: approve
+        template: approve
+    - - name: implement
+        template: implement
+  - name: plan
+    actor:
+      # With an image, the step creates the actor of key "session", or
+      # reuses it if it exists.
+      key: session
+      image: golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+      resources:
+        limits:
+          cpu: "1"
+          memory: 1Gi
+      command: [sh]
+      source: |
+        set -e
+        # git does not read SSL_CERT_FILE, which holds the egress gateway's CA.
+        export GIT_SSL_CAINFO="$SSL_CERT_FILE"
+        git -c advice.detachedHead=false clone --depth 1 --branch v1.9.3 https://github.com/sirupsen/logrus /work/src
+        cd /work/src
+        go get {{workflow.parameters.upgrade}}
+        go mod tidy
+        git diff > /tmp/plan.diff
+    outputs:
+      parameters:
+      # Read the diff in the UI or with `argo get -o json` before you resume.
+      - name: diff
+        valueFrom:
+          path: /tmp/plan.diff
+  - name: approve
+    suspend: {}
+  - name: implement
+    actor:
+      # Without an image, the step reuses the actor of key "session".
+      key: session
+      workingDir: /work/src
+      command: [sh]
+      source: |
+        set -e
+        go test ./...
+        git -c user.name=argo -c user.email=argo@example.com commit -q -am "upgrade {{workflow.parameters.upgrade}}"
+        git show --stat

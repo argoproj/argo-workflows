@@ -253,6 +253,8 @@ Note: These variables evaluate to a string type. If using advanced expressions, 
 | `outputs.artifacts.<NAME>.path` | Local path of the output artifact |
 | `outputs.parameters.<NAME>.path` | Local path of the output parameter |
 
+An actor template has no pod: see [which of these variables work in it](actor-template.md#variables).
+
 ### Loops (`withItems` / `withParam`)
 
 | Variable | Description|

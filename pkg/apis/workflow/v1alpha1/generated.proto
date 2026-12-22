@@ -17,7 +17,6 @@ import "k8s.io/apimachinery/pkg/util/intstr/generated.proto";
 option go_package = "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1";
 
 // ActorCheckpoint records the checkpoint a retried step restarts from.
-// It is never set: actor templates are not complete, and can't be used.
 message ActorCheckpoint {
   // NodeID is the ID of the retried step's Retry node, whose attempts the checkpoint is for.
   optional string nodeID = 1;
@@ -40,19 +39,19 @@ message ActorEnvVar {
 
 // ActorGC says what happens to a workflow's keyed actors when it completes, or is deleted before that.
 // An actor without a key is always deleted when its step finishes.
-// It has no effect: actor templates are not complete, and can't be used.
 message ActorGC {
   // Strategy is `OnWorkflowCompletion`, the default, or `Retain`.
   // With `OnWorkflowCompletion`, the keyed actors are deleted when the workflow completes.
   // With `Retain`, they are suspended and left in the actor runtime, so they use storage only, and `status.actors` records them as `Released`.
   // Argo never touches a released actor again: nothing deletes it, and no other workflow can use it.
+  // `argo retry` refuses a workflow that released an actor.
   // An actor that has crashed can't be suspended: it is left as it is, and stays recorded as `Crashed`.
   // +kubebuilder:validation:Enum="";OnWorkflowCompletion;Retain
   // +optional
   optional string strategy = 1;
 }
 
-// ActorResourceLimits are the CPU and memory to give an actor, each more than 0.
+// ActorResourceLimits are the CPU and memory to give an actor, each more than 0, and at most the largest actor size the workflow controller allows.
 message ActorResourceLimits {
   // CPU is the actor's CPU.
   // +optional
@@ -81,7 +80,6 @@ message ActorResources {
 
 // ActorStatus records an actor the workflow is responsible for.
 // A workflow holds one record per key, which a re-created actor of the key replaces, and one per running actor without a key, dropped when it is deleted.
-// It is never set: actor templates are not complete, and can't be used.
 message ActorStatus {
   // Name is the actor's name in the actor runtime.
   // Each re-creation gets a new name.
@@ -148,7 +146,6 @@ message ActorTask {
 }
 
 // ActorTaskStatus records how the step of a node whose template is an actor template was given to its actor.
-// It is never set: actor templates are not complete, and can't be used.
 message ActorTaskStatus {
   // ActorName is the name of the actor the step was given to.
   optional string actorName = 1;
@@ -167,19 +164,24 @@ message ActorTaskStatus {
 }
 
 // ActorTemplate runs a command or a script in an Agent Substrate actor instead of a pod: a long-lived sandbox that keeps its memory, processes and files from one step to the next.
-// This feature is not complete, and can't be used: the workflow controller can't run actor steps, so it refuses every actor template, even one that `argo lint` or the Argo Server accepted.
-// Don't add one to a WorkflowTemplate that other workflows use: every workflow that references it with `workflowTemplateRef` then fails, even if it doesn't run the actor template.
+// Actor templates are available only when the workflow controller has `actors.substrate` in the workflow-controller-configmap; otherwise the controller refuses every actor template, even one that `argo lint` or the Argo Server accepted.
+// Without it, don't add one to a WorkflowTemplate that other workflows use: every workflow that references it with `workflowTemplateRef` then fails, even if it doesn't run the actor template.
 // `memoize`, `parallelism`, `failFast` and the template fields that only apply to pods are refused, and so are artifacts other than S3, except raw inputs.
 // A workflow with an actor template can't set `actor` or `memoize` in `templateDefaults`.
 // Beta: can change incompatibly between minor releases.
+// See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 message ActorTemplate {
   // Key names the workflow's actor this step runs in.
-  // Each workflow has its own keys.
+  // Each workflow has its own keys, at most 100.
   // Steps that use the same key must run one after another, by `depends` or by steps order.
   // With `image` or `forkFrom`, the step creates the actor if it does not exist and reuses it if it does.
   // Without them, the step reuses the actor, and fails if no step has created it.
   // An actor that a step has run in is not created again if it goes missing: the step then fails.
   // Without `key`, the step runs in a one-off actor, deleted when the step finishes.
+  // `argo retry` and `argo resubmit --memoized` refuse to run a step with `key` or `forkFrom` again.
+  // `argo retry` also refuses a workflow whose exit handler ran such a step, or that released an actor (`actorGC.strategy: Retain`).
+  // `argo resubmit --memoized` also refuses to keep a step that used a key, as the new workflow has none of the old one's actors.
+  // `argo resubmit` without `--memoized` always works.
   // +optional
   optional string key = 1;
 
@@ -1448,7 +1450,7 @@ message NodeStatus {
   optional PooledTaskStatus pooledTask = 31;
 
   // ActorTask records how the step of a node whose template is an actor template was given to its actor, which runs it instead of a pod.
-  // It is never set: actor templates are not complete, and can't be used.
+  // Nil for other nodes.
   // +optional
   optional ActorTaskStatus actorTask = 32;
 }
@@ -2524,8 +2526,8 @@ message Template {
   optional Pool pool = 48;
 
   // Actor runs a command or a script in an Agent Substrate actor, a long-lived sandbox, instead of a pod.
-  // This feature is not complete, and can't be used: the workflow controller refuses every actor template.
-  // Beta: can change incompatibly between minor releases.
+  // Beta: it needs `actors.substrate` in the workflow-controller-configmap, and without it the controller refuses every actor template.
+  // See https://argo-workflows.readthedocs.io/en/latest/actor-template/
   // +optional
   optional ActorTemplate actor = 49;
 }
@@ -3007,7 +3009,6 @@ message WorkflowSpec {
 
   // ActorGC says what happens to the workflow's keyed actors when it completes.
   // Defaults to deleting them.
-  // It has no effect: actor templates are not complete, and can't be used.
   // +optional
   optional ActorGC actorGC = 49;
 }
@@ -3091,7 +3092,6 @@ message WorkflowStatus {
 
   // Actors records every actor the workflow is responsible for.
   // Each is recorded before it starts.
-  // It is never set: actor templates are not complete, and can't be used.
   // +listType=map
   // +listMapKey=name
   // +optional
@@ -3209,7 +3209,6 @@ message WorkflowTaskSetSpec {
   optional TaskDispatch dispatch = 3;
 
   // ActorDispatch holds, for each actor step offered to `argo-agent` and keyed by its node ID, what `argo-agent` needs to hand it to its actor.
-  // It is never set: actor templates are not complete, and can't be used.
   // +optional
   map<string, ActorTask> actorDispatch = 4;
 }

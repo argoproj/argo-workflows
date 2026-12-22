@@ -235,8 +235,6 @@ A runnable [variables-showcase.yaml](https://raw.githubusercontent.com/argoproj/
 
 Which variables are in scope for each template type. `•` = in scope, blank = not in scope.
 
-Actor templates are not complete, and can't run: the `actor` column shows only the variables that are declared for them.
-
 |                    Key                    | any | container | container-set | script | resource | steps | dag | data | suspend | http | plugin | actor | exit-handler | cron-workflow |
 |-------------------------------------------|-----|-----------|---------------|--------|----------|-------|-----|------|---------|------|--------|-------|--------------|---------------|
 | `cronworkflow.annotations`                |     |           |               |        |          |       |     |      |         |      |        |       |              | •             |

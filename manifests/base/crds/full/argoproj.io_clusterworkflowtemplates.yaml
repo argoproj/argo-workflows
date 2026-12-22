@@ -52,7 +52,6 @@ spec:
                 description: |-
                   ActorGC says what happens to the workflow's keyed actors when it completes.
                   Defaults to deleting them.
-                  It has no effect: actor templates are not complete, and can't be used.
                 properties:
                   strategy:
                     description: |-
@@ -60,6 +59,7 @@ spec:
                       With `OnWorkflowCompletion`, the keyed actors are deleted when the workflow completes.
                       With `Retain`, they are suspended and left in the actor runtime, so they use storage only, and `status.actors` records them as `Released`.
                       Argo never touches a released actor again: nothing deletes it, and no other workflow can use it.
+                      `argo retry` refuses a workflow that released an actor.
                       An actor that has crashed can't be suspended: it is left as it is, and stays recorded as `Crashed`.
                     enum:
                     - ""
@@ -18360,8 +18360,8 @@ spec:
                     actor:
                       description: |-
                         Actor runs a command or a script in an Agent Substrate actor, a long-lived sandbox, instead of a pod.
-                        This feature is not complete, and can't be used: the workflow controller refuses every actor template.
-                        Beta: can change incompatibly between minor releases.
+                        Beta: it needs `actors.substrate` in the workflow-controller-configmap, and without it the controller refuses every actor template.
+                        See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                       properties:
                         args:
                           description: Args are the command's arguments, as for a
@@ -18415,12 +18415,16 @@ spec:
                         key:
                           description: |-
                             Key names the workflow's actor this step runs in.
-                            Each workflow has its own keys.
+                            Each workflow has its own keys, at most 100.
                             Steps that use the same key must run one after another, by `depends` or by steps order.
                             With `image` or `forkFrom`, the step creates the actor if it does not exist and reuses it if it does.
                             Without them, the step reuses the actor, and fails if no step has created it.
                             An actor that a step has run in is not created again if it goes missing: the step then fails.
                             Without `key`, the step runs in a one-off actor, deleted when the step finishes.
+                            `argo retry` and `argo resubmit --memoized` refuse to run a step with `key` or `forkFrom` again.
+                            `argo retry` also refuses a workflow whose exit handler ran such a step, or that released an actor (`actorGC.strategy: Retain`).
+                            `argo resubmit --memoized` also refuses to keep a step that used a key, as the new workflow has none of the old one's actors.
+                            `argo resubmit` without `--memoized` always works.
                           type: string
                         resources:
                           description: |-

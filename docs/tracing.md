@@ -291,7 +291,9 @@ This span has no attributes.
 #### `run_actor_task`
 
 Run one attempt of an actor node in an Agent Substrate actor.
-Workflows never emits this span, because the workflow controller refuses every `actor` template.
+The executor in an actor emits this span once for each node attempt it runs.
+Argo sets no OTLP exporter in an actor, so the span is exported only if the step's image sets `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`.
+An actor reaches only argo-agent, its artifact stores and the hosts in `actors.substrate.egress`, so the collector must also be one of those hosts and accept OTLP over TLS on port 443.
 
 |  attribute  |              explanation              |
 |-------------|---------------------------------------|

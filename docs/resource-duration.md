@@ -46,6 +46,13 @@ Memory: 3min * 1Gi / 100Mi   = 30min * (100Mi memory)
 GPU:    3min * 1     / 1     = 3min * (1 nvidia.com/gpu)
 ```
 
+### Actor Steps
+
+An [actor step](actor-template.md) has no pod, so its duration is its actor's size times the step's run time.
+The size is the CPU and memory of the actor when it was created: what its template sets, or 1 CPU and 1Gi of memory, not the defaults above.
+The run time is from when the workflow controller offers the step to its started actor until the step ends: time before that, or suspended between steps, is not counted.
+A step that is stopped, terminated or timed out has a duration too.
+
 ### Web/CLI reporting
 
 Both the web and CLI give abbreviated usage, like `9m10s*cpu,6s*memory,2m31s*nvidia.com/gpu`. In

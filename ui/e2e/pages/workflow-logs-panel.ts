@@ -6,6 +6,9 @@ export class WorkflowLogsPanel {
     readonly container: Locator;
     readonly heading: Locator;
     readonly viewer: Locator;
+    /** The pod picker, whose value is the selected entry's label, such as `All`. */
+    readonly podInput: Locator;
+    readonly containerInput: Locator;
 
     constructor(page: Page) {
         this.container = page.locator('.workflow-logs-viewer');
@@ -13,6 +16,16 @@ export class WorkflowLogsPanel {
         // argo-ui's LogsViewer, mounted once the first log entry (or end of
         // stream) replaces the "Waiting for data..." placeholder.
         this.viewer = this.container.locator('.logs-viewer');
+        // argo-ui Autocompletes: the pod picker, then the container picker.
+        this.podInput = this.container.locator('.select input').nth(0);
+        this.containerInput = this.container.locator('.select input').nth(1);
+    }
+
+    /** Picks the entry labelled `label` (`<node> (<pod>)`) in the pod picker. */
+    async selectPod(label: string): Promise<void> {
+        await this.podInput.click();
+        // The menu's options are plain divs; getByText does not match the input's value.
+        await this.container.getByText(label, {exact: true}).click();
     }
 
     /**

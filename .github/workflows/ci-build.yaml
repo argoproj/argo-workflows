@@ -363,6 +363,12 @@ jobs:
             profile: hotworkers
             use-api: false
             initless: true
+          # The fake Agent Substrate writes a ClusterTrustBundle, an API
+          # Kubernetes serves by default from v1.37: keep this on max.
+          - test: test-actors
+            k8s_version: max
+            profile: actors
+            use-api: false
           - test: test-go-sdk
             profile: minimal
             use-api: true
