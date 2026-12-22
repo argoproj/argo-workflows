@@ -2,103 +2,80 @@ package pod
 
 import (
 	"context"
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apiv1 "k8s.io/api/core/v1"
+	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 
+	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
-// TestRelistReplayReachesNoPodCallback pins the resource-version check in
-// eventHandlers. A relist replays every cached pod as an update with an
-// unchanged resource version, and client-go delivers it to the handler even
-// though the pod informer never resyncs. Without the check, every relist would
-// run the callback for every pod, requeueing all their workflows at once.
-func TestRelistReplayReachesNoPodCallback(t *testing.T) {
-	ctx := logging.TestContext(t.Context())
-	workflowPod := func(name string) *apiv1.Pod {
-		return &apiv1.Pod{ObjectMeta: metav1.ObjectMeta{
-			Name:            name,
+// TestPodInformerReplays checks that the pod informer never resyncs, and pins
+// the resource-version check in eventHandlers, which stops a relist's replay of
+// an unchanged pod from running the callback.
+func TestPodInformerReplays(t *testing.T) {
+	// significantPodChange would drop the replay too, hiding a missing
+	// resource-version check.
+	t.Setenv("ALL_POD_CHANGES_SIGNIFICANT", "true")
+	synctest.Test(t, func(t *testing.T) {
+		ctx := logging.TestContext(t.Context())
+		clientSet := fake.NewClientset(&apiv1.Pod{ObjectMeta: metav1.ObjectMeta{
+			Name:            "unchanged",
 			Namespace:       "ns",
 			ResourceVersion: "1",
 			Labels:          map[string]string{common.LabelKeyWorkflow: "wf", common.LabelKeyCompleted: "false"},
-		}}
-	}
-	clientSet := fake.NewClientset(workflowPod("a-unchanged"))
-	watchers := make(chan *watch.FakeWatcher, 4)
-	clientSet.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) {
-		w := watch.NewFake()
-		watchers <- w
-		return true, w, nil
-	})
+		}})
+		var watchers []*watch.FakeWatcher
+		clientSet.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) {
+			w := watch.NewFake()
+			watchers = append(watchers, w)
+			return true, w, nil
+		})
 
-	var mu sync.Mutex
-	var callbacks []string
-	sentinel := make(chan struct{})
-	namespace, instanceID := "ns", ""
-	c := &Controller{
-		log:         logging.RequireLoggerFromContext(ctx),
-		podInformer: newInformer(clientSet, &instanceID, &namespace),
-		callBack: func(_ context.Context, _, newPod *apiv1.Pod) error {
-			mu.Lock()
-			defer mu.Unlock()
-			callbacks = append(callbacks, newPod.Name)
-			if newPod.Name == "z-sentinel" {
-				close(sentinel)
-			}
-			return nil
-		},
-	}
-	_, err := c.podInformer.AddEventHandler(c.eventHandlers(ctx))
-	require.NoError(t, err)
-	replayed := make(chan struct{}, 1)
-	_, err = c.podInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		UpdateFunc: func(oldObj, newObj any) {
-			if oldObj.(*apiv1.Pod).ResourceVersion == newObj.(*apiv1.Pod).ResourceVersion {
-				select {
-				case replayed <- struct{}{}:
-				default:
+		var callbacks, replays int
+		namespace, instanceID := "ns", ""
+		c := &Controller{
+			log:         logging.RequireLoggerFromContext(ctx),
+			podInformer: newInformer(clientSet, &instanceID, &namespace),
+			callBack: func(context.Context, *apiv1.Pod, *apiv1.Pod) error {
+				callbacks++
+				return nil
+			},
+		}
+		_, err := c.podInformer.AddEventHandler(c.eventHandlers(ctx))
+		require.NoError(t, err)
+		_, err = c.podInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+			UpdateFunc: func(oldObj, newObj any) {
+				if informerutil.ResourceVersionUnchanged(oldObj, newObj) {
+					replays++
 				}
-			}
-		},
+			},
+		})
+		require.NoError(t, err)
+
+		go c.podInformer.RunWithContext(ctx)
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		require.Len(t, watchers, 1)
+		require.Equal(t, 1, callbacks, "the initial add runs the callback")
+		require.Zero(t, replays, "the informer never resyncs")
+
+		// Expire the watch, and give the reflector time to back off and relist.
+		watchers[0].Error(&apierr.NewResourceExpired("too old resource version").ErrStatus)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		require.Equal(t, 1, replays, "the relist replays the unchanged pod")
+		assert.Equal(t, 1, callbacks, "the replay doesn't run the callback")
 	})
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go c.podInformer.RunWithContext(ctx)
-	first := receive(t, watchers, "the informer's watch")
-
-	// The relist finds the cached pod unchanged, and a new pod. It lists in name
-	// order, so the sentinel's add reaches the handler after the replay.
-	require.NoError(t, clientSet.Tracker().Add(workflowPod("z-sentinel")))
-	first.Error(&metav1.Status{Status: metav1.StatusFailure, Code: 410, Reason: metav1.StatusReasonExpired})
-	receive(t, replayed, "the relist to replay the unchanged pod")
-	receive(t, sentinel, "the relist to add the sentinel pod")
-
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Equal(t, []string{"a-unchanged", "z-sentinel"}, callbacks, "only the adds run the callback")
-}
-
-func receive[T any](t *testing.T, ch <-chan T, what string) T {
-	t.Helper()
-	select {
-	case v := <-ch:
-		return v
-	case <-time.After(10 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
-		var zero T
-		return zero
-	}
 }

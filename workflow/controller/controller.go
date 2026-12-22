@@ -489,8 +489,10 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 
 	// The resync stays on for the garbage collector: its TTL and retention
 	// handlers act on resyncs of completed workflows, and a resync is the only
-	// retry for a delete that failed. The queueing handler drops resyncs, and
-	// workflows are requeued by processNextItem instead.
+	// periodic retry for a delete that failed. The archive handler also requeues
+	// workflows pending archiving on a resync, as a backstop to its own retries.
+	// The queueing handler drops resyncs, and workflows are requeued by
+	// processNextItem instead.
 	wfc.wfInformer = util.NewWorkflowInformer(ctx, wfc.dynamicInterface, wfc.GetManagedNamespace(), workflowResyncPeriod, wfc.tweakListRequestListOptions, wfc.tweakWatchRequestListOptions, newIndexers(wfc.indexWorkflowSemaphoreKeys))
 	nsInformer, err := wfc.newNamespaceInformer(ctx, wfc.kubeclientset)
 	if err != nil {
@@ -1557,16 +1559,12 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 				// This function is called when an updated (we already know about this object)
 				// is to be updated in the informer
 				UpdateFunc: func(old, newObj any) {
-					oldWf, newWf := old.(*unstructured.Unstructured), newObj.(*unstructured.Unstructured)
-					// Drop updates with an unchanged resource version: resyncs, and
-					// the replay of every cached workflow after a relist. Without
-					// this, each would requeue every workflow at once. Registering
-					// this handler with a resync period of 0 wouldn't make it
-					// redundant: client-go filters replays for such a handler only
-					// once the informer's first resync check has run.
-					if oldWf.GetResourceVersion() == newWf.GetResourceVersion() {
+					// Without this check, every resync and every relist would requeue
+					// every workflow at once.
+					if informerutil.ResourceVersionUnchanged(old, newObj) {
 						return
 					}
+					newWf := newObj.(*unstructured.Unstructured)
 					key, err := cache.MetaNamespaceKeyFunc(newObj)
 					if err == nil {
 						wfc.enqueueWorkflowUpdate(ctx, key, newWf)

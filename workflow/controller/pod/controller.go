@@ -96,15 +96,14 @@ func (c *Controller) eventHandlers(ctx context.Context) cache.ResourceEventHandl
 			if err != nil {
 				return
 			}
-			oldPod, newPod := old.(*apiv1.Pod), newVal.(*apiv1.Pod)
-			// A relist replays every cached pod as an update with an unchanged
-			// resource version. client-go delivers those replays to this handler
-			// even though the informer never resyncs: a handler's resync period
-			// filters them only once the informer's resync check has run, and with
-			// an informer resync period of 0 it never runs.
-			if oldPod.ResourceVersion == newPod.ResourceVersion {
+			// A relist replays every cached pod, even though the informer never
+			// resyncs. significantPodChange doesn't catch every replay: it always
+			// counts a terminating pod as changed, and every pod if
+			// ALL_POD_CHANGES_SIGNIFICANT is set.
+			if informerutil.ResourceVersionUnchanged(old, newVal) {
 				return
 			}
+			oldPod, newPod := old.(*apiv1.Pod), newVal.(*apiv1.Pod)
 			if !significantPodChange(oldPod, newPod) {
 				c.log.WithField("key", key).Debug(ctx, "insignificant pod change")
 				diff.LogChanges(ctx, oldPod, newPod)
