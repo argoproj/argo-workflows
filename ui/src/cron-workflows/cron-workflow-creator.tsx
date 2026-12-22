@@ -23,7 +23,10 @@ export function CronWorkflowCreator({onCreate, namespace}: {namespace: string; o
                     icon='plus'
                     onClick={async () => {
                         try {
-                            const newCronWorkflow = await services.cronWorkflows.create(cronWorkflow, nsUtils.getNamespaceWithDefault(cronWorkflow.metadata.namespace));
+                            const newCronWorkflow = await services.cronWorkflows.create(
+                                cronWorkflow,
+                                nsUtils.getNamespaceWithDefault(cronWorkflow?.metadata?.namespace || namespace)
+                            );
                             onCreate(newCronWorkflow);
                         } catch (err) {
                             setError(err);

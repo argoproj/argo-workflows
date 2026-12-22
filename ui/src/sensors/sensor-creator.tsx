@@ -22,7 +22,7 @@ export function SensorCreator({namespace, onCreate}: {namespace: string; onCreat
                     icon='plus'
                     onClick={async () => {
                         try {
-                            const newSensor = await services.sensor.create(sensor, nsUtils.getNamespaceWithDefault(sensor.metadata.namespace));
+                            const newSensor = await services.sensor.create(sensor, nsUtils.getNamespaceWithDefault(sensor?.metadata?.namespace || namespace));
                             onCreate(newSensor);
                         } catch (err) {
                             setError(err);

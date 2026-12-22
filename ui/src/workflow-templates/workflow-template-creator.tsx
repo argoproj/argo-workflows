@@ -23,7 +23,7 @@ export function WorkflowTemplateCreator({namespace, onCreate}: {namespace: strin
                     icon='plus'
                     onClick={async () => {
                         try {
-                            const newTemplate = await services.workflowTemplate.create(template, nsUtils.getNamespaceWithDefault(template.metadata.namespace));
+                            const newTemplate = await services.workflowTemplate.create(template, nsUtils.getNamespaceWithDefault(template?.metadata?.namespace || namespace));
                             onCreate(newTemplate);
                         } catch (err) {
                             setError(err);

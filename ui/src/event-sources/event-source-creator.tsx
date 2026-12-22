@@ -22,7 +22,7 @@ export function EventSourceCreator({onCreate, namespace}: {namespace: string; on
                     icon='plus'
                     onClick={async () => {
                         try {
-                            const newEventSource = await services.eventSource.create(eventSource, nsUtils.getNamespaceWithDefault(eventSource.metadata.namespace));
+                            const newEventSource = await services.eventSource.create(eventSource, nsUtils.getNamespaceWithDefault(eventSource?.metadata?.namespace || namespace));
                             onCreate(newEventSource);
                         } catch (err) {
                             setError(err);

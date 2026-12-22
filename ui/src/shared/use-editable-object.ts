@@ -1,6 +1,6 @@
 import {useReducer} from 'react';
 
-import {Lang, parse, stringify} from '../shared/components/object-parser';
+import {asObject, Lang, parse, stringify} from '../shared/components/object-parser';
 import {ScopedLocalStorage} from '../shared/scoped-local-storage';
 
 type SetObjectAction<T> = {type: 'setObject'; payload: {object: T; serialization?: string}};
@@ -85,6 +85,7 @@ export function useEditableObject<T>(object?: T): State<T> & {
     const [state, dispatch] = useReducer(reducer<T>, object, createInitialState);
     return {
         ...state,
+        object: asObject(state.object),
         setObject: value => dispatch(setObjectActionCreator<T>(value)),
         resetObject: value => dispatch({type: 'resetObject', payload: value}),
         setLang: value => dispatch({type: 'setLang', payload: value})
