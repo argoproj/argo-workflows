@@ -116,7 +116,7 @@ type SubstrateEgressCredential struct {
 	// Default is `Authorization`.
 	Header string `json:"header,omitempty"`
 
-	// Prefix goes before the credential in the header's value, for example `Bearer ` (with its space).
+	// Prefix goes before the credential in the header's value, for example `Bearer` followed by a space.
 	Prefix string `json:"prefix,omitempty"`
 
 	// SecretKeyRef is the Secret key that holds the credential, in the namespace of the workflow whose actor sends the request.
