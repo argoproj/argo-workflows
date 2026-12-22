@@ -45,8 +45,6 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&WorkflowTaskResultList{},
 		&WorkflowArtifactRepository{},
 		&WorkflowArtifactRepositoryList{},
-		&WorkflowArtifactGCTask{},
-		&WorkflowArtifactGCTaskList{},
 		&WorkflowAction{},
 		&WorkflowActionList{},
 	)
