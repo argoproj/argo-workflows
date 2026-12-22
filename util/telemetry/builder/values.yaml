@@ -546,7 +546,7 @@ metrics:
     type: Float64Histogram
     defaultBuckets: [0.0, 0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 180.0]
   - name: RetryStrategyTerminationsTotal
-    description: A counter of retries that would otherwise run but that backoff.maxDuration stops
+    description: A counter of retries that would otherwise run but that `backoff.maxDuration` stops
     notes: |
       `reason` is one of:
 

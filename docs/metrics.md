@@ -526,7 +526,7 @@ Default bucket sizes: 0, 0.1, 0.5, 1, 5, 10, 30, 60, 180
 
 #### `retry_strategy_terminations_total`
 
-A counter of retries that would otherwise run but that backoff.maxDuration stops.
+A counter of retries that would otherwise run but that `backoff.maxDuration` stops.
 
 |  attribute  |                 explanation                 |
 |-------------|---------------------------------------------|

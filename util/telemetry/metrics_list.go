@@ -535,7 +535,7 @@ var InstrumentResourceRateLimiterLatency = BuiltinInstrument{
 
 var InstrumentRetryStrategyTerminationsTotal = BuiltinInstrument{
 	name:        "retry_strategy_terminations_total",
-	description: "A counter of retries that would otherwise run but that backoff.maxDuration stops",
+	description: "A counter of retries that would otherwise run but that `backoff.maxDuration` stops",
 	unit:        "{retry_strategy}",
 	instType:    Int64Counter,
 	attributes: []BuiltinAttribute{
