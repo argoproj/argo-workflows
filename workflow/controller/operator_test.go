@@ -561,8 +561,14 @@ func TestProcessNodeRetriesRecordsTerminationMetrics(t *testing.T) {
 			require.NoError(t, err)
 			testCase.strategy.Limit = intstrutil.ParsePtr("10")
 			testCase.strategy.RetryPolicy = wfv1.RetryPolicyAlways
+			var warnings strings.Builder
+			woc.log = logging.NewSlogLoggerCustom(logging.Warn, logging.Text, &warnings)
 			_, _, err = woc.processNodeRetries(ctx, retryNode, testCase.strategy, &executeTemplateOpts{})
 			require.NoError(t, err)
+			if testCase.strategy.Expression != "" {
+				assert.Contains(t, warnings.String(), "Unable to determine whether retry would otherwise proceed")
+				assert.NotContains(t, warnings.String(), testCase.strategy.Expression)
+			}
 
 			attributes := attribute.NewSet(
 				attribute.String(telemetry.AttribRetryStrategyTerminationReason, string(testCase.reason)),
@@ -651,7 +657,7 @@ func TestRetryEligibilityZeroValueIsNotEligible(t *testing.T) {
 	assert.False(t, (retryEligibility{}).eligible())
 }
 
-func TestRetryEligibilityMetricEvaluationDoesNotWarnForNonTransientError(t *testing.T) {
+func TestRetryEligibilityMetricEvaluationDoesNotLogAttemptMessages(t *testing.T) {
 	t.Setenv("TRANSIENT_ERROR_PATTERN", "")
 	hook := logging.NewTestHook()
 	logger := logging.NewTestLogger(logging.Info, logging.Text, hook)
@@ -673,6 +679,13 @@ func TestRetryEligibilityMetricEvaluationDoesNotWarnForNonTransientError(t *test
 	require.Len(t, hook.AllEntries(), 1)
 	assert.Equal(t, logging.Warn, hook.LastEntry().Level)
 	assert.Equal(t, "Non-transient error", hook.LastEntry().Msg)
+
+	hook.Reset()
+	lastChildNode.Message = "private details: connection reset by peer"
+	eligibility, err = woc.evaluateRetryEligibility(ctx, node, lastChildNode, []string{"child"}, retryStrategy, retryEligibilityForMetric)
+	require.NoError(t, err)
+	assert.True(t, eligibility.eligible())
+	assert.Empty(t, hook.AllEntries())
 }
 
 func TestProcessNodeRetriesDoesNotRecordDurationTerminationWhenRetryIsIneligible(t *testing.T) {

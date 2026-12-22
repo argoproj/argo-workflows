@@ -1260,7 +1260,7 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 	recordDurationTermination := func(reason metrics.RetryStrategyTerminationReason) {
 		evaluatedEligibility, err := woc.evaluateRetryEligibility(ctx, node, lastChildNode, childNodeIds, retryStrategy, retryEligibilityForMetric)
 		if err != nil {
-			woc.log.WithError(err).Warn(ctx, "Unable to determine whether retry would otherwise proceed; recording duration budget termination")
+			woc.log.Warn(ctx, "Unable to determine whether retry would otherwise proceed; recording duration budget termination")
 		}
 		if err != nil || evaluatedEligibility.eligible() {
 			woc.controller.metrics.RecordRetryStrategyTermination(ctx, reason, woc.wf.Namespace)
@@ -1417,15 +1417,17 @@ func retryPolicyAllows(ctx context.Context, lastChild *wfv1.NodeStatus, retryStr
 	case wfv1.RetryPolicyOnError:
 		return false, true, nil
 	case wfv1.RetryPolicyOnTransientError:
-		isTransientErr := errorsutil.IsTransientErr
+		if !lastChild.FailedOrError() {
+			return false, false, nil
+		}
+		cause := argoerrors.InternalError(lastChild.Message)
+		var transient bool
 		if mode == retryEligibilityForMetric {
-			// A duration limit already stopped retries. Checking the metric should not add a warning.
-			isTransientErr = errorsutil.IsTransientErrQuiet
+			transient = errorsutil.IsTransientErrWithoutLogging(cause)
+		} else {
+			transient = errorsutil.IsTransientErr(ctx, cause)
 		}
-		if (lastChild.Phase == wfv1.NodeFailed || lastChild.Phase == wfv1.NodeError) && isTransientErr(ctx, argoerrors.InternalError(lastChild.Message)) {
-			return true, true, nil
-		}
-		return false, false, nil
+		return transient, transient, nil
 	case wfv1.RetryPolicyOnFailure:
 		return true, false, nil
 	default:
