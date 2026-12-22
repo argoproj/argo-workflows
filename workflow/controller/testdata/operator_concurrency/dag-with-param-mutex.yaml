@@ -1,0 +1,37 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: dag-param-mutex
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: source
+        template: produce-list
+      - name: client
+        depends: source
+        template: client
+        arguments:
+          parameters:
+          - name: msg
+            value: "{{item}}"
+        withParam: "{{tasks.source.outputs.result}}"
+  - name: produce-list
+    script:
+      image: alpine:3.23
+      command: [sh, -c]
+      source: |
+        echo '["a","b","c"]'
+  - name: client
+    inputs:
+      parameters:
+      - name: msg
+    synchronization:
+      mutexes:
+        - name: dag-param-mutex-shared
+    container:
+      image: alpine:3.23
+      command: [echo, "{{inputs.parameters.msg}}"]

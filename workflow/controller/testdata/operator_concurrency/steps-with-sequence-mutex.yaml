@@ -1,0 +1,21 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: steps-seq-mutex
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: client
+        template: client
+        withSequence:
+          count: "3"
+  - name: client
+    synchronization:
+      mutexes:
+        - name: steps-seq-mutex-shared
+    container:
+      image: alpine:3.23
+      command: [echo, hi]

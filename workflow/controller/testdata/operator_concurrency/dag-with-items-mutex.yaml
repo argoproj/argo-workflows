@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: dag-items-mutex
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: client
+        template: client
+        arguments:
+          parameters:
+          - name: msg
+            value: "{{item}}"
+        withItems: ["a", "b", "c"]
+  - name: client
+    inputs:
+      parameters:
+      - name: msg
+    synchronization:
+      mutexes:
+        - name: dag-items-mutex-shared
+    container:
+      image: alpine:3.23
+      command: [echo, "{{inputs.parameters.msg}}"]
