@@ -73,3 +73,9 @@ rules:
       - create
       - get
       - watch
+  - apiGroups:
+      - argoproj.io
+    resources:
+      - workflowartifactrepositories
+    verbs:
+      - get
