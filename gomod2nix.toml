@@ -733,10 +733,6 @@ schema = 3
     version = 'v0.0.24'
     hash = 'sha256-pmq8KKIb2+qMF3E1cR2B7NAj5joF2tZduyXjIfIlkTk='
 
-  [mod.'github.com/mattn/go-runewidth']
-    version = 'v0.0.31'
-    hash = 'sha256-0R1i3gS3Ya0JYUfNdpJ7B1ynWGqRaP0Mxvv6mEz0qSI='
-
   [mod.'github.com/minio/crc64nvme']
     version = 'v1.1.1'
     hash = 'sha256-RVVi/gWPBEQqcW4n+KIKxlA3uY5+77e2rhkVk8fFNUo='
@@ -826,28 +822,12 @@ schema = 3
     hash = 'sha256-gRTfRfff/LRxC1SXXnQd2tV3UTcTx9qu90DJIVIaGn8='
 
   [mod.'github.com/nao1215/markdown']
-    version = 'v1.3.0'
-    hash = 'sha256-9iHesaFFmo3OnoTFmuhTd/Hqj1tzHjsHtGoFRslPU7s='
+    version = 'v1.3.1'
+    hash = 'sha256-DSU1dD0l0VVWRX2kbHlXi2AlRiTYX1k7SNPkGwQqKts='
 
   [mod.'github.com/ncruces/go-strftime']
     version = 'v1.0.0'
     hash = 'sha256-GYIwYDONuv/yTE0AEugCHQbtV3oiBaco93xUNYFcVBQ='
-
-  [mod.'github.com/olekukonko/cat']
-    version = 'v0.0.0-20250911104152-50322a0618f6'
-    hash = 'sha256-zkV9QYPu+fXO90ARQ/gn+gDkngJbBFaPqbTU378ki1Y='
-
-  [mod.'github.com/olekukonko/errors']
-    version = 'v1.3.0'
-    hash = 'sha256-e//bXtAyskC1o6hzfy3Zi9mOK8cmA5KxS9ItBPkBlyw='
-
-  [mod.'github.com/olekukonko/ll']
-    version = 'v0.1.9'
-    hash = 'sha256-4nR8MB5OsKg5SXzSnKsPDJBdJnJMJIZ5bX/8fFYhnJs='
-
-  [mod.'github.com/olekukonko/tablewriter']
-    version = 'v1.1.5'
-    hash = 'sha256-LLGFe4s7DAvOJmqmgTDNOrZRlnVoFuN5tZOJn4wqkXs='
 
   [mod.'github.com/onsi/ginkgo']
     version = 'v1.16.5'
