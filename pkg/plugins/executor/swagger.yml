@@ -1382,7 +1382,7 @@ definitions:
                 description: |-
                     Name is the name of the target
                     +kubebuilder:validation:MaxLength=128
-                    +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][-a-zA-Z0-9]*$`
+                    +kubebuilder:validation:Pattern=`^([a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})([-a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})*$`
                 type: string
             onExit:
                 description: |-
