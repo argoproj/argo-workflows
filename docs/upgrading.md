@@ -235,8 +235,16 @@ Output parameter values are unchanged: `jsonPath` expressions still see `managed
 Argo Workflows v4.2 moves the Kubernetes client libraries (`k8s.io/*`) from v0.35 to v0.38.
 The "Tested Versions" section of the releases page lists the Kubernetes versions you can run it on.
 
-* If your Go program imports an Argo Workflows package, move its `k8s.io/*` v0 modules to v0.38 too, as the "Minimum Requirements" section of the Go SDK guide describes.
-* client-go changes some default behavior between v0.35 and v0.38: see its [feature gates](https://github.com/kubernetes/client-go/blob/v0.38.0/features/known_features.go).
+* If your Go program imports an Argo Workflows package, move the `k8s.io/*` modules that share the Kubernetes version, such as `k8s.io/api`, `k8s.io/apimachinery` and `k8s.io/client-go`, to v0.38 too, as the "Minimum Requirements" section of the Go SDK guide describes.
+* client-go changes some default behavior between v0.35 and v0.38: see its [feature gates](https://github.com/kubernetes/client-go/blob/v0.38.0/features/known_features.go) and [how to set them](https://github.com/kubernetes/client-go/blob/v0.38.0/features/envvar.go).
+  To set one for `argoexec`, use `executor.env` in the `workflow-controller-configmap` ConfigMap:
+
+    ```yaml
+    executor: |
+      env:
+      - name: KUBE_FEATURE_AtomicFIFO
+        value: "false"
+    ```
 
 ### Protobuf code generation migrated to protoc-gen-go and grpc-gateway v2
 
