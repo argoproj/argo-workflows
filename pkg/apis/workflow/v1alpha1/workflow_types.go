@@ -928,7 +928,8 @@ type Template struct {
 	Pool *Pool `json:"pool,omitempty" protobuf:"bytes,48,opt,name=pool"`
 
 	// Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod.
-	// Beta: the workflow controller has no actor runtime, so it fails every workflow with an actor template.
+	// Beta: it needs an actor runtime, `actors` in the workflow-controller-configmap, and without one the controller fails a workflow with an actor template.
+	// See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 	// +optional
 	Actor *ActorTemplate `json:"actor,omitempty" protobuf:"bytes,49,opt,name=actor"`
 }

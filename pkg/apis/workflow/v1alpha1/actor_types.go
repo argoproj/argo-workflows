@@ -12,8 +12,10 @@ import (
 const MaxActorKeys = 100
 
 // ActorTemplate runs a command in an actor instead of a pod: a sandbox of the workflow controller's actor runtime, which keeps its memory, files and processes from one step to the next.
-// The workflow controller has no actor runtime, so it fails every workflow with an actor template, which `argo lint` and the Argo Server may have accepted.
+// Agent Substrate is the only actor runtime.
+// Actor templates are available only when the workflow controller is configured with one (`actors` in the workflow-controller-configmap); otherwise the controller fails a workflow with an actor template, which `argo lint` and the Argo Server may have accepted.
 // Beta: can change incompatibly between minor releases.
+// See https://argo-workflows.readthedocs.io/en/latest/actor-template/
 type ActorTemplate struct {
 	// Key names the workflow's actor this step runs in.
 	// Each workflow has its own keys, at most 100.

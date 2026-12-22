@@ -158,6 +158,7 @@ var poolControllerInputs = map[string]poolInput{
 	"Config.DisableAgentPodCreation":  notPool("agent pods only"),
 	"Config.InitlessPod":              {class: inputPool, why: "the pod layout"},
 	"Config.HotWorkers":               elsewhere("HotWorkersConfig entries"),
+	"Config.Actors":                   notPool("actor templates only, which are never pooled"),
 
 	"HotWorkersConfig.Enabled":                       notPool("gates dispatch and the pool controller"),
 	"HotWorkersConfig.LeaseSlackSeconds":             notPool("the controller's lease"),

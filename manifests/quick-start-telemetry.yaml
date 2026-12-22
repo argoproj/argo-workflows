@@ -18447,7 +18447,8 @@ spec:
                     actor:
                       description: |-
                         Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod.
-                        Beta: the workflow controller has no actor runtime, so it fails every workflow with an actor template.
+                        Beta: it needs an actor runtime, `actors` in the workflow-controller-configmap, and without one the controller fails a workflow with an actor template.
+                        See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                       properties:
                         args:
                           description: Args are the command's arguments, as for a
@@ -64660,7 +64661,8 @@ spec:
                         actor:
                           description: |-
                             Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod.
-                            Beta: the workflow controller has no actor runtime, so it fails every workflow with an actor template.
+                            Beta: it needs an actor runtime, `actors` in the workflow-controller-configmap, and without one the controller fails a workflow with an actor template.
+                            See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                           properties:
                             args:
                               description: Args are the command's arguments, as for
@@ -114095,7 +114097,8 @@ spec:
                     actor:
                       description: |-
                         Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod.
-                        Beta: the workflow controller has no actor runtime, so it fails every workflow with an actor template.
+                        Beta: it needs an actor runtime, `actors` in the workflow-controller-configmap, and without one the controller fails a workflow with an actor template.
+                        See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                       properties:
                         args:
                           description: Args are the command's arguments, as for a
@@ -178473,7 +178476,8 @@ spec:
                     actor:
                       description: |-
                         Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod.
-                        Beta: the workflow controller has no actor runtime, so it fails every workflow with an actor template.
+                        Beta: it needs an actor runtime, `actors` in the workflow-controller-configmap, and without one the controller fails a workflow with an actor template.
+                        See https://argo-workflows.readthedocs.io/en/latest/actor-template/
                       properties:
                         args:
                           description: Args are the command's arguments, as for a
@@ -206127,6 +206131,9 @@ metadata:
       This is the minimum recommended permissions needed if you want to use the agent, e.g. for HTTP or plugin templates.
 
       If <= v3.2 you must replace `workflowtasksets/status` with `patch workflowtasksets`.
+
+      Actor templates also need `get` on workflowtasksets, the workflowtaskresults
+      rules, and `get` on every Secret that holds S3 access keys for the artifacts of their steps.
   name: agent
 rules:
 - apiGroups:
@@ -206134,6 +206141,7 @@ rules:
   resources:
   - workflowtasksets
   verbs:
+  - get
   - list
   - watch
 - apiGroups:
@@ -206142,6 +206150,24 @@ rules:
   - workflowtasksets/status
   verbs:
   - patch
+- apiGroups:
+  - argoproj.io
+  resources:
+  - workflowtaskresults
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - patch
+- apiGroups:
+  - ""
+  resourceNames:
+  - my-minio-cred
+  resources:
+  - secrets
+  verbs:
+  - get
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

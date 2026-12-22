@@ -137,7 +137,7 @@ func TestActorsConfigValidate(t *testing.T) {
 		{"http issuer", func(c *ActorsConfig) { c.Substrate.Issuer.URL = "http://x" }, `actors.substrate.issuer.url must be an https URL, got "http://x"`},
 		{"no signer", func(c *ActorsConfig) { c.Substrate.Issuer.TrustBundle.SignerName = "" }, "actors.substrate.issuer.trustBundle.signerName is required"},
 		{"no executor", func(c *ActorsConfig) { c.Substrate.ExecutorImage = "" }, "actors.substrate.executorImage is required"},
-		{"executor by tag", func(c *ActorsConfig) { c.Substrate.ExecutorImage = "quay.io/argoproj/argoexec:v4.2.0" }, `actors.substrate.executorImage: image "quay.io/argoproj/argoexec:v4.2.0" must be pinned by digest`},
+		{"executor by tag", func(c *ActorsConfig) { c.Substrate.ExecutorImage = "quay.io/argoproj/argoexec:v4.2.0" }, `actors.substrate.executorImage, or the workflow controller's executor image it defaults to: image "quay.io/argoproj/argoexec:v4.2.0" must be pinned by digest`},
 		{"cluster domain", func(c *ActorsConfig) { c.Substrate.ClusterDomain = "Cluster_Local" }, `actors.substrate.clusterDomain: "Cluster_Local" is not valid`},
 		{"egress host in the cluster domain", func(c *ActorsConfig) {
 			c.Substrate.Egress = []SubstrateEgressRule{{Host: "minio.argo.svc.cluster.local"}}
@@ -196,6 +196,42 @@ func TestActorsConfigAdminHosts(t *testing.T) {
 	assert.True(t, admits("llm-gateway.example", AdminEgressPort), "a listed host")
 	assert.False(t, admits("llm-gateway.example", 8443), "a listed host on another port")
 	assert.False(t, admits("other.example", AdminEgressPort), "a host not listed")
+}
+
+// TestActorsConfigExecutorImage checks that the executor image defaults to
+// the workflow controller's, which must then be pinned by digest too.
+func TestActorsConfigExecutorImage(t *testing.T) {
+	const controllerImage = "quay.io/argoproj/argoexec:v4.2.1" + actorsDigest
+	unset := func() *ActorsConfig {
+		c, err := parseActors(t, actorsYAML)
+		require.NoError(t, err)
+		c.Substrate.ExecutorImage = ""
+		return c
+	}
+	t.Run("set", func(t *testing.T) {
+		c, err := parseActors(t, actorsYAML)
+		require.NoError(t, err)
+		got := c.WithExecutorImage(controllerImage)
+		assert.Equal(t, "quay.io/argoproj/argoexec:v4.2.0"+actorsDigest, got.Substrate.ExecutorImage, "the configured image wins")
+		require.NoError(t, got.Validate())
+	})
+	t.Run("defaulted", func(t *testing.T) {
+		c := unset()
+		got := c.WithExecutorImage(controllerImage)
+		assert.Equal(t, controllerImage, got.Substrate.ExecutorImage)
+		assert.Empty(t, c.Substrate.ExecutorImage, "the configuration itself is not changed")
+		require.NoError(t, got.Validate())
+	})
+	t.Run("defaulted without a digest", func(t *testing.T) {
+		err := unset().WithExecutorImage("quay.io/argoproj/argoexec:latest").Validate()
+		require.ErrorContains(t, err, `actors.substrate.executorImage, or the workflow controller's executor image it defaults to: image "quay.io/argoproj/argoexec:latest" must be pinned by digest`)
+	})
+	t.Run("no substrate", func(t *testing.T) {
+		var nilConfig *ActorsConfig
+		assert.Nil(t, nilConfig.WithExecutorImage(controllerImage))
+		c := &ActorsConfig{}
+		assert.Same(t, c, c.WithExecutorImage(controllerImage))
+	})
 }
 
 func TestCheckImageDigest(t *testing.T) {

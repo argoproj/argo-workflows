@@ -26,3 +26,5 @@ rules:
 ```
 
 Templates that run on [hot workers](hot-workers.md) need more: see [the worker's service account](hot-workers.md#the-workers-service-account).
+
+Workflows with [actor templates](actor-template.md) need more too: see [RBAC for actor templates](configure-actor-templates.md#rbac).

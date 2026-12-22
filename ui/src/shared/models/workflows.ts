@@ -591,6 +591,11 @@ export function isArchivedWorkflow(wf?: Workflow): boolean {
 
 export type NodeType = 'Pod' | 'Container' | 'Steps' | 'StepGroup' | 'DAG' | 'Retry' | 'Skipped' | 'TaskGroup' | 'Suspend' | 'Actor';
 
+// isExecutorNode is whether a node is a step that the executor runs, in a pod or in an actor
+export function isExecutorNode(node: NodeStatus): boolean {
+    return node.type === 'Pod' || node.type === 'Actor';
+}
+
 export interface NodeStatus {
     /**
      * ID is a unique identifier of a node within the worklow
@@ -725,6 +730,11 @@ export interface NodeStatus {
      * PooledTask records the task of a node whose template has a pool, which runs on a pool's worker pod instead of its own pod.
      */
     pooledTask?: PooledTaskStatus;
+
+    /**
+     * ActorTask records the task of an actor step: the actor it was handed to.
+     */
+    actorTask?: ActorTaskStatus;
 }
 
 export interface TemplateRef {
@@ -802,6 +812,74 @@ export interface WorkflowStatus {
     storedWorkflowTemplateSpec?: WorkflowSpec;
 
     artifactRepositoryRef?: ArtifactRepositoryRefStatus;
+
+    /**
+     * Actors records every actor the workflow is responsible for. Each is recorded before it starts.
+     */
+    actors?: ActorStatus[];
+}
+
+export type ActorState = 'Creating' | 'Running' | 'Suspended' | 'Crashed' | 'Deleted' | 'Released';
+
+/**
+ * ActorStatus records an actor the workflow is responsible for.
+ */
+export interface ActorStatus {
+    /**
+     * Name is the actor's name in the actor runtime. Each re-creation gets a new name.
+     */
+    name: string;
+    /**
+     * Key is the actor's key, empty for an actor without a key.
+     */
+    key?: string;
+    state: ActorState;
+    /**
+     * StepCount is how many steps have been given to the actor so far, counting each attempt of a retried step.
+     */
+    stepCount?: number;
+    /**
+     * LastNodeID is the ID of the node that uses the actor, or that last used it.
+     */
+    lastNodeID?: string;
+    /**
+     * Checkpoint is set while a retried step holds a checkpoint of the actor.
+     */
+    checkpoint?: ActorCheckpoint;
+    /**
+     * Resources are the actor's CPU and memory, recorded when it is created.
+     */
+    resources?: ActorResources;
+    /**
+     * Image is the image the actor was created from, or that of the actor it was forked from.
+     */
+    image?: string;
+}
+
+export interface ActorResources {
+    cpu: string;
+    memory: string;
+}
+
+/**
+ * ActorCheckpoint records the checkpoint a retried step restarts from.
+ */
+export interface ActorCheckpoint {
+    nodeID: string;
+    generation?: number;
+}
+
+/**
+ * ActorTaskStatus records the task of a node whose template is an actor template.
+ */
+export interface ActorTaskStatus {
+    /**
+     * ActorName is the name of the actor the task was handed to.
+     */
+    actorName: string;
+    taskResultUID?: string;
+    dispatchedAt: kubernetes.Time;
+    deadline?: kubernetes.Time;
 }
 
 export interface Condition {

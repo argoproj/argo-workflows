@@ -20,7 +20,6 @@ import (
 
 // ActorsConfig configures actor templates: steps that run in long-lived actors, which keep their memory, processes and files between steps, instead of in pods.
 // Its actor runtime is Agent Substrate.
-// It is not part of the workflow controller's configuration: the workflow controller has no actor runtime, so it refuses every workflow with an actor template.
 //
 // BETA: can change incompatibly between minor releases.
 type ActorsConfig struct {
@@ -78,8 +77,8 @@ type SubstrateConfig struct {
 	Issuer SubstrateIssuer `json:"issuer,omitzero"`
 
 	// ExecutorImage is the argoexec image mounted into every actor to run its steps.
-	// Required.
-	// It must be pinned by digest, for example `quay.io/argoproj/argoexec:v4.2.0@sha256:<digest>`: Agent Substrate requires it, because changing the image invalidates snapshots.
+	// Default is the workflow controller's executor image: `--executor-image`, else `executor.image`, else `quay.io/argoproj/argoexec:<version>`.
+	// Either way it must be pinned by digest, for example `quay.io/argoproj/argoexec:v4.2.0@sha256:<digest>`: Agent Substrate requires it, because changing the image invalidates snapshots.
 	// The image is used as given; tags are not resolved.
 	ExecutorImage string `json:"executorImage,omitempty"`
 
@@ -220,7 +219,22 @@ func (c *ActorsConfig) AdminHosts() (key string, admits func(host string, port i
 	}
 }
 
-// Validate rejects a missing or malformed setting. A nil config is valid.
+// WithExecutorImage returns a copy of c whose actors.substrate.executorImage
+// is image, the workflow controller's executor image, when c sets none.
+func (c *ActorsConfig) WithExecutorImage(image string) *ActorsConfig {
+	if c == nil || c.Substrate == nil || c.Substrate.ExecutorImage != "" {
+		return c
+	}
+	out := *c
+	substrate := *c.Substrate
+	substrate.ExecutorImage = image
+	out.Substrate = &substrate
+	return &out
+}
+
+// Validate rejects a missing or malformed setting. A nil config is valid. An
+// unset actors.substrate.executorImage is an error: call WithExecutorImage
+// first.
 func (c *ActorsConfig) Validate() error {
 	if c == nil {
 		return nil
@@ -264,7 +278,7 @@ func (c *SubstrateConfig) validate() error {
 		return fmt.Errorf("actors.substrate.issuer.url must be an https URL, got %q", c.Issuer.URL)
 	}
 	if err := CheckImageDigest(c.ExecutorImage); err != nil {
-		return fmt.Errorf("actors.substrate.executorImage: %w", err)
+		return fmt.Errorf("actors.substrate.executorImage, or the workflow controller's executor image it defaults to: %w", err)
 	}
 	if err := checkName("actors.substrate.clusterDomain", c.GetClusterDomain(), content.IsDNS1123Subdomain); err != nil {
 		return err

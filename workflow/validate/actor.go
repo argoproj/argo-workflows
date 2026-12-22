@@ -58,7 +58,7 @@ func ActorAdminHosts(cfg *config.ActorsConfig) actors.AdminHosts {
 
 // ActorRuntimeNotConfiguredMessage refuses an actor template when the
 // workflow controller has no actor runtime.
-const ActorRuntimeNotConfiguredMessage = "actor templates are not available: the workflow controller has no actor runtime"
+const ActorRuntimeNotConfiguredMessage = "actor templates are not available: the workflow controller has no actor runtime (actors.substrate in workflow-controller-configmap)"
 
 // ActorImageNotPinnedMessage refuses the actor image of template, which is
 // not pinned by digest.

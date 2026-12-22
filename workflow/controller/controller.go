@@ -247,6 +247,9 @@ type WorkflowController struct {
 
 	// actorRuntime runs actor steps; see SetActorRuntime.
 	actorRuntime actorRuntimeHolder
+	// actorsConfig is the actors configuration last applied; see
+	// configureActors.
+	actorsConfig actorsConfigState
 }
 
 const (
@@ -1842,7 +1845,11 @@ func (wfc *WorkflowController) updateEstimatorFactory(ctx context.Context) {
 // by more than one route: setWorkflowDefaults for ordinary workflows, setStoredWfSpec for
 // workflowTemplateRef ones, and validate.Workflow for both.
 func (wfc *WorkflowController) mergedWorkflowDefaults(ctx context.Context, namespace string) (*wfv1.Workflow, error) {
-	return namespacedefaults.Merged(ctx, wfc.namespaceDefaults, wfc.Config.WorkflowDefaults, namespace)
+	defaults, err := namespacedefaults.Merged(ctx, wfc.namespaceDefaults, wfc.Config.WorkflowDefaults, namespace)
+	if err != nil {
+		return nil, err
+	}
+	return withoutActorTemplateDefaults(defaults), nil
 }
 
 // setWorkflowDefaults sets values in the workflow.Spec with defaults from the namespace the

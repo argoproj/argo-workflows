@@ -1,0 +1,169 @@
+# The fake Agent Substrate (test/e2e/fakesubstrate): control API, actor token
+# issuer, egress gateway and test controls in one pod. It serves the atespace
+# of this namespace, whose workflows' actors it runs as pods here. The pod is
+# the egress gateway, which reaches argo-agent through the namespace's
+# argo-agents Service. It generates its TLS certificate at start-up: it keeps
+# it, and its CA, in the Secret fake-substrate-tls, whose CA the workflow
+# controller trusts, and puts the CA in the ClusterTrustBundle
+# fake.ate.dev:issuer:e2e, which argo-agent trusts.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fake-substrate
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fake-substrate
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - create
+      - delete
+      - deletecollection
+      - get
+      - list
+  - apiGroups:
+      - ""
+    resources:
+      - pods/exec
+    verbs:
+      - create
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - create
+      - deletecollection
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - create
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    resourceNames:
+      - fake-substrate-tls
+    verbs:
+      - get
+      - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fake-substrate
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fake-substrate
+subjects:
+  - kind: ServiceAccount
+    name: fake-substrate
+---
+# Writing a ClusterTrustBundle of a signer needs attest on the signer.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: argo-e2e-fake-substrate
+rules:
+  - apiGroups:
+      - certificates.k8s.io
+    resources:
+      - clustertrustbundles
+    verbs:
+      - create
+  - apiGroups:
+      - certificates.k8s.io
+    resources:
+      - clustertrustbundles
+    resourceNames:
+      - fake.ate.dev:issuer:e2e
+    verbs:
+      - get
+      - update
+  - apiGroups:
+      - certificates.k8s.io
+    resources:
+      - signers
+    resourceNames:
+      - fake.ate.dev/issuer
+    verbs:
+      - attest
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: argo-e2e-fake-substrate
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: argo-e2e-fake-substrate
+subjects:
+  - kind: ServiceAccount
+    name: fake-substrate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fake-substrate
+spec:
+  selector:
+    app: fake-substrate
+  ports:
+    - name: control-api
+      port: 443
+    - name: issuer
+      port: 8443
+    - name: gateway
+      port: 3128
+    - name: controls
+      port: 8081
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fake-substrate
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fake-substrate
+  template:
+    metadata:
+      labels:
+        app: fake-substrate
+    spec:
+      serviceAccountName: fake-substrate
+      containers:
+        - name: fake-substrate
+          image: argoproj/fakesubstrate:latest
+          # Tilt builds the image, imports it into the k3d node and sets
+          # this to the build's ref before it deploys this.
+          imagePullPolicy: IfNotPresent
+          args:
+            - --issuer=https://fake-substrate.argo.svc:8443
+            - --gateway-url=http://fake-substrate.argo.svc:3128
+            # The executor image Tilt imports, in place of the configured
+            # one, whose digest is a placeholder.
+            - --executor-image=quay.io/argoproj/argoexec:latest
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          ports:
+            - containerPort: 443
+            - containerPort: 8443
+            - containerPort: 3128
+            - containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8081

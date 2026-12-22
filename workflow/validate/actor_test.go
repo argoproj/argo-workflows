@@ -20,7 +20,7 @@ import (
 
 const actorImage = "my/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
-const errNoActorRuntime = "actor templates are not available: the workflow controller has no actor runtime"
+const errNoActorRuntime = "actor templates are not available: the workflow controller has no actor runtime (actors.substrate in workflow-controller-configmap)"
 
 // actorWorkflow returns a valid workflow in namespace team-a whose entrypoint
 // runs "create", which creates the actor of key "repo", then "agent", which

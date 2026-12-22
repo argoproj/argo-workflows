@@ -17,7 +17,7 @@ import {Artifact, NodeStatus, Workflow} from '../../../shared/models';
 import {getPodName, getPooledTaskPodName} from '../../../shared/pod-name';
 import {ResourcesDuration} from '../../../shared/resources-duration';
 import {services} from '../../../shared/services';
-import {nodeHasLogs} from '../../../shared/services/workflows-service';
+import {hasOnlyArchivedLogs, nodeHasLogs} from '../../../shared/services/workflows-service';
 import {getMainContainerNames, getResolvedTemplates} from '../../../shared/template-resolution';
 import useTimestamp, {TIMESTAMP_KEYS} from '../../../shared/use-timestamp';
 
@@ -214,9 +214,9 @@ function WorkflowNodeSummary(props: Props) {
                         RETRY NODE
                     </Button>
                 )}{' '}
-                {props.node.type === 'Pod' && props.onShowContainerLogs && hasLogs && (
+                {models.isExecutorNode(props.node) && props.onShowContainerLogs && hasLogs && (
                     <Button onClick={() => showLogs()} icon='bars'>
-                        {pooled ? 'ARCHIVED LOGS' : 'LOGS'}
+                        {hasOnlyArchivedLogs(props.node) ? 'ARCHIVED LOGS' : 'LOGS'}
                     </Button>
                 )}{' '}
                 {props.node.type === 'Pod' && !pooled && props.onShowEvents && (

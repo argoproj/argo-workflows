@@ -1,0 +1,11 @@
+# Optional component that prepares a namespace for actor steps (actor
+# templates): see argo-agents.yaml. Add it to the kustomization of a
+# namespace whose workflows run actor steps:
+#
+#   components:
+#     - <path to>/manifests/components/actors
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - argo-agents.yaml

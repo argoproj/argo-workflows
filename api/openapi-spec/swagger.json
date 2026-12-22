@@ -8519,7 +8519,7 @@
       }
     },
     "io.argoproj.workflow.v1alpha1.ActorTemplate": {
-      "description": "ActorTemplate runs a command in an actor instead of a pod: a sandbox of the workflow controller's actor runtime, which keeps its memory, files and processes from one step to the next. The workflow controller has no actor runtime, so it fails every workflow with an actor template, which `argo lint` and the Argo Server may have accepted. Beta: can change incompatibly between minor releases.",
+      "description": "ActorTemplate runs a command in an actor instead of a pod: a sandbox of the workflow controller's actor runtime, which keeps its memory, files and processes from one step to the next. Agent Substrate is the only actor runtime. Actor templates are available only when the workflow controller is configured with one (`actors` in the workflow-controller-configmap); otherwise the controller fails a workflow with an actor template, which `argo lint` and the Argo Server may have accepted. Beta: can change incompatibly between minor releases. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
       "type": "object",
       "required": [
         "command"
@@ -12154,7 +12154,7 @@
           "$ref": "#/definitions/io.k8s.apimachinery.pkg.util.intstr.IntOrString"
         },
         "actor": {
-          "description": "Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod. Beta: the workflow controller has no actor runtime, so it fails every workflow with an actor template.",
+          "description": "Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod. Beta: it needs an actor runtime, `actors` in the workflow-controller-configmap, and without one the controller fails a workflow with an actor template. See https://argo-workflows.readthedocs.io/en/latest/actor-template/",
           "$ref": "#/definitions/io.argoproj.workflow.v1alpha1.ActorTemplate"
         },
         "affinity": {
