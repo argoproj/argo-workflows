@@ -284,19 +284,7 @@ func (l delayedWorkflowKeyLock) Lock(key string) {
 func TestWorkflowReconcileTimingIncludesHydration(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := logging.TestContext(t.Context())
-		wf := wfv1.MustUnmarshalWorkflow(`
-metadata:
-  name: timing
-  namespace: default
-  uid: timing-uid
-spec:
-  entrypoint: main
-  templates:
-    - name: main
-      suspend: {}
-status:
-  offloadNodeStatusVersion: offloaded-version
-`)
+		wf := wfv1.MustUnmarshalWorkflow("@testdata/completion_requeue/timing.yaml")
 		repo := &mocks.OffloadNodeStatusRepo{}
 		repo.On("Get", string(wf.UID), "offloaded-version").Run(func(mock.Arguments) {
 			time.Sleep(2 * time.Second)

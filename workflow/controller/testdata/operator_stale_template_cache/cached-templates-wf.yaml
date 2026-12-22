@@ -1,0 +1,19 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: cached-templates-wf
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: namespaced
+        templateRef:
+          name: stale-cache-wft
+          template: old-entry
+      - name: cluster
+        templateRef:
+          name: cached-cwft
+          template: entry
+          clusterScope: true
