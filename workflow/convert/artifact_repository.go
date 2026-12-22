@@ -116,14 +116,14 @@ func newWorkflowArtifactRepository(namespace, name, data string) (*wfv1.Workflow
 
 // ArtifactRepositoryRef returns the ref that replaces a deprecated artifactRepositoryRef key by the name of the
 // WorkflowArtifactRepository that ArtifactRepositoryConfigMap writes for it.
-// Only a ref to the artifact-repositories config map can be converted, because only that one is converted.
+// Only a ref to the artifact-repositories config map can be converted here, because the ref alone doesn't show whether another config map is annotated.
 // Any other ref is returned unchanged, with the reason in problem.
 func ArtifactRepositoryRef(ref *wfv1.ArtifactRepositoryRef) (converted *wfv1.ArtifactRepositoryRef, problem string) {
 	switch {
 	case ref == nil, ref.Name != "", ref.ConfigMap == "" && ref.Key == "":
 		return ref, ""
 	case ref.ConfigMap != "" && ref.ConfigMap != artifactrepositories.ConfigMapName:
-		return ref, fmt.Sprintf("artifactRepositoryRef refers to config map %q, which is not converted, so set name to a WorkflowArtifactRepository", ref.ConfigMap)
+		return ref, fmt.Sprintf("artifactRepositoryRef refers to config map %q, which is only converted if it has the %s annotation, so set name to the WorkflowArtifactRepository that conversion writes for the key", ref.ConfigMap, artifactrepositories.DefaultKeyAnnotation)
 	case ref.Key == "":
 		return ref, "artifactRepositoryRef has a configMap but no key, so set name to a WorkflowArtifactRepository"
 	}

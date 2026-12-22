@@ -194,7 +194,7 @@ func TestArtifactRepositoryRef(t *testing.T) {
 		"Name":                       {&wfv1.ArtifactRepositoryRef{Name: "my-repo"}, &wfv1.ArtifactRepositoryRef{Name: "my-repo"}, ""},
 		"Key":                        {&wfv1.ArtifactRepositoryRef{Key: "my-key"}, &wfv1.ArtifactRepositoryRef{Name: "my-key"}, ""},
 		"DefaultConfigMapAndKey":     {&wfv1.ArtifactRepositoryRef{ConfigMap: "artifact-repositories", Key: "my-key"}, &wfv1.ArtifactRepositoryRef{Name: "my-key"}, ""},
-		"OtherConfigMap":             {&wfv1.ArtifactRepositoryRef{ConfigMap: "my-cm", Key: "my-key"}, &wfv1.ArtifactRepositoryRef{ConfigMap: "my-cm", Key: "my-key"}, `config map "my-cm"`},
+		"OtherConfigMap":             {&wfv1.ArtifactRepositoryRef{ConfigMap: "my-cm", Key: "my-key"}, &wfv1.ArtifactRepositoryRef{ConfigMap: "my-cm", Key: "my-key"}, `config map "my-cm", which is only converted if it has the workflows.argoproj.io/default-artifact-repository annotation`},
 		"ConfigMapWithoutKey":        {&wfv1.ArtifactRepositoryRef{ConfigMap: "my-cm"}, &wfv1.ArtifactRepositoryRef{ConfigMap: "my-cm"}, `config map "my-cm"`},
 		"DefaultConfigMapWithoutKey": {&wfv1.ArtifactRepositoryRef{ConfigMap: "artifact-repositories"}, &wfv1.ArtifactRepositoryRef{ConfigMap: "artifact-repositories"}, "no key"},
 		"KeyNotAResourceName":        {&wfv1.ArtifactRepositoryRef{Key: "My_Key"}, &wfv1.ArtifactRepositoryRef{Key: "My_Key"}, `"My_Key" is not a valid resource name`},
