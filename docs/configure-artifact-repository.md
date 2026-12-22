@@ -42,8 +42,8 @@ To keep namespaces apart, give each namespace its own artifact repository, with 
 
 1. Choose a bucket per namespace, or a key prefix per namespace in a shared bucket.
 1. Create credentials that can only access that bucket or prefix, and store them in a Secret in the namespace.
-1. Create an `artifact-repositories` ConfigMap in the namespace that uses those credentials, as described in [Artifact Repository Ref](artifact-repository-ref.md).
-   Add the `workflows.argoproj.io/default-artifact-repository` annotation so that workflows in the namespace use that repository by default.
+1. Create a WorkflowArtifactRepository named `default` in the namespace that uses those credentials, as described in [Artifact Repository Ref](artifact-repository-ref.md).
+   Workflows in the namespace use it by default.
    If you use a shared bucket, set `keyFormat` so that keys start with the namespace's prefix.
 
 For example, this AWS S3 policy limits the `team-a` namespace's credentials to its own prefixes in `my-bucket`.
@@ -761,7 +761,7 @@ metadata:
 spec:
   s3:
     bucket: my-bucket
-    keyFormat: prefix/in/bucket     #optional
+    keyFormat: prefix/in/bucket/{{workflow.name}}/{{node.taskName}}     #optional; it should reference workflow variables, such as "{{workflow.name}}/{{node.taskName}}"
     endpoint: my-minio-endpoint.default:9000        #AWS => s3.amazonaws.com; GCS => storage.googleapis.com
     insecure: true                  #omit for S3/GCS. Needed when minio runs without TLS
     accessKeySecret:                #omit if accessing via AWS IAM

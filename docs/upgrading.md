@@ -317,6 +317,24 @@ The five endpoints now wait up to 30 seconds for the controller to apply the act
 The set endpoint now reports a request it cannot apply, such as a `nodeFieldSelector` matching no suspend node, as `InvalidArgument` rather than `Internal`.
 Setting `spec.shutdown` or `spec.suspend` on a running Workflow directly is deprecated.
 
+### Artifact repositories are configured with WorkflowArtifactRepository resources
+
+Artifact repositories are now configured with a new namespaced WorkflowArtifactRepository custom resource, and workflows choose one with `artifactRepositoryRef.name`.
+A workflow without `artifactRepositoryRef` uses the WorkflowArtifactRepository named `default` in its own namespace, then the deprecated `artifact-repositories` config map in its namespace, then a WorkflowArtifactRepository named `default` in the controller's namespace, then `artifactRepository` in the `workflow-controller-configmap`.
+A WorkflowArtifactRepository named `default` in the controller's namespace therefore takes precedence over `artifactRepository` in the `workflow-controller-configmap`.
+Artifact repository config maps, `artifactRepositoryRef.configMap`, `artifactRepositoryRef.key` and `artifactRepository` in the `workflow-controller-configmap` are deprecated and still work.
+Install the updated CRDs (they include `workflowartifactrepositories.argoproj.io`) before upgrading the workflow controller.
+
+If you maintain your own RBAC rather than using the bundled roles: the workflow controller and the Argo Server need `get` on `workflowartifactrepositories`, in the workflow's namespace and in the controller's namespace.
+The Argo Server uses it to resolve the repository for artifact uploads and downloads.
+Without it, a workflow without `artifactRepositoryRef` skips WorkflowArtifactRepositories and uses the deprecated config maps, and a workflow with `artifactRepositoryRef.name` can't resolve its repository.
+
+The Argo Server now looks for the deprecated artifact repository config maps in the namespace it is installed in, rather than its managed namespace.
+The quick-start manifests now configure an S3 (MinIO) artifact repository rather than the `test` plugin.
+
+If you roll back, an earlier workflow controller ignores `artifactRepositoryRef.name` and WorkflowArtifactRepositories.
+Workflows that use them then use the default `artifact-repositories` config map or `artifactRepository` instead, so keep one of those until the rollback is no longer possible.
+
 ### Java SDK versions no longer have a `v` prefix
 
 Argo Workflows now publishes the Java SDK without the `v` prefix, so depend on `4.2.0` rather than `v4.2.0`.

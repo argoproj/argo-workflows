@@ -22,8 +22,15 @@ spec:
       key: secretkey
 ```
 
-The `spec` takes the same fields as the `artifactRepository` in the `workflow-controller-configmap`.
+The `spec` takes the same [fields](fields.md#artifactrepository) as the `artifactRepository` in the `workflow-controller-configmap`.
 WorkflowArtifactRepositories need v4.2 or later.
+
+The Secrets it refers to must be in the namespace the workflow runs in.
+
+The API server validates a WorkflowArtifactRepository when you create it, so a repository that can't work, such as an S3 repository with no `endpoint`, is rejected up front.
+An artifact repository in a config map is only checked when a workflow uses it.
+
+List them with `kubectl get workflowartifactrepositories` or the short name `wfar`.
 
 Refer to it from a workflow by name:
 
@@ -52,13 +59,16 @@ The controller stores the resolved repository in the workflow's `status.artifact
 ## RBAC
 
 The workflow controller and the Argo Server need `get` on `workflowartifactrepositories`.
-The install manifests grant it.
+The Argo Server uses it to resolve the repository for artifact uploads and downloads.
+The install manifests grant it, but a namespace install using `--managed-namespace` only grants it in the install namespace.
+Grant `get` in both the workflow's namespace and the controller's namespace, which is where the controller looks.
 If they don't have it, a workflow without `artifactRepositoryRef` skips WorkflowArtifactRepositories and uses the deprecated config maps instead.
 A workflow with `artifactRepositoryRef.name` can't resolve its repository.
 
 ## Artifact Repository Config Maps (deprecated)
 
-Artifact repository config maps are deprecated in v4.2, use WorkflowArtifactRepositories instead.
+Artifact repository config maps are deprecated in v4.2.
+Use WorkflowArtifactRepositories instead.
 See [deprecations](deprecations.md#artifact-repository-configmap).
 
 Create a suitable config map in either (a) your workflow's namespace or (b) the controller's namespace:

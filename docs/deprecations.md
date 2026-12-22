@@ -53,9 +53,18 @@ data:
       endpoint: s3.amazonaws.com
 ```
 
-is replaced with
+is replaced with two WorkflowArtifactRepositories, one named after the config map key `my-key` and one named `default` for the default key:
 
 ```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowArtifactRepository
+metadata:
+  name: my-key
+spec:
+  s3:
+    bucket: my-bucket
+    endpoint: s3.amazonaws.com
+---
 apiVersion: argoproj.io/v1alpha1
 kind: WorkflowArtifactRepository
 metadata:
@@ -79,6 +88,15 @@ argo convert my-workflow.yaml
 It writes one WorkflowArtifactRepository per config map key, named after the key, and writes the default key a second time as `default`.
 It changes `artifactRepositoryRef` with a `key` to `name` set to that key.
 It converts config maps named `artifact-repositories` and config maps with the `workflows.argoproj.io/default-artifact-repository` annotation.
+It also accepts the `kind: List` that `kubectl get` returns for more than one name.
+
+`argo convert` can't convert everything.
+It reports an error for a config map key that isn't a valid resource name, and for a default key that clashes with a key already called `default`.
+It leaves an `artifactRepositoryRef` that refers to a config map other than `artifact-repositories`, or that has a `configMap` but no `key`, as it is and prints a warning.
+Convert those by hand.
+
+The metric increases once per workflow, for the repository the workflow uses.
+A deprecated repository that a WorkflowArtifactRepository named `default` hides is never used, so it is never counted.
 
 ### `controller configmap artifactRepository`
 
@@ -91,6 +109,11 @@ Move the value of `artifactRepository` into the `spec` of that WorkflowArtifactR
 ```bash
 kubectl get configmap workflow-controller-configmap -n argo -o yaml | argo convert - | kubectl apply -f -
 ```
+
+Client-side `kubectl apply` only removes fields that are in the `kubectl.kubernetes.io/last-applied-configuration` annotation.
+If you installed the config map with `--server-side` or changed it with `kubectl edit`, that annotation doesn't list `artifactRepository`, so the apply leaves it in place.
+In that case use `kubectl replace -f -` for the config map, or `kubectl apply --server-side --force-conflicts -f -`, or edit `artifactRepository` out by hand.
+We haven't tested this guidance on a cluster.
 
 ## Removed features
 
