@@ -37,13 +37,23 @@ func (woc *wfOperationCtx) executeDAG(ctx context.Context, nodeName string, tmpl
 	// sees a placeholder for it. The depends parser splits a resolved name at
 	// its underscores, so a name such as "us_east_1" leaves every dependent
 	// task waiting for a task that never exists, and the DAG hangs instead of
-	// failing. Reject the name here, where it is final.
+	// failing. Two names that resolve to the same string are just as bad: only
+	// one node is created for them and the other task silently never runs.
+	// Reject both here, where the names are final.
+	resolvedNames := make(map[string]struct{}, len(tmpl.DAG.Tasks))
 	for i := range tmpl.DAG.Tasks {
-		if errs := validate.IsValidWorkflowFieldName(tmpl.DAG.Tasks[i].Name); len(errs) > 0 {
-			woc.markNodeError(ctx, nodeName, fmt.Errorf("task name '%s' is invalid: %s", tmpl.DAG.Tasks[i].Name, strings.Join(errs, "; ")))
+		name := tmpl.DAG.Tasks[i].Name
+		if errs := validate.IsValidWorkflowFieldName(name); len(errs) > 0 {
+			woc.markNodeError(ctx, nodeName, fmt.Errorf("task name '%s' is invalid: %s", name, strings.Join(errs, "; ")))
 
 			return woc.wf.GetNodeByName(nodeName)
 		}
+		if _, seen := resolvedNames[name]; seen {
+			woc.markNodeError(ctx, nodeName, fmt.Errorf("task name '%s' is not unique", name))
+
+			return woc.wf.GetNodeByName(nodeName)
+		}
+		resolvedNames[name] = struct{}{}
 	}
 
 	engine := NewEngine(woc, nodeName, tmplCtx, tmpl, node.ID, opts.onExitTemplate)

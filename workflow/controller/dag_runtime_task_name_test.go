@@ -102,3 +102,45 @@ func TestDAGRunsValidRuntimeTaskName(t *testing.T) {
 	assert.NotEqual(t, wfv1.NodeError, run.Phase, "a valid resolved task name must not be rejected")
 	assert.NotNil(t, woc.wf.Status.Nodes.FindByDisplayName("deploy-per-app-us-east-1"), "the task must be dispatched under its resolved name")
 }
+
+// Two names that resolve to the same string are as bad as an invalid one: the
+// controller creates a single node for them, so one of the tasks silently
+// never runs. Validation cannot see it, because the placeholder keeps the two
+// names distinct until the parameter is substituted.
+const dagDuplicateTaskNameWFT = `
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: dag-duplicate-task-name-wft
+  namespace: default
+spec:
+  templates:
+  - name: inner
+    inputs:
+      parameters:
+      - name: region
+    dag:
+      tasks:
+      - name: "t-{{inputs.parameters.region}}"
+        template: echo
+      - name: t-x
+        template: echo
+  - name: echo
+    container:
+      image: busybox
+      command: [echo, hi]
+`
+
+func TestDAGRejectsDuplicateResolvedTaskName(t *testing.T) {
+	woc := r4RunGen(t, fmt.Sprintf(dagRuntimeTaskNameManifestFmt, "x"),
+		wfv1.Outputs{Parameters: []wfv1.Parameter{{Name: "wft", Value: wfv1.AnyStringPtr("dag-duplicate-task-name-wft")}}}, 5,
+		wfv1.MustUnmarshalWorkflowTemplate(dagDuplicateTaskNameWFT))
+
+	assert.Equal(t, wfv1.WorkflowError, woc.wf.Status.Phase, "workflow must Error, not leave a task silently unrun")
+
+	run := woc.wf.Status.Nodes.FindByDisplayName("run")
+	require.NotNil(t, run, "the dynamic DAG node should exist")
+	assert.Equal(t, wfv1.NodeError, run.Phase, "the DAG node must Error when two resolved task names match")
+	assert.Contains(t, run.Message, "t-x")
+	assert.Contains(t, run.Message, "not unique")
+}
