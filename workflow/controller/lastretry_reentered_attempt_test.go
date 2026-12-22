@@ -126,25 +126,69 @@ spec:
       args: ["{{inputs.parameters.msg}}"]
 `
 
-// TestLastRetryOfReenteredStepsAttempt checks that lastRetry describes
-// the attempt before the current one in a Steps template with a
-// retryStrategy, which is re-entered on every operation while it runs: on
-// the first attempt it has no previous attempt to describe.
-func TestLastRetryOfReenteredStepsAttempt(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(lastRetryReenteredStepsWorkflow)
-	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
+const lastRetryReenteredDAGWorkflow = `
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: lastretry-reentered-dag
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    retryStrategy:
+      limit: 3
+    dag:
+      tasks:
+      - name: first
+        template: echo
+        arguments:
+          parameters:
+          - name: msg
+            value: first
+      - name: second
+        depends: first
+        template: echo
+        arguments:
+          parameters:
+          - name: msg
+            value: "retries={{retries}} status={{lastRetry.status}} exitCode={{lastRetry.exitCode}}"
+  - name: echo
+    inputs:
+      parameters:
+      - name: msg
+    container:
+      image: alpine
+      command: [echo]
+      args: ["{{inputs.parameters.msg}}"]
+`
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
-	assert.Equal(t, []string{"first"}, podArgs(ctx, t, woc))
+// TestLastRetryOfReenteredStepsAndDAGAttempt checks that lastRetry describes
+// the attempt before the current one in a Steps or DAG template with a
+// retryStrategy, which is re-entered on every operation while it runs: the
+// second step or task starts on a later operation of the first attempt, which
+// has no previous attempt to describe.
+func TestLastRetryOfReenteredStepsAndDAGAttempt(t *testing.T) {
+	for name, manifest := range map[string]string{
+		"steps": lastRetryReenteredStepsWorkflow,
+		"dag":   lastRetryReenteredDAGWorkflow,
+	} {
+		t.Run(name, func(t *testing.T) {
+			wf := wfv1.MustUnmarshalWorkflow(manifest)
+			ctx := logging.TestContext(t.Context())
+			cancel, controller := newController(ctx, wf)
+			defer cancel()
 
-	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
-	assert.ElementsMatch(t, []string{
-		"first",
-		"retries=0 status= exitCode=0",
-	}, podArgs(ctx, t, woc))
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+			woc.operate(ctx)
+			assert.Equal(t, []string{"first"}, podArgs(ctx, t, woc))
+
+			makePodsPhase(ctx, woc, apiv1.PodSucceeded)
+			woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+			woc.operate(ctx)
+			assert.ElementsMatch(t, []string{
+				"first",
+				"retries=0 status= exitCode=0",
+			}, podArgs(ctx, t, woc))
+		})
+	}
 }
