@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
 
 	wf "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
@@ -14,25 +16,58 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/artifactrepositories"
 )
 
-const defaultArtifactRepositoryAnnotation = "workflows.argoproj.io/default-artifact-repository"
+// RepositoryNames records the WorkflowArtifactRepositories that one run writes,
+// because kubectl apply keeps only the last of two with the same namespace and name.
+type RepositoryNames map[string]struct{}
+
+// Add returns an error if a WorkflowArtifactRepository with the same namespace and name was already added.
+func (n RepositoryNames) Add(repo *wfv1.WorkflowArtifactRepository) error {
+	id := repo.Namespace + "/" + repo.Name
+	if _, ok := n[id]; ok {
+		return fmt.Errorf("more than one artifact repository would be written as WorkflowArtifactRepository %q in namespace %q", repo.Name, repo.Namespace)
+	}
+	n[id] = struct{}{}
+	return nil
+}
 
 // ArtifactRepositoryConfigMap moves deprecated artifact repositories out of a config map into WorkflowArtifactRepositories.
-// The artifactRepository key of a controller config map becomes a WorkflowArtifactRepository named default.
+// The artifactRepository key of a controller config map, or the artifactRepository field of its config key,
+// becomes a WorkflowArtifactRepository named default.
 // An artifact repository config map becomes one WorkflowArtifactRepository per key,
 // and its default key is also written as one named default.
 // Any other config map is returned unchanged.
 func ArtifactRepositoryConfigMap(cm *corev1.ConfigMap) ([]any, error) {
 	if data, ok := cm.Data["artifactRepository"]; ok {
-		repo, err := newWorkflowArtifactRepository(cm.Namespace, artifactrepositories.DefaultName, data)
-		if err != nil {
-			return nil, err
-		}
 		out := cm.DeepCopy()
 		delete(out.Data, "artifactRepository")
-		return []any{out, repo}, nil
+		return controllerConfigMap(cm, out, data)
 	}
-	defaultKey, ok := cm.Annotations[defaultArtifactRepositoryAnnotation]
-	if !ok && cm.Name != "artifact-repositories" {
+	if config, ok := cm.Data["config"]; ok {
+		var fields map[string]any
+		if err := yaml.Unmarshal([]byte(config), &fields); err != nil {
+			return nil, fmt.Errorf("failed to parse config of config map %q: %w", cm.Name, err)
+		}
+		if value, found := fields["artifactRepository"]; found {
+			data, err := yaml.Marshal(value)
+			if err != nil {
+				return nil, err
+			}
+			delete(fields, "artifactRepository")
+			out := cm.DeepCopy()
+			if len(fields) == 0 {
+				delete(out.Data, "config")
+			} else {
+				rest, err := yaml.Marshal(fields)
+				if err != nil {
+					return nil, err
+				}
+				out.Data["config"] = string(rest)
+			}
+			return controllerConfigMap(cm, out, string(data))
+		}
+	}
+	defaultKey, ok := cm.Annotations[artifactrepositories.DefaultKeyAnnotation]
+	if !ok && cm.Name != artifactrepositories.ConfigMapName {
 		return []any{cm}, nil
 	}
 	if _, found := cm.Data[defaultKey]; defaultKey != "" && !found {
@@ -40,8 +75,11 @@ func ArtifactRepositoryConfigMap(cm *corev1.ConfigMap) ([]any, error) {
 	}
 	var out []any
 	for _, key := range slices.Sorted(maps.Keys(cm.Data)) {
+		if key == artifactrepositories.DefaultName && key != defaultKey {
+			return nil, fmt.Errorf("config map %q has a key named %q that is not its default artifact repository, which would replace the default one", cm.Name, key)
+		}
 		names := []string{key}
-		if key == defaultKey {
+		if key == defaultKey && key != artifactrepositories.DefaultName {
 			names = append(names, artifactrepositories.DefaultName)
 		}
 		for _, name := range names {
@@ -55,7 +93,18 @@ func ArtifactRepositoryConfigMap(cm *corev1.ConfigMap) ([]any, error) {
 	return out, nil
 }
 
+func controllerConfigMap(cm, without *corev1.ConfigMap, data string) ([]any, error) {
+	repo, err := newWorkflowArtifactRepository(cm.Namespace, artifactrepositories.DefaultName, data)
+	if err != nil {
+		return nil, err
+	}
+	return []any{without, repo}, nil
+}
+
 func newWorkflowArtifactRepository(namespace, name, data string) (*wfv1.WorkflowArtifactRepository, error) {
+	if msgs := validation.IsDNS1123Subdomain(name); len(msgs) > 0 {
+		return nil, fmt.Errorf("artifact repository %q is not a valid resource name: %s", name, strings.Join(msgs, ", "))
+	}
 	repo := &wfv1.WorkflowArtifactRepository{
 		TypeMeta:   metav1.TypeMeta{APIVersion: wfv1.SchemeGroupVersion.String(), Kind: wf.WorkflowArtifactRepositoryKind},
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
@@ -64,4 +113,23 @@ func newWorkflowArtifactRepository(namespace, name, data string) (*wfv1.Workflow
 		return nil, fmt.Errorf("failed to parse artifact repository %q: %w", name, err)
 	}
 	return repo, nil
+}
+
+// ConvertArtifactRepositoryRef returns the ref that replaces a deprecated artifactRepositoryRef key by the name of the
+// WorkflowArtifactRepository that ArtifactRepositoryConfigMap writes for it.
+// Only a ref to the artifact-repositories config map can be converted, because only that one is converted.
+// Any other ref is returned unchanged, with the reason in problem.
+func ConvertArtifactRepositoryRef(ref *wfv1.ArtifactRepositoryRef) (converted *wfv1.ArtifactRepositoryRef, problem string) {
+	switch {
+	case ref == nil, ref.Name != "", ref.ConfigMap == "" && ref.Key == "":
+		return ref, ""
+	case ref.ConfigMap != "" && ref.ConfigMap != artifactrepositories.ConfigMapName:
+		return ref, fmt.Sprintf("artifactRepositoryRef refers to config map %q, which is not converted, so set name to a WorkflowArtifactRepository", ref.ConfigMap)
+	case ref.Key == "":
+		return ref, "artifactRepositoryRef has a configMap but no key, so set name to a WorkflowArtifactRepository"
+	}
+	if msgs := validation.IsDNS1123Subdomain(ref.Key); len(msgs) > 0 {
+		return ref, fmt.Sprintf("artifactRepositoryRef key %q is not a valid resource name (%s), so set name to a WorkflowArtifactRepository", ref.Key, strings.Join(msgs, ", "))
+	}
+	return &wfv1.ArtifactRepositoryRef{Name: ref.Key}, ""
 }

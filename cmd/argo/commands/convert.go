@@ -15,6 +15,7 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/cmd/argo/commands/common"
 	wf "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	fileutil "github.com/argoproj/argo-workflows/v4/util/file"
 	jsonpkg "github.com/argoproj/argo-workflows/v4/util/json"
 	"github.com/argoproj/argo-workflows/v4/workflow/convert"
@@ -63,11 +64,12 @@ func NewConvertCommand() *cobra.Command {
 var yamlSeparator = regexp.MustCompile(`\n---`)
 
 func runConvert(ctx context.Context, args []string, output string) error {
+	names := convert.RepositoryNames{}
 	for _, file := range args {
 		err := fileutil.WalkManifests(ctx, file, func(path string, data []byte) error {
 			if jsonpkg.IsJSON(data) {
 				// Parse single JSON document
-				if err := convertDocument(data, output, true); err != nil {
+				if err := convertDocument(data, output, true, names); err != nil {
 					return fmt.Errorf("error converting %s: %w", path, err)
 				}
 			} else {
@@ -77,7 +79,7 @@ func runConvert(ctx context.Context, args []string, output string) error {
 					if doc == "" {
 						continue
 					}
-					if err := convertDocument([]byte(doc), output, false); err != nil {
+					if err := convertDocument([]byte(doc), output, false, names); err != nil {
 						return fmt.Errorf("error converting %s: %w", path, err)
 					}
 				}
@@ -91,7 +93,7 @@ func runConvert(ctx context.Context, args []string, output string) error {
 	return nil
 }
 
-func convertDocument(data []byte, outputFormat string, isJSON bool) error {
+func convertDocument(data []byte, outputFormat string, isJSON bool, names convert.RepositoryNames) error {
 	// First, determine the kind
 	var typeMeta metav1.TypeMeta
 	if err := yaml.Unmarshal(data, &typeMeta); err != nil {
@@ -107,6 +109,7 @@ func convertDocument(data []byte, outputFormat string, isJSON bool) error {
 		if err := yaml.Unmarshal(data, &legacy); err != nil {
 			return fmt.Errorf("failed to parse CronWorkflow: %w", err)
 		}
+		warnArtifactRepositoryRef(legacy.Name, legacy.Spec.WorkflowSpec.ArtifactRepositoryRef)
 		converted = legacy.ToCurrent()
 
 	case wf.WorkflowKind:
@@ -114,6 +117,7 @@ func convertDocument(data []byte, outputFormat string, isJSON bool) error {
 		if err := yaml.Unmarshal(data, &legacy); err != nil {
 			return fmt.Errorf("failed to parse Workflow: %w", err)
 		}
+		warnArtifactRepositoryRef(legacy.Name, legacy.Spec.ArtifactRepositoryRef)
 		converted = legacy.ToCurrent()
 
 	case wf.WorkflowTemplateKind:
@@ -121,6 +125,7 @@ func convertDocument(data []byte, outputFormat string, isJSON bool) error {
 		if err := yaml.Unmarshal(data, &legacy); err != nil {
 			return fmt.Errorf("failed to parse WorkflowTemplate: %w", err)
 		}
+		warnArtifactRepositoryRef(legacy.Name, legacy.Spec.ArtifactRepositoryRef)
 		converted = legacy.ToCurrent()
 
 	case wf.ClusterWorkflowTemplateKind:
@@ -128,7 +133,23 @@ func convertDocument(data []byte, outputFormat string, isJSON bool) error {
 		if err := yaml.Unmarshal(data, &legacy); err != nil {
 			return fmt.Errorf("failed to parse ClusterWorkflowTemplate: %w", err)
 		}
+		warnArtifactRepositoryRef(legacy.Name, legacy.Spec.ArtifactRepositoryRef)
 		converted = legacy.ToCurrent()
+
+	case "List":
+		// kubectl get returns a List when it is given more than one name
+		var list struct {
+			Items []json.RawMessage `json:"items"`
+		}
+		if err := yaml.Unmarshal(data, &list); err != nil {
+			return fmt.Errorf("failed to parse List: %w", err)
+		}
+		for _, item := range list.Items {
+			if err := convertDocument(item, outputFormat, isJSON, names); err != nil {
+				return err
+			}
+		}
+		return nil
 
 	case "ConfigMap":
 		var cm corev1.ConfigMap
@@ -140,6 +161,11 @@ func convertDocument(data []byte, outputFormat string, isJSON bool) error {
 			return err
 		}
 		for _, obj := range objs {
+			if repo, ok := obj.(*wfv1.WorkflowArtifactRepository); ok {
+				if err := names.Add(repo); err != nil {
+					return err
+				}
+			}
 			if err := outputObject(obj, outputFormat, isJSON); err != nil {
 				return err
 			}
@@ -157,6 +183,12 @@ func convertDocument(data []byte, outputFormat string, isJSON bool) error {
 	}
 
 	return outputObject(converted, outputFormat, isJSON)
+}
+
+func warnArtifactRepositoryRef(name string, ref *wfv1.ArtifactRepositoryRef) {
+	if _, problem := convert.ConvertArtifactRepositoryRef(ref); problem != "" {
+		fmt.Fprintf(os.Stderr, "warning: %s: %s\n", name, problem)
+	}
 }
 
 func outputObject(obj any, format string, preferJSON bool) error {
