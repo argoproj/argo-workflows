@@ -12,29 +12,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/sync"
 )
 
-const wfWithWorkflowLevelSemaphore = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: hello-world-wf-level-sem
-  namespace: default
-spec:
-  entrypoint: whalesay
-  synchronization:
-    semaphores:
-      - configMapKeyRef:
-          key: workflow
-          name: my-config
-  templates:
-    - name: whalesay
-      container:
-        args:
-          - "hello world"
-        command:
-          - cowsay
-        image: "docker/whalesay:latest"
-`
-
 // The semaphore's configmap does not exist in these tests, so TryAcquire
 // returns an error. A transient error must leave the workflow/node pending
 // and requeue; only a non-transient error may fail it.
@@ -48,7 +25,7 @@ func TestSyncErrorWorkflowLevel(t *testing.T) {
 		controller.syncManager, _ = sync.NewLockManager(ctx, controller.kubeclientset, controller.namespace, nil, getSyncLimitFunc(ctx, controller.kubeclientset), func(key string) {
 		}, workflowExistenceFunc, false)
 
-		wf := wfv1.MustUnmarshalWorkflow(wfWithWorkflowLevelSemaphore)
+		wf := wfv1.MustUnmarshalWorkflow("@testdata/operator_sync_transient/workflow-level-semaphore.yaml")
 		wf, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
 		require.NoError(t, err)
 		woc := operate(ctx, wf, controller)
