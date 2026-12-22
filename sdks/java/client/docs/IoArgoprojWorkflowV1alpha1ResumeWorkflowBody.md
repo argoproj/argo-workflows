@@ -8,6 +8,7 @@
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
 **nodeFieldSelector** | **String** |  |  [optional]
+**outputParameters** | **Map&lt;String, String&gt;** |  |  [optional]
 
 
 

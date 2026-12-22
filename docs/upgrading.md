@@ -7,6 +7,12 @@ the [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/#summar
 
 ## Upgrading to v4.2
 
+### The `getHostByName` Sprig function is removed from expressions
+
+`sprig.getHostByName` is no longer available in expressions, as `sprig.env` and `sprig.expandenv` already were.
+It looked up a host name from whichever process evaluates the expression.
+An expression that calls it no longer evaluates.
+
 ### ContainerSet siblings are no longer terminated when one container fails
 
 Previously, as soon as any container in a `containerSet` exited with a non-zero exit code, the controller terminated the whole pod, killing any sibling containers that were still running.
@@ -286,6 +292,30 @@ This version of client-java has a newer API interface, so if your project also c
 `WorkflowSpec.podDisruptionBudget` is now the client-java type `io.kubernetes.client.openapi.models.V1PodDisruptionBudgetSpec`, like the other Kubernetes types the SDK maps to client-java.
 The generated `IoK8sApiPolicyV1PodDisruptionBudgetSpec` model is gone.
 If you set this field, construct a `V1PodDisruptionBudgetSpec` instead.
+
+### Workflow actions go through a WorkflowAction resource
+
+Stop, terminate, suspend and resume are now performed by the workflow controller from a new namespaced WorkflowAction custom resource ([#16920](https://github.com/argoproj/argo-workflows/pull/16920)), and so is setting a suspended node's phase, message or output parameters (`argo node set`); see the Workflow Actions page for how to use it.
+Install the updated CRDs (they include `workflowactions.argoproj.io`) before upgrading the workflow controller.
+The controller waits for its WorkflowAction informer to sync before it processes anything, so without the CRD, or without `list` and `watch` on `workflowactions` in the controller's role, no workflows run at all.
+Upgrade the workflow controller before, or together with, the Argo Server: a new server against an old controller cannot perform these actions.
+The same applies to the `argo` CLI when used without an Argo Server, which now also needs a running controller for `argo stop`, `argo terminate`, `argo suspend`, `argo resume` and `argo node set`.
+
+If you maintain your own RBAC rather than using the bundled roles: the workflow controller needs `create`, `get`, `list`, `watch` and `delete` on `workflowactions` and `update` on `workflowactions/status`; the Argo Server needs `create`, `get` and `watch` on `workflowactions`.
+In `client` auth mode the action is created with the caller's identity, and with SSO or header RBAC with the service account the caller maps to, so roles bound to those users or service accounts that could `patch` `workflows` need `create`, `get` and `watch` on `workflowactions` too, or the stop, terminate, suspend and resume endpoints fail with a permission error.
+The same applies to roles that could only `get` and `update` `workflows`, which was enough for the set endpoint (`argo node set`): it now needs `create`, `get` and `watch` on `workflowactions` instead of `update` on `workflows`.
+The UI no longer uses the set endpoint: it resumes a suspended node with its output parameters through the resume endpoint, in one request.
+An older Argo Server ignores the output parameters in that request and resumes the node without them, so finish upgrading every Argo Server replica before anyone resumes such a node from the new UI.
+If you roll back, do it for every replica and then reload any open UI pages before resuming such a node.
+The older UI and `argo node set` use the old set endpoint, so also restore `update` on `workflows` to any role you removed it from.
+Without an Argo Server, the credentials the `argo` CLI runs with need `create`, `get` and `watch` on `workflowactions` for `argo stop`, `argo terminate`, `argo suspend`, `argo resume` and `argo node set`.
+That includes a workflow step that runs one of these commands under its pod's service account.
+Roles that use a resource wildcard in the `argoproj.io` group silently gain the ability to create actions.
+Anyone who can create WorkflowActions can now also do what `argo node set` does, which used to need `update` on `workflows`: a ValidatingAdmissionPolicy that restricts `Resume` or `Stop` must restrict `Set` too.
+
+The five endpoints now wait up to 30 seconds for the controller to apply the action and return `DeadlineExceeded` if it has not; the action stays recorded, the controller may still apply it, and its `status` shows the outcome.
+The set endpoint now reports a request it cannot apply, such as a `nodeFieldSelector` matching no suspend node, as `InvalidArgument` rather than `Internal`.
+Setting `spec.shutdown` or `spec.suspend` on a running Workflow directly is deprecated.
 
 ### Java SDK versions no longer have a `v` prefix
 

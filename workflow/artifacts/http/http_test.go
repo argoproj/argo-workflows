@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -96,49 +97,128 @@ func TestArtifactoryArtifactDriver_Load(t *testing.T) {
 	})
 }
 
-func TestSaveHTTPArtifactRedirect(t *testing.T) {
-	tempDir := t.TempDir()
+func TestHTTPArtifactDriver_BearerToken(t *testing.T) {
+	const token = "my-service-account-token"
 
-	tempFile := filepath.Join(tempDir, "tmpfile")
-	content := "temporary file's content"
-	err := os.WriteFile(tempFile, []byte(content), 0o600)
-	require.NoError(t, err)
-
-	firstRequest := true
 	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if firstRequest {
-			// first response sends out only the 307
-			w.Header().Add("Location", r.RequestURI)
-			w.WriteHeader(http.StatusTemporaryRedirect)
-			firstRequest = false
-		} else {
-			// check that content is really there
-			buf := new(bytes.Buffer)
-			_, err = buf.ReadFrom(r.Body)
-			if assert.NoError(t, err) {
-				assert.Equal(t, content, buf.String())
-			}
-
-			w.WriteHeader(http.StatusCreated)
-		}
+		assert.Equal(t, "Bearer "+token, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("content"))
 	}))
 	defer svr.Close()
 
-	t.Run("SaveHTTPArtifactRedirect", func(t *testing.T) {
-		driver := ArtifactDriver{
-			Client: &http.Client{},
-		}
-		art := wfv1.Artifact{
-			ArtifactLocation: wfv1.ArtifactLocation{
-				HTTP: &wfv1.HTTPArtifact{
-					URL: svr.URL,
+	driver := &ArtifactDriver{
+		BearerToken: token,
+		Client:      &http.Client{},
+	}
+	tempFile := filepath.Join(t.TempDir(), "out")
+	ctx := logging.TestContext(t.Context())
+	err := driver.Load(ctx, &wfv1.Artifact{
+		ArtifactLocation: wfv1.ArtifactLocation{
+			HTTP: &wfv1.HTTPArtifact{URL: svr.URL},
+		},
+	}, tempFile)
+	require.NoError(t, err)
+	assert.FileExists(t, tempFile)
+}
+
+// TestHTTPArtifactDriver_SaveBearerToken checks that Save sends the bearer token, and that it takes precedence over basic auth.
+func TestHTTPArtifactDriver_SaveBearerToken(t *testing.T) {
+	const token = "my-service-account-token"
+	content := "artifact content"
+	tempFile := filepath.Join(t.TempDir(), "in")
+	require.NoError(t, os.WriteFile(tempFile, []byte(content), 0o600))
+
+	tests := []struct {
+		name     string
+		username string
+		password string
+	}{
+		{name: "bearer only"},
+		{name: "bearer overrides basic auth", username: "user", password: "pass"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotAuth, gotBody string
+			svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotAuth = r.Header.Get("Authorization")
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				gotBody = string(body)
+				w.WriteHeader(http.StatusCreated)
+			}))
+			defer svr.Close()
+
+			driver := &ArtifactDriver{
+				Username:    tt.username,
+				Password:    tt.password,
+				BearerToken: token,
+				Client:      svr.Client(),
+			}
+			ctx := logging.TestContext(t.Context())
+			err := driver.Save(ctx, tempFile, &wfv1.Artifact{
+				ArtifactLocation: wfv1.ArtifactLocation{
+					HTTP: &wfv1.HTTPArtifact{URL: svr.URL},
 				},
-			},
-		}
-		ctx := logging.TestContext(t.Context())
-		err := driver.Save(ctx, tempFile, &art)
-		require.NoError(t, err)
-	})
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "Bearer "+token, gotAuth)
+			assert.Equal(t, content, gotBody)
+		})
+	}
+}
+
+// TestSaveContentLength checks that Save sends the file's size as Content-Length
+// instead of a chunked body, including after a 307 redirect.
+func TestSaveContentLength(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+
+	tests := []struct {
+		name        string
+		content     string
+		artifactory bool
+		redirect    bool
+	}{
+		{name: "http", content: "hello"},
+		{name: "artifactory", content: "hello", artifactory: true},
+		{name: "empty file", content: ""},
+		{name: "after a 307 redirect", content: "hello", redirect: true},
+		{name: "empty file after a 307 redirect", content: "", redirect: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tempFile := filepath.Join(t.TempDir(), "artifact")
+			require.NoError(t, os.WriteFile(tempFile, []byte(tt.content), 0o600))
+
+			var requests atomic.Int32
+			svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, strconv.Itoa(len(tt.content)), r.Header.Get("Content-Length"))
+				assert.Empty(t, r.TransferEncoding)
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Equal(t, tt.content, string(body))
+				if requests.Add(1) == 1 && tt.redirect {
+					w.Header().Add("Location", r.RequestURI)
+					w.WriteHeader(http.StatusTemporaryRedirect)
+					return
+				}
+				w.WriteHeader(http.StatusCreated)
+			}))
+			defer svr.Close()
+
+			driver := &ArtifactDriver{Client: svr.Client()}
+			art := &wfv1.Artifact{ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: svr.URL}}}
+			if tt.artifactory {
+				art.ArtifactLocation = wfv1.ArtifactLocation{Artifactory: &wfv1.ArtifactoryArtifact{URL: svr.URL}}
+			}
+			require.NoError(t, driver.Save(ctx, tempFile, art))
+			wantRequests := int32(1)
+			if tt.redirect {
+				wantRequests = 2
+			}
+			assert.Equal(t, wantRequests, requests.Load())
+		})
+	}
 }
 
 func TestSaveStream(t *testing.T) {

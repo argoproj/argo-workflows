@@ -441,7 +441,7 @@ func TestRegressionR4_C17_ApprovalMutexWaiter(t *testing.T) {
 	woc = r4Operate(t, ctx, controller, woc.wf)
 
 	wfcset := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace)
-	require.NoError(t, wfutil.ResumeWorkflow(ctx, wfcset, controller.hydrator, wf.Name, ""))
+	require.NoError(t, resumeWorkflow(ctx, wfcset, wf.Name, ""))
 	woc = r4Operate(t, ctx, controller, woc.wf)
 	woc = r4Operate(t, ctx, controller, woc.wf)
 
@@ -5123,7 +5123,7 @@ spec:
 	cancel, controller := newController(ctx, wf)
 	t.Cleanup(cancel)
 	woc := r4Operate(t, ctx, controller, wf)
-	r4SetPodsPhase(t, ctx, woc, apiv1.PodUnknown, r4PodForNode("r4-c72.A"))
+	r4SetPodsPhase(t, ctx, woc, apiv1.PodUnknown, r4PodForNode("r4-c72.A")) //nolint:staticcheck // kubelets no longer set Unknown, but the controller must still handle it
 	r4SetPodsPhase(t, ctx, woc, apiv1.PodFailed, r4PodForNode("r4-c72.C"))
 	for range 4 {
 		woc = r4Operate(t, ctx, controller, woc.wf)
@@ -6202,7 +6202,7 @@ func TestRegressionR4_C35_RetryAfterRejectedSuspendStep(t *testing.T) {
 		woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
 	}
 	dumpNodes(t, "suspended", woc.wf)
-	// Emulate util.updateSuspendedNode for `argo stop --node-field-selector`.
+	// Emulate util.ApplySuspendedNodeSetOperation for `argo stop --node-field-selector`.
 	found := false
 	for id, n := range woc.wf.Status.Nodes {
 		if n.IsActiveSuspendNode() && n.DisplayName == "approve" {
@@ -7060,7 +7060,7 @@ spec:
 	require.Equal(t, wfv1.NodeRunning, r4NodePhase(woc, hookName))
 
 	wfcset := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace)
-	require.NoError(t, wfutil.ResumeWorkflow(ctx, wfcset, controller.hydrator, wf.Name, "displayName=A.onExit"))
+	require.NoError(t, resumeWorkflow(ctx, wfcset, wf.Name, "displayName=A.onExit"))
 	stored, err := wfcset.Get(ctx, wf.Name, metav1.GetOptions{})
 	require.NoError(t, err)
 	woc = newWorkflowOperationCtx(ctx, stored, controller)

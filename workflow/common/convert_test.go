@@ -1,6 +1,7 @@
 package common
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -13,29 +14,6 @@ import (
 )
 
 func TestConvertCronWorkflowToWorkflow(t *testing.T) {
-	cronWfString := `apiVersion: argoproj.io/v1alpha1
-kind: CronWorkflow
-metadata:
-  name: hello-world
-spec:
-  schedules:
-    - "* * * * *"
-  workflowMetadata:
-    labels: 
-      label1: value1
-    annotations:
-      annotation2: value2
-    finalizers:
-      - finalizer1
-  workflowSpec:
-    entrypoint: whalesay
-    templates:
-      - name: whalesay
-        container:
-          image: docker/whalesay:latest
-          command: [cowsay]
-          args: ["hello world"]
-`
 	expectedWf := `apiVersion: argoproj.io/v1alpha1
 kind: Workflow
 metadata:
@@ -77,44 +55,22 @@ status:
 `
 
 	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal([]byte(cronWfString), &cronWf)
+	v1alpha1.MustUnmarshal("@testdata/convert/cron-workflow.yaml", &cronWf)
 	wf := ConvertCronWorkflowToWorkflow(&cronWf)
 	wf.GetAnnotations()[AnnotationKeyCronWfScheduledTime] = "2021-02-19T10:29:05-08:00"
 	wfString, err := yaml.Marshal(wf)
 	require.NoError(t, err)
 	assert.Equal(t, expectedWf, string(wfString))
 
-	cronWfInstanceIDString := `apiVersion: argoproj.io/v1alpha1
-kind: CronWorkflow
-metadata:
-  name: hello-world
-  labels:
-    workflows.argoproj.io/controller-instanceid: test-controller
-spec:
-  schedules:
-    - "* * * * *"
-  workflowMetadata:
-    labels:
-      label1: value1
-    annotations:
-      annotation2: value2
-  workflowSpec:
-    entrypoint: whalesay
-    templateRef:
-      - name: whalesay
-        container:
-          image: docker/whalesay:latest
-          command: [cowsay]
-          args: ["hello world"]
-`
-
-	err = yaml.Unmarshal([]byte(cronWfInstanceIDString), &cronWf)
+	cronWfInstanceID, err := os.ReadFile("testdata/convert/cron-workflow-instance-id.yaml")
+	require.NoError(t, err)
+	err = yaml.Unmarshal(cronWfInstanceID, &cronWf)
 	require.NoError(t, err)
 	wf = ConvertCronWorkflowToWorkflow(&cronWf)
 	require.Contains(t, wf.GetLabels(), LabelKeyControllerInstanceID)
 	assert.Equal(t, "test-controller", wf.GetLabels()[LabelKeyControllerInstanceID])
 
-	err = yaml.Unmarshal([]byte(cronWfInstanceIDString), &cronWf)
+	err = yaml.Unmarshal(cronWfInstanceID, &cronWf)
 	require.NoError(t, err)
 	scheduledTime, err := time.Parse(time.RFC3339, "2006-01-02T15:04:05-07:00")
 	require.NoError(t, err)
@@ -125,37 +81,9 @@ spec:
 	assert.NotEmpty(t, wf.GetAnnotations()[AnnotationKeyCronWfScheduledTime])
 }
 
-const workflowTmpl = `
-apiVersion: argoproj.io/v1alpha1
-kind: WorkflowTemplate
-metadata:
-  name: workflow-template-whalesay-template
-  labels:
-    argo-e2e: true
-spec:
-  workflowMetadata:
-    labels:
-      label1: value1
-    annotations:
-      annotation1: value1
-  entrypoint: whalesay-template
-  arguments:
-    parameters:
-      - name: message
-        value: hello world
-  templates:
-    - name: whalesay-template
-      inputs:
-        parameters:
-          - name: message
-      container:
-        image: argoproj/argosay:v2
-        args: [echo, "{{inputs.parameters.message}}"]
-`
-
 func TestConvertWorkflowTemplateToWorkflow(t *testing.T) {
 	var wfTmpl v1alpha1.WorkflowTemplate
-	v1alpha1.MustUnmarshal([]byte(workflowTmpl), &wfTmpl)
+	v1alpha1.MustUnmarshal("@testdata/convert/workflow-template.yaml", &wfTmpl)
 	t.Run("ConvertWorkflowFromWFT", func(t *testing.T) {
 		wf := NewWorkflowFromWorkflowTemplate(wfTmpl.Name, false)
 		assert.NotNil(t, wf)
@@ -184,7 +112,7 @@ func TestConvertWorkflowTemplateToWorkflow(t *testing.T) {
 
 func TestConvertClusterWorkflowTemplateToWorkflow(t *testing.T) {
 	var wfTmpl v1alpha1.WorkflowTemplate
-	v1alpha1.MustUnmarshal([]byte(workflowTmpl), &wfTmpl)
+	v1alpha1.MustUnmarshal("@testdata/convert/workflow-template.yaml", &wfTmpl)
 	wf := NewWorkflowFromWorkflowTemplate(wfTmpl.Name, true)
 	assert.NotNil(t, wf)
 	assert.Equal(t, "workflow-template-whalesay-template", wf.Labels["workflows.argoproj.io/cluster-workflow-template"])

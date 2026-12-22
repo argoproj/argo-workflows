@@ -96,7 +96,7 @@ var testExporter *telemetry.TestMetricsExporter
 
 // newController builds a test controller from fake API objects and configuration
 // callbacks, then starts and syncs its informers. The returned cancel function
-// stops background work and shuts down the workflow queue.
+// stops background work and shuts down the workflow and workflow action queues.
 func newController(ctx context.Context, options ...any) (context.CancelFunc, *WorkflowController) {
 	// get all the objects and add to the fake
 	var objects, coreObjects []runtime.Object
@@ -185,6 +185,8 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		wfc.entrypoint = entrypoint.New(kube, wfc.Config.Images)
 		wfc.wfQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.wfArchiveQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+		wfc.wfActionQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+		wfc.wfActionGCQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.throttler = wfc.newThrottler()
 		wfc.rateLimiter = wfc.newRateLimiter()
 	}
@@ -200,8 +202,12 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		wfc.poolPodInformer = wfc.newPoolPodInformer(ctx)
 		wfc.recordHotWorkers()
 		_ = wfc.registerPoolGauges()
+		wfc.wfActionInformer = wfc.newWorkflowActionInformer(ctx)
 		wfc.wftmplInformer = informerFactory.Argoproj().V1alpha1().WorkflowTemplates()
-		_, _ = wfc.addWorkflowInformerHandlers(ctx)
+		queueHandler, err := wfc.addWorkflowInformerHandlers(ctx)
+		if err != nil {
+			panic(err)
+		}
 		wfc.PodController = pod.NewController(ctx, &wfc.Config, wfc.restConfig, "", wfc.kubeclientset, wfc.wfInformer, wfc.metrics,
 			wfc.enqueueWfFromPodLabel)
 
@@ -217,6 +223,7 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		go wfc.taskResultInformer.Run(ctx.Done())
 		go wfc.pooledTaskSetInformer.Run(ctx.Done())
 		go wfc.poolPodInformer.Run(ctx.Done())
+		go wfc.wfActionInformer.Run(ctx.Done())
 		wfc.cwftmplInformer = informerFactory.Argoproj().V1alpha1().ClusterWorkflowTemplates()
 		go wfc.cwftmplInformer.Informer().Run(ctx.Done())
 		go wfc.typedConfigMapInformer.Run(ctx.Done())
@@ -231,16 +238,25 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 			wfc.taskResultInformer,
 			wfc.pooledTaskSetInformer,
 			wfc.poolPodInformer,
+			wfc.wfActionInformer,
 			wfc.typedConfigMapInformer,
 		} {
 			for !c.HasSynced() {
 				time.Sleep(5 * time.Millisecond)
 			}
 		}
+		// the informer syncs before its handlers have run for the initial adds; wait for the
+		// queueing handler too, so every workflow is in both the queue and the throttler
+		// before a test dequeues
+		for !queueHandler.HasSynced() {
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
 	return func() {
 		cancel()
 		wfc.wfQueue.ShutDown()
+		wfc.wfActionQueue.ShutDown()
+		wfc.wfActionGCQueue.ShutDown()
 	}, wfc
 }
 
@@ -301,6 +317,34 @@ func newControllerWithDefaultsVolumeClaimTemplate(ctx context.Context) (context.
 		}
 	})
 	return cancel, controller
+}
+
+// operateWorkflow starts a controller holding wf and any further newController options, stopped when the
+// test ends, and operates wf once.
+func operateWorkflow(ctx context.Context, t *testing.T, wf *wfv1.Workflow, options ...any) (*WorkflowController, *wfOperationCtx) {
+	t.Helper()
+	cancel, controller := newController(ctx, append([]any{wf}, options...)...)
+	t.Cleanup(cancel)
+	return controller, operate(ctx, wf, controller)
+}
+
+// createAndOperateWorkflow starts an empty controller, stopped when the test ends, creates wf through its
+// clientset and operates the created workflow once.
+func createAndOperateWorkflow(ctx context.Context, t *testing.T, wf *wfv1.Workflow) (*WorkflowController, *wfOperationCtx) {
+	t.Helper()
+	cancel, controller := newController(ctx)
+	t.Cleanup(cancel)
+	wf, err := controller.wfclientset.ArgoprojV1alpha1().Workflows("").Create(ctx, wf, metav1.CreateOptions{})
+	require.NoError(t, err)
+	return controller, operate(ctx, wf, controller)
+}
+
+// operate runs one operation of wf in a new operation context, as the controller does each time it
+// reconciles a workflow.
+func operate(ctx context.Context, wf *wfv1.Workflow, controller *WorkflowController) *wfOperationCtx {
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	return woc
 }
 
 func unmarshalArtifact(yamlStr string) *wfv1.Artifact {
@@ -1611,8 +1655,7 @@ spec:
 	ctx := logging.TestContext(t.Context())
 	assert.True(t, controller.processNextItem(ctx))
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
 
@@ -1641,8 +1684,7 @@ spec:
 	ctx := logging.TestContext(t.Context())
 	assert.True(t, controller.processNextItem(ctx))
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 	makePodsPhase(ctx, woc, apiv1.PodPending)
 	woc.execWf.Spec.Shutdown = wfv1.ShutdownStrategyTerminate
@@ -1667,8 +1709,7 @@ func TestPendingPodWhenTerminate(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	assert.True(t, controller.processNextItem(ctx))
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 	assert.Equal(t, wfv1.WorkflowFailed, woc.wf.Status.Phase)
 	for _, node := range woc.wf.Status.Nodes {
 		assert.Equal(t, wfv1.NodeFailed, node.Phase)
@@ -1683,8 +1724,7 @@ func TestWorkflowReferItselfFromExpression(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	assert.True(t, controller.processNextItem(ctx))
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
 
@@ -1701,8 +1741,7 @@ func TestWorkflowWithLongArguments(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	assert.True(t, controller.processNextItem(ctx))
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 
 	cms, err := controller.kubeclientset.CoreV1().ConfigMaps(woc.wf.ObjectMeta.Namespace).List(ctx, metav1.ListOptions{LabelSelector: common.LabelKeyWorkflow + "=" + woc.wf.Name})
@@ -1780,8 +1819,7 @@ func TestPodSpecPatchTemplateLevel(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	assert.True(t, controller.processNextItem(ctx))
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 
 	podcs := woc.controller.kubeclientset.CoreV1().Pods(woc.wf.GetNamespace())
@@ -2090,8 +2128,7 @@ func TestNamespaceWorkflowDefaultsWithWorkflowTemplateRef(t *testing.T) {
 	addNamespaceDefaults(t, controller, wf.Namespace, "my-defaults",
 		"spec:\n  activeDeadlineSeconds: 5\n")
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 
 	require.NotNil(t, woc.execWf.Spec.ActiveDeadlineSeconds,
 		"namespace defaults must reach workflows using workflowTemplateRef")
@@ -2132,8 +2169,7 @@ func TestNamespaceWorkflowDefaultsCannotMarkWorkflowCompleted(t *testing.T) {
 	addNamespaceDefaults(t, controller, wf.Namespace, "my-defaults",
 		"metadata:\n  labels:\n    "+common.LabelKeyCompleted+": \"true\"\n")
 
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	woc := operate(ctx, wf, controller)
 
 	// Error rather than Running: the document is rejected, so the workflow fails with a
 	// message naming the label instead of being quietly treated as already finished. The

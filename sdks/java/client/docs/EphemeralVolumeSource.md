@@ -8,7 +8,7 @@ Represents an ephemeral volume that is handled by a normal storage driver.
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**volumeClaimTemplate** | [**PersistentVolumeClaimTemplate**](PersistentVolumeClaimTemplate.md) |  |  [optional]
+**volumeClaimTemplate** | [**PersistentVolumeClaimTemplate**](PersistentVolumeClaimTemplate.md) |  | 
 
 
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"regexp"
@@ -22,10 +23,10 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/yaml"
@@ -37,6 +38,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/typed/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/util/deprecation"
 	"github.com/argoproj/argo-workflows/v4/util/diff"
 	envutil "github.com/argoproj/argo-workflows/v4/util/env"
 	errorsutil "github.com/argoproj/argo-workflows/v4/util/errors"
@@ -117,6 +119,9 @@ type wfOperationCtx struct {
 	// terminate the workflow.
 	workflowDeadline *time.Time
 	eventRecorder    record.EventRecorder
+	// pendingActionResults holds drained WorkflowAction outcomes to be recorded on the actions
+	// after their workflow effects have been persisted (see actionReconciliation)
+	pendingActionResults []actionResult
 	// preExecutionNodeStatuses contains the phases of all the nodes before the current operation. Necessary to infer
 	// changes in phase for metric emission
 	preExecutionNodeStatuses map[string]wfv1.NodeStatus
@@ -300,6 +305,18 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	// Reconciliation of Outputs (Artifacts). See ReportOutputs() of executor.go.
 	woc.taskResultReconciliation(reconcileCtx)
 
+	// Mirror the client-owned spec.suspend into status.suspended (counting deprecated use)
+	// before draining actions, so actions observe the converged suspension state. A completed
+	// workflow, here only for artifact GC, is left as it is.
+	completed := woc.wf.Labels[common.LabelKeyCompleted] == "true"
+	if !completed {
+		woc.suspendReconciliation(reconcileCtx)
+	}
+
+	// Drain pending WorkflowActions so they are applied serially with reconciliation. Those of a
+	// completed workflow are failed.
+	woc.actionReconciliation(reconcileCtx)
+
 	// Do artifact GC if task result reconciliation is complete.
 	if woc.wf.Status.Fulfilled() {
 		if gcErr := woc.garbageCollectArtifacts(reconcileCtx); gcErr != nil {
@@ -310,8 +327,14 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		woc.log.Debug(reconcileCtx, "Skipping artifact GC")
 	}
 
-	if woc.wf.Labels[common.LabelKeyCompleted] == "true" { // abort now, we do not want to perform any more processing on a complete workflow because we could corrupt it
+	if completed { // abort now, we do not want to perform any more processing on a complete workflow because we could corrupt it
 		return
+	}
+
+	// Shutting down by setting spec.shutdown directly is deprecated in favour of
+	// WorkflowActions; count uses so operators can find remaining old-path clients.
+	if woc.execWf.Spec.Shutdown.Enabled() && !woc.wf.Status.Shutdown.Enabled() {
+		deprecation.Record(reconcileCtx, deprecation.WorkflowSpecShutdown)
 	}
 
 	// Workflow Level Synchronization lock
@@ -401,7 +424,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			// must not complete and start its dependants.
 			woc.taskSetResultReconciliation(reconcileCtx)
 		}
-		woc.exportCompletedNodes(ctx)
+		woc.exportCompletedNodes(ctx, woc.preExecutionNodeStatuses)
 		woc.finishMergedTaskSetNodes(ctx)
 
 		if podReconcErr != nil {
@@ -542,7 +565,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	// Hand the unfinished HTTP/Plugin nodes this operation visited to the
 	// agent, unless shutting down. Their results were merged before
 	// reconcileTemplate.
-	if !woc.execWf.Spec.Shutdown.Enabled() {
+	if !woc.GetShutdownStrategy().Enabled() {
 		woc.taskSetReconciliation(ctx)
 	}
 
@@ -669,7 +692,7 @@ func (woc *wfOperationCtx) updateWorkflowMetadata(ctx context.Context) error {
 			woc.wf.Labels = make(map[string]string)
 		}
 		for n, v := range md.Labels {
-			if errs := validation.IsValidLabelValue(v); errs != nil {
+			if errs := content.IsLabelValue(v); errs != nil {
 				return argoerrors.Errorf(argoerrors.CodeBadRequest, "invalid label value %q for label %q: %s", v, n, strings.Join(errs, ";"))
 			}
 			woc.wf.Labels[n] = v
@@ -699,7 +722,7 @@ func (woc *wfOperationCtx) updateWorkflowMetadata(ctx context.Context) error {
 			if !ok {
 				return fmt.Errorf("failed to evaluate label %q expression %q evaluted to %T but must be a string", n, f.Expression, r)
 			}
-			if errs := validation.IsValidLabelValue(v); errs != nil {
+			if errs := content.IsLabelValue(v); errs != nil {
 				return argoerrors.Errorf(argoerrors.CodeBadRequest, "invalid label value %q for label %q and expression %q: %s", v, n, f.Expression, strings.Join(errs, ";"))
 			}
 			woc.wf.Labels[n] = v
@@ -727,6 +750,19 @@ func (woc *wfOperationCtx) getWorkflowDeadline() *time.Time {
 	startedAt := woc.wf.Status.StartedAt.Truncate(time.Second)
 	deadline := startedAt.Add(time.Duration(*woc.execWf.Spec.ActiveDeadlineSeconds) * time.Second).UTC()
 	return &deadline
+}
+
+// setGlobalOutputParameters exposes the workflow's global output parameters, as recorded in
+// status.outputs, as workflow.outputs.parameters.* in the global scope.
+func (woc *wfOperationCtx) setGlobalOutputParameters() {
+	if woc.wf.Status.Outputs == nil {
+		return
+	}
+	for _, param := range woc.wf.Status.Outputs.Parameters {
+		if param.HasValue() {
+			varkeys.WorkflowOutputsParameterByName.Set(woc.scope, param.GetValue(), param.Name)
+		}
+	}
 }
 
 // setGlobalParameters sets the globalParam map with global parameters
@@ -779,13 +815,7 @@ func (woc *wfOperationCtx) setGlobalParameters(executionParameters wfv1.Argument
 			return fmt.Errorf("either value or valueFrom must be specified in order to set global parameter %s", param.Name)
 		}
 	}
-	if woc.wf.Status.Outputs != nil {
-		for _, param := range woc.wf.Status.Outputs.Parameters {
-			if param.HasValue() {
-				varkeys.WorkflowOutputsParameterByName.Set(woc.scope, param.GetValue(), param.Name)
-			}
-		}
-	}
+	woc.setGlobalOutputParameters()
 
 	/////////////////////////////////////////////////////////////////////////////////////////////////////////////
 	// Set global parameters based on Labels and Annotations, both those that are defined in the execWf.ObjectMeta
@@ -849,6 +879,9 @@ func (woc *wfOperationCtx) markInMemoryReapplyFailed() {
 func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 	if !woc.updated {
 		woc.ackPooledTasks(ctx)
+		// a drain of pure no-op actions changes nothing on the workflow, but their outcomes
+		// must still be recorded
+		woc.reportActionOutcomes(ctx)
 		return
 	}
 
@@ -921,8 +954,13 @@ func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 
 	woc.controller.recordWorkflowWrite(woc.wf)
 	// The workflow returned from wfClient.Update doesn't have a TypeMeta associated
-	// with it, so copy from the original workflow.
+	// with it, so copy from the original workflow. This must precede reportActionOutcomes:
+	// it records an event on woc.wf, and the event recorder's scheme has no Argo types, so it
+	// needs the kind/apiVersion on the object to build the reference.
 	woc.wf.TypeMeta = woc.orig.TypeMeta
+	// The effects (and the status.appliedActions write-ahead record) are now persisted, so the
+	// drained WorkflowActions' outcomes can be recorded.
+	woc.reportActionOutcomes(ctx)
 
 	// Create WorkflowNode* events for nodes that have changed phase
 	woc.recordNodePhaseChangeEvents(ctx, woc.orig.Status.Nodes, woc.wf.Status.Nodes)
@@ -2678,22 +2716,25 @@ func (woc *wfOperationCtx) emitNodeMetrics(ctx context.Context, node *wfv1.NodeS
 	}
 }
 
-// exportCompletedNodes exports the globalName outputs of the nodes found
-// fulfilled since the last operation (pods by pod reconciliation, HTTP and
-// plugin nodes by mergeTaskSetResults), in the
-// order they finished, before any template of this operation is processed:
+// exportCompletedNodes exports the globalName outputs of the nodes fulfilled
+// since before was taken, in the order they finished. operate passes the nodes
+// as they were at the start of the operation, for those completed since the
+// last one (pods by pod reconciliation, HTTP and plugin nodes by
+// mergeTaskSetResults); a WorkflowAction passes the nodes as they were before
+// it. Both run before any template of this operation is processed:
 // a template substitutes the workflow's globals when it is processed, so a
 // task it dispatches in this operation must see them. handleNodeFulfilled
 // finishes these nodes later, without exporting them again.
-func (woc *wfOperationCtx) exportCompletedNodes(ctx context.Context) {
+func (woc *wfOperationCtx) exportCompletedNodes(ctx context.Context, before wfv1.Nodes) {
 	var completed []wfv1.NodeStatus
 	for _, node := range woc.wf.Status.Nodes {
-		if prev, ok := woc.preExecutionNodeStatuses[node.ID]; ok && !prev.Phase.Fulfilled(prev.TaskResultSynced) && node.Phase.Fulfilled(node.TaskResultSynced) {
+		if prev, ok := before[node.ID]; ok && !prev.Phase.Fulfilled(prev.TaskResultSynced) && node.Phase.Fulfilled(node.TaskResultSynced) {
 			completed = append(completed, node)
 		}
 	}
-	// FinishedAt has second precision; nodes that finished in the same
-	// second are ordered by name.
+	// Nodes that finished at the same time are ordered by name: a pod's
+	// FinishedAt has second precision, and an action gives every node it
+	// completes the same one.
 	slices.SortFunc(completed, func(a, b wfv1.NodeStatus) int {
 		return cmp.Or(a.FinishedAt.Compare(b.FinishedAt.Time), strings.Compare(a.Name, b.Name))
 	})
@@ -4453,8 +4494,13 @@ func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context
 	// Perform one-time workflow validation
 	if woc.wf.Status.Phase == wfv1.WorkflowUnknown {
 		validateOpts := validate.Opts{}
-		wftmplGetter := templateresolution.WrapWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(woc.wf.Namespace))
-		cwftmplGetter := templateresolution.WrapClusterWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
+		apiWftmplGetter := templateresolution.WrapWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(woc.wf.Namespace))
+		apiCwftmplGetter := templateresolution.WrapClusterWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
+		wftmplGetter := templateresolution.WrapWorkflowTemplateListerWithFallback(woc.controller.wftmplInformer.Lister().WorkflowTemplates(woc.wf.Namespace), apiWftmplGetter)
+		cwftmplGetter := apiCwftmplGetter
+		if woc.controller.cwftmplInformer != nil {
+			cwftmplGetter = templateresolution.WrapClusterWorkflowTemplateListerWithFallback(woc.controller.cwftmplInformer.Lister(), apiCwftmplGetter)
+		}
 
 		// validate.Workflow treats the defaults' workflowMetadata labels and annotations as
 		// valid sources for {{workflow.labels.x}}, so it needs the namespace layer too or a
@@ -4466,14 +4512,26 @@ func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context
 		}
 
 		// Validate the execution wfSpec
-		err = waitutil.Backoff(retry.DefaultRetry(ctx),
-			func() (bool, error) {
-				validationErr := validate.Workflow(ctx, wftmplGetter, cwftmplGetter, woc.wf, wfDefaults, validateOpts)
-				if validationErr != nil {
-					return !errorsutil.IsTransientErr(ctx, validationErr), validationErr
-				}
-				return true, nil
-			})
+		validateWith := func(wftmplGetter templateresolution.WorkflowTemplateNamespacedGetter, cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter) error {
+			return waitutil.Backoff(retry.DefaultRetry(ctx),
+				func() (bool, error) {
+					validationErr := validate.Workflow(ctx, wftmplGetter, cwftmplGetter, woc.wf, wfDefaults, validateOpts)
+					if validationErr != nil {
+						return !errorsutil.IsTransientErr(ctx, validationErr), validationErr
+					}
+					return true, nil
+				})
+		}
+		storedTemplates := maps.Clone(woc.wf.Status.StoredTemplates)
+		err = validateWith(wftmplGetter, cwftmplGetter)
+		if err != nil {
+			cacheErr := err
+			woc.wf.Status.StoredTemplates = storedTemplates
+			err = validateWith(apiWftmplGetter, apiCwftmplGetter)
+			if err == nil {
+				woc.log.WithError(cacheErr).Debug(ctx, "Validation against the template informer cache failed but passed against the API; the cache is stale")
+			}
+		}
 		if err != nil {
 			msg := fmt.Sprintf("invalid spec: %s", err.Error())
 			ctx = woc.markWorkflowFailed(ctx, msg)
@@ -4523,11 +4581,14 @@ func (woc *wfOperationCtx) workflowDurationSeconds() float64 {
 }
 
 func (woc *wfOperationCtx) GetShutdownStrategy() wfv1.ShutdownStrategy {
+	if woc.wf.Status.Shutdown.Enabled() {
+		return woc.wf.Status.Shutdown
+	}
 	return woc.execWf.Spec.Shutdown
 }
 
 func (woc *wfOperationCtx) ShouldSuspend() bool {
-	return woc.execWf.Spec.Suspend != nil && *woc.execWf.Spec.Suspend
+	return woc.wf.Status.Suspended || woc.execWf.Spec.SuspendRequested()
 }
 
 func (woc *wfOperationCtx) needsStoredWfSpecUpdate() bool {
