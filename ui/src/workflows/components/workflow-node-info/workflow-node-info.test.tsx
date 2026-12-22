@@ -64,11 +64,15 @@ describe('WorkflowNodeInfo', () => {
         expect(screen.getByText(/ConfigMap\/settings/).textContent).toBe('ConfigMap/settings (prefix APP_)\nSecret/credentials (optional)');
     });
 
-    it('keeps explicit environment variables visible without an empty ENV FROM row', () => {
+    it.each([
+        ['omitted', {}],
+        ['null', {envFrom: null}],
+        ['empty', {envFrom: []}],
+        ['missing source names', {envFrom: [null, {}, {secretRef: {}}]}]
+    ])('keeps ENV visible and hides ENV FROM when envFrom is %s', (_, sources) => {
         const node = podNode();
         const wf = workflow(node);
-        wf.spec.templates[0].container.env = [{name: 'MODE', value: 'dev'}];
-        wf.spec.templates[0].container.envFrom = [];
+        Object.assign(wf.spec.templates[0].container, {env: [{name: 'MODE', value: 'dev'}]}, sources);
         renderNode(node, wf);
         fireEvent.click(screen.getByText('CONTAINERS'));
 
