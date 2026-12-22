@@ -9,6 +9,8 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -189,6 +191,51 @@ func getWorkflowTemplateServer(t *testing.T) (workflowtemplatepkg.WorkflowTempla
 	return NewServer(instanceid.NewService("my-instanceid"), wftmplStore, cwftmplStore), ctx
 }
 
+// getWorkflowTemplateServerWithAccess is getWorkflowTemplateServer with each access review answered by allow.
+func getWorkflowTemplateServerWithAccess(t *testing.T, allow func(authorizationv1.ResourceAttributes) bool) (workflowtemplatepkg.WorkflowTemplateServiceServer, context.Context) {
+	t.Helper()
+	server, ctx := getWorkflowTemplateServer(t)
+	auth.GetKubeClient(ctx).(*fake.Clientset).PrependReactor("create", "selfsubjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		review := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+		return true, &authorizationv1.SelfSubjectAccessReview{
+			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: allow(*review.Spec.ResourceAttributes)},
+		}, nil
+	})
+	return server, ctx
+}
+
+// testPermissionCheckedFirst calls call for an existing and a missing template.
+// A caller without verb gets PermissionDenied for both, after one access review
+// for exactly verb. A caller with only verb gets the result, or NotFound for the
+// missing one.
+func testPermissionCheckedFirst(t *testing.T, verb string, call func(context.Context, workflowtemplatepkg.WorkflowTemplateServiceServer, string) error) {
+	t.Helper()
+	want := authorizationv1.ResourceAttributes{Namespace: "default", Verb: verb, Group: "argoproj.io", Resource: "workflowtemplates"}
+	for _, tt := range []struct {
+		name   string
+		exists bool
+	}{{"workflow-template-whalesay-template2", true}, {"does-not-exist", false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			var reviews []authorizationv1.ResourceAttributes
+			server, ctx := getWorkflowTemplateServerWithAccess(t, func(a authorizationv1.ResourceAttributes) bool {
+				reviews = append(reviews, a)
+				return false
+			})
+			err := call(ctx, server, tt.name)
+			assert.Equal(t, codes.PermissionDenied, status.Code(err), err)
+			assert.Equal(t, []authorizationv1.ResourceAttributes{want}, reviews)
+
+			server, ctx = getWorkflowTemplateServerWithAccess(t, func(a authorizationv1.ResourceAttributes) bool { return a == want })
+			err = call(ctx, server, tt.name)
+			if tt.exists {
+				require.NoError(t, err)
+			} else {
+				assert.Equal(t, codes.NotFound, status.Code(err), err)
+			}
+		})
+	}
+}
+
 func TestWorkflowTemplateServer_CreateWorkflowTemplate(t *testing.T) {
 	server, ctx := getWorkflowTemplateServer(t)
 	t.Run("Without parameter values", func(t *testing.T) {
@@ -261,6 +308,12 @@ func TestWorkflowTemplateServer_GetWorkflowTemplate(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "PermissionDenied")
 	})
+	t.Run("Permission", func(t *testing.T) {
+		testPermissionCheckedFirst(t, "get", func(ctx context.Context, server workflowtemplatepkg.WorkflowTemplateServiceServer, name string) error {
+			_, err := server.GetWorkflowTemplate(ctx, &workflowtemplatepkg.WorkflowTemplateGetRequest{Namespace: "default", Name: name})
+			return err
+		})
+	})
 }
 
 func TestWorkflowTemplateServer_ListWorkflowTemplates(t *testing.T) {
@@ -282,6 +335,12 @@ func TestWorkflowTemplateServer_DeleteWorkflowTemplate(t *testing.T) {
 	t.Run("Unlabelled", func(t *testing.T) {
 		_, err := server.DeleteWorkflowTemplate(ctx, &workflowtemplatepkg.WorkflowTemplateDeleteRequest{Namespace: "default", Name: "unlabelled"})
 		require.Error(t, err)
+	})
+	t.Run("Permission", func(t *testing.T) {
+		testPermissionCheckedFirst(t, "delete", func(ctx context.Context, server workflowtemplatepkg.WorkflowTemplateServiceServer, name string) error {
+			_, err := server.DeleteWorkflowTemplate(ctx, &workflowtemplatepkg.WorkflowTemplateDeleteRequest{Namespace: "default", Name: name})
+			return err
+		})
 	})
 }
 

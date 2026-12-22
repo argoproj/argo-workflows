@@ -7,6 +7,8 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
@@ -168,6 +170,51 @@ func getClusterWorkflowTemplateServer(t *testing.T) (clusterwftmplpkg.ClusterWor
 	return NewClusterWorkflowTemplateServer(instanceid.NewService("my-instanceid"), nil, nil), ctx
 }
 
+// getClusterWorkflowTemplateServerWithAccess is getClusterWorkflowTemplateServer with each access review answered by allow.
+func getClusterWorkflowTemplateServerWithAccess(t *testing.T, allow func(authorizationv1.ResourceAttributes) bool) (clusterwftmplpkg.ClusterWorkflowTemplateServiceServer, context.Context) {
+	t.Helper()
+	server, ctx := getClusterWorkflowTemplateServer(t)
+	auth.GetKubeClient(ctx).(*fake.Clientset).PrependReactor("create", "selfsubjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		review := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+		return true, &authorizationv1.SelfSubjectAccessReview{
+			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: allow(*review.Spec.ResourceAttributes)},
+		}, nil
+	})
+	return server, ctx
+}
+
+// testPermissionCheckedFirst calls call for an existing and a missing template.
+// A caller without verb gets PermissionDenied for both, after one access review
+// for exactly verb. A caller with only verb gets the result, or NotFound for the
+// missing one.
+func testPermissionCheckedFirst(t *testing.T, verb string, call func(context.Context, clusterwftmplpkg.ClusterWorkflowTemplateServiceServer, string) error) {
+	t.Helper()
+	want := authorizationv1.ResourceAttributes{Namespace: "", Verb: verb, Group: "argoproj.io", Resource: "clusterworkflowtemplates"}
+	for _, tt := range []struct {
+		name   string
+		exists bool
+	}{{"cluster-workflow-template-whalesay-template2", true}, {"does-not-exist", false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			var reviews []authorizationv1.ResourceAttributes
+			server, ctx := getClusterWorkflowTemplateServerWithAccess(t, func(a authorizationv1.ResourceAttributes) bool {
+				reviews = append(reviews, a)
+				return false
+			})
+			err := call(ctx, server, tt.name)
+			assert.Equal(t, codes.PermissionDenied, status.Code(err), err)
+			assert.Equal(t, []authorizationv1.ResourceAttributes{want}, reviews)
+
+			server, ctx = getClusterWorkflowTemplateServerWithAccess(t, func(a authorizationv1.ResourceAttributes) bool { return a == want })
+			err = call(ctx, server, tt.name)
+			if tt.exists {
+				require.NoError(t, err)
+			} else {
+				assert.Equal(t, codes.NotFound, status.Code(err), err)
+			}
+		})
+	}
+}
+
 func TestWorkflowTemplateServer_CreateClusterWorkflowTemplate(t *testing.T) {
 	server, ctx := getClusterWorkflowTemplateServer(t)
 	t.Run("Without parameter values", func(t *testing.T) {
@@ -234,6 +281,12 @@ func TestWorkflowTemplateServer_GetClusterWorkflowTemplate(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "PermissionDenied")
 	})
+	t.Run("Permission", func(t *testing.T) {
+		testPermissionCheckedFirst(t, "get", func(ctx context.Context, server clusterwftmplpkg.ClusterWorkflowTemplateServiceServer, name string) error {
+			_, err := server.GetClusterWorkflowTemplate(ctx, &clusterwftmplpkg.ClusterWorkflowTemplateGetRequest{Name: name})
+			return err
+		})
+	})
 }
 
 func TestWorkflowTemplateServer_ListClusterWorkflowTemplates(t *testing.T) {
@@ -260,6 +313,12 @@ func TestWorkflowTemplateServer_DeleteClusterWorkflowTemplate(t *testing.T) {
 			Name: "cluster-workflow-template-whalesay-template",
 		})
 		require.Error(t, err)
+	})
+	t.Run("Permission", func(t *testing.T) {
+		testPermissionCheckedFirst(t, "delete", func(ctx context.Context, server clusterwftmplpkg.ClusterWorkflowTemplateServiceServer, name string) error {
+			_, err := server.DeleteClusterWorkflowTemplate(ctx, &clusterwftmplpkg.ClusterWorkflowTemplateDeleteRequest{Name: name})
+			return err
+		})
 	})
 }
 
