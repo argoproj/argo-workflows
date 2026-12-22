@@ -33,10 +33,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
-const (
-	podResyncPeriod    = 30 * time.Minute
-	podPaginationLimit = 500
-)
+const podPaginationLimit = 500
 
 var (
 	incompleteReq, _ = labels.NewRequirement(common.LabelKeyCompleted, selection.Equals, []string{"false"})
@@ -100,6 +97,11 @@ func (c *Controller) eventHandlers(ctx context.Context) cache.ResourceEventHandl
 				return
 			}
 			oldPod, newPod := old.(*apiv1.Pod), newVal.(*apiv1.Pod)
+			// A relist replays every cached pod as an update with an unchanged
+			// resource version. client-go delivers those replays to this handler
+			// even though the informer never resyncs: a handler's resync period
+			// filters them only once the informer's resync check has run, and with
+			// an informer resync period of 0 it never runs.
 			if oldPod.ResourceVersion == newPod.ResourceVersion {
 				return
 			}
@@ -329,7 +331,10 @@ func newWorkflowPodWatch(clientSet kubernetes.Interface, instanceID, namespace *
 
 func newInformer(clientSet kubernetes.Interface, instanceID, namespace *string) cache.SharedIndexInformer {
 	source := newWorkflowPodWatch(clientSet, instanceID, namespace)
-	informer := cache.NewSharedIndexInformer(cache.ToListWatcherWithWatchListSemantics(source, clientSet), &apiv1.Pod{}, podResyncPeriod, cache.Indexers{
+	// resyncPeriod 0: a resync replays the store as same-resource-version
+	// updates, which eventHandlers drops, so a periodic resync would only walk
+	// every pod for nothing. Nothing else is registered on this informer.
+	informer := cache.NewSharedIndexInformer(cache.ToListWatcherWithWatchListSemantics(source, clientSet), &apiv1.Pod{}, 0, cache.Indexers{
 		indexes.WorkflowIndex: indexes.MetaWorkflowIndexFunc,
 		indexes.NodeIDIndex:   indexes.MetaNodeIDIndexFunc,
 		indexes.PodPhaseIndex: indexes.PodPhaseIndexFunc,
