@@ -4661,18 +4661,35 @@ func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context
 	// Perform one-time workflow validation
 	if woc.wf.Status.Phase == wfv1.WorkflowUnknown {
 		validateOpts := validate.Opts{}
-		wftmplGetter := templateresolution.WrapWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(woc.wf.Namespace))
-		cwftmplGetter := templateresolution.WrapClusterWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
+		apiWftmplGetter := templateresolution.WrapWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(woc.wf.Namespace))
+		apiCwftmplGetter := templateresolution.WrapClusterWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
+		wftmplGetter := templateresolution.WrapWorkflowTemplateListerWithFallback(woc.controller.wftmplInformer.Lister().WorkflowTemplates(woc.wf.Namespace), apiWftmplGetter)
+		cwftmplGetter := apiCwftmplGetter
+		if woc.controller.cwftmplInformer != nil {
+			cwftmplGetter = templateresolution.WrapClusterWorkflowTemplateListerWithFallback(woc.controller.cwftmplInformer.Lister(), apiCwftmplGetter)
+		}
 
 		// Validate the execution wfSpec
-		err := waitutil.Backoff(retry.DefaultRetry(ctx),
-			func() (bool, error) {
-				validationErr := validate.Workflow(ctx, wftmplGetter, cwftmplGetter, woc.wf, woc.controller.Config.WorkflowDefaults, validateOpts)
-				if validationErr != nil {
-					return !errorsutil.IsTransientErr(ctx, validationErr), validationErr
-				}
-				return true, nil
-			})
+		validateWith := func(wftmplGetter templateresolution.WorkflowTemplateNamespacedGetter, cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter) error {
+			return waitutil.Backoff(retry.DefaultRetry(ctx),
+				func() (bool, error) {
+					validationErr := validate.Workflow(ctx, wftmplGetter, cwftmplGetter, woc.wf, woc.controller.Config.WorkflowDefaults, validateOpts)
+					if validationErr != nil {
+						return !errorsutil.IsTransientErr(ctx, validationErr), validationErr
+					}
+					return true, nil
+				})
+		}
+		storedTemplates := maps.Clone(woc.wf.Status.StoredTemplates)
+		err := validateWith(wftmplGetter, cwftmplGetter)
+		if err != nil {
+			cacheErr := err
+			woc.wf.Status.StoredTemplates = storedTemplates
+			err = validateWith(apiWftmplGetter, apiCwftmplGetter)
+			if err == nil {
+				woc.log.WithError(cacheErr).Debug(ctx, "Validation against the template informer cache failed but passed against the API; the cache is stale")
+			}
+		}
 		if err != nil {
 			msg := fmt.Sprintf("invalid spec: %s", err.Error())
 			ctx = woc.markWorkflowFailed(ctx, msg)
