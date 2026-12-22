@@ -129,3 +129,11 @@ func TestConvertControllerRepositoryNameClash(t *testing.T) {
 	_, err := runConvertOn(t, convertControllerConfigMap+"---\n"+repositories)
 	require.ErrorContains(t, err, `WorkflowArtifactRepository "workflow-controller-configmap" in namespace "argo"`)
 }
+
+// An error must leave nothing on stdout, or piping into kubectl apply would apply half of the conversion.
+func TestConvertPrintsNothingOnError(t *testing.T) {
+	controller := strings.Replace(convertControllerConfigMap, "name: workflow-controller-configmap", "name: default", 1)
+	out, err := runConvertOn(t, convertRepositoriesConfigMap+"---\n"+controller)
+	require.ErrorContains(t, err, `WorkflowArtifactRepository "default" in namespace "argo"`)
+	assert.Empty(t, out)
+}

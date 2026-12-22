@@ -1,9 +1,11 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -64,12 +66,14 @@ func NewConvertCommand() *cobra.Command {
 var yamlSeparator = regexp.MustCompile(`\n---`)
 
 func runConvert(ctx context.Context, args []string, output string) error {
+	// Nothing is written until every document has converted, so a failure cannot leave a partial result to be applied.
+	var out bytes.Buffer
 	names := convert.RepositoryNames{}
 	for _, file := range args {
 		err := fileutil.WalkManifests(ctx, file, func(path string, data []byte) error {
 			if jsonpkg.IsJSON(data) {
 				// Parse single JSON document
-				if err := convertDocument(data, output, true, names); err != nil {
+				if err := convertDocument(&out, data, output, true, names); err != nil {
 					return fmt.Errorf("error converting %s: %w", path, err)
 				}
 			} else {
@@ -79,7 +83,7 @@ func runConvert(ctx context.Context, args []string, output string) error {
 					if doc == "" {
 						continue
 					}
-					if err := convertDocument([]byte(doc), output, false, names); err != nil {
+					if err := convertDocument(&out, []byte(doc), output, false, names); err != nil {
 						return fmt.Errorf("error converting %s: %w", path, err)
 					}
 				}
@@ -90,10 +94,11 @@ func runConvert(ctx context.Context, args []string, output string) error {
 			return err
 		}
 	}
-	return nil
+	_, err := os.Stdout.Write(out.Bytes())
+	return err
 }
 
-func convertDocument(data []byte, outputFormat string, isJSON bool, names convert.RepositoryNames) error {
+func convertDocument(w io.Writer, data []byte, outputFormat string, isJSON bool, names convert.RepositoryNames) error {
 	// First, determine the kind
 	var typeMeta metav1.TypeMeta
 	if err := yaml.Unmarshal(data, &typeMeta); err != nil {
@@ -145,7 +150,7 @@ func convertDocument(data []byte, outputFormat string, isJSON bool, names conver
 			return fmt.Errorf("failed to parse List: %w", err)
 		}
 		for _, item := range list.Items {
-			if err := convertDocument(item, outputFormat, isJSON, names); err != nil {
+			if err := convertDocument(w, item, outputFormat, isJSON, names); err != nil {
 				return err
 			}
 		}
@@ -166,7 +171,7 @@ func convertDocument(data []byte, outputFormat string, isJSON bool, names conver
 					return err
 				}
 			}
-			if err := outputObject(obj, outputFormat, isJSON); err != nil {
+			if err := outputObject(w, obj, outputFormat, isJSON); err != nil {
 				return err
 			}
 		}
@@ -182,7 +187,7 @@ func convertDocument(data []byte, outputFormat string, isJSON bool, names conver
 		converted = generic
 	}
 
-	return outputObject(converted, outputFormat, isJSON)
+	return outputObject(w, converted, outputFormat, isJSON)
 }
 
 func warnArtifactRepositoryRef(name string, ref *wfv1.ArtifactRepositoryRef) {
@@ -191,7 +196,7 @@ func warnArtifactRepositoryRef(name string, ref *wfv1.ArtifactRepositoryRef) {
 	}
 }
 
-func outputObject(obj any, format string, preferJSON bool) error {
+func outputObject(w io.Writer, obj any, format string, preferJSON bool) error {
 	var outBytes []byte
 	var err error
 
@@ -204,17 +209,17 @@ func outputObject(obj any, format string, preferJSON bool) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println(string(outBytes))
+		fmt.Fprintln(w, string(outBytes))
 	} else {
 		outBytes, err = yaml.Marshal(obj)
 		if err != nil {
 			return err
 		}
 		// Print separator between objects for YAML
-		if _, err := os.Stdout.Write([]byte("---\n")); err != nil {
+		if _, err := w.Write([]byte("---\n")); err != nil {
 			return err
 		}
-		if _, err := os.Stdout.Write(outBytes); err != nil {
+		if _, err := w.Write(outBytes); err != nil {
 			return err
 		}
 	}
