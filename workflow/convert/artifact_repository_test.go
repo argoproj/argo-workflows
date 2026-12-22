@@ -30,6 +30,15 @@ func TestArtifactRepositoryConfigMap(t *testing.T) {
 		assert.True(t, *repo.Spec.ArchiveLogs)
 		assert.Equal(t, "my-bucket", repo.Spec.S3.Bucket)
 	})
+	t.Run("ConfigKeyNotAMap", func(t *testing.T) {
+		cm := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: "other-app", Namespace: "argo"},
+			Data:       map[string]string{"config": "[section]\nkey = value\n"},
+		}
+		out, err := ArtifactRepositoryConfigMap(cm)
+		require.NoError(t, err)
+		assert.Equal(t, []any{cm}, out)
+	})
 	t.Run("ArtifactRepositoriesConfigMap", func(t *testing.T) {
 		cm := &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{

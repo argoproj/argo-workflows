@@ -44,9 +44,10 @@ func ArtifactRepositoryConfigMap(cm *corev1.ConfigMap) ([]any, error) {
 		return controllerConfigMap(cm, out, data)
 	}
 	if config, ok := cm.Data["config"]; ok {
+		// A config key that is not a YAML map, such as an INI file, belongs to some other application.
 		var fields map[string]any
 		if err := yaml.Unmarshal([]byte(config), &fields); err != nil {
-			return nil, fmt.Errorf("failed to parse config of config map %q: %w", cm.Name, err)
+			fields = nil
 		}
 		if value, found := fields["artifactRepository"]; found {
 			data, err := yaml.Marshal(value)
