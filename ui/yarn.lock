@@ -7846,9 +7846,9 @@ send@^1.1.0, send@^1.2.0:
     statuses "^2.0.2"
 
 serialize-javascript@^7.0.3, serialize-javascript@^7.0.5:
-  version "7.1.5"
-  resolved "https://registry.yarnpkg.com/serialize-javascript/-/serialize-javascript-7.1.5.tgz#705b6c784c53c6012390b0698f9f874baafd65d3"
-  integrity sha512-8YxzXvpSvNitephSjF3hUd6xaNJJx8IPXFldxorGn38OqGkRzzSjtzoa2R5BD54jZrZ7kIb3df+oeOzWXEQ+bw==
+  version "7.1.6"
+  resolved "https://registry.yarnpkg.com/serialize-javascript/-/serialize-javascript-7.1.6.tgz#79b13a5eabbad89d26e31f3621c516ac49134568"
+  integrity sha512-ig+UqQwIFgDLXrhdgJBMEvLQ7SwEDlIy7gOdt/7hhqzivcYAbh/VuAtImD0RjEr5UMO2/elTYnurrdMvZOWhRA==
 
 serve-index@^1.9.2:
   version "1.9.2"
