@@ -1,6 +1,7 @@
 package entrypoint
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -23,10 +24,12 @@ func registry(t *testing.T, handler http.Handler) string {
 	return server.Listener.Addr().String()
 }
 
-func lookup(t *testing.T, registry string) error {
+const fallbackMessage = "the request to the registry failed"
+
+func lookup(ctx context.Context, t *testing.T, registry string) error {
 	t.Helper()
 	index := &containerRegistryIndex{kubernetesClient: fake.NewSimpleClientset()}
-	_, err := index.Lookup(logging.TestContext(t.Context()), registry+"/app", Options{Namespace: "my-ns"})
+	_, err := index.Lookup(ctx, registry+"/app", Options{Namespace: "my-ns"})
 	return err
 }
 
@@ -43,30 +46,25 @@ func TestContainerRegistryIndex_LookupError(t *testing.T) {
 	_, port, err := net.SplitHostPort(internal.Listener.Addr().String())
 	require.NoError(t, err)
 
-	t.Run("TokenService", func(t *testing.T) {
-		err := lookup(t, registry(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="http://localhost:`+port+`/token"`)
+	tokenService := func(path string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="http://localhost:`+port+path+`"`)
 			w.WriteHeader(http.StatusUnauthorized)
-		})))
-		require.EqualError(t, err, "the request to the registry failed")
-		assert.False(t, errorsutil.IsTransientErr(logging.TestContext(t.Context()), err))
-	})
-	t.Run("TokenServiceStatus", func(t *testing.T) {
-		err := lookup(t, registry(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="http://localhost:`+port+`/admin"`)
-			w.WriteHeader(http.StatusUnauthorized)
-		})))
-		require.EqualError(t, err, "the request to the registry failed")
-		assert.False(t, errorsutil.IsTransientErr(logging.TestContext(t.Context()), err))
-	})
-	t.Run("Redirect", func(t *testing.T) {
-		err := lookup(t, registry(t, http.RedirectHandler(internal.URL+"/admin", http.StatusFound)))
-		require.EqualError(t, err, "the request to the registry failed")
-		assert.False(t, errorsutil.IsTransientErr(logging.TestContext(t.Context()), err))
-	})
-	t.Run("ConfigRedirect", func(t *testing.T) {
-		// the manifest comes from the registry, and the config blob read after it is redirected, as registries often do to a CDN
-		err := lookup(t, registry(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		}
+	}
+
+	tests := []struct {
+		name      string
+		handler   http.HandlerFunc
+		message   string
+		transient bool
+		logged    string // what the full error in the log has, and the returned error leaves out
+	}{
+		{"TokenService", tokenService("/token"), fallbackMessage, false, `{"internal":"response"}`},
+		{"TokenServiceStatus", tokenService("/admin"), fallbackMessage, false, `{"internal":"response"}`},
+		{"Redirect", http.RedirectHandler(internal.URL+"/admin", http.StatusFound).ServeHTTP, fallbackMessage, false, `{"internal":"response"}`},
+		{"ConfigRedirect", func(w http.ResponseWriter, r *http.Request) {
+			// the manifest comes from the registry, and the config blob read after it is redirected, as registries often do to a CDN
 			switch r.URL.Path {
 			case "/v2/":
 			case "/v2/app/manifests/latest":
@@ -75,25 +73,45 @@ func TestContainerRegistryIndex_LookupError(t *testing.T) {
 			default:
 				http.Redirect(w, r, internal.URL+"/admin", http.StatusFound)
 			}
-		})))
-		require.EqualError(t, err, "the request to the registry failed")
-		assert.False(t, errorsutil.IsTransientErr(logging.TestContext(t.Context()), err))
-	})
-	t.Run("RegistryStatus", func(t *testing.T) {
-		err := lookup(t, registry(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		}, fallbackMessage, false, `{"internal":"response"}`},
+		{"RegistryStatus", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/v2/" {
 				return
 			}
 			http.NotFound(w, r)
-		})))
-		require.EqualError(t, err, "the registry responded with status 404 Not Found")
-		assert.False(t, errorsutil.IsTransientErr(logging.TestContext(t.Context()), err))
-	})
+		}, "the registry responded with status 404 Not Found", false, "404"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hook := logging.NewTestHook()
+			ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.Text, hook))
+			err := lookup(ctx, t, registry(t, tt.handler))
+			require.EqualError(t, err, tt.message)
+			assert.Equal(t, tt.transient, errorsutil.IsTransientErr(ctx, err))
+			assertFullErrorLogged(t, hook, tt.logged)
+		})
+	}
 	t.Run("ConnectionRefused", func(t *testing.T) {
+		hook := logging.NewTestHook()
+		ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.Text, hook))
 		closed := httptest.NewServer(http.NotFoundHandler())
 		closed.Close()
-		err := lookup(t, closed.Listener.Addr().String())
-		require.EqualError(t, err, "the request to the registry failed")
-		assert.True(t, errorsutil.IsTransientErr(logging.TestContext(t.Context()), err))
+		err := lookup(ctx, t, closed.Listener.Addr().String())
+		require.EqualError(t, err, fallbackMessage)
+		assert.True(t, errorsutil.IsTransientErr(ctx, err))
+		assertFullErrorLogged(t, hook, "connection refused")
 	})
+}
+
+// assertFullErrorLogged checks that the controller log has the error the registry client returned, which the error returned to the caller leaves out
+func assertFullErrorLogged(t *testing.T, hook *logging.TestHook, logged string) {
+	t.Helper()
+	var found bool
+	for _, e := range hook.AllEntries() {
+		if e.Level == logging.Warn && e.Msg == "failed to look up the image's entrypoint in its registry" {
+			found = true
+			assert.Contains(t, fmt.Sprint(e.Fields["error"]), logged)
+		}
+	}
+	assert.True(t, found, "expected a warning with the full error")
 }
