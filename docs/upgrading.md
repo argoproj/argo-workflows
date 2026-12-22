@@ -321,7 +321,7 @@ If your build derives the SDK version from the Argo Workflows release tag, remov
 
 With `templateReferencing: Strict` or `Secure`, a Workflow that sets `valueFrom.configMapKeyRef` on an entry of `arguments.parameters` used to run.
 It now goes to `Error` unless the ConfigMap and key match the ones the WorkflowTemplate gives that parameter, or the workflow defaults if the WorkflowTemplate does not set it.
-The same applies to patch upgrades of v4.0 and v4.1 that include this change.
+The same applies from v4.1.9 and v4.0.18, the next patch releases.
 To fix an affected Workflow, move the `configMapKeyRef` into the WorkflowTemplate, or pass a plain `value`.
 [Workflow Restrictions](workflow-restrictions.md) describes the rule.
 
