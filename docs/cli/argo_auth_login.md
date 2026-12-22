@@ -51,8 +51,8 @@ argo auth login [flags]
 
 ```
       --argo-base-href string                   Path to use with HTTP client due to Base HREF. Defaults to the ARGO_BASE_HREF environment variable.
-      --argo-http1[=true|false]                 If true, use the HTTP client. Defaults to the ARGO_HTTP1 environment variable. (default true)
-  -s, --argo-server host:port                   API server host:port. e.g. localhost:2746. Defaults to the ARGO_SERVER environment variable. (default "argoworkflows.crwd.dev:443")
+      --argo-http1[=true|false]                 If true, use the HTTP client. Defaults to the ARGO_HTTP1 environment variable.
+  -s, --argo-server host:port                   API server host:port. e.g. localhost:2746. Defaults to the ARGO_SERVER environment variable.
       --as string                               Username to impersonate for the operation
       --as-group stringArray                    Group to impersonate for the operation, this flag can be repeated to specify multiple groups.
       --as-uid string                           UID to impersonate for the operation
