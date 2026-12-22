@@ -3,6 +3,8 @@
 //go:generate go run ./builder --metricsListGo metrics_list.go
 package telemetry
 
+import "strings"
+
 var builtinInstrumentNames = map[string]struct{}{
 	"client_rate_limiter_latency":               {},
 	"cronworkflows_concurrencypolicy_triggered": {},
@@ -48,7 +50,7 @@ var builtinInstrumentNames = map[string]struct{}{
 
 // IsBuiltinInstrumentName reports whether name is reserved for a built-in telemetry instrument.
 func IsBuiltinInstrumentName(name string) bool {
-	_, ok := builtinInstrumentNames[name]
+	_, ok := builtinInstrumentNames[strings.ToLower(name)]
 	return ok
 }
 

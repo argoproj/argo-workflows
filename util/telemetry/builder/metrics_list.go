@@ -24,6 +24,8 @@ func writeMetricsListGo(filename string, metrics *metricsList) error {
 	fmt.Fprintf(f, "//\n")
 	fmt.Fprintf(f, "//go:generate go run ./builder --metricsListGo %s\n", filepath.Base(filename))
 	fmt.Fprintf(f, "package telemetry\n\n")
+	fmt.Fprintln(f, `import "strings"`)
+	fmt.Fprintln(f)
 	fmt.Fprintln(f, "var builtinInstrumentNames = map[string]struct{}{")
 	for _, metric := range *metrics {
 		fmt.Fprintf(f, "\t\"%s\": {},\n", metric.displayName())
@@ -32,7 +34,7 @@ func writeMetricsListGo(filename string, metrics *metricsList) error {
 	fmt.Fprintln(f)
 	fmt.Fprintln(f, "// IsBuiltinInstrumentName reports whether name is reserved for a built-in telemetry instrument.")
 	fmt.Fprintln(f, "func IsBuiltinInstrumentName(name string) bool {")
-	fmt.Fprintln(f, "\t_, ok := builtinInstrumentNames[name]")
+	fmt.Fprintln(f, "\t_, ok := builtinInstrumentNames[strings.ToLower(name)]")
 	fmt.Fprintln(f, "\treturn ok")
 	fmt.Fprintln(f, "}")
 	fmt.Fprintln(f)
