@@ -1030,8 +1030,8 @@ schema = 3
     hash = 'sha256-hCZtcSqUSiabwHYzdoDzEg7UwOAjngWGOKk9sjcyz6o='
 
   [mod.'github.com/tidwall/gjson']
-    version = 'v1.21.3'
-    hash = 'sha256-zgyc54sPm1M+m9AE2s7l7imi2ySQ8cNO0Zv7REtUIMQ='
+    version = 'v1.22.0'
+    hash = 'sha256-KBKmzbmLKvNzrRyO/9F22ZNOs0GuwwRYQBMOszuCQ/A='
 
   [mod.'github.com/tidwall/match']
     version = 'v1.2.0'
