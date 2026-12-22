@@ -170,7 +170,11 @@ func (woc *cronWfOperationCtx) validateCronWorkflow(ctx context.Context) error {
 	}
 	wftmplGetter := informer.NewWorkflowTemplateFromInformerGetter(woc.wftmplInformer, woc.cronWf.Namespace)
 	cwftmplGetter := informer.NewClusterWorkflowTemplateFromInformerGetter(woc.cwftmplInformer)
-	err = validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, woc.cronWf, wfDefaults)
+	// The scheduler runs in the workflow controller, which has no actor
+	// runtime. A run it would refuse must not be started, as concurrencyPolicy
+	// Replace terminates the active runs for it.
+	opts := validate.Opts{ActorRuntime: validate.ActorRuntimeFromConfig(nil)}
+	err = validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, woc.cronWf, wfDefaults, opts)
 	if err != nil {
 		woc.reportCronWorkflowError(ctx, v1alpha1.ConditionTypeSpecError, fmt.Sprint(err))
 	} else {

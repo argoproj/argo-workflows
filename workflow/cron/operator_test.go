@@ -704,6 +704,54 @@ func TestTerminateOutstandingWorkflowsRetriesTransientErrors(t *testing.T) {
 // bookkeeping was lost (for example the status patch failed during an API server outage).
 // The CronWorkflow must still record it, or the same run keeps showing up as missed and is
 // submitted a second time once the first Workflow is gone. See #14719.
+// TestActorCronWorkflowKeepsActiveRun checks that a CronWorkflow the workflow
+// controller can't run, for its actor template, starts no run, and so doesn't
+// terminate the active one to replace it.
+func TestActorCronWorkflowKeepsActiveRun(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
+	require.NoError(t, err)
+	var cronWf v1alpha1.CronWorkflow
+	v1alpha1.MustUnmarshal(`
+metadata: {name: actor, namespace: argo}
+spec:
+  schedules: ["0 * * * *"]
+  concurrencyPolicy: Replace
+  workflowSpec:
+    entrypoint: main
+    templates:
+    - name: main
+      actor:
+        image: my/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        command: ["true"]
+status:
+  active: [{name: actor-1, namespace: argo, uid: uid-1}]
+`, &cronWf)
+	cs := fake.NewClientset(cronWf.DeepCopy())
+	woc := &cronWfOperationCtx{
+		wfClientset: cs,
+		wfClient:    cs.ArgoprojV1alpha1().Workflows("argo"),
+		cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows("argo"),
+		cronWf:      &cronWf,
+		log:         logging.RequireLoggerFromContext(ctx),
+		metrics:     testMetrics,
+		ctx:         ctx,
+	}
+
+	woc.run(ctx, time.Now())
+
+	actions, err := cs.ArgoprojV1alpha1().WorkflowActions("argo").List(ctx, v1.ListOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, actions.Items, "no Terminate is requested")
+	wfs, err := cs.ArgoprojV1alpha1().Workflows("argo").List(ctx, v1.ListOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, wfs.Items)
+	assert.Nil(t, woc.cronWf.Status.LastScheduledTime)
+	require.Len(t, woc.cronWf.Status.Conditions, 1)
+	assert.Equal(t, v1alpha1.ConditionTypeSpecError, woc.cronWf.Status.Conditions[0].Type)
+	assert.Contains(t, woc.cronWf.Status.Conditions[0].Message, "the workflow controller has no actor runtime")
+}
+
 func TestRunRecordsLastScheduledTimeWhenWorkflowAlreadyExists(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})

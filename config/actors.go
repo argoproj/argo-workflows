@@ -233,6 +233,12 @@ func (c *ActorsConfig) Validate() error {
 	return nil
 }
 
+// isPort reports whether s is a TCP port number, from 1 to 65535.
+func isPort(s string) bool {
+	n, err := strconv.ParseUint(s, 10, 16)
+	return err == nil && n > 0
+}
+
 func (c *SubstrateConfig) validate() error {
 	for _, f := range []struct{ key, value string }{
 		{"address", c.Address},
@@ -250,11 +256,15 @@ func (c *SubstrateConfig) validate() error {
 	if err != nil {
 		return fmt.Errorf("actors.substrate.address must be host:port: %w", err)
 	}
-	if n, err := strconv.ParseUint(port, 10, 16); host == "" || err != nil || n == 0 {
+	if host == "" || !isPort(port) {
 		return fmt.Errorf("actors.substrate.address must be host:port with a port from 1 to 65535, got %q", c.Address)
 	}
-	if u, err := url.Parse(c.Issuer.URL); err != nil || u.Scheme != "https" || u.Hostname() == "" {
+	u, err := url.Parse(c.Issuer.URL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return fmt.Errorf("actors.substrate.issuer.url must be an https URL, got %q", c.Issuer.URL)
+	}
+	if u.Port() != "" && !isPort(u.Port()) {
+		return fmt.Errorf("actors.substrate.issuer.url must have a port from 1 to 65535, got %q", c.Issuer.URL)
 	}
 	if err := CheckImageDigest(c.ExecutorImage); err != nil {
 		return fmt.Errorf("actors.substrate.executorImage: %w", err)

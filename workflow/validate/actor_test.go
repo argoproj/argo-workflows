@@ -630,14 +630,13 @@ func TestActorRuntimeChecks(t *testing.T) {
 		})
 	}
 
-	t.Run("CronWorkflow accepted without a runtime", func(t *testing.T) {
-		// The cron controller passes no runtime: each scheduled run fails
-		// in the workflow controller instead.
+	t.Run("CronWorkflow", func(t *testing.T) {
 		cronWf := &wfv1.CronWorkflow{
 			ObjectMeta: metav1.ObjectMeta{Name: "actor-cron", Namespace: "team-x"},
 			Spec:       wfv1.CronWorkflowSpec{Schedules: []string{"* * * * *"}, WorkflowSpec: actorWorkflow().Spec},
 		}
-		assert.NoError(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil))
+		require.ErrorContains(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil, Opts{ActorRuntime: unconfigured}), errNoActorRuntime)
+		assert.NoError(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil, Opts{}), "the Argo Server doesn't know the runtime")
 	})
 
 	t.Run("actor template not reachable from the entrypoint", func(t *testing.T) {

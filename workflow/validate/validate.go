@@ -471,7 +471,7 @@ func ClusterWorkflowTemplate(ctx context.Context, wftmplGetter templateresolutio
 }
 
 // CronWorkflow validates a CronWorkflow
-func CronWorkflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTemplateNamespacedGetter, cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter, cronWf *wfv1.CronWorkflow, wfDefaults *wfv1.Workflow) error {
+func CronWorkflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTemplateNamespacedGetter, cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter, cronWf *wfv1.CronWorkflow, wfDefaults *wfv1.Workflow, opts Opts) error {
 	// CronWorkflows have fewer max chars allowed in their name because when workflows are created from them, they
 	// are appended with the unix timestamp (`-1615836720`). This lower character allowance allows for that timestamp
 	// to still fit within the 63 character maximum.
@@ -508,7 +508,7 @@ func CronWorkflow(ctx context.Context, wftmplGetter templateresolution.WorkflowT
 
 	wf := common.ConvertCronWorkflowToWorkflow(cronWf)
 
-	err := Workflow(ctx, wftmplGetter, cwftmplGetter, wf, wfDefaults, Opts{})
+	err := Workflow(ctx, wftmplGetter, cwftmplGetter, wf, wfDefaults, opts)
 	if err != nil {
 		return errors.Errorf(errors.CodeBadRequest, "cannot validate Workflow: %s", err)
 	}

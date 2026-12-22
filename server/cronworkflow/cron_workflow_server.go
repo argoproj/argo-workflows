@@ -42,7 +42,7 @@ func (c *cronWorkflowServiceServer) LintCronWorkflow(ctx context.Context, req *c
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
-	err = validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, req.CronWorkflow, wfDefaults)
+	err = validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, req.CronWorkflow, wfDefaults, validate.Opts{})
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
@@ -72,7 +72,7 @@ func (c *cronWorkflowServiceServer) CreateCronWorkflow(ctx context.Context, req 
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
-	err = validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, req.CronWorkflow, wfDefaults)
+	err = validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, req.CronWorkflow, wfDefaults, validate.Opts{})
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
@@ -100,7 +100,7 @@ func (c *cronWorkflowServiceServer) UpdateCronWorkflow(ctx context.Context, req 
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
-	if validateErr := validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, req.CronWorkflow, wfDefaults); validateErr != nil {
+	if validateErr := validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, req.CronWorkflow, wfDefaults, validate.Opts{}); validateErr != nil {
 		return nil, sutils.ToStatusError(validateErr, codes.InvalidArgument)
 	}
 	crWf, err := auth.GetWfClient(ctx).ArgoprojV1alpha1().CronWorkflows(req.Namespace).Update(ctx, req.CronWorkflow, metav1.UpdateOptions{})
