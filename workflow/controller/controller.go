@@ -694,13 +694,15 @@ func (wfc *WorkflowController) initManagers(ctx context.Context) error {
 		wocCtx := logging.WithLogger(ctx, woc.log)
 		wocCtx = woc.markWorkflowFailed(wocCtx, fmt.Sprintf("Failed to re-establish synchronization lock at controller startup: %s", stale.Reason))
 		woc.persistUpdates(wocCtx)
-		if !woc.reapplyFailed && woc.wf.Status.Fulfilled() {
+		if !woc.reapplyFailed && woc.wf.Status.Fulfilled() && !reconciliationNeeded(woc.wf) {
 			failed[woc.wf.Namespace+"/"+woc.wf.Name] = true
 		}
 	}
 
 	// Workflows saved as failed above are completed, so nothing would ever remove
 	// them from the throttler: leave them out rather than count them as running.
+	// One that still needs artifact cleanup keeps its slot so the cleanup is not
+	// held back by admission, and is removed once the cleanup is done.
 	running := make([]wfv1.Workflow, 0, len(wfList.Items))
 	for _, wf := range wfList.Items {
 		if !failed[wf.Namespace+"/"+wf.Name] {

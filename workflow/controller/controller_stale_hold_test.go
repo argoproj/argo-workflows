@@ -19,6 +19,7 @@ import (
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	sqldbtest "github.com/argoproj/argo-workflows/v4/test/util/sqldb"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/sync"
 )
 
@@ -26,17 +27,19 @@ import (
 // initManagers. Once that is saved it is completed, so nothing ever removes it
 // from the throttler: it must not be counted as running, or it holds a
 // parallelism slot for good. If the save fails it is still running and must
-// keep its slot.
+// keep its slot, as must a failed workflow that still needs artifact cleanup.
 func TestInitManagersStaleHoldParallelism(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	dbCfg := sqldbtest.Postgres(ctx, t)
 
 	for name, tt := range map[string]struct {
 		saveFails     bool
+		artifactGC    bool
 		otherAdmitted bool
 	}{
-		"Saved":      {saveFails: false, otherAdmitted: true},
-		"SaveFailed": {saveFails: true, otherAdmitted: false},
+		"Saved":           {saveFails: false, otherAdmitted: true},
+		"SaveFailed":      {saveFails: true, otherAdmitted: false},
+		"SavedArtifactGC": {saveFails: false, artifactGC: true, otherAdmitted: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cancel, controller := newController(ctx, func(c *WorkflowController) {
@@ -79,6 +82,9 @@ status:
         - mutex: default/Database/my-mutex
           holder: default/stale-wf
 `)
+			if tt.artifactGC {
+				wf.Finalizers = []string{common.FinalizerArtifactGC}
+			}
 			_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows("default").Create(ctx, wf, metav1.CreateOptions{})
 			require.NoError(t, err)
 			if tt.saveFails {
