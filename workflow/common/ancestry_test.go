@@ -221,21 +221,19 @@ func TestGetTaskAncestryForValidation(t *testing.T) {
 
 // A task name that had {{...}} in it holds a validation placeholder, which has
 // underscores. It must stay in one piece when a depends expression is parsed.
-func TestParseDependsWithPlaceholderInTaskName(t *testing.T) {
+func TestGetTaskDependenciesWithPlaceholderInTaskName(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
 	name := "deploy-per-app-" + template.NewPlaceholder(7)
+	dctx := &testContext{testTasks: []*wfv1.DAGTask{{Name: name}, {Name: "other"}}}
 
-	refs, err := ParseDepends(name)
-	require.NoError(t, err)
-	require.Len(t, refs, 1)
-	assert.Equal(t, name, refs[0].Task)
-	assert.Empty(t, refs[0].Result)
+	deps, logic := GetTaskDependencies(ctx, &wfv1.DAGTask{Depends: name}, dctx)
+	assert.Equal(t, map[string]DependencyType{name: DependencyTypeTask}, deps)
+	assert.Equal(t, "("+name+".Succeeded || "+name+".Skipped || "+name+".Daemoned)", logic)
 
-	refs, err = ParseDepends("(" + name + ".Succeeded || other." + string(TaskResultFailed) + ")")
-	require.NoError(t, err)
-	require.Len(t, refs, 2)
-	assert.Equal(t, name, refs[0].Task)
-	assert.Equal(t, TaskResultSucceeded, refs[0].Result)
-	assert.Equal(t, "other", refs[1].Task)
+	depends := "(" + name + ".Succeeded || other.Failed)"
+	deps, logic = GetTaskDependencies(ctx, &wfv1.DAGTask{Depends: depends}, dctx)
+	assert.Equal(t, map[string]DependencyType{name: DependencyTypeTask, "other": DependencyTypeTask}, deps)
+	assert.Equal(t, depends, logic)
 }
 
 func TestGetTaskAncestryForGlobalArtifacts(t *testing.T) {

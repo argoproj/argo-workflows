@@ -6,8 +6,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apiv1 "k8s.io/api/core/v1"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
+	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
 
 // A DAG task name can be built from a parameter, so validate.Workflow only sees
@@ -75,16 +79,46 @@ spec:
           path: /tmp/wft
 `
 
-func dagRuntimeTaskNameRun(t *testing.T, region string) *wfOperationCtx {
+// dagRuntimeTaskNameRun validates the workflow as it would be on submit,
+// completes the "gen" pod so that the dynamic templateRef resolves to wft, then
+// reconciles a few more times.
+func dagRuntimeTaskNameRun(t *testing.T, region, wftManifest string) *wfOperationCtx {
 	t.Helper()
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(fmt.Sprintf(dagRuntimeTaskNameManifestFmt, region))
+	wft := wfv1.MustUnmarshalWorkflowTemplate(wftManifest)
+	cancel, controller := newController(ctx, wf, wft)
+	t.Cleanup(cancel)
 
-	return r4RunGen(t, fmt.Sprintf(dagRuntimeTaskNameManifestFmt, region),
-		wfv1.Outputs{Parameters: []wfv1.Parameter{{Name: "wft", Value: wfv1.AnyStringPtr("dag-runtime-task-name-wft")}}}, 5,
-		wfv1.MustUnmarshalWorkflowTemplate(dagRuntimeTaskNameWFT))
+	wftmplGetter := templateresolution.WrapWorkflowTemplateInterface(controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(wf.Namespace))
+	cwftmplGetter := templateresolution.WrapClusterWorkflowTemplateInterface(controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
+	require.NoError(t, validate.Workflow(ctx, wftmplGetter, cwftmplGetter, wf.DeepCopy(), nil, validate.Opts{}))
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	setPodPhases(ctx, woc, func(n *wfv1.NodeStatus) apiv1.PodPhase {
+		if n.TemplateName == "gen" {
+			return apiv1.PodSucceeded
+		}
+		return ""
+	}, withOutputs(ctx, wfv1.Outputs{Parameters: []wfv1.Parameter{{Name: "wft", Value: wfv1.AnyStringPtr(wft.Name)}}}))
+	for range 5 {
+		// the fake clientset leaves the phase of a new pod empty, which the
+		// controller treats as an error
+		setPodPhases(ctx, woc, func(n *wfv1.NodeStatus) apiv1.PodPhase {
+			if n.TemplateName == "echo" {
+				return apiv1.PodPending
+			}
+			return ""
+		})
+		woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+		woc.operate(ctx)
+	}
+	return woc
 }
 
 func TestDAGRejectsInvalidRuntimeTaskName(t *testing.T) {
-	woc := dagRuntimeTaskNameRun(t, "us_east_1")
+	woc := dagRuntimeTaskNameRun(t, "us_east_1", dagRuntimeTaskNameWFT)
 
 	assert.Equal(t, wfv1.WorkflowError, woc.wf.Status.Phase, "workflow must Error, not hang Running")
 
@@ -95,7 +129,7 @@ func TestDAGRejectsInvalidRuntimeTaskName(t *testing.T) {
 }
 
 func TestDAGRunsValidRuntimeTaskName(t *testing.T) {
-	woc := dagRuntimeTaskNameRun(t, "us-east-1")
+	woc := dagRuntimeTaskNameRun(t, "us-east-1", dagRuntimeTaskNameWFT)
 
 	run := woc.wf.Status.Nodes.FindByDisplayName("run")
 	require.NotNil(t, run, "the dynamic DAG node should exist")
@@ -132,9 +166,7 @@ spec:
 `
 
 func TestDAGRejectsDuplicateResolvedTaskName(t *testing.T) {
-	woc := r4RunGen(t, fmt.Sprintf(dagRuntimeTaskNameManifestFmt, "x"),
-		wfv1.Outputs{Parameters: []wfv1.Parameter{{Name: "wft", Value: wfv1.AnyStringPtr("dag-duplicate-task-name-wft")}}}, 5,
-		wfv1.MustUnmarshalWorkflowTemplate(dagDuplicateTaskNameWFT))
+	woc := dagRuntimeTaskNameRun(t, "x", dagDuplicateTaskNameWFT)
 
 	assert.Equal(t, wfv1.WorkflowError, woc.wf.Status.Phase, "workflow must Error, not leave a task silently unrun")
 
