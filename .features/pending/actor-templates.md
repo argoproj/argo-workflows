@@ -1,5 +1,5 @@
 Description: Add the API and validation of `actor` templates, for steps that run in long-lived actors (beta, not complete: they can't run yet)
-Authors: [Riccardo Capraro](https://github.com/ricCap)
+Authors: [Riccardo Capraro](https://github.com/ricCap), [Alan Clucas](https://github.com/Joibel)
 Component: General
 Issues: 17931
 
