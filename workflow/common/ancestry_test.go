@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/util/template"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -216,6 +217,24 @@ func TestGetTaskAncestryForValidation(t *testing.T) {
 		res := GetTaskAncestry(ctx, tt.args.ctx, tt.args.taskName)
 		assert.Equal(t, tt.want, res)
 	}
+}
+
+// A task name that had {{...}} in it holds a validation placeholder, which has
+// underscores. It must stay in one piece when a depends expression is parsed.
+func TestParseDependsWithPlaceholderInTaskName(t *testing.T) {
+	name := "deploy-per-app-" + template.NewPlaceholder(7)
+
+	ctx := logging.TestContext(t.Context())
+	dctx := &testContext{testTasks: []*wfv1.DAGTask{{Name: name}, {Name: "other"}}}
+
+	deps, logic := GetTaskDependencies(ctx, &wfv1.DAGTask{Depends: name}, dctx)
+	assert.Equal(t, map[string]DependencyType{name: DependencyTypeTask}, deps)
+	assert.Equal(t, "("+name+".Succeeded || "+name+".Skipped || "+name+".Daemoned)", logic)
+
+	depends := "(" + name + ".Succeeded || other." + string(TaskResultFailed) + ")"
+	deps, logic = GetTaskDependencies(ctx, &wfv1.DAGTask{Depends: depends}, dctx)
+	assert.Equal(t, map[string]DependencyType{name: DependencyTypeTask, "other": DependencyTypeTask}, deps)
+	assert.Equal(t, depends, logic)
 }
 
 func TestGetTaskAncestryForGlobalArtifacts(t *testing.T) {
