@@ -5,6 +5,16 @@ For the upgrading guide to a specific version of workflows change the documentat
 Breaking changes  typically (sometimes we don't realise they are breaking) have "!" in the commit message, as per
 the [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/#summary).
 
+## Upgrading to v4.0.18
+
+### `templateReferencing` Strict and Secure reject a Workflow's own `configMapKeyRef` parameters
+
+In v4.0.18 and later, with `templateReferencing: Strict` or `Secure`, a Workflow that sets `valueFrom.configMapKeyRef` on an entry of `arguments.parameters` goes to `Error`.
+Before, it ran.
+It runs only if the ConfigMap and key match the ones the WorkflowTemplate gives that parameter, or the workflow defaults if the WorkflowTemplate does not set it.
+To fix an affected Workflow, move the `configMapKeyRef` into the WorkflowTemplate, or pass a plain `value`.
+[Workflow Restrictions](workflow-restrictions.md) describes the rule.
+
 ## Upgrading to v4.0.17
 
 ### The `getHostByName` Sprig function is removed from expressions
