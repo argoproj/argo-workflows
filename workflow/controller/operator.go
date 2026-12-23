@@ -2621,13 +2621,26 @@ func (woc *wfOperationCtx) executeTemplate(ctx context.Context, nodeName string,
 		// for the expression to resolve
 		lastRetryExitCode, lastRetryDuration := "0", "0"
 		var lastRetryStatus, lastRetryMessage string
-		if lastChildNode != nil {
-			if lastChildNode.Outputs != nil && lastChildNode.Outputs.ExitCode != nil {
-				lastRetryExitCode = *lastChildNode.Outputs.ExitCode
+		// lastRetry is the attempt before the one that runs now. An attempt that
+		// is re-entered, such as a pod not created yet or a Steps or DAG template
+		// still running, is the last child itself.
+		lastRetryNode := lastChildNode
+		if node != nil && lastChildNode != nil && node.ID == lastChildNode.ID {
+			lastRetryNode = nil
+			if len(childNodeIDs) > 1 {
+				lastRetryNode, err = woc.wf.Status.Nodes.Get(childNodeIDs[len(childNodeIDs)-2])
+				if err != nil {
+					return node, err
+				}
 			}
-			lastRetryStatus = string(lastChildNode.Phase)
-			lastRetryDuration = fmt.Sprint(lastChildNode.GetDuration().Seconds())
-			lastRetryMessage = lastChildNode.Message
+		}
+		if lastRetryNode != nil {
+			if lastRetryNode.Outputs != nil && lastRetryNode.Outputs.ExitCode != nil {
+				lastRetryExitCode = *lastRetryNode.Outputs.ExitCode
+			}
+			lastRetryStatus = string(lastRetryNode.Phase)
+			lastRetryDuration = fmt.Sprint(lastRetryNode.GetDuration().Seconds())
+			lastRetryMessage = lastRetryNode.Message
 		}
 		localParams[varkeys.RetriesLastExitCode.Template()] = lastRetryExitCode
 		localParams[varkeys.RetriesLastDuration.Template()] = lastRetryDuration

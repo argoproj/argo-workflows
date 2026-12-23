@@ -15,6 +15,18 @@ It runs only if the ConfigMap and key match the ones the WorkflowTemplate gives 
 To fix an affected Workflow, move the `configMapKeyRef` into the WorkflowTemplate, or pass a plain `value`.
 [Workflow Restrictions](workflow-restrictions.md) describes the rule.
 
+### Idle in-memory locks no longer report `locks_held` and `locks_pending`
+
+The controller now forgets a mutex or semaphore within about a minute of nothing holding it or waiting for it, and sets it up again when a workflow next uses it ([#17629](https://github.com/argoproj/argo-workflows/pull/17629)).
+While an in-memory (`configmap`) lock is idle, its `locks_held` and `locks_pending` series are absent.
+Previously they read `0`.
+If an alert or dashboard expects these series to read `0` for an idle lock, treat a missing series as `0`.
+Database locks are reported as before.
+
+A semaphore that the controller has forgotten also loses its last known limit.
+If its limit has been removed from its ConfigMap or database, the next workflow that uses it as a workflow-level lock fails, and the next node that uses it as a template-level lock ends `Error`.
+Previously the controller kept using the last known limit until it restarted.
+
 ## Upgrading to v4.1.8
 
 ### The `getHostByName` Sprig function is removed from expressions
