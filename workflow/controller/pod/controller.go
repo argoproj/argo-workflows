@@ -298,26 +298,9 @@ func newWorkflowPodWatch(clientSet kubernetes.Interface, instanceID, namespace *
 
 	listFunc := func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 		options.LabelSelector = labelSelector.String()
-		var allPods []apiv1.Pod
-		continueTok := ""
-		options.Limit = podPaginationLimit
-		for {
-			options.Continue = continueTok
-			if options.Continue != "" {
-				options.ResourceVersion = ""
-				options.ResourceVersionMatch = ""
-			}
-			podList, err := c.List(ctx, options)
-			if err != nil {
-				return nil, err
-			}
-			allPods = append(allPods, podList.Items...)
-			if podList.Continue == "" {
-				break
-			}
-			continueTok = podList.Continue
-		}
-		return &apiv1.PodList{Items: allPods}, nil
+		return informerutil.ListPages(ctx, options, podPaginationLimit, func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+			return c.List(ctx, options)
+		})
 	}
 	watchFunc := func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 		options.Watch = true
