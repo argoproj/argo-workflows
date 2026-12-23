@@ -214,7 +214,7 @@ func (c *Controller) Health(namespace, hash string) (dispatch.Health, bool) {
 func (c *Controller) Run(ctx context.Context, workers int) {
 	defer c.Queue.ShutDown()
 	ctx, logger := logging.RequireLoggerFromContext(ctx).WithField("component", "pool_controller").InContext(ctx)
-	if !cache.WaitForCacheSync(ctx.Done(), c.TaskSets.HasSynced, c.Pods.HasSynced, c.Deployments.HasSynced) {
+	if !cache.WaitFor(ctx, "pool controller caches", c.TaskSets.HasSyncedChecker(), c.Pods.HasSyncedChecker(), c.Deployments.HasSyncedChecker()) {
 		return
 	}
 	logger.Info(ctx, "Pool controller started")

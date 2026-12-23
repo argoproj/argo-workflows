@@ -492,7 +492,7 @@ func TestCachesToSyncWaitsForPooledInformers(t *testing.T) {
 	defer cancel()
 	allSynced := func() bool {
 		for _, synced := range wfc.cachesToSync() {
-			if !synced() {
+			if !cache.IsDone(synced) {
 				return false
 			}
 		}

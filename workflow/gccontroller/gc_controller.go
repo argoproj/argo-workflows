@@ -21,6 +21,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	wfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	commonutil "github.com/argoproj/argo-workflows/v4/util"
+	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
@@ -128,8 +129,7 @@ func (c *Controller) Run(ctx context.Context, workflowGCWorkers int) error {
 	defer ticker.Stop()
 
 	c.log.WithField("workers", workflowGCWorkers).Info(ctx, "Starting workflow garbage collector controller")
-	go c.wfInformer.RunWithContext(ctx)
-	if ok := cache.WaitForCacheSync(ctx.Done(), c.wfInformer.HasSynced); !ok {
+	if !informerutil.RunAndSync(ctx, c.wfInformer, "workflow garbage collector cache") {
 		return fmt.Errorf("failed to wait for caches to sync")
 	}
 

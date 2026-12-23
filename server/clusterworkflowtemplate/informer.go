@@ -6,10 +6,10 @@ import (
 
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/cache"
 
 	wfextvv1alpha1 "github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/server/types"
+	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/informer"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
@@ -46,10 +46,8 @@ func NewInformer(restConfig *rest.Config) (Informer, error) {
 
 // Run starts the informer in a separate go-routine, which stops when ctx is done, and blocks until cache sync.
 func (cwti *informerImpl) Run(ctx context.Context) {
-	go cwti.informer.Informer().RunWithContext(ctx)
-
 	// Returns early, with the cache unsynced, if ctx is done first.
-	cache.WaitForCacheSync(ctx.Done(), cwti.informer.Informer().HasSynced)
+	informerutil.RunAndSync(ctx, cwti.informer.Informer(), "cluster workflow template cache")
 }
 
 // if namespace contains empty string Lister will use the namespace provided during initialization

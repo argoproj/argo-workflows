@@ -205,7 +205,9 @@ func (w *Watches) Run(ctx context.Context) {
 // Candidates implements CandidateSource. It waits for the caches to sync
 // first, so an empty cache isn't mistaken for every TaskSet being claimed.
 func (w *Watches) Candidates(ctx context.Context) ([]Candidate, error) {
-	if !cache.WaitForCacheSync(ctx.Done(), w.taskSets.HasSynced, w.results.HasSynced) {
+	// WaitFor logs every wait it's given a description for, and this one runs
+	// before every claim, so it gets none.
+	if !cache.WaitFor(ctx, "", w.taskSets.HasSyncedChecker(), w.results.HasSyncedChecker()) {
 		return nil, ctx.Err()
 	}
 	next := func() <-chan struct{} {
