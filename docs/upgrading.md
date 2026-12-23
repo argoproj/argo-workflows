@@ -5,13 +5,7 @@ For the upgrading guide to a specific version of workflows change the documentat
 Breaking changes  typically (sometimes we don't realise they are breaking) have "!" in the commit message, as per
 the [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/#summary).
 
-## Upgrading to v4.1.8
-
-### The `getHostByName` Sprig function is removed from expressions
-
-In v4.1.8 and later, `sprig.getHostByName` is no longer available in expressions, as `sprig.env` and `sprig.expandenv` already were.
-It looked up a host name from whichever process evaluates the expression.
-An expression that calls it no longer evaluates.
+## Upgrading to v4.1.9
 
 ### Idle in-memory locks no longer report `locks_held` and `locks_pending`
 
@@ -24,6 +18,14 @@ Database locks are reported as before.
 A semaphore that the controller has forgotten also loses its last known limit.
 If its limit has been removed from its ConfigMap or database, the next workflow that uses it as a workflow-level lock fails, and the next node that uses it as a template-level lock ends `Error`.
 Previously the controller kept using the last known limit until it restarted.
+
+## Upgrading to v4.1.8
+
+### The `getHostByName` Sprig function is removed from expressions
+
+In v4.1.8 and later, `sprig.getHostByName` is no longer available in expressions, as `sprig.env` and `sprig.expandenv` already were.
+It looked up a host name from whichever process evaluates the expression.
+An expression that calls it no longer evaluates.
 
 ## Upgrading to v4.1.2
 
