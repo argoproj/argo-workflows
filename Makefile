@@ -76,17 +76,18 @@ GOTEST_FLAGS          ?=
 # when set, the unit `test` target writes a coverage profile to this path (CI uploads it to codecov)
 COVERAGE_PROFILE      ?=
 COVERAGE_DIR          := dist/coverage
-# when true, dist/argo and dist/argoexec are built with -cover, so they write
-# coverage counters to $GOCOVERDIR on exit, and the e2e targets point the CLI's
-# at E2E_COVERAGE_DIR (e2e coverage; see docs/running-locally.md). The controller
-# and server don't handle SIGTERM, so they would never write their counters.
+# when true, dist/argo (the CLI and argo-server), dist/workflow-controller and
+# dist/argoexec are built with -cover, so they write coverage counters to
+# $GOCOVERDIR on exit, and the e2e targets point the CLI's at E2E_COVERAGE_DIR
+# (e2e coverage; see docs/running-locally.md). The controller and argo-server
+# exit, and so write theirs, when they are stopped.
 COVER                 ?= false
 GOBUILD_COVER         := $(if $(filter true,$(COVER)),-cover)
 E2E_COVERAGE_DIR      := dist/e2e-coverage
 # the e2e fixtures give each CLI call its own subdirectory of this
 E2E_CLI_COVER_ENV     := $(if $(filter true,$(COVER)),E2E_CLI_GOCOVERDIR=$(CURDIR)/$(E2E_COVERAGE_DIR)/cli)
-# make can't see a change of COVER, so dist/argo and dist/argoexec each record
-# the COVER they were built with in <binary>.cover, and one built with a
+# make can't see a change of COVER, so each of those binaries records the COVER
+# it was built with in <binary>.cover, and one built with a
 # different COVER is rebuilt; no record means an older build, without -cover.
 # Otherwise an instrumented binary survives COVER=false and prints "GOCOVERDIR
 # not set" into output the e2e tests parse, and an uninstrumented one survives
@@ -417,13 +418,14 @@ clis: dist/argo-linux-amd64.gz dist/argo-linux-arm64.gz dist/argo-linux-ppc64le.
 .PHONY: controller
 controller: dist/workflow-controller ## Build the workflow controller
 
-dist/workflow-controller: $(CONTROLLER_PKG_FILES) vendor/modules.txt
+dist/workflow-controller: $(CONTROLLER_PKG_FILES) vendor/modules.txt $(call cover_changed,dist/workflow-controller)
 ifeq ($(shell uname -s),Darwin)
 	# if local, then build fast: use CGO and dynamic-linking
-	go build -gcflags '${GCFLAGS}' -v -ldflags '${LDFLAGS}' -o $@ ./cmd/workflow-controller
+	go build $(GOBUILD_COVER) -gcflags '${GCFLAGS}' -v -ldflags '${LDFLAGS}' -o $@ ./cmd/workflow-controller
 else
-	CGO_ENABLED=0 go build -gcflags '${GCFLAGS}' -v -ldflags '${LDFLAGS} -extldflags -static' -o $@ ./cmd/workflow-controller
+	CGO_ENABLED=0 go build $(GOBUILD_COVER) -gcflags '${GCFLAGS}' -v -ldflags '${LDFLAGS} -extldflags -static' -o $@ ./cmd/workflow-controller
 endif
+	echo $(COVER) > $@.cover
 
 workflow-controller-image:
 

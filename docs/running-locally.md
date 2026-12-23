@@ -198,7 +198,7 @@ If tests run slowly or time out, factory reset your Kubernetes cluster.
 
 #### Measuring E2E Coverage
 
-CI measures the coverage that the E2E tests give `argoexec` and the `argo` CLI on every push to `main`.
+CI measures the coverage that the E2E tests give `argoexec`, the workflow controller, the Argo Server and the `argo` CLI on every push to `main`.
 To measure it locally, start a fresh cluster with coverage enabled, which needs Kubernetes 1.36 or later:
 
 ```bash
@@ -206,17 +206,19 @@ make k3d-down
 make start PROFILE=minimal COVER=true
 ```
 
-`COVER=true` builds `argoexec` and `dist/argo` with `-cover`, mounts `dist/e2e-coverage` into the k3d cluster, and applies an admission policy that gives every container in the `argo` namespace a `GOCOVERDIR` there.
-Run the tests with `COVER=true` too, so that every CLI call writes its coverage to `dist/e2e-coverage/cli`, then merge everything into `e2e-coverage.out`:
+`COVER=true` builds `argoexec`, the workflow controller and `dist/argo` (the CLI and the Argo Server) with `-cover`, mounts `dist/e2e-coverage` into the k3d cluster, and applies an admission policy that gives every container in the `argo` namespace a `GOCOVERDIR` there.
+Run the tests with `COVER=true` too, so that every CLI call writes its coverage to `dist/e2e-coverage/cli`.
+The controller and the Argo Server write their coverage when they exit, so stop them before you merge everything into `e2e-coverage.out`:
 
 ```bash
 make test-executor COVER=true
+kubectl -n argo scale deploy workflow-controller argo-server --replicas=0
+kubectl -n argo wait --for=delete pod -l 'app in (workflow-controller,argo-server)' --timeout=90s
 make e2e-coverage.out
 go tool cover -func=e2e-coverage.out
 ```
 
 A process writes its coverage when it exits, so a container that gets `SIGKILL` writes none.
-The controller and the Argo Server don't handle `SIGTERM`, so they never write coverage.
 
 ### Running UI E2E tests locally
 

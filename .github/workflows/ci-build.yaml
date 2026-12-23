@@ -451,25 +451,6 @@ jobs:
           path: test/reports/json/${{matrix.test}}.json
           if-no-files-found: warn
           retention-days: 10
-      # e2e coverage is informational for now: a problem collecting it shouldn't
-      # fail the job. A failed run's coverage is still real coverage.
-      - name: Merge e2e coverage
-        if: ${{ !cancelled() && env.E2E_COVERAGE == 'true' }}
-        continue-on-error: true
-        run: make e2e-coverage.out
-      - name: Upload e2e coverage
-        if: ${{ !cancelled() && env.E2E_COVERAGE == 'true' && github.repository == 'argoproj/argo-workflows' }}
-        continue-on-error: true
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          files: e2e-coverage.out
-          disable_search: true
-          flags: e2e
-          name: ${{matrix.test}}-${{matrix.profile}}${{ matrix.initless && '-initless' || '' }}
-          fail_ci_if_error: false
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
       # failure debugging below
       - name: Failure debug - logs
         if: ${{ failure() }}
@@ -495,6 +476,37 @@ jobs:
           set -eux
           kubectl get pods -l workflows.argoproj.io/workflow
           kubectl describe pods -l workflows.argoproj.io/workflow
+
+      # e2e coverage, after the failure debugging, which reads the controller's and
+      # argo-server's logs. It is informational for now: a problem collecting it
+      # shouldn't fail the job. A failed run's coverage is still real coverage.
+      - name: Stop the controller and argo-server
+        # they write their coverage when they exit
+        if: ${{ !cancelled() && env.E2E_COVERAGE == 'true' }}
+        continue-on-error: true
+        run: |
+          # argo-server is only deployed with the API
+          for d in workflow-controller argo-server; do
+            if kubectl -n argo get deploy "$d" >/dev/null 2>&1; then kubectl -n argo scale deploy "$d" --replicas=0; fi
+          done
+          # the pods have this label; the deployments don't
+          kubectl -n argo wait --for=delete pod -l 'app in (workflow-controller,argo-server)' --timeout=90s
+      - name: Merge e2e coverage
+        if: ${{ !cancelled() && env.E2E_COVERAGE == 'true' }}
+        continue-on-error: true
+        run: make e2e-coverage.out
+      - name: Upload e2e coverage
+        if: ${{ !cancelled() && env.E2E_COVERAGE == 'true' && github.repository == 'argoproj/argo-workflows' }}
+        continue-on-error: true
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: e2e-coverage.out
+          disable_search: true
+          flags: e2e
+          name: ${{matrix.test}}-${{matrix.profile}}${{ matrix.initless && '-initless' || '' }}
+          fail_ci_if_error: false
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
         # workaround for status checks -- check this one job instead of each individual E2E job in the matrix
         # this allows us to skip the entire matrix when it doesn't need to run while still having accurate status checks
