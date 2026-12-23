@@ -226,3 +226,45 @@ func writeClientKeyPair(t *testing.T) (string, string) {
 	require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600))
 	return certPath, keyPath
 }
+
+func TestNewHTTPClient(t *testing.T) {
+	clientCert, clientKey := writeClientKeyPair(t)
+
+	t.Run("configures TLS, proxy, and CheckRedirect", func(t *testing.T) {
+		proxyFunc := func(*http.Request) (*url.URL, error) { return nil, nil }
+		checkRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		c, err := NewHTTPClient(FacadeConfig{
+			InsecureSkipVerify: true,
+			ClientCert:         clientCert,
+			ClientKey:          clientKey,
+			CACert:             clientCert,
+			Proxy:              proxyFunc,
+		}, checkRedirect)
+		require.NoError(t, err)
+		require.NotNil(t, c.CheckRedirect)
+
+		transport, ok := c.Transport.(*http.Transport)
+		require.True(t, ok)
+		assert.True(t, transport.DisableKeepAlives)
+		assert.True(t, transport.TLSClientConfig.InsecureSkipVerify)
+		assert.Len(t, transport.TLSClientConfig.Certificates, 1)
+		assert.NotNil(t, transport.TLSClientConfig.RootCAs)
+		assert.Equal(t, reflect.ValueOf(proxyFunc).Pointer(), reflect.ValueOf(transport.Proxy).Pointer())
+	})
+
+	t.Run("rejects incomplete client certificate pair", func(t *testing.T) {
+		_, err := NewHTTPClient(FacadeConfig{ClientCert: clientCert}, nil)
+		require.ErrorContains(t, err, "requires both clientCert and clientKey")
+	})
+
+	t.Run("copies custom HTTPClient when CheckRedirect is set", func(t *testing.T) {
+		customClient := &http.Client{}
+		c, err := NewHTTPClient(FacadeConfig{HTTPClient: customClient}, func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		})
+		require.NoError(t, err)
+		assert.NotSame(t, customClient, c)
+		assert.Nil(t, customClient.CheckRedirect)
+		assert.NotNil(t, c.CheckRedirect)
+	})
+}
