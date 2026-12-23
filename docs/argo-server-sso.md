@@ -217,7 +217,7 @@ argo auth login --argo-server argo.example.com:443
 The CLI opens your browser at the Argo Server's SSO login page and listens on a random port on `127.0.0.1` for the result.
 After you sign in, the Argo Server signs your browser into the UI and shows a confirmation page before sending the token to that port.
 The Argo Server encrypts the token to an ephemeral key that only the waiting `argo auth login` holds, so the token never appears in plaintext in your browser history.
-The Argo Server only delivers tokens to a plain `http://` loopback IP address with an explicit port.
+The Argo Server only delivers tokens to a plain `http://` loopback IP address with an explicit port and the path `/callback`, which is where `argo auth login` listens.
 It stores the pending login request in a 3-minute browser cookie rather than in server memory, so this works across multiple Argo Server replicas.
 The state cookie expires 3 minutes after `/oauth2/redirect` and is read at `/oauth2/callback` before the confirmation page is shown, while the CLI waits up to 3 minutes for the entire login (including clicking confirm).
 You don't need to register another redirect URL with your identity provider: the login still uses `/oauth2/callback`.

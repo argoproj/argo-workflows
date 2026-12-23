@@ -173,7 +173,7 @@ func browserLogin(ctx context.Context, server string, launch bool, timeout time.
 	if err != nil {
 		return nil, fmt.Errorf("failed to listen on a loopback port (try --paste): %w", err)
 	}
-	params, err := session.Params(fmt.Sprintf("http://%s/callback", listener.Addr()))
+	params, err := session.Params(fmt.Sprintf("http://%s%s", listener.Addr(), clilogin.CallbackPath))
 	if err != nil {
 		_ = listener.Close()
 		return nil, err
@@ -187,7 +187,7 @@ func browserLogin(ctx context.Context, server string, launch bool, timeout time.
 
 	results := make(chan *clilogin.Payload, 1)
 	mux := http.NewServeMux()
-	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(clilogin.CallbackPath, func(w http.ResponseWriter, r *http.Request) {
 		payload, err := session.Open(r.URL.Query())
 		if err != nil {
 			// Keep waiting: this may be a stray request rather than our login.

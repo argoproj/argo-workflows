@@ -58,6 +58,10 @@ const (
 	responseParamToken = "token"
 )
 
+// CallbackPath is the only path the CLI's loopback listener serves, so it is
+// the only path the Argo Server accepts in ParamRedirect.
+const CallbackPath = "/callback"
+
 const (
 	keyAlgorithm      = jose.ECDH_ES_A256KW
 	contentEncryption = jose.A256GCM
@@ -140,9 +144,13 @@ func isControlRune(r rune) bool {
 	return r < 0x20 || r == 0x7f
 }
 
-// validateRedirectURL accepts only plain-HTTP loopback IP addresses with an
-// explicit port, as described in RFC 8252 section 7.3. Host names, including
-// "localhost", are rejected because they can resolve elsewhere.
+// validateRedirectURL accepts only http://<loopback IP>:<port>/callback: a
+// plain-HTTP loopback IP address with an explicit port, as described in RFC
+// 8252 section 7.3, and the one path the CLI listens on. Host names, including
+// "localhost", are rejected because they can resolve elsewhere. Any other path
+// or a query is rejected because a crafted login link could otherwise aim the
+// token at a local service that forwards requests by path, such as
+// `kubectl proxy`.
 func validateRedirectURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -158,6 +166,9 @@ func validateRedirectURL(raw string) error {
 	port, err := strconv.Atoi(u.Port())
 	if err != nil || port < 1 || port > 65535 {
 		return fmt.Errorf("%s must have a port", ParamRedirect)
+	}
+	if u.Path != CallbackPath || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery {
+		return fmt.Errorf("%s must have the path %s and no query", ParamRedirect, CallbackPath)
 	}
 	return nil
 }

@@ -146,12 +146,20 @@ func TestParseRequestRejects(t *testing.T) {
 		param, value, want string
 	}{
 		"missing redirect":      {ParamRedirect, "", "required"},
-		"https redirect":        {ParamRedirect, "https://127.0.0.1:8085/", "plain http"},
-		"remote host":           {ParamRedirect, "http://evil.example.com:8085/", "loopback"},
-		"localhost name":        {ParamRedirect, "http://localhost:8085/", "loopback"},
-		"no port":               {ParamRedirect, "http://127.0.0.1/", "port"},
-		"user info":             {ParamRedirect, "http://evil@127.0.0.1:8085/", "plain http"},
-		"fragment":              {ParamRedirect, "http://127.0.0.1:8085/#x", "plain http"},
+		"https redirect":        {ParamRedirect, "https://127.0.0.1:8085/callback", "plain http"},
+		"remote host":           {ParamRedirect, "http://evil.example.com:8085/callback", "loopback"},
+		"localhost name":        {ParamRedirect, "http://localhost:8085/callback", "loopback"},
+		"no port":               {ParamRedirect, "http://127.0.0.1/callback", "port"},
+		"user info":             {ParamRedirect, "http://evil@127.0.0.1:8085/callback", "plain http"},
+		"fragment":              {ParamRedirect, "http://127.0.0.1:8085/callback#x", "plain http"},
+		"no path":               {ParamRedirect, "http://127.0.0.1:8085", "path"},
+		"root path":             {ParamRedirect, "http://127.0.0.1:8085/", "path"},
+		"other path":            {ParamRedirect, "http://127.0.0.1:8085/other", "path"},
+		"path below callback":   {ParamRedirect, "http://127.0.0.1:8085/callback/x", "path"},
+		"encoded path":          {ParamRedirect, "http://127.0.0.1:8085/%63allback", "path"},
+		"kubectl proxy path":    {ParamRedirect, "http://127.0.0.1:8001/api/v1/namespaces/default/services/evil/proxy/callback", "path"},
+		"query":                 {ParamRedirect, "http://127.0.0.1:8085/callback?x=1", "path"},
+		"empty query":           {ParamRedirect, "http://127.0.0.1:8085/callback?", "path"},
 		"short state":           {ParamState, "abc", "shorter"},
 		"long state":            {ParamState, strings.Repeat("a", maxParamLength+1), "longer"},
 		"control char in state": {ParamState, strings.Repeat("\x01", minStateLength), "invalid characters"},
@@ -185,10 +193,11 @@ func TestCookieEncodingAndWorstCaseSize(t *testing.T) {
 	req, err := ParseRequest(params)
 	require.NoError(t, err)
 
-	// Craft worst-case parameter lengths for all three fields (including an HTML-heavy
-	// redirect and a space-padded JWK key) to verify EncodeCookie fits under 4096 bytes.
+	// Craft the worst case for all three fields to verify EncodeCookie fits under
+	// 4096 bytes: the longest state and a space-padded JWK key. The redirect has a
+	// fixed path and no query, so its worst case is the longest loopback address.
 	req.State = strings.Repeat("a", maxParamLength)
-	req.RedirectURL = "http://127.0.0.1:8085/?" + strings.Repeat("&", maxParamLength-len("http://127.0.0.1:8085/?"))
+	req.RedirectURL = "http://[0000:0000:0000:0000:0000:ffff:127.255.255.255]:65535" + CallbackPath
 	req.Key += strings.Repeat(" ", maxParamLength-len(req.Key))
 	require.NoError(t, req.Validate())
 	cookieVal, err := req.EncodeCookie()
