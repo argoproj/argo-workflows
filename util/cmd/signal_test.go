@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -78,6 +80,66 @@ func TestShutdownContext(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hookedContext counts the AfterFuncs registered on it. Setting err without closing done
+// is the moment in a cancel when the context is done but its AfterFuncs have not run.
+type hookedContext struct {
+	context.Context //nolint:containedctx // it is a context
+	done            chan struct{}
+	err             error
+	hooks           int
+}
+
+func (c *hookedContext) Done() <-chan struct{} { return c.done }
+func (c *hookedContext) Err() error            { return c.err }
+
+// AfterFunc is what the context package calls to register on a custom context.
+func (c *hookedContext) AfterFunc(func()) func() bool {
+	c.hooks++
+	return sync.OnceValue(func() bool {
+		c.hooks--
+		return true
+	})
+}
+
+func TestStartupContext(t *testing.T) {
+	t.Run("SignalBeforeStartedAbortsStartup", func(t *testing.T) {
+		ctx, signal := context.WithCancel(t.Context())
+		startupCtx, started, stop := StartupContext(ctx)
+		defer stop()
+		signal()
+		assert.False(t, started())
+		<-startupCtx.Done()
+	})
+	t.Run("SignalAfterStartedLeavesRunning", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, signal := context.WithCancel(t.Context())
+			startupCtx, started, stop := StartupContext(ctx)
+			defer stop()
+			require.True(t, started())
+			signal()
+			synctest.Wait() // for anything still hooked to ctx to run
+			require.NoError(t, startupCtx.Err(), "the context outlives ctx once started")
+			stop()
+			require.ErrorIs(t, startupCtx.Err(), context.Canceled)
+		})
+	})
+	t.Run("SignalNotYetPropagatedAbortsStartup", func(t *testing.T) {
+		ctx := &hookedContext{Context: t.Context(), done: make(chan struct{})}
+		startupCtx, started, stop := StartupContext(ctx)
+		defer stop()
+		ctx.err = context.Canceled
+		assert.False(t, started())
+		assert.ErrorIs(t, startupCtx.Err(), context.Canceled)
+	})
+	t.Run("StopReleasesCtx", func(t *testing.T) {
+		ctx := &hookedContext{Context: t.Context(), done: make(chan struct{})}
+		_, _, stop := StartupContext(ctx)
+		require.Equal(t, 1, ctx.hooks)
+		stop()
+		assert.Zero(t, ctx.hooks)
+	})
 }
 
 func TestShutdownContextSecondSignalKills(t *testing.T) {

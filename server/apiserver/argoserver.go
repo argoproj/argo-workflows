@@ -68,6 +68,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/server/workflowarchive"
 	"github.com/argoproj/argo-workflows/v4/server/workflowtemplate"
 	"github.com/argoproj/argo-workflows/v4/ui"
+	cmdutil "github.com/argoproj/argo-workflows/v4/util/cmd"
 	envutil "github.com/argoproj/argo-workflows/v4/util/env"
 	grpcutil "github.com/argoproj/argo-workflows/v4/util/grpc"
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
@@ -99,7 +100,6 @@ type argoServer struct {
 	gatekeeper               auth.Gatekeeper
 	oAuth2Service            sso.Interface
 	configController         config.Controller
-	stopCh                   chan struct{}
 	eventQueueSize           int
 	eventWorkerCount         int
 	eventAsyncDispatch       bool
@@ -253,7 +253,6 @@ func NewArgoServer(ctx context.Context, opts ArgoServerOpts) (Server, error) {
 		gatekeeper:               gatekeeper,
 		oAuth2Service:            ssoIf,
 		configController:         configController,
-		stopCh:                   make(chan struct{}),
 		eventQueueSize:           opts.EventOperationQueueSize,
 		eventWorkerCount:         opts.EventWorkerCount,
 		eventAsyncDispatch:       opts.EventAsyncDispatch,
@@ -374,14 +373,16 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 	}
 	workflowServer := workflow.NewServer(ctx, instanceIDService, offloadRepo, wfArchive, as.clients.Workflow, wfStore, wfStore, wftmplStore, cwftmplInformer, wfDefaults, &resourceCacheNamespace, artifactRepositories)
 	grpcServer := as.newGRPCServer(ctx, instanceIDService, workflowServer, wftmplStore, cwftmplInformer, wfArchiveServer, syncServer, eventServer, config.Links, config.Columns, config.NavColor, wfDefaults, config.WorkflowDefaults)
+	// The caches, the event controller and the grpc-gateway's connection to the gRPC
+	// server run on serveCtx, which outlives ctx until shutdown has drained the requests
+	// that use them. The RBAC resourceCache, started in NewArgoServer, still runs on ctx.
+	serveCtx, started, stopServing := cmdutil.StartupContext(ctx)
+	defer stopServing()
 	// The grpc-gateway reaches the gRPC server over an in-process listener, not back through
 	// the server's own port, so it can still make calls while shutdown drains in-flight
-	// HTTP API requests after that port has stopped accepting connections. It closes its
-	// connection when gatewayCtx is done, so gatewayCtx outlives ctx until then.
+	// HTTP API requests after that port has stopped accepting connections.
 	gatewayListener := bufconn.Listen(gatewayListenerBufferSize)
-	gatewayCtx, cancelGateway := context.WithCancel(context.WithoutCancel(ctx))
-	defer cancelGateway()
-	httpServer := as.newHTTPServer(gatewayCtx, gatewayListener, artifactServer)
+	httpServer := as.newHTTPServer(serveCtx, gatewayListener, artifactServer)
 
 	// Start listener
 	var conn net.Listener
@@ -420,19 +421,20 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 		Protocols: protocols,
 	}
 
-	wftmplStore.Run(ctx, as.stopCh)
+	wftmplStore.Run(serveCtx)
 	if cwftmplInformer != nil {
-		cwftmplInformer.Run(ctx, as.stopCh)
+		cwftmplInformer.Run(serveCtx)
 	}
-	if ctx.Err() != nil {
+	if !started() {
 		// a shutdown signal arrived while the caches were syncing
 		log.Info(ctx, "Shutting down Argo Server before it started")
 		_ = conn.Close()
-		close(as.stopCh)
 		return
 	}
-	go eventServer.Run(ctx, as.stopCh)
-	go workflowServer.Run(as.stopCh)
+	// Not ctx: stopping the event controller closes its queue, and an event received after
+	// that panics, so it must run until shutdown has drained the requests.
+	go eventServer.Run(serveCtx)
+	go workflowServer.Run(serveCtx)
 	go func() { as.checkServeErr(ctx, "grpcGateway", grpcServer.Serve(gatewayListener)) }()
 	go func() { as.checkServeErr(ctx, "httpServer", muxServer.Serve(conn)) }()
 	url := "http://localhost" + address
@@ -447,11 +449,20 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 
 	<-ctx.Done()
 	log.Info(ctx, "Shutting down Argo Server")
-	shutdownHTTPServer(ctx, muxServer, shutdownTimeout)
+	shutdown(ctx, muxServer, grpcServer, stopServing)
+}
+
+// shutdown drains in-flight requests, then calls stopServing to stop what they depend
+// on, such as the caches and the event controller.
+func shutdown(ctx context.Context, httpServer *http.Server, grpcServer *grpc.Server, stopServing context.CancelFunc) {
+	shutdownHTTPServer(ctx, httpServer, shutdownTimeout)
 	// Only the gateway's calls are left on the gRPC server: the HTTP API requests they
 	// serve have finished or been closed, so this is quick.
 	stopGRPCServer(ctx, grpcServer, grpcStopTimeout)
-	close(as.stopCh)
+	// Stopping the event controller closes its queue, and an event received after that
+	// panics, so this waits for the gRPC calls. Calls that stopGRPCServer gave up on may
+	// still be running, and the panic interceptor turns such a panic into an error.
+	stopServing()
 }
 
 const (

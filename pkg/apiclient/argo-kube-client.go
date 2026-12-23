@@ -2,9 +2,11 @@ package apiclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	events "github.com/argoproj/argo-events/pkg/client/clientset/versioned"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	restclient "k8s.io/client-go/rest"
@@ -28,6 +30,7 @@ import (
 	workflowserver "github.com/argoproj/argo-workflows/v4/server/workflow"
 	"github.com/argoproj/argo-workflows/v4/server/workflow/store"
 	workflowtemplateserver "github.com/argoproj/argo-workflows/v4/server/workflowtemplate"
+	cmdutil "github.com/argoproj/argo-workflows/v4/util/cmd"
 	"github.com/argoproj/argo-workflows/v4/util/help"
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
 	rbacutil "github.com/argoproj/argo-workflows/v4/util/rbac"
@@ -38,8 +41,12 @@ var (
 	ErrNoArgoServer               = fmt.Errorf("this is impossible if you are not using the Argo Server, see %s", help.CLI())
 )
 
+// ArgoKubeOpts configures a client that talks to the Kubernetes API directly, without an
+// Argo Server. If the context the client is made with is done before the client is ready,
+// making it returns the context's error and stops any caching informers it started.
 type ArgoKubeOpts struct {
-	// Closing caching channel will stop caching informers
+	// Closing caching channel will stop caching informers. Closing it before the template
+	// caches have synced makes creating the client return an error.
 	CachingCloseCh chan struct{}
 
 	// Whether to cache Workflows
@@ -75,6 +82,10 @@ type argoKubeClient struct {
 	wfStore           store.WorkflowStore
 	namespace         string
 	kubeClient        *kubernetes.Clientset
+	// cacheCtx is the context the caching informers run on. It outlives the call that
+	// made the client.
+	//nolint:containedctx
+	cacheCtx context.Context
 }
 
 var _ Client = &argoKubeClient{}
@@ -137,35 +148,73 @@ func newArgoKubeClient(ctx context.Context, opts ArgoKubeOpts, clientConfig clie
 }
 
 func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient.Config) error {
-	if a.opts.CacheWorkflows {
-		wfStore, err := store.NewSQLiteStore(a.instanceIDService)
-		if err != nil {
-			return err
-		}
-		a.wfStore = wfStore
-		a.wfLister = wfStore
-	} else {
-		a.wfLister = store.NewKubeLister(a.wfClient)
+	// The informers outlive ctx, but a caller that gives up on ctx before the client is
+	// ready stops them, and so does closing CachingCloseCh.
+	cacheCtx, started, stopCaches := cmdutil.StartupContext(ctx)
+	closeCtx := wait.ContextForChannel(a.opts.CachingCloseCh)
+	stopOnClose := context.AfterFunc(closeCtx, stopCaches) //nolint:contextcheck // closing the channel, not ctx, stops the caches
+	a.cacheCtx = cacheCtx
+	err := a.startTemplateStores(ctx, cacheCtx, restConfig)
+	cachesTemplates := a.opts.CacheWorkflowTemplates || a.opts.CacheClusterWorkflowTemplates
+	switch {
+	case err != nil:
+	case !started():
+		err = ctx.Err()
+	case cachesTemplates && closeCtx.Err() != nil:
+		err = errors.New("CachingCloseCh was closed before the client was ready")
+	default:
+		// Last, so that no failure leaves behind the SQLite store, which has no Close.
+		err = a.openWorkflowStore()
 	}
+	if err != nil {
+		stopOnClose()
+		stopCaches()
+	}
+	return err
+}
 
+func (a *argoKubeClient) openWorkflowStore() error {
+	if !a.opts.CacheWorkflows {
+		a.wfLister = store.NewKubeLister(a.wfClient)
+		return nil
+	}
+	wfStore, err := store.NewSQLiteStore(a.instanceIDService)
+	if err != nil {
+		return err
+	}
+	a.wfStore = wfStore
+	a.wfLister = wfStore
+	return nil
+}
+
+// startTemplateStores starts the template stores, running any caching informers on
+// cacheCtx, and waits for them to sync.
+func (a *argoKubeClient) startTemplateStores(ctx, cacheCtx context.Context, restConfig *restclient.Config) error {
 	if a.opts.CacheWorkflowTemplates {
 		wftmplInformer, err := workflowtemplateserver.NewInformer(restConfig, a.namespace)
 		if err != nil {
 			return err
 		}
-		wftmplInformer.Run(ctx, a.opts.CachingCloseCh)
+		wftmplInformer.Run(cacheCtx)
 		a.wfTmplStore = wftmplInformer
 	} else {
 		a.wfTmplStore = workflowtemplateserver.NewClientStore()
 	}
 
-	if rbacutil.HasAccessToClusterWorkflowTemplates(ctx, a.kubeClient) {
+	hasCWFTAccess, err := rbacutil.CanAccessClusterWorkflowTemplates(ctx, a.kubeClient)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	if hasCWFTAccess {
 		if a.opts.CacheClusterWorkflowTemplates {
 			cwftmplInformer, err := clusterworkflowtmplserver.NewInformer(restConfig)
 			if err != nil {
 				return err
 			}
-			cwftmplInformer.Run(ctx, a.opts.CachingCloseCh)
+			cwftmplInformer.Run(cacheCtx)
 			a.cwfTmplStore = cwftmplInformer
 		} else {
 			a.cwfTmplStore = clusterworkflowtmplserver.NewClientStore()
@@ -180,7 +229,7 @@ func (a *argoKubeClient) startStores(ctx context.Context, restConfig *restclient
 func (a *argoKubeClient) NewWorkflowServiceClient(ctx context.Context) workflowpkg.WorkflowServiceClient {
 	wfArchive := sqldb.NullWorkflowArchive
 	wfServer := workflowserver.NewServer(ctx, a.instanceIDService, argoKubeOffloadNodeStatusRepo, wfArchive, a.wfClient, a.wfLister, a.wfStore, a.wfTmplStore, a.cwfTmplStore, nil, &a.namespace, nil)
-	go wfServer.Run(a.opts.CachingCloseCh)
+	go wfServer.Run(a.cacheCtx) //nolint:contextcheck // the caches outlive this call
 	return &errorTranslatingWorkflowServiceClient{&argoKubeWorkflowServiceClient{wfServer}}
 }
 

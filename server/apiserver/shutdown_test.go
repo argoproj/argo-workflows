@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
@@ -149,21 +150,19 @@ func TestShutdownDrainsGatewayRequests(t *testing.T) {
 
 	shutdownDone := make(chan struct{})
 	go func() {
-		shutdownHTTPServer(ctx, srv, 10*time.Second)
+		shutdown(ctx, srv, grpcServer, func() {})
 		close(shutdownDone)
 	}()
 	<-served // the server no longer accepts connections
 
+	start := time.Now()
 	close(release)
 	r := <-resp
 	require.NoError(t, r.err)
 	assert.Equal(t, http.StatusOK, r.status, r.body)
 	assert.Contains(t, r.body, `"name":"my-wf"`)
 	<-shutdownDone
-
-	start := time.Now()
-	stopGRPCServer(ctx, grpcServer, 5*time.Second)
-	assert.Less(t, time.Since(start), 5*time.Second, "no gateway calls should be left")
+	assert.Less(t, time.Since(start), grpcStopTimeout, "no gateway calls should be left")
 }
 
 // A shutdown signal that arrives just as the server starts can stop the gRPC server
@@ -176,4 +175,60 @@ func TestCheckServeErrGRPCStoppedBeforeServe(t *testing.T) {
 	err := grpcServer.Serve(bufconn.Listen(gatewayListenerBufferSize))
 	require.ErrorIs(t, err, grpc.ErrServerStopped)
 	(&argoServer{}).checkServeErr(ctx, "grpcGateway", err) // the test process survives
+}
+
+// blockingWorkflowServer holds GetWorkflow calls until release is closed.
+type blockingWorkflowServer struct {
+	workflowpkg.UnimplementedWorkflowServiceServer
+	inCall, release chan struct{}
+}
+
+func (s *blockingWorkflowServer) GetWorkflow(context.Context, *workflowpkg.WorkflowGetRequest) (*wfv1.Workflow, error) {
+	close(s.inCall)
+	<-s.release
+	return &wfv1.Workflow{}, nil
+}
+
+// shutdown only stops serving once the gRPC calls have finished: an event received
+// after the event controller has stopped would panic.
+func TestShutdownStopsServingAfterGRPCCalls(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	gatewayListener := bufconn.Listen(gatewayListenerBufferSize)
+	grpcServer := grpc.NewServer()
+	inCall, release := make(chan struct{}), make(chan struct{})
+	workflowpkg.RegisterWorkflowServiceServer(grpcServer, &blockingWorkflowServer{inCall: inCall, release: release})
+	go func() { _ = grpcServer.Serve(gatewayListener) }()
+	conn, err := grpc.NewClient(gatewayEndpoint, gatewayDialOptions(gatewayListener, 1024*1024)...)
+	require.NoError(t, err)
+	defer conn.Close()
+	callErr := make(chan error, 1)
+	go func() {
+		_, err := workflowpkg.NewWorkflowServiceClient(conn).GetWorkflow(ctx, &workflowpkg.WorkflowGetRequest{})
+		callErr <- err
+	}()
+	<-inCall
+
+	stopped, shutdownDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		shutdown(ctx, &http.Server{}, grpcServer, func() { close(stopped) })
+		close(shutdownDone)
+	}()
+	// The gRPC server stops accepting connections once shutdown has reached it.
+	require.Eventually(t, func() bool {
+		c, err := gatewayListener.Dial()
+		if err == nil {
+			_ = c.Close()
+		}
+		return err != nil
+	}, 10*time.Second, 10*time.Millisecond)
+	select {
+	case <-stopped:
+		t.Fatal("stopped serving while a gRPC call was in flight")
+	default:
+	}
+
+	close(release)
+	require.NoError(t, <-callErr)
+	<-shutdownDone
+	<-stopped
 }

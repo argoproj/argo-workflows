@@ -18,4 +18,4 @@ func (NullClusterWorkflowTemplateStore) Getter(context.Context) templateresoluti
 	return &templateresolution.NullClusterWorkflowTemplateGetter{}
 }
 
-func (NullClusterWorkflowTemplateStore) Run(ctx context.Context, stopCh <-chan struct{}) {}
+func (NullClusterWorkflowTemplateStore) Run(context.Context) {}
