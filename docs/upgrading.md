@@ -15,6 +15,14 @@ It runs only if the ConfigMap and key match the ones the WorkflowTemplate gives 
 To fix an affected Workflow, move the `configMapKeyRef` into the WorkflowTemplate, or pass a plain `value`.
 [Workflow Restrictions](workflow-restrictions.md) describes the rule.
 
+### Idle semaphores no longer keep their last known limit
+
+The controller now forgets a mutex or semaphore within about a minute of nothing holding it or waiting for it, and sets it up again when a workflow next uses it ([#17629](https://github.com/argoproj/argo-workflows/pull/17629)).
+
+A semaphore that the controller has forgotten also loses its last known limit.
+If its limit has been removed from its ConfigMap or database, the next workflow that uses it as a workflow-level lock fails, and the next node that uses it as a template-level lock ends `Error`.
+Previously the controller kept using the last known limit until it restarted.
+
 ## Upgrading to v4.0.17
 
 ### The `getHostByName` Sprig function is removed from expressions
