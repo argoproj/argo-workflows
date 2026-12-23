@@ -147,7 +147,7 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		estimatorFactory:           estimation.DummyEstimatorFactory,
 		eventRecorderManager:       &testEventRecorderManager{eventRecorder: record.NewFakeRecorder(64)},
 		archiveLabelSelector:       labels.Everything(),
-		cacheFactory:               controllercache.NewCacheFactory(kube, "default"),
+		cacheFactory:               controllercache.NewCacheFactory(kube),
 		progressPatchTickDuration:  envutil.LookupEnvDurationOr(ctx, common.EnvVarProgressPatchTickDuration, 1*time.Minute),
 		progressFileTickDuration:   envutil.LookupEnvDurationOr(ctx, common.EnvVarProgressFileTickDuration, 3*time.Second),
 		maxStackDepth:              maxAllowedStackDepth,
@@ -1389,7 +1389,7 @@ func TestControllerConfigMapInformer(t *testing.T) {
 		kubeclientset:    fake.NewClientset(),
 		configController: cc,
 	}
-	controller.cacheFactory = controllercache.NewCacheFactory(controller.kubeclientset, "default")
+	controller.cacheFactory = controllercache.NewCacheFactory(controller.kubeclientset)
 	allowSelfSubjectAccessReviews(controller.kubeclientset.(*fake.Clientset))
 
 	cm := &apiv1.ConfigMap{
