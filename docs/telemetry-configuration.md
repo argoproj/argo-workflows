@@ -22,7 +22,7 @@ You can configure the protocol using the environment variables documented in the
 
 From v4.2, Argo exports over `http/protobuf` by default, as the OpenTelemetry SDKs do; earlier versions used gRPC.
 To switch to gRPC, set `OTEL_EXPORTER_OTLP_PROTOCOL` to `grpc`, or set the signal-specific `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL` or `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` to `grpc` for one signal.
-A signal-specific protocol takes precedence, so `OTEL_EXPORTER_OTLP_PROTOCOL` only applies to a signal whose own protocol variable is unset.
+A signal-specific protocol takes precedence, so `OTEL_EXPORTER_OTLP_PROTOCOL` only applies to a signal whose own protocol variable is unset or empty.
 
 `argoexec` runs inside the `main` container, so `OTEL_*` environment variables that you set on a template's container for your own workload also configure `argoexec` in that container.
 
