@@ -310,12 +310,13 @@ The same applies to roles that could only `get` and `update` `workflows`, which 
 The UI no longer uses the set endpoint: it resumes a suspended node with its output parameters through the resume endpoint, in one request.
 An older Argo Server ignores the output parameters in that request and resumes the node without them, so finish upgrading every Argo Server replica before anyone resumes such a node from the new UI.
 If you roll back, do it for every replica and then reload any open UI pages before resuming such a node.
-The older UI and `argo node set` use the old set endpoint, so also restore `update` on `workflows` to any role you removed it from.
+The older UI and `argo node set` use the old set endpoint, and an older Argo Server, or an older `argo` CLI without one, retries by deleting pods and updating or recreating the Workflow itself, so also restore `update` and `create` on `workflows` and `delete` on `pods` to any role you removed them from.
 Without an Argo Server, the credentials the `argo` CLI runs with need `create`, `get` and `watch` on `workflowactions` for `argo stop`, `argo terminate`, `argo suspend`, `argo resume`, `argo node set` and `argo retry`.
 That includes a workflow step that runs one of these commands under its pod's service account.
 Roles that use a resource wildcard in the `argoproj.io` group silently gain the ability to create actions.
 Anyone who can create WorkflowActions can now also do what `argo node set` does, which used to need `update` on `workflows`: a ValidatingAdmissionPolicy that restricts `Resume` or `Stop` must restrict `Set` too.
 They can also retry a Workflow with different parameters, and recreate an archived one in the same namespace if they know its UID; the Workflow Actions page has policy expressions that prevent either.
+The controller, not the user who retries, now updates or recreates the Workflow, so an admission policy on `workflows` that depends on who makes the request no longer sees that user: apply it to the creation of `workflowactions` too.
 
 The stop, terminate, suspend, resume, set and retry endpoints now wait up to 30 seconds for the controller to apply the action and return `DeadlineExceeded` if it has not; the action stays recorded, the controller may still apply it, and its `status` shows the outcome.
 The set endpoint now reports a request it cannot apply, such as a `nodeFieldSelector` matching no suspend node, as `InvalidArgument` rather than `Internal`.

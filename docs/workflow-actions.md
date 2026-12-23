@@ -102,7 +102,7 @@ spec:
 Set `restartSuccessful` and `nodeFieldSelector` together or not at all; both are needed to retry a Workflow that succeeded.
 Only nodes that run again see the new `parameters`.
 
-The controller first deletes the pods of the nodes that will run again, and retries the Workflow once they are gone.
+The controller first deletes the pods of the nodes it runs again, and retries the Workflow once they are gone.
 Until then the action stays `Pending`, with a `WorkflowActionWaiting` Event that names one of the pods, which `kubectl describe wfa` shows.
 This usually takes a few seconds, but longer if there are many pods.
 A pod that can't finish terminating, for example because its node is down, holds the retry up until you force-delete the pod.
@@ -136,6 +136,7 @@ status:
 ```
 
 The action must be in the namespace the Workflow was archived from, and fails with `WorkflowNotFound` if another Workflow has taken the name.
+If the archived Workflow itself is still in the cluster, the action fails with `InvalidAction`: retry it without `archived`.
 While the archive's database is unavailable, the action stays `Pending`.
 
 ## Outcome
