@@ -953,11 +953,9 @@ func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 	woc.recordPendingPhaseChanges(ctx)
 
 	woc.controller.recordWorkflowWrite(woc.wf)
-	// The workflow returned from wfClient.Update doesn't have a TypeMeta associated
-	// with it, so copy from the original workflow. This must precede reportActionOutcomes:
-	// it records an event on woc.wf, and the event recorder's scheme has no Argo types, so it
-	// needs the kind/apiVersion on the object to build the reference.
-	woc.wf.TypeMeta = woc.orig.TypeMeta
+	// woc.wf is now the object wfClient.Update returned, which has no TypeMeta. The events
+	// recorded on it below don't need it: the event recorder resolves the kind from its scheme.
+	//
 	// The effects (and the status.appliedActions write-ahead record) are now persisted, so the
 	// drained WorkflowActions' outcomes can be recorded.
 	woc.reportActionOutcomes(ctx)
