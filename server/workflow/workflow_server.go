@@ -231,10 +231,6 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 			return nil, sutils.ToStatusError(err, codes.Internal)
 		}
 		totalCount = liveWfCount + archivedCount
-	} else {
-		// For pagination without remaining count, we can use a more efficient approach
-		// Just check if there are more items beyond the current page
-		totalCount = liveWfCount // Start with live count, will be updated if needed
 	}
 
 	// first fetch live workflows
@@ -256,9 +252,8 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 	}
 	archiveOptions := options.WithLimit(archivedLimit).WithOffset(archivedOffset)
 
-	// then fetch archived workflows
-	if options.Limit == 0 ||
-		int64(options.Offset+options.Limit) > liveWfCount {
+	// then fetch archived workflows, unless the live ones filled the page: the archive takes a limit of 0 to mean unlimited
+	if options.Limit == 0 || archivedLimit > 0 {
 		var archivedWfList wfv1.Workflows
 		archivedWfList, err = s.wfArchive.ListWorkflows(ctx, archiveOptions)
 		if err != nil {
@@ -275,11 +270,10 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 		// Calculate exact remaining count when requested
 		remainCount = max(totalCount-int64(options.Offset)-int64(len(wfs)), 0)
 		meta.RemainingItemCount = &remainCount
-	} else {
+	} else if options.Limit > 0 { // an unlimited list already returned everything, so it never has more
 		// Avoid expensive COUNT queries: only probe the archive once this page has used up the live workflows.
-		// An unlimited list already returned everything, so it never has more.
-		hasMore := options.Limit > 0 && int64(options.Offset+options.Limit) < liveWfCount
-		if !hasMore && options.Limit > 0 {
+		hasMore := int64(options.Offset+options.Limit) < liveWfCount
+		if !hasMore {
 			hasMore, err = s.wfArchive.HasMoreWorkflows(ctx, archiveOptions)
 			if err != nil {
 				return nil, sutils.ToStatusError(err, codes.Internal)

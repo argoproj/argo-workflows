@@ -4,6 +4,7 @@ package sqldb
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	testmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
 	"github.com/testcontainers/testcontainers-go/wait"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/argoproj/argo-workflows/v4/config"
@@ -77,7 +79,8 @@ func setupMySQLArchiveTest(ctx context.Context, t *testing.T, v usqldb.MySQLVari
 }
 
 // TestMySQLListWorkflows verifies that JSON_EXTRACT/JSON_UNQUOTE queries in
-// ListWorkflows execute correctly against both MySQL and MariaDB.
+// ListWorkflows execute correctly against both MySQL and MariaDB. It checks HasMoreWorkflows too,
+// because starting the databases is slow.
 func TestMySQLListWorkflows(t *testing.T) {
 	for name, variant := range usqldb.MySQLVariants {
 		t.Run(name, func(t *testing.T) {
@@ -127,6 +130,51 @@ func TestMySQLListWorkflows(t *testing.T) {
 			assert.Equal(t, new(true), wf.Spec.Suspend)
 			assert.Equal(t, "hello", wf.Spec.Arguments.Parameters[0].Value.String())
 			assert.Equal(t, wfv1.EstimatedDuration(30), wf.Status.EstimatedDuration)
+
+			testHasMoreWorkflows(ctx, t, archive)
+		})
+	}
+}
+
+// testHasMoreWorkflows checks that HasMoreWorkflows looks just past offset+limit, including for a
+// limit of 0, which ListWorkflows takes to mean unlimited.
+func testHasMoreWorkflows(ctx context.Context, t *testing.T, archive WorkflowArchive) {
+	t.Helper()
+	// the last of the 3 workflows has a different label
+	for i, env := range []string{"test", "test", "other"} {
+		require.NoError(t, archive.ArchiveWorkflow(ctx, &wfv1.Workflow{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      fmt.Sprintf("paged-wf-%d", i),
+				Namespace: "paged",
+				UID:       types.UID(fmt.Sprintf("paged-uid-%d", i)),
+				Labels:    map[string]string{"env": env},
+			},
+			Status: wfv1.WorkflowStatus{
+				Phase:      wfv1.WorkflowSucceeded,
+				StartedAt:  metav1.Unix(int64(i+1), 0),
+				FinishedAt: metav1.Unix(int64(i+1), 0),
+			},
+		}))
+	}
+	labelled, err := labels.ParseToRequirements("env=test")
+	require.NoError(t, err)
+
+	for name, tt := range map[string]struct {
+		options sutils.ListOptions
+		want    bool
+	}{
+		"FirstRow":         {options: sutils.ListOptions{Namespace: "paged"}, want: true},
+		"LastRow":          {options: sutils.ListOptions{Namespace: "paged", Offset: 1, Limit: 1}, want: true},
+		"PastEnd":          {options: sutils.ListOptions{Namespace: "paged", Offset: 1, Limit: 2}, want: false},
+		"NoRows":           {options: sutils.ListOptions{Namespace: "empty"}, want: false},
+		"LabelledFirstRow": {options: sutils.ListOptions{Namespace: "paged", LabelRequirements: labelled}, want: true},
+		"LabelledLastRow":  {options: sutils.ListOptions{Namespace: "paged", LabelRequirements: labelled, Limit: 1}, want: true},
+		"LabelledPastEnd":  {options: sutils.ListOptions{Namespace: "paged", LabelRequirements: labelled, Limit: 2}, want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hasMore, err := archive.HasMoreWorkflows(ctx, tt.options)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, hasMore)
 		})
 	}
 }

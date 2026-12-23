@@ -975,14 +975,14 @@ func TestListWorkflow(t *testing.T) {
 // newPaginationArchive returns an archive that pages through workflows the way the SQL one does.
 func newPaginationArchive(workflows v1alpha1.Workflows) *mocks.WorkflowArchive {
 	archive := &mocks.WorkflowArchive{}
-	archive.On("ListWorkflows", mock.Anything, mock.Anything).Return(func(_ context.Context, options sutils.ListOptions) (v1alpha1.Workflows, error) {
+	archive.EXPECT().ListWorkflows(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, options sutils.ListOptions) (v1alpha1.Workflows, error) {
 		if options.Limit <= 0 { // unlimited
 			return workflows, nil
 		}
 		start := min(options.Offset, len(workflows))
 		return workflows[start:min(start+options.Limit, len(workflows))], nil
 	})
-	archive.On("HasMoreWorkflows", mock.Anything, mock.Anything).Return(func(_ context.Context, options sutils.ListOptions) (bool, error) {
+	archive.EXPECT().HasMoreWorkflows(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, options sutils.ListOptions) (bool, error) {
 		return options.Offset+options.Limit < len(workflows), nil
 	})
 	return archive
@@ -991,24 +991,24 @@ func newPaginationArchive(workflows v1alpha1.Workflows) *mocks.WorkflowArchive {
 // TestListWorkflowPagination follows the continue token from page to page, and checks that
 // it is only offered when there is more to list and that every workflow is listed exactly once.
 func TestListWorkflowPagination(t *testing.T) {
-	const live = 3
 	tests := map[string]struct {
+		live            int
 		archived        int
 		archiveDisabled bool
 		limit           int64
 		// wantContinue is the token expected from each page in turn
 		wantContinue []string
-		// wantProbes is how often the archive should be asked whether it has more
+		// wantProbes is how often the archive should be asked whether it has more; not checked when it is disabled
 		wantProbes int
 	}{
 		// https://github.com/argoproj/argo-workflows/issues/15639
-		"ArchiveDisabled":                 {archiveDisabled: true, limit: 2, wantContinue: []string{"2", ""}},
-		"ArchiveDisabledPageEndsWithLive": {archiveDisabled: true, limit: 3, wantContinue: []string{""}},
-		"ArchiveDisabledUnlimited":        {archiveDisabled: true, wantContinue: []string{""}},
-		"ArchiveEmpty":                    {limit: 2, wantContinue: []string{"2", ""}, wantProbes: 1},
-		"PageSpansLiveAndArchived":        {archived: 4, limit: 5, wantContinue: []string{"5", ""}, wantProbes: 2},
-		"PageEndsWithLive":                {archived: 4, limit: 3, wantContinue: []string{"3", "6", ""}, wantProbes: 3},
-		"Unlimited":                       {archived: 4, wantContinue: []string{""}},
+		"ArchiveDisabled":                 {live: 3, archiveDisabled: true, limit: 2, wantContinue: []string{"2", ""}},
+		"ArchiveDisabledPageEndsWithLive": {live: 3, archiveDisabled: true, limit: 3, wantContinue: []string{""}},
+		"ArchiveEmpty":                    {live: 3, limit: 2, wantContinue: []string{"2", ""}, wantProbes: 1},
+		"ArchiveOnly":                     {archived: 4, limit: 2, wantContinue: []string{"2", ""}, wantProbes: 2},
+		"PageSpansLiveAndArchived":        {live: 3, archived: 4, limit: 5, wantContinue: []string{"5", ""}, wantProbes: 2},
+		"PageEndsWithLive":                {live: 3, archived: 4, limit: 3, wantContinue: []string{"3", "6", ""}, wantProbes: 3},
+		"Unlimited":                       {live: 3, archived: 4, wantContinue: []string{""}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1026,7 +1026,7 @@ func TestListWorkflowPagination(t *testing.T) {
 				}
 			}
 			var liveWfs []*v1alpha1.Workflow
-			for i := range live {
+			for i := range tt.live {
 				liveWfs = append(liveWfs, new(newWorkflow(fmt.Sprintf("live-%d", i), i)))
 			}
 			var archivedWfs v1alpha1.Workflows
@@ -1056,9 +1056,50 @@ func TestListWorkflowPagination(t *testing.T) {
 				token = wfl.Continue
 			}
 			assert.ElementsMatch(t, wantNames, gotNames)
-			archive.AssertNumberOfCalls(t, "HasMoreWorkflows", tt.wantProbes)
+			if !tt.archiveDisabled {
+				archive.AssertNumberOfCalls(t, "HasMoreWorkflows", tt.wantProbes)
+			}
 		})
 	}
+}
+
+// growingLister adds a workflow to the live ones as soon as they have been counted.
+type growingLister struct {
+	*store.SQLiteStore
+	added *v1alpha1.Workflow
+}
+
+func (l growingLister) CountWorkflows(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (int64, error) {
+	count, err := l.SQLiteStore.CountWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+	if err != nil {
+		return 0, err
+	}
+	return count, l.Add(l.added)
+}
+
+// TestListWorkflowPageFilledAfterCount checks that a page filled by a workflow that arrived after
+// the count doesn't go on to ask the archive for a limit of 0, which would return all of it.
+func TestListWorkflowPageFilledAfterCount(t *testing.T) {
+	newWorkflow := func(name string) *v1alpha1.Workflow {
+		return &v1alpha1.Workflow{ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: "workflows",
+			UID:       apitypes.UID(name),
+			Labels:    map[string]string{common.LabelKeyControllerInstanceID: "my-instanceid"},
+		}}
+	}
+	archive := newPaginationArchive(v1alpha1.Workflows{*newWorkflow("archived-0"), *newWorkflow("archived-1")})
+	server, ctx, _ := buildTestServer(t, testServerConfig{archive: archive, liveWorkflows: []*v1alpha1.Workflow{newWorkflow("live-0")}})
+	s := server.(*workflowServer)
+	s.wfLister = growingLister{SQLiteStore: s.wfLister.(*store.SQLiteStore), added: newWorkflow("live-1")}
+
+	wfl, err := server.ListWorkflows(ctx, &workflowpkg.WorkflowListRequest{
+		Namespace:   "workflows",
+		ListOptions: &k8sproto.ListOptions{Limit: 2},
+	})
+	require.NoError(t, err)
+	assert.Len(t, wfl.Items, 2)
+	assert.Equal(t, "2", wfl.Continue)
 }
 
 func TestDeleteWorkflow(t *testing.T) {
