@@ -3,13 +3,14 @@ import {Page} from '@playwright/test';
 import {expect, test} from '../fixtures/test';
 import {echoWorkflowTemplate} from '../fixtures/workflows';
 
-/** Replaces the whole Manifest editor (Monaco) text with what is typed. */
+/** Replaces the whole Manifest editor (Monaco) text with what is typed, without leaving it empty in between. */
 async function replaceManifest(page: Page, text: string): Promise<void> {
     await page.locator('.monaco-editor').first().click();
     await page.keyboard.press('ControlOrMeta+A');
-    await page.keyboard.press('Delete');
     if (text) {
         await page.keyboard.type(text);
+    } else {
+        await page.keyboard.press('Delete');
     }
 }
 
