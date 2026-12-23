@@ -207,7 +207,7 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
             }}>
             <>
                 <ErrorNotice error={error} />
-                {serialization == null ? (
+                {!cronWorkflow ? (
                     <Loading />
                 ) : (
                     <CronWorkflowEditor

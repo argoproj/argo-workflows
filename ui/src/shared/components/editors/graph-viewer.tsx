@@ -79,8 +79,10 @@ export function GraphViewer({workflowDefinition}: {workflowDefinition: Workflow 
 
 /** A draft needs a spec, and metadata unless it only references a cluster workflow template, before it can be drawn. */
 function canPreviewGraph(definition: Workflow | WorkflowTemplate | ClusterWorkflowTemplate | CronWorkflow) {
-    const templateRef = (definition?.spec as {workflowTemplateRef?: WorkflowTemplateRef})?.workflowTemplateRef;
-    return !!asObject(definition?.spec) && !!(definition.metadata || (templateRef?.clusterScope && templateRef.name));
+    const spec = asObject(definition?.spec) as {workflowSpec?: {workflowTemplateRef?: WorkflowTemplateRef}; workflowTemplateRef?: WorkflowTemplateRef};
+    // A CronWorkflow keeps its reference in its workflowSpec.
+    const templateRef = (spec?.workflowSpec ?? spec)?.workflowTemplateRef;
+    return !!spec && !!(definition.metadata || (templateRef?.clusterScope && templateRef.name));
 }
 
 export function convertWorkflowFromReference(workflowDefinition: Workflow | WorkflowTemplate | ClusterWorkflowTemplate): Promise<WorkflowTemplate | ClusterWorkflowTemplate> {

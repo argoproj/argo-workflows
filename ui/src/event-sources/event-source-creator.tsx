@@ -3,6 +3,7 @@ import {useState} from 'react';
 
 import {Button} from '../shared/components/button';
 import {ErrorNotice} from '../shared/components/error-notice';
+import {asObject} from '../shared/components/object-parser';
 import {UploadButton} from '../shared/components/upload-button';
 import {exampleEventSource} from '../shared/examples';
 import {EventSource} from '../shared/models';
@@ -12,7 +13,9 @@ import {useEditableObject} from '../shared/use-editable-object';
 import {EventSourceEditor} from './event-source-editor';
 
 export function EventSourceCreator({onCreate, namespace}: {namespace: string; onCreate: (eventSource: EventSource) => void}) {
-    const {object: eventSource, setObject: setEventSource, serialization, lang, setLang} = useEditableObject(exampleEventSource(nsUtils.getNamespaceWithDefault(namespace)));
+    const {object, setObject: setEventSource, serialization, lang, setLang} = useEditableObject(exampleEventSource(nsUtils.getNamespaceWithDefault(namespace)));
+    // A cleared or unfinished draft can parse to null, a string or an array.
+    const eventSource = asObject(object);
     const [error, setError] = useState<Error>();
     return (
         <>

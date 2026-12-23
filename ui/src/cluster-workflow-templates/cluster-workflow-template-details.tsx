@@ -143,7 +143,7 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
             }}>
             <>
                 <ErrorNotice error={error} />
-                {serialization == null ? (
+                {!template ? (
                     <Loading />
                 ) : (
                     <WorkflowTemplateEditor

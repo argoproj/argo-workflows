@@ -131,7 +131,7 @@ export function EventSourceDetails({history, location, match}: RouteComponentPro
                             iconClassName: 'fa fa-bars',
                             disabled: false,
                             action: () => {
-                                setSelectedNode(`${namespace}/event-sources/${name}`);
+                                setSelectedNode(`${namespace}/event-sources/${eventSource.metadata.name}`);
                             }
                         }
                     ]
@@ -139,7 +139,7 @@ export function EventSourceDetails({history, location, match}: RouteComponentPro
             }}>
             <>
                 <ErrorNotice error={error} />
-                {serialization == null ? (
+                {!eventSource ? (
                     <Loading />
                 ) : (
                     <EventSourceEditor
