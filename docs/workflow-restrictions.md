@@ -36,6 +36,12 @@ The allow-listed fields are:
 
 All other fields on the submitted `Workflow` spec must be defined on the referenced `WorkflowTemplate` instead.
 
+A parameter in `arguments.parameters` may only use `valueFrom.configMapKeyRef` if it names the same ConfigMap and key that the WorkflowTemplate gives that parameter.
+If the WorkflowTemplate does not set the parameter, the ConfigMap and key from the workflow defaults apply instead.
+When both set the parameter, the WorkflowTemplate wins, so restating the ConfigMap and key from the workflow defaults is rejected.
+Any other `valueFrom.configMapKeyRef` puts the Workflow in `Error`.
+Overriding a parameter with a plain `value` is still allowed.
+
 ### Extending the Allow-List
 
 You can add fields to the allow-list with the `WORKFLOW_USER_OVERRIDE_ALLOWLIST` [environment variable](environment-variables.md) on the Controller.
@@ -45,6 +51,7 @@ Use this when you have decided that a normally-blocked field is safe for submitt
 An unknown field name fails the Controller at startup rather than being silently ignored, so typos are surfaced.
 
 The nested `artifactGC.podSpecPatch`, `artifactGC.serviceAccountName`, and `artifactGC.podMetadata` fields remain blocked and are not relaxed by this variable.
+The `valueFrom.configMapKeyRef` rule for `arguments.parameters` above is not relaxed by this variable either.
 
 ## Setting Workflow Restrictions
 

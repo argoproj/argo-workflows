@@ -21,7 +21,6 @@ import (
 
 	"github.com/spf13/cobra"
 	apiv1 "k8s.io/api/core/v1"
-	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
@@ -51,7 +50,6 @@ import (
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	waitutil "github.com/argoproj/argo-workflows/v4/util/wait"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 	"github.com/argoproj/argo-workflows/v4/workflow/packer"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
 	"github.com/argoproj/argo-workflows/v4/workflow/validate"
@@ -518,6 +516,32 @@ type SetOperationValues struct {
 	OutputParameters map[string]string
 }
 
+// SetActionValues returns the node set operation a Set WorkflowAction requests.
+func SetActionValues(set *wfv1.SetAction) SetOperationValues {
+	return SetOperationValues{Phase: set.Phase, Message: set.Message, OutputParameters: set.OutputParameters}
+}
+
+// ValidateSetAction checks a Set WorkflowAction's parameters before they are applied: they must
+// select nodes, set something, and only set a phase that completes a suspend node.
+func ValidateSetAction(set *wfv1.SetAction) error {
+	nodeFieldSelector, values := set.NodeFieldSelector, SetActionValues(set)
+	if nodeFieldSelector == "" {
+		return fmt.Errorf("'set' currently only targets suspend nodes, use a node field selector to target them")
+	}
+	if _, err := fields.ParseSelector(nodeFieldSelector); err != nil {
+		return err
+	}
+	switch values.Phase {
+	case wfv1.NodeSucceeded, wfv1.NodeFailed, wfv1.NodeError, "":
+	default:
+		return fmt.Errorf("%s is an invalid phase to set to", values.Phase)
+	}
+	if values.Phase == "" && values.Message == "" && len(values.OutputParameters) == 0 {
+		return fmt.Errorf("set requires at least one of phase, message or outputParameters")
+	}
+	return nil
+}
+
 func AddParamToGlobalScope(ctx context.Context, wf *wfv1.Workflow, param wfv1.Parameter) bool {
 	log := logging.RequireLoggerFromContext(ctx)
 	wfUpdated := false
@@ -567,6 +591,9 @@ func ApplyResume(ctx context.Context, wf *wfv1.Workflow, uiMsg string) (bool, er
 		workflowUpdated = true
 	}
 
+	// one time for every node: the controller exports their outputs in FinishedAt order, then by name,
+	// and the order of this loop is random
+	finishedAt := metav1.Time{Time: time.Now().UTC()}
 	// To resume a workflow with a suspended node we simply mark the node as Successful
 	for nodeID, node := range wf.Status.Nodes {
 		if node.IsActiveSuspendNode() {
@@ -586,7 +613,7 @@ func ApplyResume(ctx context.Context, wf *wfv1.Workflow, uiMsg string) (bool, er
 				msg = node.Message + "; " + uiMsg
 			}
 			node.Message = msg
-			node.FinishedAt = metav1.Time{Time: time.Now().UTC()}
+			node.FinishedAt = finishedAt
 			wf.Status.Nodes.Set(ctx, nodeID, node)
 			workflowUpdated = true
 		}
@@ -595,14 +622,16 @@ func ApplyResume(ctx context.Context, wf *wfv1.Workflow, uiMsg string) (bool, er
 }
 
 // ApplySuspendedNodeSetOperation applies values to the active suspend nodes of a hydrated,
-// in-memory workflow that match nodeFieldSelector. It is shared by the client-side operation
-// wrappers and the controller's WorkflowAction handling, and reports whether any node changed.
+// in-memory workflow that match nodeFieldSelector, and reports whether any node changed. The
+// controller uses it for Set WorkflowActions and for Resume and Stop with a nodeFieldSelector.
 func ApplySuspendedNodeSetOperation(ctx context.Context, wf *wfv1.Workflow, nodeFieldSelector string, values SetOperationValues) (bool, error) {
 	selector, err := fields.ParseSelector(nodeFieldSelector)
 	if err != nil {
 		return false, err
 	}
 	nodeUpdated := false
+	// one time for every node, as in ApplyResume
+	finishedAt := metav1.Time{Time: time.Now().UTC()}
 	for nodeID, node := range wf.Status.Nodes {
 		if node.IsActiveSuspendNode() {
 			if SelectorMatchesNode(selector, node) {
@@ -610,7 +639,7 @@ func ApplySuspendedNodeSetOperation(ctx context.Context, wf *wfv1.Workflow, node
 				if values.Phase != "" {
 					node.Phase = values.Phase
 					if values.Phase.Fulfilled(node.TaskResultSynced) {
-						node.FinishedAt = metav1.Time{Time: time.Now().UTC()}
+						node.FinishedAt = finishedAt
 					}
 					nodeUpdated = true
 				}
@@ -655,42 +684,6 @@ func ApplySuspendedNodeSetOperation(ctx context.Context, wf *wfv1.Workflow, node
 		return false, fmt.Errorf("currently, set only targets suspend nodes: no suspend nodes matching nodeFieldSelector: %s", nodeFieldSelector)
 	}
 	return true, nil
-}
-
-func updateSuspendedNode(ctx context.Context, wfIf v1alpha1.WorkflowInterface, hydrator hydrator.Interface, workflowName string, nodeFieldSelector string, values SetOperationValues) error {
-	err := waitutil.Backoff(retry.DefaultRetry(ctx), func() (bool, error) {
-		wf, getErr := wfIf.Get(ctx, workflowName, metav1.GetOptions{})
-		if getErr != nil {
-			return !errorsutil.IsTransientErr(ctx, getErr), getErr
-		}
-
-		hydrateErr := hydrator.Hydrate(ctx, wf)
-		if hydrateErr != nil {
-			return false, hydrateErr
-		}
-
-		if _, applyErr := ApplySuspendedNodeSetOperation(ctx, wf, nodeFieldSelector, values); applyErr != nil {
-			return true, applyErr
-		}
-
-		// argo node set carries no action type, but the requester is still recorded
-		creator.LabelActor(ctx, wf, creator.ActionNone)
-		err := hydrator.Dehydrate(ctx, wf)
-		if err != nil {
-			return true, fmt.Errorf("unable to compress or offload workflow nodes: %w", err)
-		}
-		_, err = wfIf.Update(ctx, wf, metav1.UpdateOptions{})
-		if err != nil {
-			if apierr.IsConflict(err) {
-				// Try again if we have a conflict
-				return false, nil
-			}
-			return true, err
-		}
-
-		return true, nil
-	})
-	return err
 }
 
 const letters = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -1667,13 +1660,6 @@ func IsWorkflowSuspended(wf *wfv1.Workflow) bool {
 		}
 	}
 	return false
-}
-
-func SetWorkflow(ctx context.Context, wfClient v1alpha1.WorkflowInterface, hydrator hydrator.Interface, name string, nodeFieldSelector string, values SetOperationValues) error {
-	if nodeFieldSelector != "" {
-		return updateSuspendedNode(ctx, wfClient, hydrator, name, nodeFieldSelector, values)
-	}
-	return fmt.Errorf("'set' currently only targets suspend nodes, use a node field selector to target them")
 }
 
 // ReadFromStdin reads from stdin.

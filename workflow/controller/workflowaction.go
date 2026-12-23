@@ -17,7 +17,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/resourceversion"
 	"k8s.io/client-go/tools/cache"
 
-	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	wfextvv1alpha1 "github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/deprecation"
@@ -276,10 +275,6 @@ func (wfc *WorkflowController) recordActionOutcome(ctx context.Context, a *wfv1.
 // shows why it failed without needing access to the controller logs or the target workflow.
 func (wfc *WorkflowController) recordActionEvent(ctx context.Context, a *wfv1.WorkflowAction) {
 	recorder := wfc.eventRecorderManager.Get(ctx, a.Namespace)
-	// the typed client leaves TypeMeta empty and the event recorder's scheme has no Argo types,
-	// so without this the recorder can't build the object reference and drops the event. The
-	// Workflow path relies on the same invariant (its TypeMeta is kept populated on woc.wf).
-	a.TypeMeta = metav1.TypeMeta{Kind: workflow.WorkflowActionKind, APIVersion: workflow.APIVersion}
 	if a.Status.Phase == wfv1.WorkflowActionFailed {
 		recorder.Event(a, apiv1.EventTypeWarning, "WorkflowActionFailed",
 			fmt.Sprintf("%s of workflow %s failed: %s", a.Spec.Action, a.Spec.WorkflowRef.Name, a.Status.Message))
@@ -417,13 +412,25 @@ func (woc *wfOperationCtx) applyAction(ctx context.Context, a *wfv1.WorkflowActi
 		if err != nil {
 			return false, err
 		}
+		before := woc.wf.Status.Nodes
 		woc.commitWorkflowCopy(wfCopy)
+		woc.exportCompletedNodes(ctx, before)
 		woc.execWf.Spec.Suspend = nil
 		if changed {
 			woc.disarmStartSuspended()
 			woc.copyActorLabels(a)
 		}
 		return changed, nil
+	case wfv1.ActionTypeSet:
+		if a.Spec.Set == nil {
+			return false, fmt.Errorf("action: Set requires set parameters")
+		}
+		// spec.set comes from whoever created the action and admission is not the only way in, so
+		// check it again: an empty selector would otherwise match every suspend node.
+		if err := util.ValidateSetAction(a.Spec.Set); err != nil {
+			return false, err
+		}
+		return woc.applyNodeSet(ctx, a, a.Spec.Set.NodeFieldSelector, util.SetActionValues(a.Spec.Set))
 	default:
 		return false, fmt.Errorf("unsupported action %q", a.Spec.Action)
 	}
@@ -446,12 +453,16 @@ func (woc *wfOperationCtx) applyNodeSet(ctx context.Context, a *wfv1.WorkflowAct
 	if err != nil {
 		return false, err
 	}
+	before := woc.wf.Status.Nodes
 	woc.commitWorkflowCopy(wfCopy)
 	if changed {
 		// output parameters with a globalName were written to status.outputs after
 		// setExecWorkflow built the global scope; refresh it so pods created later in this
 		// reconcile see them as workflow.outputs.parameters.*
 		woc.setGlobalOutputParameters()
+		// export now, not with the nodes operate finds completed once every action is applied:
+		// that would replace what a later action exported under the same globalName
+		woc.exportCompletedNodes(ctx, before)
 		woc.copyActorLabels(a)
 	}
 	return changed, nil

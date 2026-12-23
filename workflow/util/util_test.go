@@ -25,7 +25,6 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	argofake "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
 )
 
 // TestSubmitDryRun
@@ -672,37 +671,30 @@ func TestAddParamToGlobalScopeValueNil(t *testing.T) {
 	assert.False(t, p)
 }
 
-func TestUpdateSuspendedNode(t *testing.T) {
-	wfIf := argofake.NewClientset().ArgoprojV1alpha1().Workflows("")
-	origWf := wfv1.MustUnmarshalWorkflow("@testdata/util/sus-workflow.yaml")
-
+func TestApplySuspendedNodeSetOperationOutputParameters(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	_, err := wfIf.Create(ctx, origWf, metav1.CreateOptions{})
-	require.NoError(t, err)
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "does-not-exist", "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
-	require.EqualError(t, err, "workflows.argoproj.io \"does-not-exist\" not found")
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template", "displayName=does-not-exists", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
-	require.EqualError(t, err, "currently, set only targets suspend nodes: no suspend nodes matching nodeFieldSelector: displayName=does-not-exists")
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template", "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"does-not-exist": "Hello World"}})
-	require.EqualError(t, err, "node is not expecting output parameter 'does-not-exist'")
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template", "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
-	require.NoError(t, err)
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template", "name=suspend-template-kgfn7[0].approve", SetOperationValues{OutputParameters: map[string]string{"message2": "Hello World 2"}})
-	require.NoError(t, err)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/util/sus-workflow.yaml")
+	set := func(selector string, outputs map[string]string) error {
+		_, err := ApplySuspendedNodeSetOperation(ctx, wf, selector, SetOperationValues{OutputParameters: outputs})
+		return err
+	}
 
-	// make sure global variable was updated
-	wf, err := wfIf.Get(ctx, "suspend-template", metav1.GetOptions{})
-	require.NoError(t, err)
+	require.EqualError(t, set("displayName=does-not-exists", map[string]string{"message": "Hello World"}),
+		"currently, set only targets suspend nodes: no suspend nodes matching nodeFieldSelector: displayName=does-not-exists")
+	require.EqualError(t, set("displayName=approve", map[string]string{"does-not-exist": "Hello World"}),
+		"node is not expecting output parameter 'does-not-exist'")
+	require.NoError(t, set("displayName=approve", map[string]string{"message": "Hello World"}))
+	require.EqualError(t, set("displayName=approve", map[string]string{"message": "again"}),
+		"cannot set output parameter 'message' because it does not use valueFrom.raw or it was already set")
+	// a selector on the bracketed node name, setting the parameter exported as a global output
+	require.NoError(t, set("name=suspend-template-kgfn7[0].approve", map[string]string{"message2": "Hello World 2"}))
 	assert.Equal(t, "Hello World 2", wf.Status.Outputs.Parameters[0].Value.String())
 
-	noSpaceWf := wfv1.MustUnmarshalWorkflow("@testdata/util/sus-workflow.yaml")
-	noSpaceWf.Name = "suspend-template-no-outputs"
-	node := noSpaceWf.Status.Nodes["suspend-template-kgfn7-2667278707"]
+	noOutputs := wfv1.MustUnmarshalWorkflow("@testdata/util/sus-workflow.yaml")
+	node := noOutputs.Status.Nodes["suspend-template-kgfn7-2667278707"]
 	node.Outputs = nil
-	noSpaceWf.Status.Nodes["suspend-template-kgfn7-2667278707"] = node
-	_, err = wfIf.Create(ctx, noSpaceWf, metav1.CreateOptions{})
-	require.NoError(t, err)
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template-no-outputs", "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
+	noOutputs.Status.Nodes["suspend-template-kgfn7-2667278707"] = node
+	_, err := ApplySuspendedNodeSetOperation(ctx, noOutputs, "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
 	require.EqualError(t, err, "cannot set output parameters because node is not expecting any raw parameters")
 }
 
@@ -2947,4 +2939,30 @@ func TestApplySuspendedNodeSetOperationStop(t *testing.T) {
 	node := wf.Status.Nodes.FindByDisplayName("approve")
 	assert.Equal(t, wfv1.NodeFailed, node.Phase)
 	assert.Equal(t, "stopped", node.Message)
+}
+
+func TestValidateSetAction(t *testing.T) {
+	for name, tt := range map[string]struct {
+		set     wfv1.SetAction
+		wantErr string
+	}{
+		"NoSelector":       {set: wfv1.SetAction{Phase: wfv1.NodeSucceeded}, wantErr: "use a node field selector"},
+		"NothingToSet":     {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve"}, wantErr: "set requires at least one of phase, message or outputParameters"},
+		"InvalidPhase":     {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve", Phase: wfv1.NodeRunning}, wantErr: "Running is an invalid phase to set to"},
+		"BadSelector":      {set: wfv1.SetAction{NodeFieldSelector: "displayName", Phase: wfv1.NodeSucceeded}, wantErr: "invalid selector"},
+		"Succeeded":        {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve", Phase: wfv1.NodeSucceeded}},
+		"Failed":           {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve", Phase: wfv1.NodeFailed}},
+		"Error":            {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve", Phase: wfv1.NodeError}},
+		"MessageOnly":      {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve", Message: "m"}},
+		"OutputParameters": {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve", OutputParameters: map[string]string{"a": "b"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := ValidateSetAction(&tt.set)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
+			}
+		})
+	}
 }

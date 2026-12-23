@@ -1,23 +1,26 @@
+import * as rtl from '@testing-library/react';
 import * as React from 'react';
 import type {ReactNode} from 'react';
+
+// Share one React between this file and the modules loaded in jest.isolateModules
+// below: since Jest 27 isolateModules no longer reuses already-loaded modules.
+jest.mock('react', () => jest.requireActual('react'));
 
 function load(stored?: string) {
     localStorage.clear();
     if (stored !== undefined) {
         localStorage.setItem('theme', stored);
     }
-    let rtl: typeof import('@testing-library/react');
     let argo: typeof import('argo-ui/v2/shared/context/theme');
     let toggle: typeof import('./theme-toggle');
     jest.isolateModules(() => {
-        rtl = require('@testing-library/react');
         argo = require('argo-ui/v2/shared/context/theme');
         toggle = require('./theme-toggle');
     });
     const {ThemeProvider} = argo!;
     const {ThemeToggle} = toggle!;
     const wrapper = ({children}: {children?: ReactNode}) => <ThemeProvider>{children}</ThemeProvider>;
-    return {...rtl!, ui: <ThemeToggle />, wrapper};
+    return {...rtl, ui: <ThemeToggle />, wrapper};
 }
 
 describe('ThemeToggle', () => {

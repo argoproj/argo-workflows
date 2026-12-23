@@ -21,9 +21,9 @@ import (
 	"github.com/sethvargo/go-limiter/httplimit"
 	"github.com/sethvargo/go-limiter/memorystore"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/test/bufconn"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -374,7 +374,14 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 	}
 	workflowServer := workflow.NewServer(ctx, instanceIDService, offloadRepo, wfArchive, as.clients.Workflow, wfStore, wfStore, wftmplStore, cwftmplInformer, wfDefaults, &resourceCacheNamespace, artifactRepositories)
 	grpcServer := as.newGRPCServer(ctx, instanceIDService, workflowServer, wftmplStore, cwftmplInformer, wfArchiveServer, syncServer, eventServer, config.Links, config.Columns, config.NavColor, wfDefaults, config.WorkflowDefaults)
-	httpServer := as.newHTTPServer(ctx, port, artifactServer)
+	// The grpc-gateway reaches the gRPC server over an in-process listener, not back through
+	// the server's own port, so it can still make calls while shutdown drains in-flight
+	// HTTP API requests after that port has stopped accepting connections. It closes its
+	// connection when gatewayCtx is done, so gatewayCtx outlives ctx until then.
+	gatewayListener := bufconn.Listen(gatewayListenerBufferSize)
+	gatewayCtx, cancelGateway := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelGateway()
+	httpServer := as.newHTTPServer(gatewayCtx, gatewayListener, artifactServer)
 
 	// Start listener
 	var conn net.Listener
@@ -417,8 +424,16 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 	if cwftmplInformer != nil {
 		cwftmplInformer.Run(ctx, as.stopCh)
 	}
+	if ctx.Err() != nil {
+		// a shutdown signal arrived while the caches were syncing
+		log.Info(ctx, "Shutting down Argo Server before it started")
+		_ = conn.Close()
+		close(as.stopCh)
+		return
+	}
 	go eventServer.Run(ctx, as.stopCh)
 	go workflowServer.Run(as.stopCh)
+	go func() { as.checkServeErr(ctx, "grpcGateway", grpcServer.Serve(gatewayListener)) }()
 	go func() { as.checkServeErr(ctx, "httpServer", muxServer.Serve(conn)) }()
 	url := "http://localhost" + address
 	if as.tlsConfig != nil {
@@ -430,7 +445,70 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 	log.WithField("url", url).Info(ctx, "Argo Server started successfully")
 	browserOpenFunc(url)
 
-	<-as.stopCh
+	<-ctx.Done()
+	log.Info(ctx, "Shutting down Argo Server")
+	shutdownHTTPServer(ctx, muxServer, shutdownTimeout)
+	// Only the gateway's calls are left on the gRPC server: the HTTP API requests they
+	// serve have finished or been closed, so this is quick.
+	stopGRPCServer(ctx, grpcServer, grpcStopTimeout)
+	close(as.stopCh)
+}
+
+const (
+	// shutdownTimeout bounds how long in-flight requests get to finish on shutdown.
+	// With grpcStopTimeout it is kept below the default 30s pod terminationGracePeriodSeconds.
+	shutdownTimeout = 20 * time.Second
+	// grpcStopTimeout bounds how long the gateway's remaining gRPC calls get to finish
+	// once the HTTP server has shut down.
+	grpcStopTimeout = 5 * time.Second
+	// gatewayListenerBufferSize is the in-process listener's buffer, in bytes, for each
+	// direction of the gateway's connection to the gRPC server.
+	gatewayListenerBufferSize = 1024 * 1024
+)
+
+// gatewayEndpoint is the grpc-gateway's address for the gRPC server. The dialer from
+// gatewayDialOptions ignores it: the server is in this process.
+const gatewayEndpoint = "passthrough:///argo-server"
+
+// gatewayDialOptions connects the grpc-gateway to the gRPC server over gatewayListener.
+func gatewayDialOptions(gatewayListener *bufconn.Listener, maxGRPCMessageSize int) []grpc.DialOption {
+	return []grpc.DialOption{
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxGRPCMessageSize)),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return gatewayListener.DialContext(ctx)
+		}),
+		// the connection never leaves the process
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	}
+}
+
+// stopGRPCServer stops srv gracefully, waiting up to timeout for its calls to finish,
+// then stops it outright.
+func stopGRPCServer(ctx context.Context, srv *grpc.Server, timeout time.Duration) {
+	stopped := make(chan struct{})
+	go func() {
+		srv.GracefulStop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(timeout):
+		logging.RequireLoggerFromContext(ctx).Warn(ctx, "gRPC calls did not finish in time, closing them")
+		srv.Stop()
+	}
+}
+
+// shutdownHTTPServer stops srv accepting connections and waits up to timeout for
+// in-flight requests to finish, then closes whatever is left, such as long-lived
+// watch and log streams.
+func shutdownHTTPServer(ctx context.Context, srv *http.Server, timeout time.Duration) {
+	log := logging.RequireLoggerFromContext(ctx)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.WithError(err).Warn(ctx, "in-flight requests did not finish in time, closing their connections")
+		_ = srv.Close()
+	}
 }
 
 func (as *argoServer) newGRPCServer(ctx context.Context, instanceIDService instanceid.Service, workflowServer workflowpkg.WorkflowServiceServer, wftmplStore types.WorkflowTemplateStore, cwftmplStore types.ClusterWorkflowTemplateStore, wfArchiveServer workflowarchivepkg.ArchivedWorkflowServiceServer, syncServer syncpkg.SyncServiceServer, eventServer *event.Controller, links []*v1alpha1.Link, columns []*v1alpha1.Column, navColor string, wfDefaults namespacedefaults.Func, controllerDefaults *v1alpha1.Workflow) *grpc.Server {
@@ -483,9 +561,8 @@ func (as *argoServer) newGRPCServer(ctx context.Context, instanceIDService insta
 
 // newHTTPServer returns the HTTP handler to serve HTTP/HTTPS requests. This is implemented
 // using grpc-gateway as a proxy to the gRPC server.
-func (as *argoServer) newHTTPServer(ctx context.Context, port int, artifactServer *artifacts.ArtifactServer) http.Handler {
+func (as *argoServer) newHTTPServer(ctx context.Context, gatewayListener *bufconn.Listener, artifactServer *artifacts.ArtifactServer) http.Handler {
 	log := logging.RequireLoggerFromContext(ctx)
-	endpoint := fmt.Sprintf("localhost:%d", port)
 	ipKeyFunc := httplimit.IPKeyFunc()
 	if ipKeyFuncHeadersStr := env.GetString("IP_KEY_FUNC_HEADERS", ""); ipKeyFuncHeadersStr != "" {
 		ipKeyFuncHeaders := strings.Split(ipKeyFuncHeadersStr, ",")
@@ -503,33 +580,23 @@ func (as *argoServer) newHTTPServer(ctx context.Context, port int, artifactServe
 	// The gateway stream forwarder (and anything else downstream) pulls the
 	// logger from the request context, so inject it at the outermost layer.
 	handler := withRequestLogger(log, rateLimitMiddleware.Handle(loggingInterceptor.Interceptor(mux)))
-	dialOpts := []grpc.DialOption{
-		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(as.maxGRPCMessageSize)),
-	}
-	if as.tlsConfig != nil {
-		tlsConfig := as.tlsConfig.Clone()
-		tlsConfig.InsecureSkipVerify = true
-		dCreds := credentials.NewTLS(tlsConfig)
-		dialOpts = append(dialOpts, grpc.WithTransportCredentials(dCreds))
-	} else {
-		dialOpts = append(dialOpts, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	}
+	dialOpts := gatewayDialOptions(gatewayListener, as.maxGRPCMessageSize)
 
 	webhookInterceptor := webhook.NewInterceptor(log).Interceptor(as.clients.Kubernetes)
 
 	// HTTP 1.1+JSON Server
 	// grpc-ecosystem/grpc-gateway is used to proxy HTTP requests to the corresponding gRPC call
 	gwmux := newGatewayMux()
-	mustRegisterGWHandler(ctx, infopkg.RegisterInfoServiceHandlerFromEndpoint, gwmux, endpoint, dialOpts)
-	mustRegisterGWHandler(ctx, eventpkg.RegisterEventServiceHandlerFromEndpoint, gwmux, endpoint, dialOpts)
-	mustRegisterGWHandler(ctx, eventsourcepkg.RegisterEventSourceServiceHandlerFromEndpoint, gwmux, endpoint, dialOpts)
-	mustRegisterGWHandler(ctx, sensorpkg.RegisterSensorServiceHandlerFromEndpoint, gwmux, endpoint, dialOpts)
-	mustRegisterGWHandler(ctx, workflowpkg.RegisterWorkflowServiceHandlerFromEndpoint, gwmux, endpoint, dialOpts)
-	mustRegisterGWHandler(ctx, workflowtemplatepkg.RegisterWorkflowTemplateServiceHandlerFromEndpoint, gwmux, endpoint, dialOpts)
-	mustRegisterGWHandler(ctx, cronworkflowpkg.RegisterCronWorkflowServiceHandlerFromEndpoint, gwmux, endpoint, dialOpts)
-	mustRegisterGWHandler(ctx, workflowarchivepkg.RegisterArchivedWorkflowServiceHandlerFromEndpoint, gwmux, endpoint, dialOpts)
-	mustRegisterGWHandler(ctx, clusterwftemplatepkg.RegisterClusterWorkflowTemplateServiceHandlerFromEndpoint, gwmux, endpoint, dialOpts)
-	mustRegisterGWHandler(ctx, syncpkg.RegisterSyncServiceHandlerFromEndpoint, gwmux, endpoint, dialOpts)
+	mustRegisterGWHandler(ctx, infopkg.RegisterInfoServiceHandlerFromEndpoint, gwmux, dialOpts)
+	mustRegisterGWHandler(ctx, eventpkg.RegisterEventServiceHandlerFromEndpoint, gwmux, dialOpts)
+	mustRegisterGWHandler(ctx, eventsourcepkg.RegisterEventSourceServiceHandlerFromEndpoint, gwmux, dialOpts)
+	mustRegisterGWHandler(ctx, sensorpkg.RegisterSensorServiceHandlerFromEndpoint, gwmux, dialOpts)
+	mustRegisterGWHandler(ctx, workflowpkg.RegisterWorkflowServiceHandlerFromEndpoint, gwmux, dialOpts)
+	mustRegisterGWHandler(ctx, workflowtemplatepkg.RegisterWorkflowTemplateServiceHandlerFromEndpoint, gwmux, dialOpts)
+	mustRegisterGWHandler(ctx, cronworkflowpkg.RegisterCronWorkflowServiceHandlerFromEndpoint, gwmux, dialOpts)
+	mustRegisterGWHandler(ctx, workflowarchivepkg.RegisterArchivedWorkflowServiceHandlerFromEndpoint, gwmux, dialOpts)
+	mustRegisterGWHandler(ctx, clusterwftemplatepkg.RegisterClusterWorkflowTemplateServiceHandlerFromEndpoint, gwmux, dialOpts)
+	mustRegisterGWHandler(ctx, syncpkg.RegisterSyncServiceHandlerFromEndpoint, gwmux, dialOpts)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		// we must delete this header for API request to prevent "stream terminated by RST_STREAM with error code: PROTOCOL_ERROR" error
@@ -705,25 +772,22 @@ func newGatewayMux() *runtime.ServeMux {
 type registerFunc func(ctx context.Context, mux *runtime.ServeMux, endpoint string, opts []grpc.DialOption) error
 
 // mustRegisterGWHandler is a convenience function to register a gateway handler
-func mustRegisterGWHandler(ctx context.Context, register registerFunc, mux *runtime.ServeMux, endpoint string, opts []grpc.DialOption) {
-	err := register(ctx, mux, endpoint, opts)
+func mustRegisterGWHandler(ctx context.Context, register registerFunc, mux *runtime.ServeMux, opts []grpc.DialOption) {
+	err := register(ctx, mux, gatewayEndpoint, opts)
 	if err != nil {
 		panic(err)
 	}
 }
 
-// checkServeErr checks the error from a .Serve() call to decide if it was a graceful shutdown
+// checkServeErr checks the error from a .Serve() call to decide if it was a graceful shutdown.
+// A gRPC server stopped before its Serve call started returns grpc.ErrServerStopped, which
+// happens if a shutdown signal arrives just as the server starts.
 func (as *argoServer) checkServeErr(ctx context.Context, name string, err error) {
 	log := logging.RequireLoggerFromContext(ctx)
 	nameField := logging.Fields{"name": name}
-	if err != nil {
-		if as.stopCh != nil {
-			log.WithFields(nameField).WithError(err).Error(ctx, "server failure")
-			os.Exit(1)
-		}
-		// a nil stopCh indicates a graceful shutdown
-		log.WithFields(nameField).WithError(err).Info(ctx, "graceful shutdown with error")
-	} else {
-		log.WithFields(nameField).Info(ctx, "graceful shutdown")
+	if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, grpc.ErrServerStopped) {
+		log.WithFields(nameField).WithError(err).Error(ctx, "server failure")
+		os.Exit(1)
 	}
+	log.WithFields(nameField).Info(ctx, "graceful shutdown")
 }

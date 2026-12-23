@@ -144,7 +144,7 @@ attributes:
     description: "The terminal phase of the WorkflowAction, `Succeeded` or `Failed`"
   - name: WorkflowActionType
     displayName: action
-    description: "The requested action, one of `Suspend`, `Resume`, `Stop` or `Terminate`"
+    description: "The requested action, one of `Suspend`, `Resume`, `Stop`, `Terminate` or `Set`"
   - name: WorkflowName
     displayName: name
     description: The name of the workflow

@@ -3230,6 +3230,152 @@ func TestDynamicStepNameInvalidSkeletonStillFails(t *testing.T) {
 	require.Contains(t, err.Error(), "is invalid")
 }
 
+var dynamicDAGTaskName17704 = `
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: test-dynamic-dag-task-name-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: deploy-region
+        template: region-deploy
+        arguments:
+          parameters:
+          - name: region
+            value: us-east-1
+  - name: region-deploy
+    inputs:
+      parameters:
+      - name: region
+    dag:
+      tasks:
+      - name: deploy-per-app-{{inputs.parameters.region}}
+        template: worker
+      - name: verify-{{inputs.parameters.region}}
+        template: worker
+  - name: worker
+    container:
+      image: busybox
+      command: [echo]
+      args: ["hello"]
+`
+
+// TestDynamicDAGTaskNameWithInputParameters verifies that using {{inputs.parameters.xxx}}
+// in DAG task names does not cause validation errors due to placeholder contamination.
+// Regression test for https://github.com/argoproj/argo-workflows/issues/17704
+func TestDynamicDAGTaskNameWithInputParameters(t *testing.T) {
+	err := validate(logging.TestContext(t.Context()), dynamicDAGTaskName17704)
+	require.NoError(t, err)
+}
+
+// TestDynamicDAGTaskNameInvalidSkeletonStillFails verifies that an invalid literal
+// skeleton around a placeholder (here underscores in "deploy_per_app_{{...}}") is still
+// rejected for DAG task names.
+func TestDynamicDAGTaskNameInvalidSkeletonStillFails(t *testing.T) {
+	invalid := strings.ReplaceAll(dynamicDAGTaskName17704, "deploy-per-app-", "deploy_per_app_")
+	err := validate(logging.TestContext(t.Context()), invalid)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "is invalid")
+}
+
+// dynamicDAGTaskRefs17704 builds a workflow whose DAG has a task with a
+// placeholder in its name and a second task ("consumer") that refers to it.
+func dynamicDAGTaskRefs17704(consumer string) string {
+	return `
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: test-dynamic-dag-task-ref-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: deploy-region
+        template: region-deploy
+        arguments:
+          parameters:
+          - name: region
+            value: us-east-1
+  - name: region-deploy
+    inputs:
+      parameters:
+      - name: region
+    dag:
+      tasks:
+      - name: deploy-per-app-{{inputs.parameters.region}}
+        template: worker
+` + consumer + `
+  - name: worker
+    outputs:
+      parameters:
+      - name: result
+        valueFrom:
+          path: /tmp/result
+    container:
+      image: busybox
+      command: [echo]
+      args: ["hello"]
+`
+}
+
+// TestDynamicDAGTaskNameReferencedByOtherTasks verifies that a task can refer to a
+// task whose name has a placeholder in it, through depends, dependencies or an
+// output reference.
+// Regression test for https://github.com/argoproj/argo-workflows/issues/17704
+func TestDynamicDAGTaskNameReferencedByOtherTasks(t *testing.T) {
+	const ref = "deploy-per-app-{{inputs.parameters.region}}"
+	cases := map[string]string{
+		"depends": `
+      - name: after
+        template: worker
+        depends: "` + ref + `"`,
+		"depends with result": `
+      - name: after
+        template: worker
+        depends: "` + ref + `.Succeeded"`,
+		"depends expression": `
+      - name: after
+        template: worker
+        depends: "(` + ref + `.Succeeded || ` + ref + `.Skipped)"`,
+		"dependencies": `
+      - name: after
+        template: worker
+        dependencies: ["` + ref + `"]`,
+		"output reference": `
+      - name: after
+        template: worker
+        depends: "` + ref + `"
+        arguments:
+          parameters:
+          - name: msg
+            value: "{{tasks.` + ref + `.outputs.parameters.result}}"`,
+	}
+	for name, consumer := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := validate(logging.TestContext(t.Context()), dynamicDAGTaskRefs17704(consumer))
+			require.NoError(t, err)
+		})
+	}
+}
+
+// TestDynamicDAGTaskNameReferenceToMissingTaskStillFails verifies that a
+// reference to a task that does not exist is still rejected.
+func TestDynamicDAGTaskNameReferenceToMissingTaskStillFails(t *testing.T) {
+	consumer := `
+      - name: after
+        template: worker
+        depends: "other-{{inputs.parameters.region}}"`
+	err := validate(logging.TestContext(t.Context()), dynamicDAGTaskRefs17704(consumer))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "invalid dependency")
+}
+
 var parameterizedGlobalArtifactsWorkflow = `
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow
