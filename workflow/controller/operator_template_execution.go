@@ -354,8 +354,10 @@ func (woc *wfOperationCtx) handleRetries(ctx context.Context, node *wfv1.NodeSta
 	// is re-entered, such as a pod not created yet or a Steps or DAG template
 	// still running, is the last child itself.
 	lastRetryNode := lastChildNode
+	previousAttemptIDs := childNodeIDs
 	if node != nil && lastChildNode != nil && node.ID == lastChildNode.ID {
 		lastRetryNode = nil
+		previousAttemptIDs = childNodeIDs[:len(childNodeIDs)-1]
 		if len(childNodeIDs) > 1 {
 			lastRetryNode, err = woc.wf.Status.Nodes.Get(childNodeIDs[len(childNodeIDs)-2])
 			if err != nil {
@@ -377,7 +379,7 @@ func (woc *wfOperationCtx) handleRetries(ctx context.Context, node *wfv1.NodeSta
 	localParams[varkeys.RetriesLastDuration.Template()] = duration
 	localParams[varkeys.RetriesLastMessage.Template()] = message
 
-	localParams[varkeys.RetriesExitCodes.Template()] = retryExitCodes(childNodeIDs, woc.wf.Status.Nodes)
+	localParams[varkeys.RetriesExitCodes.Template()] = retryExitCodes(previousAttemptIDs, woc.wf.Status.Nodes)
 
 	// Save the unsubstituted template for potential recursive retry calls.
 	// SubstituteParams replaces {{retries}} etc. in-place, so the recursive call
