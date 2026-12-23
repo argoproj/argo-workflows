@@ -35,7 +35,7 @@ To build on your own machine without using the Dev Container you will need:
 * [Yarn](https://classic.yarnpkg.com/en/docs/install/#mac-stable)
 * [Docker](https://docs.docker.com/get-docker/)
 * [`protoc`](http://google.github.io/proto-lens/installing-protoc.html)
-* [`node`](https://nodejs.org/download/release/latest-v16.x/) for running the UI
+* [`node`](https://nodejs.org/download/release/latest-v26.x/) for running the UI
 * [`k3d`](https://k3d.io/) to run a local Kubernetes cluster
 * [Tilt](https://tilt.dev/) to build images and run Argo in that cluster
 * The following entries in your `/etc/hosts` file:
@@ -196,6 +196,28 @@ Tests often fail: that's good. To diagnose failure:
 
 If tests run slowly or time out, factory reset your Kubernetes cluster.
 
+#### Measuring E2E Coverage
+
+CI measures the coverage that the E2E tests give `argoexec` and the `argo` CLI on every push to `main`.
+To measure it locally, start a fresh cluster with coverage enabled, which needs Kubernetes 1.36 or later:
+
+```bash
+make k3d-down
+make start PROFILE=minimal COVER=true
+```
+
+`COVER=true` builds `argoexec` and `dist/argo` with `-cover`, mounts `dist/e2e-coverage` into the k3d cluster, and applies an admission policy that gives every container in the `argo` namespace a `GOCOVERDIR` there.
+Run the tests with `COVER=true` too, so that every CLI call writes its coverage to `dist/e2e-coverage/cli`, then merge everything into `e2e-coverage.out`:
+
+```bash
+make test-executor COVER=true
+make e2e-coverage.out
+go tool cover -func=e2e-coverage.out
+```
+
+A process writes its coverage when it exits, so a container that gets `SIGKILL` writes none.
+The controller and the Argo Server don't handle `SIGTERM`, so they never write coverage.
+
 ### Running UI E2E tests locally
 
 The UI has browser-level end-to-end tests written with [Playwright](https://playwright.dev), separate from the
@@ -222,6 +244,8 @@ To do that, start the stack with `BASE_HREF=/argo/` (argo-server and the webpack
 make start AUTH_MODE=client BASE_HREF=/argo/
 ARGO_UI_BASE_URL=http://localhost:8080/argo/ make test-ui-e2e
 ```
+
+To add a test, see "Writing a test" in `ui/e2e/README.md`.
 
 Useful extras:
 

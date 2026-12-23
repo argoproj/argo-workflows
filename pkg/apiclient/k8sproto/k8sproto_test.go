@@ -21,7 +21,7 @@ func newOf(v any) any {
 // test in pkg/apiclient covers the protobuf bytes and the JSON encoding.
 func TestWrappersMatchKubernetesJSONDecoding(t *testing.T) {
 	ts := metav1.NewTime(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
-	list := &metav1.ListOptions{LabelSelector: "a=b", ResourceVersionMatch: metav1.ResourceVersionMatchExact, Limit: 3}
+	list := &metav1.ListOptions{LabelSelector: "a=b", ResourceVersionMatch: metav1.ResourceVersionMatchExact, Limit: 3, ShardSelector: "shard-a"}
 	get := &metav1.GetOptions{ResourceVersion: "1"}
 	create := &metav1.CreateOptions{DryRun: []string{"All"}, FieldManager: "argo"}
 	del := &metav1.DeleteOptions{GracePeriodSeconds: new(int64(0)), PropagationPolicy: new(metav1.DeletePropagationBackground)}

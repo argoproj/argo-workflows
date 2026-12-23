@@ -7,6 +7,12 @@ the [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/#summar
 
 ## Upgrading to v4.2
 
+### The `getHostByName` Sprig function is removed from expressions
+
+`sprig.getHostByName` is no longer available in expressions, as `sprig.env` and `sprig.expandenv` already were.
+It looked up a host name from whichever process evaluates the expression.
+An expression that calls it no longer evaluates.
+
 ### ContainerSet siblings are no longer terminated when one container fails
 
 Previously, as soon as any container in a `containerSet` exited with a non-zero exit code, the controller terminated the whole pod, killing any sibling containers that were still running.
@@ -235,6 +241,25 @@ Over HTTP the exporters use a signal-specific endpoint exactly as written, so it
 
 Previously a step whose container set only an HTTP `OTEL_EXPORTER_OTLP_ENDPOINT` for its own workload took about 10 seconds longer to finish, because `argoexec` in that container tried to export to the same endpoint over gRPC ([#17546](https://github.com/argoproj/argo-workflows/issues/17546)).
 
+### Kubernetes client libraries v0.37
+
+Argo Workflows v4.2 moves the Kubernetes client libraries (`k8s.io/*`: client-go, api, apimachinery and the others) from v0.35 to v0.37.
+The "Tested Versions" section of the releases page lists the Kubernetes versions you can run it on.
+
+* If your Go program imports an Argo Workflows package, move its `k8s.io/*` modules from v0.35 to v0.37 too, as the "Minimum Requirements" section of the Go SDK guide describes.
+  To list them, run `go mod graph | grep '^github.com/argoproj/argo-workflows/v4@' | grep ' k8s.io/'` in your module.
+* client-go v0.36 and v0.37 turn on new client behavior by default, in every Argo Workflows component that talks to the Kubernetes API: the workflow controller, the Argo Server, the `argo` CLI and the `argoexec` containers in workflow pods.
+  Two change how informers process events:
+  `AtomicFIFO` makes an informer apply a whole list or relist to its cache before it calls the event handlers for the objects in it, and `UnlockWhileProcessingFIFO` lets it queue new watch events while it is still processing earlier ones.
+  `UnlockWhileProcessingFIFO` only works with `AtomicFIFO`, so turning off `AtomicFIFO` turns off both.
+  Two change the client's connection to the Kubernetes API server:
+  `ClientsAllowCARotation` lets clients that read the API server certificate authority from a file pick up a rotated one without a restart.
+  Components running in a pod read it from their service account's `ca.crt` file, but a kubeconfig's `certificate-authority-data` still needs a restart.
+  `ClientsAllowTLSCacheGC` lets Go garbage-collect TLS transports the client no longer uses, so the transport cache no longer grows without limit.
+  If you suspect one of these, turn it off with an environment variable named `KUBE_FEATURE_<name>`, for example `KUBE_FEATURE_AtomicFIFO=false`.
+  Set it on the `workflow-controller` or `argo-server` Deployment, in the environment you run `argo` in, or, for `argoexec`, under `executor.env` in the `workflow-controller-configmap` ConfigMap.
+  `InOrderInformers` was already on by default, and you can no longer turn it off: client-go ignores `KUBE_FEATURE_InOrderInformers=false` and logs an error.
+
 ### Protobuf code generation migrated to protoc-gen-go and grpc-gateway v2
 
 The API stubs are now generated with the officially maintained `protoc-gen-go`/`protoc-gen-go-grpc` instead of the unmaintained gogo/protobuf fork, and the HTTP gateway moved from grpc-gateway v1 to v2.
@@ -254,8 +279,8 @@ The protobuf wire encoding of existing messages is unchanged, but there are API-
   Request and response fields that held a Kubernetes type (`ListOptions`, `GetOptions`, `CreateOptions`, `DeleteOptions`, `PodLogOptions`, `Time` and `Event`) now hold the type of the same name from `github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto`, with the same fields.
   Convert with `k8sproto.<Type>From(...)` and `.K8s()`, for example `ListOptions: k8sproto.ListOptionsFrom(&metav1.ListOptions{LabelSelector: "app=demo"})`.
   Both convert a pointer without copying, so changing the result of `.K8s()` changes the request.
-  Programs that import `pkg/apiclient` must keep `k8s.io/api` and `k8s.io/apimachinery`, and so `k8s.io/client-go`, at v0.35.
   Each Argo release compiles against exactly one Kubernetes minor version, because the `k8sproto` types must have exactly the fields of the Kubernetes types.
+  See [Kubernetes client libraries v0.37](#kubernetes-client-libraries-v037) for the `k8s.io/*` versions these programs need.
 
 ### Idle in-memory locks no longer report `locks_held` and `locks_pending`
 
@@ -268,6 +293,46 @@ Database locks are reported as before.
 A semaphore that the controller has forgotten also loses its last known limit.
 If its limit has been removed from its ConfigMap or database, the next workflow that uses it as a workflow-level lock fails, and the next node that uses it as a template-level lock ends `Error`.
 Previously the controller kept using the last known limit until it restarted.
+
+### The Java SDK requires Java 11
+
+The Java SDK now depends on the Kubernetes `io.kubernetes:client-java` 28.0.0 instead of 14.0.1, and is built for Java 11.
+You need Java 11 or later to use it.
+This version of client-java has a newer API interface, so if your project also calls the Kubernetes API through client-java with the older interface, update it to match.
+
+`WorkflowSpec.podDisruptionBudget` is now the client-java type `io.kubernetes.client.openapi.models.V1PodDisruptionBudgetSpec`, like the other Kubernetes types the SDK maps to client-java.
+The generated `IoK8sApiPolicyV1PodDisruptionBudgetSpec` model is gone.
+If you set this field, construct a `V1PodDisruptionBudgetSpec` instead.
+
+### Workflow actions go through a WorkflowAction resource
+
+Stop, terminate, suspend and resume are now performed by the workflow controller from a new namespaced WorkflowAction custom resource ([#16920](https://github.com/argoproj/argo-workflows/pull/16920)), and so is setting a suspended node's phase, message or output parameters (`argo node set`); see the Workflow Actions page for how to use it.
+Install the updated CRDs (they include `workflowactions.argoproj.io`) before upgrading the workflow controller.
+The controller waits for its WorkflowAction informer to sync before it processes anything, so without the CRD, or without `list` and `watch` on `workflowactions` in the controller's role, no workflows run at all.
+Upgrade the workflow controller before, or together with, the Argo Server: a new server against an old controller cannot perform these actions.
+The same applies to the `argo` CLI when used without an Argo Server, which now also needs a running controller for `argo stop`, `argo terminate`, `argo suspend`, `argo resume` and `argo node set`.
+
+If you maintain your own RBAC rather than using the bundled roles: the workflow controller needs `create`, `get`, `list`, `watch` and `delete` on `workflowactions` and `update` on `workflowactions/status`; the Argo Server needs `create`, `get` and `watch` on `workflowactions`.
+In `client` auth mode the action is created with the caller's identity, and with SSO or header RBAC with the service account the caller maps to, so roles bound to those users or service accounts that could `patch` `workflows` need `create`, `get` and `watch` on `workflowactions` too, or the stop, terminate, suspend and resume endpoints fail with a permission error.
+The same applies to roles that could only `get` and `update` `workflows`, which was enough for the set endpoint (`argo node set`): it now needs `create`, `get` and `watch` on `workflowactions` instead of `update` on `workflows`.
+The UI no longer uses the set endpoint: it resumes a suspended node with its output parameters through the resume endpoint, in one request.
+An older Argo Server ignores the output parameters in that request and resumes the node without them, so finish upgrading every Argo Server replica before anyone resumes such a node from the new UI.
+If you roll back, do it for every replica and then reload any open UI pages before resuming such a node.
+The older UI and `argo node set` use the old set endpoint, so also restore `update` on `workflows` to any role you removed it from.
+Without an Argo Server, the credentials the `argo` CLI runs with need `create`, `get` and `watch` on `workflowactions` for `argo stop`, `argo terminate`, `argo suspend`, `argo resume` and `argo node set`.
+That includes a workflow step that runs one of these commands under its pod's service account.
+Roles that use a resource wildcard in the `argoproj.io` group silently gain the ability to create actions.
+Anyone who can create WorkflowActions can now also do what `argo node set` does, which used to need `update` on `workflows`: a ValidatingAdmissionPolicy that restricts `Resume` or `Stop` must restrict `Set` too.
+
+The five endpoints now wait up to 30 seconds for the controller to apply the action and return `DeadlineExceeded` if it has not; the action stays recorded, the controller may still apply it, and its `status` shows the outcome.
+The set endpoint now reports a request it cannot apply, such as a `nodeFieldSelector` matching no suspend node, as `InvalidArgument` rather than `Internal`.
+Setting `spec.shutdown` or `spec.suspend` on a running Workflow directly is deprecated.
+
+### Java SDK versions no longer have a `v` prefix
+
+Argo Workflows now publishes the Java SDK without the `v` prefix, so depend on `4.2.0` rather than `v4.2.0`.
+Earlier versions on GitHub Packages, before the 4.2.0 release candidates, keep the prefix, for example `v4.1.7`.
+If your build derives the SDK version from the Argo Workflows release tag, remove the leading `v` from the 4.2.0 release candidates onwards, for example `4.2.0-rc1`.
 
 ## Upgrading to v4.1.2
 

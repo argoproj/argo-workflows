@@ -19,12 +19,25 @@ import (
 
 // ArtifactDriver is the artifact driver for artifactory and http URLs
 type ArtifactDriver struct {
-	Username string
-	Password string
-	Client   *http.Client
+	Username    string
+	Password    string
+	BearerToken string
+	Client      *http.Client
 }
 
 var _ common.ArtifactDriver = &ArtifactDriver{}
+
+// setAuth sets the Authorization header on an HTTP artifact request. A bearer
+// token takes precedence over basic auth, and either one replaces an
+// Authorization header from the artifact's headers.
+func (h *ArtifactDriver) setAuth(req *http.Request) {
+	switch {
+	case h.BearerToken != "":
+		req.Header.Set("Authorization", "Bearer "+h.BearerToken)
+	case h.Username != "" && h.Password != "":
+		req.SetBasicAuth(h.Username, h.Password)
+	}
+}
 
 func (h *ArtifactDriver) retrieveContent(ctx context.Context, inputArtifact *wfv1.Artifact) (http.Response, error) {
 	var req *http.Request
@@ -47,9 +60,7 @@ func (h *ArtifactDriver) retrieveContent(ctx context.Context, inputArtifact *wfv
 		for _, h := range inputArtifact.HTTP.Headers {
 			req.Header.Add(h.Name, h.Value)
 		}
-		if h.Username != "" && h.Password != "" {
-			req.SetBasicAuth(h.Username, h.Password)
-		}
+		h.setAuth(req)
 	default:
 		return http.Response{}, errors.InternalErrorf("Either Artifactory or HTTP artifact needs to be configured")
 	}
@@ -122,9 +133,7 @@ func (h *ArtifactDriver) buildPutRequest(ctx context.Context, body io.Reader, ou
 		for _, header := range outputArtifact.HTTP.Headers {
 			req.Header.Add(header.Name, header.Value)
 		}
-		if h.Username != "" && h.Password != "" {
-			req.SetBasicAuth(h.Username, h.Password)
-		}
+		h.setAuth(req)
 		return req, url, nil
 	default:
 		return nil, "", errors.InternalErrorf("Either Artifactory or HTTP artifact needs to be configured")
@@ -170,18 +179,38 @@ func (h *ArtifactDriver) Save(ctx context.Context, path string, outputArtifact *
 		if err != nil {
 			return true, err
 		}
-		// http.Client.Do closes f once the request is sent; this covers the paths
-		// where it never is. A second Close is harmless.
+		// http.Client.Do closes the request body once the request is sent; this
+		// closes f where it never is, or where the body is http.NoBody. A second
+		// Close is harmless.
 		defer func() {
 			_ = f.Close()
 		}()
-		req, url, err := h.buildPutRequest(ctx, f, outputArtifact)
+		info, err := f.Stat()
 		if err != nil {
 			return true, err
 		}
-		// we set the GetBody func of the request in order to enable following 307 POST/PUT redirects, needed e.g. for webHDFS
-		req.GetBody = func() (io.ReadCloser, error) {
-			return os.Open(cleanPath)
+		size := info.Size()
+		// An empty file must use http.NoBody, since a zero ContentLength with a
+		// non-nil Body means unknown.
+		var body io.Reader = http.NoBody
+		if size > 0 {
+			body = f
+		}
+		req, url, err := h.buildPutRequest(ctx, body, outputArtifact)
+		if err != nil {
+			return true, err
+		}
+		if size > 0 {
+			// http.NewRequest only infers the length of in-memory bodies, so without
+			// this the file is sent chunked, which some servers (e.g. S3 pre-signed
+			// URLs) reject. The length comes from Stat, as in the S3 driver, so a
+			// pseudo-file whose Stat size is wrong (procfs, sysfs) won't upload
+			// correctly.
+			req.ContentLength = size
+			// we set the GetBody func of the request in order to enable following 307 POST/PUT redirects, needed e.g. for webHDFS
+			req.GetBody = func() (io.ReadCloser, error) {
+				return os.Open(cleanPath)
+			}
 		}
 		statusCode, err := h.doPutRequest(req, url, fmt.Sprintf("saving file %s", path))
 		return err == nil || !isTransientSaveErr(ctx, statusCode, err), err

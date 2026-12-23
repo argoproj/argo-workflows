@@ -14,7 +14,7 @@ Name | Type | Description | Notes
 **initiatorName** | **String** | initiatorName is the custom iSCSI Initiator Name. If initiatorName is specified with iscsiInterface simultaneously, new iSCSI interface &lt;target portal&gt;:&lt;volume name&gt; will be created for the connection. |  [optional]
 **iqn** | **String** | iqn is the target iSCSI Qualified Name. | 
 **iscsiInterface** | **String** | iscsiInterface is the interface Name that uses an iSCSI transport. Defaults to &#39;default&#39; (tcp). |  [optional]
-**lun** | **Integer** | lun represents iSCSI Target Lun number. | 
+**lun** | **Integer** | lun represents iSCSI Target Lun number. |  [optional]
 **portals** | **List&lt;String&gt;** | portals is the iSCSI Target Portal List. The portal is either an IP or ip_addr:port if the port is other than default (typically TCP ports 860 and 3260). |  [optional]
 **readOnly** | **Boolean** | readOnly here will force the ReadOnly setting in VolumeMounts. Defaults to false. |  [optional]
 **secretRef** | [**io.kubernetes.client.openapi.models.V1LocalObjectReference**](io.kubernetes.client.openapi.models.V1LocalObjectReference.md) |  |  [optional]

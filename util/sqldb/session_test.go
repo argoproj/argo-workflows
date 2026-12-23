@@ -30,6 +30,23 @@ const (
 )
 
 func setupPostgresContainer(ctx context.Context, t *testing.T) (config.DBConfig, func(), error) {
+	postgresContainer, dbConfig, err := runPostgresContainer(ctx, t)
+	if err != nil {
+		return config.DBConfig{}, nil, err
+	}
+
+	termContainerFn := func() {
+		if err := testcontainers.TerminateContainer(postgresContainer); err != nil {
+			t.Logf("failed to terminate container: %s", err)
+		}
+	}
+
+	return dbConfig, termContainerFn, nil
+}
+
+// runPostgresContainer starts PostgreSQL on fixedPort and returns the container,
+// so that a test can stop and start it again on the same endpoint.
+func runPostgresContainer(ctx context.Context, t *testing.T) (*testpostgres.PostgresContainer, config.DBConfig, error) {
 	postgresContainer, err := testpostgres.Run(ctx,
 		"postgres:17.4-alpine",
 		testpostgres.WithDatabase(dbName),
@@ -52,7 +69,7 @@ func setupPostgresContainer(ctx context.Context, t *testing.T) (config.DBConfig,
 				WithStartupTimeout(15*time.Second)),
 	)
 	if err != nil {
-		return config.DBConfig{}, nil, err
+		return nil, config.DBConfig{}, err
 	}
 
 	host, err := postgresContainer.Host(ctx)
@@ -78,13 +95,7 @@ func setupPostgresContainer(ctx context.Context, t *testing.T) (config.DBConfig,
 		},
 	}
 
-	termContainerFn := func() {
-		if err := testcontainers.TerminateContainer(postgresContainer); err != nil {
-			t.Logf("failed to terminate container: %s", err)
-		}
-	}
-
-	return dbConfig, termContainerFn, nil
+	return postgresContainer, dbConfig, nil
 }
 
 func TestSessionReconnect(t *testing.T) {
@@ -303,20 +314,20 @@ func TestSessionProxyCloseReturnsSessionError(t *testing.T) {
 }
 
 // updateConfig re-applies ConfigureDBSession to Session() on every ConfigMap
-// reload. After a failed Reconnect or a Close the proxy keeps no live
-// session, but Session() must still return the retired one: a nil session
-// panics in the pool setters, while a retired session's setters are no-ops.
+// reload. After a failed Reconnect the proxy keeps its session, and after a
+// Close it keeps the retired one: a nil session panics in the pool setters,
+// while a retired session's setters are no-ops.
 func TestSessionProxySessionAfterFailedReconnectAndClose(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	pool := &config.ConnectionPool{MaxOpenConns: 5, MaxIdleConns: 2, ConnMaxLifetime: config.TTL(60 * time.Second)}
 
 	// The proxy has no credentials, so Reconnect fails immediately and
-	// retires the only session it had.
+	// leaves the only session it had in place.
 	probe := &releaseProbeSession{}
 	sp := &SessionProxy{sess: &liveSession{sess: probe}}
 	require.Error(t, sp.Reconnect(ctx))
-	assert.True(t, probe.closed)
-	require.NotNil(t, sp.Session(ctx), "Session() must return the retired session, not nil")
+	assert.False(t, probe.closed, "a failed reconnect must not close the old session")
+	require.NotNil(t, sp.Session(ctx), "Session() must return the old session, not nil")
 	assert.NotPanics(t, func() {
 		ConfigureDBSession(sp.Session(ctx), pool)
 	})

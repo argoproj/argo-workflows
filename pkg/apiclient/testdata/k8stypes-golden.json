@@ -16,8 +16,8 @@
     "json": "{\"name\":\"wf\",\"namespace\":\"argo\",\"getOptions\":{\"resourceVersion\":\"34\"}}"
   },
   "ListOptions": {
-    "proto": "0a046172676f12390a03613d62120f6d657461646174612e6e616d653d78180122023132281e38054205746f6b656e4801520c4e6f744f6c6465725468616e5801",
-    "json": "{\"namespace\":\"argo\",\"listOptions\":{\"labelSelector\":\"a=b\",\"fieldSelector\":\"metadata.name=x\",\"watch\":true,\"allowWatchBookmarks\":true,\"resourceVersion\":\"12\",\"resourceVersionMatch\":\"NotOlderThan\",\"timeoutSeconds\":30,\"limit\":5,\"continue\":\"token\",\"sendInitialEvents\":true}}"
+    "proto": "0a046172676f1286010a03613d62120f6d657461646174612e6e616d653d78180122023132281e38054205746f6b656e4801520c4e6f744f6c6465725468616e58017a4b736861726452616e6765286f626a6563742e6d657461646174612e7569642c2027307830303030303030303030303030303030272c20273078383030303030303030303030303030302729",
+    "json": "{\"namespace\":\"argo\",\"listOptions\":{\"labelSelector\":\"a=b\",\"fieldSelector\":\"metadata.name=x\",\"watch\":true,\"allowWatchBookmarks\":true,\"resourceVersion\":\"12\",\"resourceVersionMatch\":\"NotOlderThan\",\"timeoutSeconds\":30,\"limit\":5,\"continue\":\"token\",\"sendInitialEvents\":true,\"shardSelector\":\"shardRange(object.metadata.uid, '0x0000000000000000', '0x8000000000000000')\"}}"
   },
   "PodLogOptions": {
     "proto": "0a02776612046172676f22270a046d61696e10011801203c2a0808a5ebdcca0610003001380a408008480052065374646f7574",

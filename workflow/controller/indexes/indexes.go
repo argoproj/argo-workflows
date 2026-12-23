@@ -21,5 +21,6 @@ const (
 	// PoolIndex indexes pooled WorkflowTaskSets, pool pods and pool Deployments by namespace and pool hash.
 	PoolIndex = "pool"
 	// WorkerPodUIDIndex indexes pooled WorkflowTaskResults by namespace and the UID of the worker pod that claimed them.
-	WorkerPodUIDIndex = "workerPodUID"
+	WorkerPodUIDIndex   = "workerPodUID"
+	WorkflowActionIndex = "workflowaction.workflow"
 )
