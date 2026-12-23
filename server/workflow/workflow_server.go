@@ -541,10 +541,13 @@ func (s *workflowServer) ResubmitWorkflow(ctx context.Context, req *workflowpkg.
 // performAction has the controller perform an action on wf, and returns the freshly updated
 // Workflow, preserving the endpoints' existing response shape.
 func (s *workflowServer) performAction(ctx context.Context, wf *wfv1.Workflow, spec wfv1.WorkflowActionSpec, action creator.ActionType) (*wfv1.Workflow, error) {
+	deadline := time.Now().Add(workflowaction.Timeout)
 	if _, err := workflowaction.Perform(ctx, s.instanceIDService, wf, spec, action); err != nil {
 		return nil, err
 	}
-	return s.getWorkflow(ctx, auth.GetWfClient(ctx), wf.Namespace, wf.Name, "", metav1.GetOptions{})
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	return s.getWorkflow(ctx, auth.GetWfClient(ctx), wf.Namespace, wf.Name, string(wf.UID), metav1.GetOptions{})
 }
 
 // actionTarget fetches and validates the workflow an action endpoint was called for. Only live
@@ -700,8 +703,11 @@ func (s *workflowServer) getWorkflow(ctx context.Context, wfClient versioned.Int
 	}
 
 	wf, origErr := wfClient.ArgoprojV1alpha1().Workflows(namespace).Get(ctx, name, options)
+	if origErr == nil && uid != "" && string(wf.UID) != uid {
+		origErr = status.Errorf(codes.NotFound, "workflow %q with uid %q not found", namespace+"/"+name, uid)
+	}
 	// fallback to retrieve from archived workflows
-	if wf == nil || origErr != nil || (uid != "" && string(wf.UID) != uid) {
+	if wf == nil || origErr != nil {
 		allowed, err := auth.CanI(ctx, "get", workflow.WorkflowPlural, namespace, name)
 		if err != nil {
 			return nil, getWorkflowOrigErr(ctx, origErr, err)

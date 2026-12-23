@@ -1123,6 +1123,31 @@ func TestRetryWorkflow(t *testing.T) {
 	})
 }
 
+// The response must not be another workflow that took the name once the action was applied.
+func TestActionOnWorkflowReplacedSince(t *testing.T) {
+	server, ctx := getWorkflowServer(t)
+	live, err := auth.GetWfClient(ctx).ArgoprojV1alpha1().Workflows("workflows").Get(ctx, "hello-world-9tql2-run", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotEmpty(t, live.UID)
+	server.(*workflowServer).wfArchive.(*mocks.WorkflowArchive).On("GetWorkflow", mock.Anything, string(live.UID), "workflows", "hello-world-9tql2-run").Return(nil, nil)
+	reads := 0
+	auth.GetWfClient(ctx).(*v1alpha.Clientset).PrependReactor("get", "workflows", func(ktesting.Action) (bool, runtime.Object, error) {
+		reads++
+		if reads < 3 { // the endpoint's own, and the fake controller's
+			return false, nil, nil
+		}
+		replacement := live.DeepCopy()
+		replacement.UID = "replacement"
+		return true, replacement, nil
+	})
+
+	wf, err := server.SuspendWorkflow(ctx, &workflowpkg.WorkflowSuspendRequest{Name: "hello-world-9tql2-run", Namespace: "workflows"})
+
+	assert.Nil(t, wf)
+	require.ErrorContains(t, err, string(live.UID))
+	assert.Equal(t, codes.NotFound, status.Code(err))
+}
+
 func TestRetryWorkflowInvalidParameter(t *testing.T) {
 	shortActionTimeout(t)
 	server, ctx := newWorkflowServer(t, false)
