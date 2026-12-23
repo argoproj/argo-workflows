@@ -68,7 +68,11 @@ func TestRelistReplayDoesNotRequeueWorkflows(t *testing.T) {
 	first.Error(&apierr.NewResourceExpired("too old resource version").ErrStatus)
 	receive(t, replayed, "the relist to replay the unchanged workflow")
 
-	assert.Equal(t, []string{"default/z-sentinel"}, queued(t, controller.wfQueue), "the relist queues only the new workflow")
+	// The add handler queues a workflow both directly and through the throttler,
+	// so the sentinel can appear twice if it is drained between the two.
+	keys := queued(t, controller.wfQueue)
+	assert.Contains(t, keys, "default/z-sentinel", "the relist queues the new workflow")
+	assert.NotContains(t, keys, "default/a-unchanged", "the relist doesn't queue the unchanged workflow")
 	assert.Zero(t, controller.wfQueue.NumRequeues("default/a-unchanged"), "the replay is not requeued with rate limiting")
 }
 
