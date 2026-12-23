@@ -238,7 +238,9 @@ func TestWriteTrackerShadowComparison(t *testing.T) {
 // found behind to when it caught up, whichever catches up last.
 func TestWriteTrackerMetricsPerResource(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		controller, exporter := newFakeStoreController(t, []string{"8", "10"}, []string{"5", "5", "20"})
+		// The first check asks the workflow store twice: the copy read is current,
+		// so the shadow comparison asks again.
+		controller, exporter := newFakeStoreController(t, []string{"8", "8", "10"}, []string{"5", "5", "20"})
 		informerHolds(t, controller, outdatedRetryWritten)
 		for _, step := range []struct {
 			outdated bool
@@ -250,6 +252,28 @@ func TestWriteTrackerMetricsPerResource(t *testing.T) {
 		}
 		assertWaited(t, exporter, "workflows.argoproj.io", 1, time.Second)
 		assertWaited(t, exporter, "pods", 2, 3*time.Second)
+	})
+}
+
+// TestWriteTrackerRecheckEndsWait checks that a workflow informer first seen to
+// have caught up by the shadow comparison's re-check ends the wait then, not at
+// the next check.
+func TestWriteTrackerRecheckEndsWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		controller, exporter := newFakeStoreController(t, []string{"8", "10"}, []string{"20"})
+		informerHolds(t, controller, outdatedRetryWritten)
+		ctx := logging.TestContext(t.Context())
+		behind := controller.writeTracker.beginReconcile(ctx, outdatedRetryKey)
+		time.Sleep(time.Second)
+		wf, ok := controller.informerCopy(outdatedRetryKey)
+		require.True(t, ok)
+		outdated, _ := controller.checkOutdated(ctx, wf, behind)
+		assert.True(t, outdated, "the store was behind when the check started")
+
+		time.Sleep(2 * time.Second)
+		outdated, _ = checkInformerCopy(t, controller)
+		assert.False(t, outdated)
+		assertWaited(t, exporter, "workflows.argoproj.io", 1, time.Second)
 	})
 }
 

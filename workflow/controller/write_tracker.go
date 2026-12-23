@@ -297,6 +297,17 @@ func (t *consistencyWriteTracker) beginReconcile(ctx context.Context, key string
 // controller's writes for owner, and records the metrics. It returns nil if it
 // has.
 func (t *consistencyWriteTracker) check(ctx context.Context, resource *trackedResource, owner types.NamespacedName) *consistency.ConsistencyError {
+	storeErr := t.recheck(ctx, resource, owner)
+	if storeErr != nil {
+		t.wfc.metrics.ConsistencyStoreNotReady(ctx, resource.groupResource.String())
+	}
+	return storeErr
+}
+
+// recheck is check without counting an informer that is behind, for the shadow
+// comparison, which asks a second time within one check. It still times the
+// wait, which ends the first time the informer is found to have caught up.
+func (t *consistencyWriteTracker) recheck(ctx context.Context, resource *trackedResource, owner types.NamespacedName) *consistency.ConsistencyError {
 	t.mutex.Lock()
 	storeErr := resource.ensureReady(ctx, owner)
 	since, wasBehind := resource.notReadySince[owner]
@@ -308,22 +319,10 @@ func (t *consistencyWriteTracker) check(ctx context.Context, resource *trackedRe
 	}
 	t.mutex.Unlock()
 
-	switch {
-	case storeErr != nil:
-		t.wfc.metrics.ConsistencyStoreNotReady(ctx, resource.groupResource.String())
-	case wasBehind:
+	if storeErr == nil && wasBehind {
 		t.wfc.metrics.ConsistencyStoreReady(ctx, time.Since(since).Seconds(), resource.groupResource.String())
 	}
 	return storeErr
-}
-
-// workflowsReady re-checks whether the workflow informer has caught up with
-// the controller's writes of owner, for the shadow comparison. It records no
-// metrics.
-func (t *consistencyWriteTracker) workflowsReady(ctx context.Context, owner types.NamespacedName) bool {
-	t.mutex.Lock()
-	defer t.mutex.Unlock()
-	return t.workflows.ensureReady(ctx, owner) == nil
 }
 
 // compare is the shadow comparison: it counts and logs a disagreement between
@@ -345,7 +344,7 @@ func (t *consistencyWriteTracker) compare(ctx context.Context, key string, owner
 	}
 	var direction string
 	if storeBehind {
-		if t.workflowsReady(ctx, owner) {
+		if t.recheck(ctx, &t.workflows, owner) == nil {
 			return
 		}
 		direction = metrics.ConsistencyStoreBehind
