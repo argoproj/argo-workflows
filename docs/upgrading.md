@@ -323,6 +323,14 @@ Argo Workflows now publishes the Java SDK without the `v` prefix, so depend on `
 Earlier versions on GitHub Packages, before the 4.2.0 release candidates, keep the prefix, for example `v4.1.7`.
 If your build derives the SDK version from the Argo Workflows release tag, remove the leading `v` from the 4.2.0 release candidates onwards, for example `4.2.0-rc1`.
 
+### `templateReferencing` Strict and Secure reject a Workflow's own `configMapKeyRef` parameters
+
+With `templateReferencing: Strict` or `Secure`, a Workflow that sets `valueFrom.configMapKeyRef` on an entry of `arguments.parameters` used to run.
+It now goes to `Error` unless the ConfigMap and key match the ones the WorkflowTemplate gives that parameter, or the workflow defaults if the WorkflowTemplate does not set it.
+The same applies from v4.1.9 and v4.0.18, the next patch releases.
+To fix an affected Workflow, move the `configMapKeyRef` into the WorkflowTemplate, or pass a plain `value`.
+[Workflow Restrictions](workflow-restrictions.md) describes the rule.
+
 ## Upgrading to v4.1.2
 
 ### SSO users are logged out once on upgrade
