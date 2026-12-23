@@ -235,6 +235,14 @@
             lsof
           ];
 
+          ciPackages = tools ++ [
+            pkgs.jdk11
+            pkgs.maven
+            config.packages.cosign
+            config.packages.bom
+            config.packages.spdx-sbom-generator
+          ];
+
           mkEnvSerialize = (envKey: envValue: "export ${envKey}=${envValue};");
           mkEnv = (envAttrs:
             lib.concatStrings
@@ -569,6 +577,12 @@
             gomod2nix = pkgs.gomod2nix.override { inherit go; };
             inherit nodejs;
             yarn = myyarn;
+            # The ci shell's tools in one profile entry, for the dev container's PATH.
+            ci-tools = pkgs.buildEnv {
+              name = "ci-tools";
+              paths = ciPackages;
+              ignoreCollisions = true;
+            };
 
             default = config.packages.${package.name};
           };
@@ -616,13 +630,7 @@
             };
             ci = pkgs.mkShell {
               USE_NIX = "true";
-              packages = tools ++ [
-                pkgs.jdk11
-                pkgs.maven
-                config.packages.cosign
-                config.packages.bom
-                config.packages.spdx-sbom-generator
-              ];
+              packages = ciPackages;
             };
 
             default = config.devShells.controller;

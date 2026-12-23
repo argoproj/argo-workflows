@@ -3,7 +3,8 @@
   "name": "Argo Workflows (pre-built)",
 
   // This image is built and pushed by .github/workflows/devcontainer.yaml using .devcontainer/builder/devcontainer.json
-  "image": "quay.io/argoproj/argo-workflows-devcontainer",
+  // The Nix image has its own tag: release branches keep the untagged image, which still has Go and kubectl.
+  "image": "quay.io/argoproj/argo-workflows-devcontainer:nix",
 
   "forwardPorts": [9000, 9001, 9090, 2746, 8080, 5556, 5554, 6060, 9091, 3306, 5432, 10000, 8000, 10350],
   "hostRequirements": {
@@ -20,8 +21,13 @@
   "postCreateCommand": ".devcontainer/pre-build.sh",
   "workspaceMount": "source=${localWorkspaceFolder},target=/home/vscode/go/src/github.com/argoproj/argo-workflows,type=bind",
   "workspaceFolder": "/home/vscode/go/src/github.com/argoproj/argo-workflows",
+  // The image sets NIX_CONFIG only so Nix installs under qemu: keep the seccomp filter on at run time.
+  "containerEnv": {
+    "NIX_CONFIG": ""
+  },
   "remoteEnv": {
-    "PATH": "${containerEnv:PATH}:/home/vscode/go/bin",
+    "PATH": "/home/vscode/.nix-profile/bin:${containerEnv:PATH}:/home/vscode/go/bin",
+    "USE_NIX": "true",
     "GOPATH": "/home/vscode/go"
   },
   "customizations": {
