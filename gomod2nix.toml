@@ -1010,16 +1010,16 @@ schema = 3
     hash = 'sha256-hCZtcSqUSiabwHYzdoDzEg7UwOAjngWGOKk9sjcyz6o='
 
   [mod.'github.com/tidwall/gjson']
-    version = 'v1.22.0'
-    hash = 'sha256-KBKmzbmLKvNzrRyO/9F22ZNOs0GuwwRYQBMOszuCQ/A='
+    version = 'v1.22.1'
+    hash = 'sha256-LdSLZ739kbFe1PVsSQNlkGiAnLBHtQBZ/E/pcnETCq0='
 
   [mod.'github.com/tidwall/match']
-    version = 'v1.2.0'
-    hash = 'sha256-O2wTU0SmNIEEOxfncl2BW2czgWeIW5vqR6+A7dtNtXI='
+    version = 'v1.2.2'
+    hash = 'sha256-8sR63mv9BavTiroycfQ7bp29Y7psPUB+tiayWSY6t/s='
 
   [mod.'github.com/tidwall/pretty']
-    version = 'v1.3.1'
-    hash = 'sha256-9JlGSqb0FsvxrgykkZVSvcHYg/u62XJCm3PeOrfXSqQ='
+    version = 'v1.3.2'
+    hash = 'sha256-FGM//mXkzSXD3zPCqaRU3XX4dLPZIl7Ky/VC2Oc1MYE='
 
   [mod.'github.com/tinylib/msgp']
     version = 'v1.6.4'
