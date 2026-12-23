@@ -135,7 +135,7 @@ export function SensorDetails({match, location, history}: RouteComponentProps<an
                             iconClassName: 'fa fa-bars',
                             disabled: false,
                             action: () => {
-                                setSelectedLogNode(`${namespace}/Sensor/${sensor.metadata.name}`);
+                                setSelectedLogNode(`${namespace}/Sensor/${name}`);
                             }
                         }
                     ]
@@ -143,7 +143,7 @@ export function SensorDetails({match, location, history}: RouteComponentProps<an
             }}>
             <>
                 <ErrorNotice error={error} />
-                {!sensor ? (
+                {serialization == null ? (
                     <Loading />
                 ) : (
                     <SensorEditor

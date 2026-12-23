@@ -12,6 +12,7 @@ import {Graph} from '../graph/types';
 import {Icon} from '../icon';
 import {Loading} from '../loading';
 import {Notice} from '../notice';
+import {asObject} from '../object-parser';
 
 export function GraphViewer({workflowDefinition}: {workflowDefinition: Workflow | WorkflowTemplate | ClusterWorkflowTemplate | CronWorkflow}) {
     const [workflow, setWorkflow] = useState<Workflow | WorkflowTemplate | ClusterWorkflowTemplate>();
@@ -79,7 +80,7 @@ export function GraphViewer({workflowDefinition}: {workflowDefinition: Workflow 
 /** A draft needs a spec, and metadata unless it only references a cluster workflow template, before it can be drawn. */
 function canPreviewGraph(definition: Workflow | WorkflowTemplate | ClusterWorkflowTemplate | CronWorkflow) {
     const templateRef = (definition?.spec as {workflowTemplateRef?: WorkflowTemplateRef})?.workflowTemplateRef;
-    return !!definition?.spec && !!(definition.metadata || (templateRef?.clusterScope && templateRef.name));
+    return !!asObject(definition?.spec) && !!(definition.metadata || (templateRef?.clusterScope && templateRef.name));
 }
 
 export function convertWorkflowFromReference(workflowDefinition: Workflow | WorkflowTemplate | ClusterWorkflowTemplate): Promise<WorkflowTemplate | ClusterWorkflowTemplate> {

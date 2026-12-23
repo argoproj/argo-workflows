@@ -137,7 +137,7 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
             }}>
             <>
                 <ErrorNotice error={error} />
-                {!template ? (
+                {serialization == null ? (
                     <Loading />
                 ) : (
                     <WorkflowTemplateEditor

@@ -4,7 +4,8 @@ import {kubernetes} from '../../models';
 import {TextInput} from '../text-input';
 import {LabelsAndAnnotationsEditor} from './labels-and-annotations-editor';
 
-export function MetadataEditor({onChange, value = {}}: {value?: kubernetes.ObjectMeta; onChange: (value: kubernetes.ObjectMeta) => void}) {
+export function MetadataEditor({onChange, value: maybeValue}: {value?: kubernetes.ObjectMeta | null; onChange: (value: kubernetes.ObjectMeta) => void}) {
+    const value = maybeValue ?? {};
     return (
         <>
             <div className='white-box'>

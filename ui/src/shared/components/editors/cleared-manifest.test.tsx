@@ -96,12 +96,46 @@ describe.each(forms)('$name creator', ({form, create, args, tabs}) => {
         tab('Manifest');
         expect(parse(manifest().value)).toEqual({metadata: {name: 'my-name'}});
     });
+
+    it('treats an unfinished metadata field as empty', () => {
+        render(form());
+        fireEvent.change(manifest(), {target: {value: 'metadata:'}});
+        tab('MetaData');
+        fireEvent.change(screen.getAllByRole('textbox')[0], {target: {value: 'my-name'}});
+        tab('Manifest');
+        expect(parse(manifest().value)).toEqual({metadata: {name: 'my-name'}});
+    });
+});
+
+it.each([
+    {
+        name: 'WorkflowTemplate',
+        form: () => <WorkflowTemplateCreator namespace='argo' onCreate={jest.fn()} />,
+        tab: 'Spec',
+        want: {spec: {arguments: {parameters: [{name: 'p', value: 'v'}]}}}
+    },
+    {
+        name: 'CronWorkflow',
+        form: () => <CronWorkflowCreator namespace='argo' onCreate={jest.fn()} />,
+        tab: 'Workflow',
+        want: {spec: {workflowSpec: {arguments: {parameters: [{name: 'p', value: 'v'}]}}}}
+    }
+])('$name adds a parameter to a cleared manifest', ({form, tab: tabName, want}) => {
+    render(form());
+    fireEvent.change(manifest(), {target: {value: ''}});
+    tab(tabName);
+    fireEvent.change(screen.getAllByPlaceholderText('Name...')[0], {target: {value: 'p'}});
+    fireEvent.change(screen.getAllByPlaceholderText('Value...')[0], {target: {value: 'v'}});
+    fireEvent.click(screen.getAllByRole('button').find(b => b.querySelector('.fa-plus-circle')));
+    tab('Manifest');
+    expect(parse(manifest().value)).toEqual(want);
 });
 
 it('does not crash the graph when the spec is not a mapping', () => {
     render(<WorkflowTemplateCreator namespace='argo' onCreate={jest.fn()} />);
     fireEvent.change(manifest(), {target: {value: 'metadata: {name: t}\nspec: x'}});
     tab('Graph');
+    expect(screen.getByText(graphNotice)).toBeVisible();
     tab('Manifest');
     expect(manifest()).toHaveValue('metadata: {name: t}\nspec: x');
 });
