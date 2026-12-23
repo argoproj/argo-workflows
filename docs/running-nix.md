@@ -23,19 +23,23 @@ It is the single source of these versions.
 The Makefile and `.readthedocs.yml` read the versions from it.
 The Go version comes from the `go` directive in `go.mod`.
 
+The code generation, lint and docs CI jobs get their tools from the `ci` shell in `dev/nix/flake.nix`, through `.github/actions/setup-nix`.
+
 To change the version of a tool:
 
   1. Change its entry in `toolVersions`.
   2. Run `nix shell nixpkgs#bash nixpkgs#gnused --command dev/nix/update-hashes.sh`.
      The script needs bash 4 and GNU `sed`, which macOS does not have.
+     Do not run it in the `ci` shell: that shell does not build while a hash is stale.
      The script builds each fetch of the tools in `dev/nix`, and writes the correct hash into the `.nix` files.
   3. Commit `dev/nix/flake.nix`.
 
 Renovate changes the entries in `toolVersions`.
 On Renovate branches, a workflow runs `dev/nix/update-hashes.sh` and commits the hashes.
 
-The other tools, such as `tilt`, `cspell` and `kubectl`, come from nixpkgs.
+The other tools, such as `tilt`, `cspell`, `protobuf` and `kubectl`, come from nixpkgs.
 Their versions follow `dev/nix/flake.lock`.
-The `tilt` and `cspell` entries in `toolVersions` are only for the Makefile's install without Nix.
 To upgrade them, run `nix flake update nixpkgs --flake ./dev/nix` and commit `dev/nix/flake.lock`.
 Renovate updates `dev/nix/flake.lock` each week.
+When `protobuf` changes, run `make codegen` in the `ci` shell, because `protoc` writes its version into the `*.pb.go` files.
+The `tilt` and `cspell` entries in `toolVersions` are only for the Makefile's install without Nix.

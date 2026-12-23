@@ -133,7 +133,7 @@
           };
 
           nodejs = pkgs.nodejs_26;
-          pythonPkgs = pkgs.python312Packages;
+          pythonPkgs = pkgs.python3Packages;
           # ProperDocs is the MkDocs fork we build the docs with (see the Makefile
           # and docs/requirements.txt — keep the version aligned). It is not yet in
           # nixpkgs, so we build it from its PyPI wheel; the Material theme,
@@ -165,7 +165,7 @@
               ];
               doCheck = false;
             };
-          pythonEnv = pkgs.python312.withPackages (ps: [
+          pythonEnv = pkgs.python3.withPackages (ps: [
             ps.pytest
             ps.typing-extensions
             ps.mypy
@@ -581,6 +581,11 @@
                 })
               ];
             };
+            ci = pkgs.mkShell {
+              USE_NIX = "true";
+              packages = tools;
+            };
+
             default = config.devShells.controller;
           };
 
