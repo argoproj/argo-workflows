@@ -1298,8 +1298,8 @@ schema = 3
     hash = 'sha256-KRBr9FSEchim2YhNUgFCNyY71yysLtglIbON9fAImoA='
 
   [mod.'k8s.io/client-go']
-    version = 'v0.38.0'
-    hash = 'sha256-VjvjuBD5y5J8hsNg4yHZ+jOo4C/H8tjqK/32cYJw7hM='
+    version = 'v11.0.0+incompatible'
+    hash = 'sha256-CgOPb2dnyqgwoUO/mAh3Os8+CkbXTb8/cgeOXrVHxJ8='
 
   [mod.'k8s.io/component-base']
     version = 'v0.38.0'
