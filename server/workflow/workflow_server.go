@@ -247,16 +247,20 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 		wfs = append(wfs, liveWfList.Items...)
 	}
 
+	// archived workflows are listed after the live ones, so translate the page into the archive's own offset and limit
+	archivedOffset := options.Offset - int(liveWfCount)
+	archivedLimit := options.Limit
+	if archivedOffset < 0 {
+		archivedOffset = 0
+		archivedLimit = options.Limit - len(liveWfList.Items)
+	}
+	archiveOptions := options.WithLimit(archivedLimit).WithOffset(archivedOffset)
+
 	// then fetch archived workflows
 	if options.Limit == 0 ||
 		int64(options.Offset+options.Limit) > liveWfCount {
-		archivedOffset := options.Offset - int(liveWfCount)
-		archivedLimit := options.Limit
-		if archivedOffset < 0 {
-			archivedOffset = 0
-			archivedLimit = options.Limit - len(liveWfList.Items)
-		}
-		archivedWfList, err := s.wfArchive.ListWorkflows(ctx, options.WithLimit(archivedLimit).WithOffset(archivedOffset))
+		var archivedWfList wfv1.Workflows
+		archivedWfList, err = s.wfArchive.ListWorkflows(ctx, archiveOptions)
 		if err != nil {
 			return nil, sutils.ToStatusError(err, codes.Internal)
 		}
@@ -272,29 +276,17 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 		remainCount = max(totalCount-int64(options.Offset)-int64(len(wfs)), 0)
 		meta.RemainingItemCount = &remainCount
 	} else {
-		// For pagination without remaining count, avoid expensive COUNT queries.
-		// First check if there are more live workflows beyond the current page.
-		hasMoreLive := options.Limit > 0 && int64(options.Offset+options.Limit) < liveWfCount
-		// Only query the archive if live workflows are exhausted and this is a paginated request.
-		// Mirror the same offset/limit arithmetic used by the actual archive fetch above.
-		hasMoreArchived := false
-		if !hasMoreLive && options.Limit > 0 {
-			archivedOffset := options.Offset - int(liveWfCount)
-			archivedLimit := options.Limit
-			if archivedOffset < 0 {
-				archivedOffset = 0
-				archivedLimit = options.Limit - len(liveWfList.Items)
-			}
-			hasMore, err := s.wfArchive.HasMoreWorkflows(ctx, options.WithOffset(archivedOffset).WithLimit(archivedLimit))
+		// Avoid expensive COUNT queries: only probe the archive once this page has used up the live workflows.
+		// An unlimited list already returned everything, so it never has more.
+		hasMore := options.Limit > 0 && int64(options.Offset+options.Limit) < liveWfCount
+		if !hasMore && options.Limit > 0 {
+			hasMore, err = s.wfArchive.HasMoreWorkflows(ctx, archiveOptions)
 			if err != nil {
 				return nil, sutils.ToStatusError(err, codes.Internal)
 			}
-			hasMoreArchived = hasMore
 		}
-		if hasMoreLive || hasMoreArchived {
+		if hasMore {
 			remainCount = 1
-		} else {
-			remainCount = 0
 		}
 	}
 

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	apitypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
@@ -582,6 +584,51 @@ const clusterworkflowtmpl = `
 
 const userEmailLabel = "my-sub.at.your.org"
 
+// testServerConfig holds what varies between the servers built by buildTestServer.
+type testServerConfig struct {
+	archive sqldb.WorkflowArchive
+	// clientObjects seed the fake workflow clientset
+	clientObjects []runtime.Object
+	// liveWorkflows seed the store that live workflows are listed from
+	liveWorkflows        []*v1alpha1.Workflow
+	artifactRepositories artifactrepositories.Interface
+}
+
+// buildTestServer builds a server whose caller is allowed to do everything.
+func buildTestServer(t *testing.T, cfg testServerConfig) (workflowpkg.WorkflowServiceServer, context.Context, *v1alpha.Clientset) {
+	t.Helper()
+
+	offloadNodeStatusRepo := &mocks.OffloadNodeStatusRepo{}
+	offloadNodeStatusRepo.On("IsEnabled", mock.Anything).Return(true)
+	offloadNodeStatusRepo.On("List", mock.Anything).Return(map[sqldb.UUIDVersion]v1alpha1.Nodes{}, nil)
+
+	kubeClientSet := fake.NewClientset()
+	kubeClientSet.PrependReactor("create", "selfsubjectaccessreviews", func(action ktesting.Action) (handled bool, ret runtime.Object, err error) {
+		return true, &authorizationv1.SelfSubjectAccessReview{
+			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true},
+		}, nil
+	})
+	wfClientset := v1alpha.NewClientset(cfg.clientObjects...)
+	wfClientset.PrependReactor("create", "workflows", generateNameReactor)
+	wfClientset.PrependReactor("create", "workflowactions", generateNameReactor)
+
+	ctx := logging.TestContext(t.Context())
+	ctx = context.WithValue(ctx, auth.WfKey, wfClientset)
+	ctx = context.WithValue(ctx, auth.KubeKey, kubeClientSet)
+	ctx = context.WithValue(ctx, auth.ClaimsKey, &types.Claims{Claims: jwt.Claims{Subject: "my-sub"}, Email: "my-sub@your.org"})
+
+	instanceIDSvc := instanceid.NewService("my-instanceid")
+	wfStore, err := store.NewSQLiteStore(instanceIDSvc)
+	require.NoError(t, err)
+	for _, wf := range cfg.liveWorkflows {
+		require.NoError(t, wfStore.Add(wf))
+	}
+
+	namespaceAll := metav1.NamespaceAll
+	server := NewServer(ctx, instanceIDSvc, offloadNodeStatusRepo, cfg.archive, wfClientset, wfStore, wfStore, workflowtemplate.NewClientStore(), clusterworkflowtemplate.NewClientStore(), nil, &namespaceAll, cfg.artifactRepositories)
+	return server, ctx, wfClientset
+}
+
 func getWorkflowServer(t *testing.T) (workflowpkg.WorkflowServiceServer, context.Context) {
 	t.Helper()
 	return newWorkflowServer(t, true)
@@ -606,10 +653,6 @@ func newWorkflowServer(t *testing.T, withController bool) (workflowpkg.WorkflowS
 	v1alpha1.MustUnmarshal(workflowtmpl, &wftmpl)
 	v1alpha1.MustUnmarshal(cronwf, &cronwfObj)
 	v1alpha1.MustUnmarshal(clusterworkflowtmpl, &cwfTmpl)
-
-	offloadNodeStatusRepo := &mocks.OffloadNodeStatusRepo{}
-	offloadNodeStatusRepo.On("IsEnabled", mock.Anything).Return(true)
-	offloadNodeStatusRepo.On("List", mock.Anything).Return(map[sqldb.UUIDVersion]v1alpha1.Nodes{}, nil)
 
 	archivedRepo := &mocks.WorkflowArchive{}
 
@@ -651,42 +694,14 @@ func newWorkflowServer(t *testing.T, withController bool) (workflowpkg.WorkflowS
 	}
 	archivedRepo.On("CountWorkflows", mock.Anything, sutils.ListOptions{Namespace: "workflows", LabelRequirements: r}).Return(int64(2), nil)
 	archivedRepo.On("ListWorkflows", mock.Anything, sutils.ListOptions{Namespace: "workflows", Limit: -2, LabelRequirements: r}).Return(v1alpha1.Workflows{wfObj2, failedWfObj}, nil)
-	archivedRepo.On("HasMoreWorkflows", mock.Anything, sutils.ListOptions{Namespace: "workflows", LabelRequirements: r}).Return(false, nil)
 	archivedRepo.On("CountWorkflows", mock.Anything, sutils.ListOptions{Namespace: "test", LabelRequirements: r}).Return(int64(1), nil)
 	archivedRepo.On("ListWorkflows", mock.Anything, sutils.ListOptions{Namespace: "test", Limit: -1, LabelRequirements: r}).Return(v1alpha1.Workflows{wfObj4}, nil)
-	archivedRepo.On("HasMoreWorkflows", mock.Anything, sutils.ListOptions{Namespace: "test", LabelRequirements: r}).Return(false, nil)
 
-	kubeClientSet := fake.NewClientset()
-	kubeClientSet.PrependReactor("create", "selfsubjectaccessreviews", func(action ktesting.Action) (handled bool, ret runtime.Object, err error) {
-		return true, &authorizationv1.SelfSubjectAccessReview{
-			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true},
-		}, nil
+	server, ctx, wfClientset := buildTestServer(t, testServerConfig{
+		archive:       archivedRepo,
+		clientObjects: []runtime.Object{&unlabelledObj, &wfObj1, &wfObj2, &wfObj3, &wfObj4, &wfObj5, &failedWfObj, &wftmpl, &cronwfObj, &cwfTmpl},
+		liveWorkflows: []*v1alpha1.Workflow{&wfObj1, &wfObj3, &wfObj5},
 	})
-	wfClientset := v1alpha.NewClientset(&unlabelledObj, &wfObj1, &wfObj2, &wfObj3, &wfObj4, &wfObj5, &failedWfObj, &wftmpl, &cronwfObj, &cwfTmpl)
-	wfClientset.PrependReactor("create", "workflows", generateNameReactor)
-	wfClientset.PrependReactor("create", "workflowactions", generateNameReactor)
-	ctx := logging.TestContext(t.Context())
-	ctx = context.WithValue(context.WithValue(context.WithValue(ctx, auth.WfKey, wfClientset), auth.KubeKey, kubeClientSet), auth.ClaimsKey, &types.Claims{Claims: jwt.Claims{Subject: "my-sub"}, Email: "my-sub@your.org"})
-	listOptions := &metav1.ListOptions{}
-	instanceIDSvc := instanceid.NewService("my-instanceid")
-	instanceIDSvc.With(listOptions)
-	wfStore, err := store.NewSQLiteStore(instanceIDSvc)
-	if err != nil {
-		panic(err)
-	}
-	if err = wfStore.Add(&wfObj1); err != nil {
-		panic(err)
-	}
-	if err = wfStore.Add(&wfObj3); err != nil {
-		panic(err)
-	}
-	if err = wfStore.Add(&wfObj5); err != nil {
-		panic(err)
-	}
-	namespaceAll := metav1.NamespaceAll
-	wftmplStore := workflowtemplate.NewClientStore()
-	cwftmplStore := clusterworkflowtemplate.NewClientStore()
-	server := NewServer(ctx, instanceIDSvc, offloadNodeStatusRepo, archivedRepo, wfClientset, wfStore, wfStore, wftmplStore, cwftmplStore, nil, &namespaceAll, nil)
 	if withController {
 		startFakeActionController(ctx, t, wfClientset)
 	}
@@ -957,127 +972,93 @@ func TestListWorkflow(t *testing.T) {
 	assert.Len(t, wfl.Items, 2)
 }
 
-// buildPaginationTestServer creates a minimal workflow server for pagination tests.
-// It accepts any archive implementation and a list of live workflows to seed.
-func buildPaginationTestServer(t *testing.T, archive sqldb.WorkflowArchive, liveWfs ...*v1alpha1.Workflow) (workflowpkg.WorkflowServiceServer, context.Context) {
-	t.Helper()
-
-	offloadNodeStatusRepo := &mocks.OffloadNodeStatusRepo{}
-	offloadNodeStatusRepo.On("IsEnabled", mock.Anything).Return(false)
-
-	kubeClientSet := fake.NewSimpleClientset()
-	kubeClientSet.PrependReactor("create", "selfsubjectaccessreviews", func(action ktesting.Action) (handled bool, ret runtime.Object, err error) {
-		return true, &authorizationv1.SelfSubjectAccessReview{
-			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true},
-		}, nil
-	})
-
-	objs := make([]runtime.Object, len(liveWfs))
-	for i, wf := range liveWfs {
-		objs[i] = wf
-	}
-	wfClientset := v1alpha.NewClientset(objs...)
-
-	ctx := logging.TestContext(t.Context())
-	ctx = context.WithValue(context.WithValue(context.WithValue(ctx, auth.WfKey, wfClientset), auth.KubeKey, kubeClientSet), auth.ClaimsKey, &types.Claims{Claims: jwt.Claims{Subject: "my-sub"}, Email: "my-sub@your.org"})
-
-	instanceIDSvc := instanceid.NewService("my-instanceid")
-	wfStore, err := store.NewSQLiteStore(instanceIDSvc)
-	require.NoError(t, err)
-	for _, wf := range liveWfs {
-		require.NoError(t, wfStore.Add(wf))
-	}
-
-	namespaceAll := metav1.NamespaceAll
-	wftmplStore := workflowtemplate.NewClientStore()
-	cwftmplStore := clusterworkflowtemplate.NewClientStore()
-	server := NewServer(ctx, instanceIDSvc, offloadNodeStatusRepo, archive, wfClientset, wfStore, wfStore, wftmplStore, cwftmplStore, nil, &namespaceAll)
-	return server, ctx
-}
-
-// TestListWorkflowPaginationWithoutArchive is a regression test for
-// https://github.com/argoproj/argo-workflows/issues/15639.
-// When archive is disabled, HasMoreWorkflows always returns false, so the old code
-// never set meta.Continue even when there were more live workflows — disabling Next page in the UI.
-func TestListWorkflowPaginationWithoutArchive(t *testing.T) {
-	var wfObj1, wfObj2, wfObj5 v1alpha1.Workflow
-	v1alpha1.MustUnmarshal(wf1, &wfObj1) // workflows namespace
-	v1alpha1.MustUnmarshal(wf2, &wfObj2) // workflows namespace
-	v1alpha1.MustUnmarshal(wf5, &wfObj5) // workflows namespace
-
-	server, ctx := buildPaginationTestServer(t, sqldb.NullWorkflowArchive, &wfObj1, &wfObj2, &wfObj5)
-
-	// Page 1: limit=2, 3 live workflows exist — Continue must be set.
-	page1, err := server.ListWorkflows(ctx, &workflowpkg.WorkflowListRequest{
-		Namespace:   "workflows",
-		ListOptions: &metav1.ListOptions{Limit: 2},
-	})
-	require.NoError(t, err)
-	assert.Len(t, page1.Items, 2)
-	assert.NotEmpty(t, page1.Continue, "Next page must be available when there are more live workflows")
-
-	// Page 2: use the Continue token — should return the remaining 1 workflow with no further Continue.
-	page2, err := server.ListWorkflows(ctx, &workflowpkg.WorkflowListRequest{
-		Namespace:   "workflows",
-		ListOptions: &metav1.ListOptions{Limit: 2, Continue: page1.Continue},
-	})
-	require.NoError(t, err)
-	assert.Len(t, page2.Items, 1)
-	assert.Empty(t, page2.Continue, "No next page on last page")
-}
-
-// TestListWorkflowPaginationMixedLiveAndArchive tests the live/archive boundary: a page that
-// spans both live and archived workflows must still set meta.Continue when more archived items remain.
-func TestListWorkflowPaginationMixedLiveAndArchive(t *testing.T) {
-	var wfObj1, wfObj2, wfObj5 v1alpha1.Workflow
-	v1alpha1.MustUnmarshal(wf1, &wfObj1) // workflows namespace
-	v1alpha1.MustUnmarshal(wf2, &wfObj2) // workflows namespace
-	v1alpha1.MustUnmarshal(wf5, &wfObj5) // workflows namespace
-
-	// 4 archived workflows in "workflows" namespace.
-	makeArchived := func(name string) v1alpha1.Workflow {
-		return v1alpha1.Workflow{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      name,
-				Namespace: "workflows",
-				Labels:    map[string]string{"workflows.argoproj.io/controller-instanceid": "my-instanceid"},
-			},
+// newPaginationArchive returns an archive that pages through workflows the way the SQL one does.
+func newPaginationArchive(workflows v1alpha1.Workflows) *mocks.WorkflowArchive {
+	archive := &mocks.WorkflowArchive{}
+	archive.On("ListWorkflows", mock.Anything, mock.Anything).Return(func(_ context.Context, options sutils.ListOptions) (v1alpha1.Workflows, error) {
+		if options.Limit <= 0 { // unlimited
+			return workflows, nil
 		}
+		start := min(options.Offset, len(workflows))
+		return workflows[start:min(start+options.Limit, len(workflows))], nil
+	})
+	archive.On("HasMoreWorkflows", mock.Anything, mock.Anything).Return(func(_ context.Context, options sutils.ListOptions) (bool, error) {
+		return options.Offset+options.Limit < len(workflows), nil
+	})
+	return archive
+}
+
+// TestListWorkflowPagination follows the continue token from page to page, and checks that
+// it is only offered when there is more to list and that every workflow is listed exactly once.
+func TestListWorkflowPagination(t *testing.T) {
+	const live = 3
+	tests := map[string]struct {
+		archived        int
+		archiveDisabled bool
+		limit           int64
+		// wantContinue is the token expected from each page in turn
+		wantContinue []string
+		// wantProbes is how often the archive should be asked whether it has more
+		wantProbes int
+	}{
+		// https://github.com/argoproj/argo-workflows/issues/15639
+		"ArchiveDisabled":                 {archiveDisabled: true, limit: 2, wantContinue: []string{"2", ""}},
+		"ArchiveDisabledPageEndsWithLive": {archiveDisabled: true, limit: 3, wantContinue: []string{""}},
+		"ArchiveDisabledUnlimited":        {archiveDisabled: true, wantContinue: []string{""}},
+		"ArchiveEmpty":                    {limit: 2, wantContinue: []string{"2", ""}, wantProbes: 1},
+		"PageSpansLiveAndArchived":        {archived: 4, limit: 5, wantContinue: []string{"5", ""}, wantProbes: 2},
+		"PageEndsWithLive":                {archived: 4, limit: 3, wantContinue: []string{"3", "6", ""}, wantProbes: 3},
+		"Unlimited":                       {archived: 4, wantContinue: []string{""}},
 	}
-	a1, a2, a3, a4 := makeArchived("archived-1"), makeArchived("archived-2"), makeArchived("archived-3"), makeArchived("archived-4")
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			var wantNames []string
+			newWorkflow := func(name string, i int) v1alpha1.Workflow {
+				wantNames = append(wantNames, name)
+				return v1alpha1.Workflow{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      name,
+						Namespace: "workflows",
+						UID:       apitypes.UID(name),
+						Labels:    map[string]string{common.LabelKeyControllerInstanceID: "my-instanceid"},
+					},
+					Status: v1alpha1.WorkflowStatus{StartedAt: metav1.Unix(int64(i), 0)},
+				}
+			}
+			var liveWfs []*v1alpha1.Workflow
+			for i := range live {
+				liveWfs = append(liveWfs, new(newWorkflow(fmt.Sprintf("live-%d", i), i)))
+			}
+			var archivedWfs v1alpha1.Workflows
+			for i := range tt.archived {
+				archivedWfs = append(archivedWfs, newWorkflow(fmt.Sprintf("archived-%d", i), i))
+			}
 
-	r, err := labels.ParseToRequirements("workflows.argoproj.io/controller-instanceid=my-instanceid")
-	require.NoError(t, err)
+			archive := newPaginationArchive(archivedWfs)
+			cfg := testServerConfig{archive: archive, liveWorkflows: liveWfs}
+			if tt.archiveDisabled {
+				cfg.archive = sqldb.NullWorkflowArchive
+			}
+			server, ctx, _ := buildTestServer(t, cfg)
 
-	archivedRepo := &mocks.WorkflowArchive{}
-	// Page 1: 3 live items consumed 3 of the 5 slots → archivedOffset=0, archivedLimit=2.
-	archivedRepo.On("ListWorkflows", mock.Anything, sutils.ListOptions{Namespace: "workflows", Limit: 2, Offset: 0, LabelRequirements: r}).Return(v1alpha1.Workflows{a1, a2}, nil)
-	archivedRepo.On("HasMoreWorkflows", mock.Anything, sutils.ListOptions{Namespace: "workflows", Limit: 2, Offset: 0, LabelRequirements: r}).Return(true, nil)
-	// Page 2: offset=5, archivedOffset=5-3=2, archivedLimit=5.
-	archivedRepo.On("ListWorkflows", mock.Anything, sutils.ListOptions{Namespace: "workflows", Limit: 5, Offset: 2, LabelRequirements: r}).Return(v1alpha1.Workflows{a3, a4}, nil)
-	archivedRepo.On("HasMoreWorkflows", mock.Anything, sutils.ListOptions{Namespace: "workflows", Limit: 5, Offset: 2, LabelRequirements: r}).Return(false, nil)
-
-	server, ctx := buildPaginationTestServer(t, archivedRepo, &wfObj1, &wfObj2, &wfObj5)
-
-	// Page 1: limit=5, 3 live + 4 archived = 7 total → returns 3 live + 2 archived, Continue set.
-	page1, err := server.ListWorkflows(ctx, &workflowpkg.WorkflowListRequest{
-		Namespace:   "workflows",
-		ListOptions: &metav1.ListOptions{Limit: 5},
-	})
-	require.NoError(t, err)
-	assert.Len(t, page1.Items, 5)
-	assert.NotEmpty(t, page1.Continue, "Next page must be available when live+archive spans multiple pages")
-
-	// Page 2: use Continue token → returns remaining 2 archived, no further Continue.
-	page2, err := server.ListWorkflows(ctx, &workflowpkg.WorkflowListRequest{
-		Namespace:   "workflows",
-		ListOptions: &metav1.ListOptions{Limit: 5, Continue: page1.Continue},
-	})
-	require.NoError(t, err)
-	assert.Len(t, page2.Items, 2)
-	assert.Empty(t, page2.Continue, "No next page on last page")
-
-	archivedRepo.AssertExpectations(t)
+			var gotNames []string
+			token := ""
+			for page, wantContinue := range tt.wantContinue {
+				wfl, err := server.ListWorkflows(ctx, &workflowpkg.WorkflowListRequest{
+					Namespace:   "workflows",
+					ListOptions: &k8sproto.ListOptions{Limit: tt.limit, Continue: token},
+				})
+				require.NoError(t, err)
+				require.Equal(t, wantContinue, wfl.Continue, "page %d", page+1)
+				for _, wf := range wfl.Items {
+					gotNames = append(gotNames, wf.Name)
+				}
+				token = wfl.Continue
+			}
+			assert.ElementsMatch(t, wantNames, gotNames)
+			archive.AssertNumberOfCalls(t, "HasMoreWorkflows", tt.wantProbes)
+		})
+	}
 }
 
 func TestDeleteWorkflow(t *testing.T) {
@@ -1893,41 +1874,16 @@ func TestSubmitWorkflowWithArtifactOverride_UnmatchedRejected(t *testing.T) {
 func getWorkflowServerWithArtifacts(t *testing.T, template runtime.Object, defaultRepo *v1alpha1.ArtifactRepository) (workflowpkg.WorkflowServiceServer, context.Context) {
 	t.Helper()
 
-	offloadNodeStatusRepo := &mocks.OffloadNodeStatusRepo{}
-	offloadNodeStatusRepo.On("IsEnabled", mock.Anything).Return(true)
-	offloadNodeStatusRepo.On("List", mock.Anything).Return(map[sqldb.UUIDVersion]v1alpha1.Nodes{}, nil)
-
-	archivedRepo := &mocks.WorkflowArchive{}
-
-	kubeClientSet := fake.NewSimpleClientset()
-	kubeClientSet.PrependReactor("create", "selfsubjectaccessreviews", func(action ktesting.Action) (handled bool, ret runtime.Object, err error) {
-		return true, &authorizationv1.SelfSubjectAccessReview{
-			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true},
-		}, nil
-	})
-
-	wfClientset := v1alpha.NewClientset(template)
-	wfClientset.PrependReactor("create", "workflows", generateNameReactor)
-
-	ctx := logging.TestContext(t.Context())
-	ctx = context.WithValue(ctx, auth.WfKey, wfClientset)
-	ctx = context.WithValue(ctx, auth.KubeKey, kubeClientSet)
-	ctx = context.WithValue(ctx, auth.ClaimsKey, &types.Claims{Claims: jwt.Claims{Subject: "my-sub"}})
-
-	wfStore, err := store.NewSQLiteStore(instanceid.NewService("my-instanceid"))
-	require.NoError(t, err)
-
-	wftmplStore := workflowtemplate.NewClientStore()
-	cwftmplStore := clusterworkflowtemplate.NewClientStore()
-
 	var artifactRepos artifactrepositories.Interface
 	if defaultRepo != nil {
 		artifactRepos = armocks.DummyArtifactRepositories(defaultRepo)
 	}
 
-	namespaceAll := metav1.NamespaceAll
-	server := NewServer(ctx, instanceid.NewService("my-instanceid"), offloadNodeStatusRepo, archivedRepo, wfClientset, wfStore, wfStore, wftmplStore, cwftmplStore, nil, &namespaceAll, artifactRepos)
-
+	server, ctx, _ := buildTestServer(t, testServerConfig{
+		archive:              &mocks.WorkflowArchive{},
+		clientObjects:        []runtime.Object{template},
+		artifactRepositories: artifactRepos,
+	})
 	return server, ctx
 }
 
