@@ -1,8 +1,9 @@
-# Applied by Tilt with --coverage=true, for e2e coverage (argoexec built with
+# Applied by Tilt with --coverage=true, for e2e coverage (binaries built with
 # COVER=true; the cluster from `make k3d-up COVER=true`). Gives every container
 # of every pod in the argo namespace a GOCOVERDIR on a hostPath, so instrumented
-# argoexec processes (init, wait, supervisor, emissary in main, agent, artifact
-# GC) write their counters there on exit. Other processes ignore the variable.
+# processes write their counters there on exit: argoexec (init, wait, supervisor,
+# emissary in main, agent, artifact GC), the controller and argo-server. Other
+# processes ignore the variable.
 # Each container gets its own <pod uid>/<container> subdirectory: every process
 # rewrites the meta-data file at startup, and containers sharing a directory race
 # on it and log the error into the container's output.

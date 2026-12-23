@@ -21,7 +21,8 @@
 #                                       init-less pod layout (requires K8s image volumes —
 #                                       Beta in 1.33 behind a feature gate, GA in 1.36)
 #   --pod-status-capture-finalizer=...  controller pod-status-capture finalizer toggle
-#   --coverage=true                     build argoexec with -cover and give workflow pods a
+#   --coverage=true                     build argoexec, the controller and the CLI (argo-server)
+#                                       with -cover and give the argo namespace's pods a
 #                                       GOCOVERDIR (needs a cluster from `make k3d-up` with
 #                                       E2E_COVERAGE_DIR set, and K8s 1.36+). See
 #                                       docs/running-locally.md.
@@ -86,8 +87,10 @@ GIT_COMMIT = str(local('git rev-parse HEAD', quiet=True)).strip()
 GIT_TAG = str(local('git describe --exact-match --tags --abbrev=0 2>/dev/null || echo untagged', quiet=True)).strip()
 GIT_TREE_STATE = str(local('[ -z "$(git status --porcelain)" ] && echo clean || echo dirty', quiet=True)).strip()
 BUILD_ARGS = '--build-arg GIT_COMMIT=%s --build-arg GIT_TAG=%s --build-arg GIT_TREE_STATE=%s' % (GIT_COMMIT, GIT_TAG, GIT_TREE_STATE)
-# only the executor image takes COVER (see the Makefile's COVER)
-EXEC_BUILD_ARGS = BUILD_ARGS + (' --build-arg COVER=true' if coverage else '')
+# see the Makefile's COVER
+MAKE_COVER = ' COVER=true' if coverage else ''
+if coverage:
+    BUILD_ARGS += ' --build-arg COVER=true'
 
 # The argo CRDs are too large for client-side apply (the last-applied
 # annotation exceeds 256KB), so apply them server-side out of band, like
@@ -207,8 +210,11 @@ rest = encode_yaml_stream(objs)
 
 k8s_yaml('test/e2e/manifests/argo-ns.yaml')
 if coverage:
-    # gives every pod in the argo namespace a per-container GOCOVERDIR
+    # gives every pod in the argo namespace a per-container GOCOVERDIR; the controller
+    # and argo-server wait for it, as it only applies to pods created after it
     k8s_yaml('test/e2e/manifests/coverage/go-coverage-policy.yaml')
+    k8s_resource(new_name='go-coverage', labels=['setup'],
+        objects=['go-coverage:mutatingadmissionpolicy', 'go-coverage:mutatingadmissionpolicybinding'])
 local_resource('argo-crds',
     cmd='kubectl apply --server-side --force-conflicts -f .tilt/crds.yaml',
     deps=['.tilt/crds.yaml'],
@@ -269,15 +275,15 @@ else:
     # — Tilt still flags the change; you click to rebuild when you're ready.
     ctrl_gcflags = " GCFLAGS='all=-N -l'" if debug_controller else ''
     ctrl_trigger = TRIGGER_MODE_MANUAL if debug_controller else TRIGGER_MODE_AUTO
-    local_resource('controller-compile', cmd='make dist/workflow-controller' + ctrl_gcflags,
+    local_resource('controller-compile', cmd='make dist/workflow-controller' + ctrl_gcflags + MAKE_COVER,
         deps=ctrl_src, trigger_mode=ctrl_trigger, labels=['compile'])
     k3d_build(IMAGE_NS + '/workflow-controller', 'workflow-controller-dev',
         ['dist/workflow-controller', 'hack/ssh_known_hosts', 'hack/nsswitch.conf', 'Dockerfile'])
     cli_target = 'argocli-dev'
     cli_deps = ['dist/argo', 'hack/ssh_known_hosts', 'hack/nsswitch.conf', 'Dockerfile']
-    cli_prebuild = 'make dist/argo STATIC_FILES=false'
-    # make rebuilds dist/argoexec when COVER differs from its last build
-    exec_prebuild = 'make dist/argoexec' + (' COVER=true' if coverage else '')
+    cli_prebuild = 'make dist/argo STATIC_FILES=false' + MAKE_COVER
+    # make rebuilds each binary when COVER differs from its last build
+    exec_prebuild = 'make dist/argoexec' + MAKE_COVER
     exec_target = 'argoexec-dev'
 
 # The argocli image is needed even without the server: e2e test workflows
@@ -287,7 +293,7 @@ if api:
     if not is_ci:
         cli_gcflags = " GCFLAGS='all=-N -l'" if debug_server else ''
         cli_trigger = TRIGGER_MODE_MANUAL if debug_server else TRIGGER_MODE_AUTO
-        local_resource('cli-compile', cmd='make dist/argo STATIC_FILES=false' + cli_gcflags,
+        local_resource('cli-compile', cmd='make dist/argo STATIC_FILES=false' + cli_gcflags + MAKE_COVER,
             deps=cli_src, trigger_mode=cli_trigger, labels=['compile'])
     k3d_build(IMAGE_NS + '/argocli', cli_target, cli_deps, canonical=CLI_CANONICAL)
 else:
@@ -298,7 +304,7 @@ else:
     local_resource('argocli-image', cmd=cli_cmd, deps=cli_deps, labels=['images'])
 
 exec_cmd = ' && '.join(([exec_prebuild] if exec_prebuild else []) + [
-    'docker build -f Dockerfile %s --target %s -t %s/argoexec:latest .' % (EXEC_BUILD_ARGS, exec_target, IMAGE_NS),
+    'docker build -f Dockerfile %s --target %s -t %s/argoexec:latest .' % (BUILD_ARGS, exec_target, IMAGE_NS),
     k3d_import('%s/argoexec:latest' % IMAGE_NS),
 ])
 local_resource('argoexec-image', cmd=exec_cmd, deps=exec_src, labels=['images'])
@@ -311,14 +317,15 @@ local_resource('argoexec-image', cmd=exec_cmd, deps=exec_src, labels=['images'])
 ctrl_forwards = [port_forward(9090, host='0.0.0.0')]
 if debug_controller:
     ctrl_forwards.append(port_forward(DLV_CTRL_PORT, host='0.0.0.0'))
+coverage_deps = ['go-coverage'] if coverage else []
 k8s_resource('workflow-controller', port_forwards=ctrl_forwards,
-             resource_deps=(['argo-crds'] if is_ci else ['argo-crds', 'controller-compile']))
+             resource_deps=(['argo-crds'] if is_ci else ['argo-crds', 'controller-compile']) + coverage_deps)
 if api:
     server_forwards = [port_forward(2746, host='0.0.0.0')]
     if debug_server:
         server_forwards.append(port_forward(DLV_SERVER_PORT, host='0.0.0.0'))
     k8s_resource('argo-server', port_forwards=server_forwards,
-                 resource_deps=(['argo-crds'] if is_ci else ['argo-crds', 'cli-compile']))
+                 resource_deps=(['argo-crds'] if is_ci else ['argo-crds', 'cli-compile']) + coverage_deps)
 
 # Port-forward the backing services that the e2e tests (and SSO logins) reach
 # over localhost, replacing the old kit/kubeauto forwards. /etc/hosts maps

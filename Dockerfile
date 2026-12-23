@@ -76,8 +76,10 @@ FROM builder AS workflow-controller-build
 ARG GIT_COMMIT
 ARG GIT_TAG
 ARG GIT_TREE_STATE
+# true builds the controller with -cover, for e2e coverage
+ARG COVER=false
 
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build make dist/workflow-controller GIT_COMMIT=${GIT_COMMIT} GIT_TAG=${GIT_TAG} GIT_TREE_STATE=${GIT_TREE_STATE}
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build make dist/workflow-controller GIT_COMMIT=${GIT_COMMIT} GIT_TAG=${GIT_TAG} GIT_TREE_STATE=${GIT_TREE_STATE} COVER=${COVER}
 
 ####################################################################################################
 
@@ -86,13 +88,15 @@ FROM builder AS argocli-build
 ARG GIT_COMMIT
 ARG GIT_TAG
 ARG GIT_TREE_STATE
+# true builds the CLI, and so argo-server, with -cover, for e2e coverage
+ARG COVER=false
 
 RUN mkdir -p ui/dist
 COPY --from=argo-ui ui/dist/app ui/dist/app
 # update timestamp so that `make` doesn't try to rebuild this -- it was already built in the previous stage
 RUN touch ui/dist/app/index.html
 
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build STATIC_FILES=true make dist/argo GIT_COMMIT=${GIT_COMMIT} GIT_TAG=${GIT_TAG} GIT_TREE_STATE=${GIT_TREE_STATE}
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build STATIC_FILES=true make dist/argo GIT_COMMIT=${GIT_COMMIT} GIT_TAG=${GIT_TAG} GIT_TREE_STATE=${GIT_TREE_STATE} COVER=${COVER}
 
 ####################################################################################################
 
