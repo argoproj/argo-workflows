@@ -8,7 +8,7 @@ require (
 	github.com/argoproj/argo-workflows/v4 v4.1.8
 	k8s.io/api v0.38.0
 	k8s.io/apimachinery v0.38.0
-	k8s.io/client-go v0.38.0
+	k8s.io/client-go v11.0.0+incompatible
 )
 
 require (
