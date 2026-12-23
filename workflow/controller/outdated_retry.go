@@ -64,15 +64,21 @@ func (wfc *WorkflowController) skipOutdated(ctx context.Context, key string) {
 
 // retryOutdated re-enqueues a key after the workflow's duty-cycled completion
 // delay if the key was skipped as outdated and wf is no longer outdated. Returns
-// true if it re-enqueued the key. It checks the mark before isOutdated, so
-// informer updates for unmarked keys do not compare resource versions. The retry
-// replaces the rate-limited one queued at the skip, because the queue keeps the
-// earlier of the two times for a key.
+// true if it re-enqueued the key. It checks the mark before checking the copy,
+// so informer updates for unmarked keys do not compare resource versions. The
+// retry replaces the rate-limited one queued at the skip, because the queue
+// keeps the earlier of the two times for a key.
+//
+// wf was read before the check starts here, and from the update handler it may
+// be older than the informer's store. With ConsistencyStore that does not
+// matter: its answer is about the store now, and the retried reconcile reads
+// the workflow again.
 func (wfc *WorkflowController) retryOutdated(ctx context.Context, key string, wf metav1.Object) bool {
 	if !wfc.outdatedRetries.isSkipped(key) {
 		return false
 	}
-	if outdated, _ := wfc.isOutdated(ctx, wf); outdated {
+	behind := wfc.writeTracker.beginRead(ctx, key)
+	if outdated, _ := wfc.checkOutdated(ctx, wf, behind); outdated {
 		return false
 	}
 	if !wfc.outdatedRetries.clearSkipped(key) {
