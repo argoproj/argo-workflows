@@ -164,8 +164,9 @@ jobs:
 
   tests:
     name: Unit Tests
-    needs: [ changed-files ]
-    if: ${{ needs.changed-files.outputs.tests == 'true' }}
+    needs: [ changed-files, nix ]
+    # !cancelled(): a failed nix job must fail this required check, not skip it
+    if: ${{ !cancelled() && (needs.changed-files.outputs.tests == 'true') }}
     # The heavy Linux jobs run on CNCF-donated VM runners
     # (https://github.com/cncf/automation/tree/main/ci), built from GitHub's
     # own runner-images, so the toolset matches ubuntu-26.04. Any argoproj
@@ -185,10 +186,9 @@ jobs:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-nix
         with:
-          go-version-file: go.mod
-          cache: true
+          go-cache: test
       - run: make test STATIC_FILES=false COVERAGE_PROFILE=coverage.out
       - name: Upload test results
         if: ${{ always() }}
@@ -241,47 +241,11 @@ jobs:
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
-  e2e-tools:
-    name: E2E Tools
-    needs: [ changed-files ]
-    # also required by e2e-ui (runs on ui-only changes); keep this condition a
-    # superset of e2e-ui's, else a skipped dependency cascades and e2e-ui is
-    # silently skipped on ui-only PRs
-    if: ${{ needs.changed-files.outputs.e2e-tests == 'true' || needs.changed-files.outputs.ui == 'true' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - name: Harden the runner (Audit all outbound calls)
-        if: ${{ vars.disable_harden_runner != 'true' }}
-        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
-        with:
-          egress-policy: audit
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Build k3d and Tilt once
-        # The whole e2e matrix shares these binaries via the artifact below, so
-        # we hit the k3d module proxy and the Tilt release CDN once each — not in
-        # ~14 parallel jobs, which throttles the CDN. This is why neither install
-        # needs download retries.
-        run: |
-          make k3d tilt
-          mkdir -p tools-bin
-          cp "$(go env GOPATH)/bin/k3d" "$(go env GOPATH)/bin/tilt" tools-bin/
-      - name: Upload tools
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-tools
-          path: tools-bin
-          if-no-files-found: error
-
   e2e-tests:
     name: E2E Tests
-    needs: [ changed-files, e2e-tools ]
-    if: ${{ needs.changed-files.outputs.e2e-tests == 'true' }}
+    needs: [ changed-files, nix ]
+    # !cancelled(): a failed nix job must fail this required check, not skip it
+    if: ${{ !cancelled() && (needs.changed-files.outputs.e2e-tests == 'true') }}
     runs-on: ${{ github.repository_owner == 'argoproj' && 'cncf-ubuntu-26.04-4-16-x86' || 'ubuntu-26.04' }}
     # These tests usually finish in ~25m, but occasionally they take much longer due to resource
     # contention on the runner, which we have no control over.
@@ -420,17 +384,16 @@ jobs:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-nix
         with:
-          go-version-file: go.mod
-          cache: true
-      - name: Install Java for the SDK
+          go-cache: e2e
+      - name: Restore and save the Maven cache
         if: ${{matrix.test == 'test-java-sdk'}}
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          java-version: '11'
-          distribution: temurin
-          cache: maven
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('sdks/java/tests/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-
       - name: Set up k3d cluster and E2E tooling
         uses: ./.github/actions/e2e-cluster-up
         with:
@@ -520,7 +483,7 @@ jobs:
         # see https://github.com/orgs/community/discussions/9141#discussioncomment-2296809 and https://github.com/orgs/community/discussions/26822#discussioncomment-3305794
   e2e-tests-composite-result:
     name: E2E Tests - Composite result
-    needs: [ e2e-tools, e2e-tests, e2e-ui ]
+    needs: [ e2e-tests, e2e-ui ]
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     steps:
@@ -531,13 +494,8 @@ jobs:
           egress-policy: audit
 
       - run: |
-          tools="${{ needs.e2e-tools.result }}"
           result="${{ needs.e2e-tests.result }}"
           ui="${{ needs.e2e-ui.result }}"
-          # a tools failure skips the dependent jobs, which must not count as a pass
-          if [[ $tools == "failure" ]]; then
-            exit 1
-          fi
           # mark as successful even if skipped (e.g. a PR that touches neither)
           if [[ ( $result == "success" || $result == "skipped" ) && ( $ui == "success" || $ui == "skipped" ) ]]; then
             exit 0
@@ -602,10 +560,11 @@ jobs:
     # the e2e-ui job covers the UI's behaviour; this only checks it builds and
     # its unit tests and lint pass
     name: UI build and unit tests
-    needs: [ changed-files ]
-    if: ${{ needs.changed-files.outputs.ui == 'true' }}
+    needs: [ changed-files, nix ]
+    # !cancelled(): a failed nix job must fail this required check, not skip it
+    if: ${{ !cancelled() && (needs.changed-files.outputs.ui == 'true') }}
     runs-on: ${{ github.repository_owner == 'argoproj' && 'cncf-ubuntu-26.04-4-16-x86' || 'ubuntu-26.04' }}
-    timeout-minutes: 6
+    timeout-minutes: 10
     env:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
@@ -616,11 +575,9 @@ jobs:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/setup-nix
         with:
-          node-version: "26" # change in all GH Workflows
-          cache: yarn
-          cache-dependency-path: ui/yarn.lock
+          yarn-cache: "true"
       - run: sh hack/retry-download.sh yarn --cwd ui install
       - run: yarn --cwd ui build
       - run: yarn --cwd ui test --coverage --coverageReporters=lcovonly
@@ -646,8 +603,9 @@ jobs:
 
   e2e-ui:
     name: E2E UI (${{ matrix.name }})
-    needs: [ changed-files, e2e-tools ]
-    if: ${{ needs.changed-files.outputs.ui == 'true' || needs.changed-files.outputs.e2e-tests == 'true' }}
+    needs: [ changed-files, nix ]
+    # !cancelled(): a failed nix job must fail this required check, not skip it
+    if: ${{ !cancelled() && (needs.changed-files.outputs.ui == 'true' || needs.changed-files.outputs.e2e-tests == 'true') }}
     runs-on: ${{ github.repository_owner == 'argoproj' && 'cncf-ubuntu-26.04-4-16-x86' || 'ubuntu-26.04' }}
     timeout-minutes: 30
     strategy:
@@ -683,15 +641,10 @@ jobs:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-nix
         with:
-          go-version-file: go.mod
-          cache: true
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26" # change in all GH Workflows
-          cache: yarn
-          cache-dependency-path: ui/yarn.lock
+          go-cache: e2e-ui
+          yarn-cache: "true"
       - name: Set up k3d cluster and E2E tooling
         uses: ./.github/actions/e2e-cluster-up
       - name: Install UI dependencies and Playwright browser
