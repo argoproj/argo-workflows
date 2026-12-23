@@ -46,6 +46,25 @@ The Playwright suite is what makes upgrades to the UI's dependencies (React, Rea
 Upgrades can break the UI in ways that Jest tests, which render components outside a real browser, don't catch.
 Add Jest tests as well for logic that's easier to test in isolation.
 
+### Test Fixtures
+
+Put the Workflows and other manifests that Go tests use in YAML files under a `testdata` directory next to the test, not in string variables in the `_test.go` file.
+This applies to both unit and E2E tests, and keeps the tests readable and the manifests easy to edit and lint.
+
+For unit tests, name the directory after the test file: fixtures for `workflow/controller/operator_test.go` go in `workflow/controller/testdata/operator/`.
+Load a fixture by passing its path, prefixed with `@`, to the `wfv1.MustUnmarshal` functions:
+
+```go
+wf := wfv1.MustUnmarshalWorkflow("@testdata/operator/resource-template.yaml")
+```
+
+The E2E `Given()` methods, such as `Workflow` and `WorkflowTemplate`, accept the same `@` paths, with fixtures in `test/e2e/testdata/`.
+
+A fragment of a few lines, or YAML that the test builds at runtime, can stay inline.
+
+Some existing tests still use inline manifests ([#13610](https://github.com/argoproj/argo-workflows/issues/13610)), so don't copy that style from them.
+No automated check enforces this, but reviewers may block a PR that adds new inline manifests.
+
 ## Commits
 
 Before you commit code and raise a PR, always run:
