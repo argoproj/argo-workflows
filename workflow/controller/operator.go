@@ -4634,6 +4634,11 @@ func (woc *wfOperationCtx) setStoredWfSpec(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if woc.controller.Config.WorkflowRestrictions.MustUseReference() {
+			if err := wfutil.ValidateUserParameterOverrides(&mergedWf.Spec, workflowTemplateSpec, &wfDefault.Spec); err != nil {
+				return err
+			}
+		}
 		woc.wf.Status.StoredWorkflowSpec = &mergedWf.Spec
 		woc.updated = true
 	} else if woc.controller.Config.WorkflowRestrictions.MustNotChangeSpec() {
