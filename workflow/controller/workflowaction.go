@@ -108,13 +108,13 @@ func (wfc *WorkflowController) processNextActionItem(ctx context.Context) bool {
 		return true
 	}
 	log := logging.RequireLoggerFromContext(ctx).WithFields(logging.Fields{"workflowaction": key, "workflow": wfKey})
-	if !wfExists && retriesArchived(a) {
-		wfc.retryArchivedWorkflow(ctx, key, a)
-		return true
-	}
 	if !wfExists && wfc.olderRetryPending(a, retriesArchived) {
 		// that Retry may be about to recreate the workflow from the archive
 		wfc.wfActionQueue.AddRateLimited(key)
+		return true
+	}
+	if !wfExists && retriesArchived(a) {
+		wfc.retryArchivedWorkflow(ctx, key, a)
 		return true
 	}
 	if !wfExists {

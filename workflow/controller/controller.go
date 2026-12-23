@@ -1147,8 +1147,7 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 	if common.UnstructuredHasCompletedLabel(un) && wfc.completedActionReconciliation(ctx, key, un) {
 		return true
 	}
-	if wfc.awaitingOffloadedNodes(un) {
-		wfc.wfQueue.AddAfter(key, time.Second)
+	if wfc.awaitingOffloadedNodes(ctx, key, un) {
 		return true
 	}
 	if !reconciliationNeeded(un) {

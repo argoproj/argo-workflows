@@ -18,12 +18,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/pager"
 	"k8s.io/client-go/util/workqueue"
 
 	"github.com/argoproj/argo-workflows/v4/persist/sqldb"
-	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	errorsutil "github.com/argoproj/argo-workflows/v4/util/errors"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
@@ -46,6 +44,10 @@ const (
 
 // errReplacedPodsRemain means a Retry has to wait for the pods it replaces to be deleted.
 var errReplacedPodsRemain = errors.New("waiting for the pods it replaces to be deleted")
+
+// errRecreatedNodesLost means the offloaded nodes of a recreated workflow were garbage collected
+// before they were stored under its UID, as they can be after a long outage.
+var errRecreatedNodesLost = errors.New("the recreated workflow's nodes are lost")
 
 // replacedPodsPollDelay is how long a Retry waits before it looks for those pods again. A completed
 // workflow's pods have mostly left the pod informer, so nothing signals their end. Most are gone
@@ -107,9 +109,6 @@ func (wfc *WorkflowController) waitToRetry(ctx context.Context, a *wfv1.Workflow
 // Event, of which the recorder counts repeats, as the action's status must not be written before the
 // outcome is: that would change its resource version, which orders actions of the same second.
 func (wfc *WorkflowController) recordRetryWaiting(ctx context.Context, a *wfv1.WorkflowAction, waiting error) {
-	a = a.DeepCopy()
-	// the recorder needs it, see recordActionEvent
-	a.TypeMeta = metav1.TypeMeta{Kind: workflow.WorkflowActionKind, APIVersion: workflow.APIVersion}
 	wfc.eventRecorderManager.Get(ctx, a.Namespace).Event(a, apiv1.EventTypeNormal, "WorkflowActionWaiting",
 		fmt.Sprintf("%s of workflow %s is %s", a.Spec.Action, a.Spec.WorkflowRef.Name, waiting))
 }
@@ -127,6 +126,17 @@ func (wfc *WorkflowController) completedActionReconciliation(ctx context.Context
 		case un.GetDeletionTimestamp() != nil:
 			// held by a finalizer, it would run again only to be deleted once it completed
 			wfc.failActionOutcome(ctx, a, wfv1.WorkflowActionReasonWorkflowNotFound, fmt.Sprintf("workflow %q is being deleted", un.GetName()))
+		case retriesArchived(a):
+			// If this waited here for pods, and the user deleted the workflow meanwhile, it would
+			// recreate the workflow and run it again. The server refuses it too.
+			live, err := wfc.wfclientset.ArgoprojV1alpha1().Workflows(un.GetNamespace()).Get(ctx, un.GetName(), metav1.GetOptions{})
+			if err != nil || live.UID != un.GetUID() {
+				// if it is gone, the binder recreates it once the informer has seen that
+				logging.RequireLoggerFromContext(ctx).WithField("workflowaction", a.Name).WithError(err).Info(ctx, "Retry is waiting: failed to get the workflow the informer holds")
+				wfc.wfQueue.AddRateLimited(key)
+				return true
+			}
+			wfc.failActionOutcome(ctx, a, wfv1.WorkflowActionReasonInvalidAction, fmt.Sprintf("workflow %q is still in the cluster; to retry it, don't set retry.archived", un.GetName()))
 		default:
 			pending, err := wfc.actionStillPending(ctx, a)
 			if err != nil {
@@ -157,7 +167,7 @@ func (wfc *WorkflowController) retryCompletedWorkflow(ctx context.Context, key s
 	if err != nil {
 		return &retryFailure{wfv1.WorkflowActionReasonInvalidAction, fmt.Errorf("cannot unmarshal workflow: %w", err)}
 	}
-	retried, _, err := wfc.prepareRetry(ctx, wf, a)
+	retried, err := wfc.prepareRetry(ctx, wf, a)
 	if err != nil {
 		return wfc.waitToRetry(ctx, a, err, wfc.wfQueue, key)
 	}
@@ -218,7 +228,16 @@ func (wfc *WorkflowController) recreateArchivedWorkflow(ctx context.Context, a *
 	live, err := wfIf.Get(ctx, ref.Name, metav1.GetOptions{})
 	switch {
 	case err == nil && slices.Contains(live.Status.AppliedActions, string(a.UID)):
-		return live, wfc.restoreOffloadedNodes(ctx, live, ref.UID)
+		stored, storeErr := wfc.storeRecreatedNodes(ctx, live)
+		if errors.Is(storeErr, errRecreatedNodesLost) {
+			// the workflow never ran, so start over with it
+			err = wfIf.Delete(ctx, live.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &live.UID}})
+			if err != nil && !apierr.IsNotFound(err) {
+				return nil, fmt.Errorf("failed to delete the recreated workflow, whose nodes are lost: %w", err)
+			}
+			return nil, fmt.Errorf("%w, starting over", storeErr)
+		}
+		return stored, storeErr
 	case err == nil && live.UID == ref.UID && time.Since(a.CreationTimestamp.Time) < actionBindGracePeriod:
 		return nil, errors.New("the workflow informer does not hold the workflow yet")
 	case err == nil && live.UID == ref.UID:
@@ -247,11 +266,17 @@ func (wfc *WorkflowController) recreateArchivedWorkflow(ctx context.Context, a *
 		return nil, notFound
 	}
 
-	retried, nodes, err := wfc.prepareRetry(ctx, archived, a)
+	retried, err := wfc.prepareRetry(ctx, archived, a)
 	if err != nil {
 		return nil, err
 	}
 	retried.UID, retried.ResourceVersion = "", ""
+	delete(retried.Annotations, common.AnnotationKeyOffloadedNodesUID)
+	if retried.Status.IsOffloadNodeStatus() {
+		// Dehydrating it stored its nodes under the archived UID, and it only gets its own now. Until
+		// they are stored under that too, it isn't reconciled (see awaitingOffloadedNodes).
+		metav1.SetMetaDataAnnotation(&retried.ObjectMeta, common.AnnotationKeyOffloadedNodesUID, string(ref.UID))
+	}
 	created, err := wfIf.Create(ctx, retried, metav1.CreateOptions{})
 	if apierr.IsAlreadyExists(err) {
 		return nil, fmt.Errorf("the name was taken since it was looked up: %w", err)
@@ -259,47 +284,47 @@ func (wfc *WorkflowController) recreateArchivedWorkflow(ctx context.Context, a *
 	if err != nil {
 		return nil, retryError(ctx, "recreate workflow", err)
 	}
-	if created.Status.IsOffloadNodeStatus() {
-		// Offloaded nodes are stored by UID, and the workflow only has its new one now. Until they
-		// are, it isn't reconciled (see awaitingOffloadedNodes) and the action stays pending, so a
-		// failure here, or the controller stopping, is made good by the next attempt.
-		if _, err = wfc.offloadNodeStatusRepo.Save(ctx, string(created.UID), namespace, nodes); err != nil {
-			return nil, fmt.Errorf("failed to store the recreated workflow's nodes: %w", err)
-		}
-	}
-	return created, nil
+	return wfc.storeRecreatedNodes(ctx, created)
 }
 
-// restoreOffloadedNodes makes sure that the offloaded nodes of wf, which a Retry recreated, are
-// stored under its UID. Dehydrating it stored them under the archived workflow's.
-func (wfc *WorkflowController) restoreOffloadedNodes(ctx context.Context, wf *wfv1.Workflow, archivedUID types.UID) error {
-	if !wf.Status.IsOffloadNodeStatus() {
-		return nil
+// storeRecreatedNodes makes sure that the offloaded nodes of wf, which a Retry recreated, are stored
+// under its UID, and returns wf, updated to say so. Offloaded nodes are stored by UID, and wf only got
+// its own when it was created, so until then its annotation names the UID that they are stored under.
+func (wfc *WorkflowController) storeRecreatedNodes(ctx context.Context, wf *wfv1.Workflow) (*wfv1.Workflow, error) {
+	archivedUID := wf.Annotations[common.AnnotationKeyOffloadedNodesUID]
+	if archivedUID == "" || !wf.Status.IsOffloadNodeStatus() {
+		return wf, nil
 	}
 	version := wf.Status.OffloadNodeStatusVersion
 	_, err := wfc.offloadNodeStatusRepo.Get(ctx, string(wf.UID), version)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, db.ErrNoMoreRows) {
-		return readError("read the recreated workflow's nodes", err)
-	}
-	nodes, err := wfc.offloadNodeStatusRepo.Get(ctx, string(archivedUID), version)
 	if errors.Is(err, db.ErrNoMoreRows) {
-		// Garbage collected, after a long outage. The workflow never ran, so start over with it.
-		err = wfc.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Delete(ctx, wf.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &wf.UID}})
-		if err != nil && !apierr.IsNotFound(err) {
-			return fmt.Errorf("failed to delete the recreated workflow, whose nodes are lost: %w", err)
+		// anyone who can write the workflow can write the annotation, so it must not reach the nodes
+		// of another namespace
+		var nodes wfv1.Nodes
+		nodes, err = wfc.offloadNodeStatusRepo.GetInNamespace(ctx, archivedUID, wf.Namespace, version)
+		if errors.Is(err, db.ErrNoMoreRows) {
+			return nil, errRecreatedNodesLost
 		}
-		return errors.New("the recreated workflow's nodes are lost, starting over")
+		if err == nil {
+			if _, err = wfc.offloadNodeStatusRepo.Save(ctx, string(wf.UID), wf.Namespace, nodes); err != nil {
+				return nil, fmt.Errorf("failed to store the recreated workflow's nodes: %w", err)
+			}
+		}
+	}
+	if errors.Is(err, sqldb.ErrOffloadNotSupported) {
+		// the nodes are still there, for when offloading is configured again
+		return nil, fmt.Errorf("failed to read the recreated workflow's nodes: %w", err)
 	}
 	if err != nil {
-		return readError("read the archived workflow's nodes", err)
+		return nil, readError("read the recreated workflow's nodes", err)
 	}
-	if _, err = wfc.offloadNodeStatusRepo.Save(ctx, string(wf.UID), wf.Namespace, nodes); err != nil {
-		return fmt.Errorf("failed to store the recreated workflow's nodes: %w", err)
+	stored := wf.DeepCopy()
+	delete(stored.Annotations, common.AnnotationKeyOffloadedNodesUID)
+	stored, err = wfc.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Update(ctx, stored, metav1.UpdateOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to record that the recreated workflow's nodes are stored: %w", err)
 	}
-	return nil
+	return stored, nil
 }
 
 // recreatedBy reports whether wf, whose appliedActions name a, is a workflow that the Retry a
@@ -318,20 +343,40 @@ func (wfc *WorkflowController) settleAppliedAction(ctx context.Context, a *wfv1.
 	wfc.recordActionOutcome(ctx, a, wfv1.WorkflowActionSucceeded, "", "", nil)
 }
 
-// awaitingOffloadedNodes reports whether the workflow un was recreated by a Retry that has yet to
-// store its offloaded nodes, and if so queues that Retry. Reconciling the workflow would fail it, as
-// the controller could not read them.
-func (wfc *WorkflowController) awaitingOffloadedNodes(un *unstructured.Unstructured) bool {
-	if version, _, _ := unstructured.NestedString(un.Object, "status", "offloadNodeStatusVersion"); version == "" {
+// awaitingOffloadedNodes reports whether the workflow un was recreated by a Retry, and its offloaded
+// nodes were yet to be stored, and if so sees to it that they are. Reconciling the workflow would fail
+// it, as the controller could not read them. The Retry does it while it is pending, and otherwise, as
+// when the user has deleted it, this does.
+func (wfc *WorkflowController) awaitingOffloadedNodes(ctx context.Context, key string, un *unstructured.Unstructured) bool {
+	version, _, _ := unstructured.NestedString(un.Object, "status", "offloadNodeStatusVersion")
+	if version == "" || un.GetAnnotations()[common.AnnotationKeyOffloadedNodesUID] == "" || common.UnstructuredHasCompletedLabel(un) {
 		return false
 	}
 	for _, a := range wfc.pendingActionsFor(un.GetNamespace(), un.GetName()) {
 		if actionApplied(a, un) && recreatedBy(a, un) {
 			wfc.enqueueAction(a)
+			wfc.wfQueue.AddAfter(key, time.Second)
 			return true
 		}
 	}
-	return false
+	log := logging.RequireLoggerFromContext(ctx).WithField("workflow", key)
+	wf, err := util.FromUnstructured(un)
+	if err != nil {
+		return false // reconciling it reports why
+	}
+	stored, err := wfc.storeRecreatedNodes(ctx, wf)
+	if _, failed := errors.AsType[*retryFailure](err); failed || errors.Is(err, errRecreatedNodesLost) {
+		log.WithError(err).Error(ctx, "Cannot store the recreated workflow's nodes")
+		return false // and reconciling it fails it, as its nodes can't be read
+	}
+	if err != nil {
+		log.WithError(err).Info(ctx, "Recreated workflow is waiting for its nodes to be stored")
+		wfc.wfQueue.AddRateLimited(key)
+		return true
+	}
+	// the informer queues the workflow once it sees this write
+	wfc.recordWorkflowWrite(stored)
+	return true
 }
 
 // actionStillPending reports whether a, which the informer holds as pending, is. The informer may
@@ -347,10 +392,10 @@ func (wfc *WorkflowController) actionStillPending(ctx context.Context, a *wfv1.W
 	return latest.UID == a.UID && !latest.Status.Fulfilled(), nil
 }
 
-// prepareRetry returns the workflow that a Retry of wf has to store, dehydrated, and its nodes. An
-// error that isn't a retryFailure means the Retry has to wait. The workflow isn't written, but the
-// pods that are in the way are deleted, once nothing about the workflow can fail the Retry.
-func (wfc *WorkflowController) prepareRetry(ctx context.Context, wf *wfv1.Workflow, a *wfv1.WorkflowAction) (*wfv1.Workflow, wfv1.Nodes, error) {
+// prepareRetry returns the workflow that a Retry of wf has to store, dehydrated. An error that isn't
+// a retryFailure means the Retry has to wait. The workflow isn't written, but the pods that are in
+// the way are deleted, once nothing about the workflow can fail the Retry.
+func (wfc *WorkflowController) prepareRetry(ctx context.Context, wf *wfv1.Workflow, a *wfv1.WorkflowAction) (*wfv1.Workflow, error) {
 	offloaded := wf.Status.IsOffloadNodeStatus()
 	if err := wfc.hydrator.Hydrate(ctx, wf); err != nil {
 		err = readError("hydrate workflow", err)
@@ -358,36 +403,35 @@ func (wfc *WorkflowController) prepareRetry(ctx context.Context, wf *wfv1.Workfl
 			// the nodes can't be unpacked, however long the Retry waits
 			err = &retryFailure{wfv1.WorkflowActionReasonInternalError, err}
 		}
-		return nil, nil, err
+		return nil, err
 	}
 	retried, podNames, err := formulateRetry(ctx, wf, a.Spec.Retry)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	retried.Status.AppliedActions = append(stillPending(retried.Status.AppliedActions, wfc.pendingActionsFor(wf.Namespace, wf.Name)), string(a.UID))
 	copyActorLabels(retried, a)
-	nodes := retried.Status.Nodes
 	canOffload := wfc.offloadNodeStatusRepo != nil && wfc.offloadNodeStatusRepo.IsEnabled()
 	if !canOffload {
 		if err = wfc.hydrator.Dehydrate(ctx, retried); err != nil {
 			// too large, with nowhere to offload to
-			return nil, nil, &retryFailure{wfv1.WorkflowActionReasonInternalError, fmt.Errorf("failed to dehydrate workflow: %w", err)}
+			return nil, &retryFailure{wfv1.WorkflowActionReasonInternalError, fmt.Errorf("failed to dehydrate workflow: %w", err)}
 		}
 	}
 	remaining, err := wfc.remainingPod(ctx, wf, podNames)
 	if err != nil {
-		return nil, nil, retryError(ctx, "list the workflow's pods", err)
+		return nil, retryError(ctx, "list the workflow's pods", err)
 	}
 	if remaining != "" {
-		return nil, nil, fmt.Errorf("%w, such as %s", errReplacedPodsRemain, remaining)
+		return nil, fmt.Errorf("%w, such as %s", errReplacedPodsRemain, remaining)
 	}
 	if canOffload {
 		// only now, as each look at the pods would store the nodes again
 		if err = wfc.hydrator.Dehydrate(ctx, retried); err != nil {
-			return nil, nil, fmt.Errorf("failed to dehydrate workflow: %w", err)
+			return nil, fmt.Errorf("failed to dehydrate workflow: %w", err)
 		}
 	}
-	return retried, nodes, nil
+	return retried, nil
 }
 
 // formulateRetry works out the retry of a hydrated workflow, and the names of the pods it replaces.
@@ -419,8 +463,6 @@ func (wfc *WorkflowController) retryWritten(ctx context.Context, wf *wfv1.Workfl
 	logging.RequireLoggerFromContext(ctx).Info(ctx, "Retried workflow")
 	wfc.recordWorkflowWrite(wf)
 	wfc.recordActionOutcome(ctx, a, wfv1.WorkflowActionSucceeded, "", "", resultingWorkflow(a, wf))
-	// the typed client leaves TypeMeta empty, and the recorder needs it, see recordActionEvent
-	wf.TypeMeta = metav1.TypeMeta{Kind: workflow.WorkflowKind, APIVersion: workflow.APIVersion}
 	wfc.eventRecorderManager.Get(ctx, wf.Namespace).Event(wf, apiv1.EventTypeNormal, "WorkflowActionApplied", appliedActionMessage(a))
 }
 

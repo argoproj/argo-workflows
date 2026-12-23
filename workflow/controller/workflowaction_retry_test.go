@@ -595,6 +595,47 @@ func TestRetryActionWorkflowDeletedWhileWaiting(t *testing.T) {
 	}
 }
 
+// Applied in place, an archived Retry would bring the workflow back if that was deleted meanwhile.
+func TestRetryArchivedWorkflowStillLive(t *testing.T) {
+	setup := func(t *testing.T) (context.Context, *WorkflowController, *wfv1.Workflow) {
+		t.Helper()
+		ctx := logging.TestContext(t.Context())
+		failed := failedWorkflow(ctx, t)
+		cancel, controller := newController(ctx, failed, newArchivedRetryAction(), useArchive(&archiveOf{workflows: []*wfv1.Workflow{archivedWorkflow(ctx, t)}}))
+		t.Cleanup(cancel)
+		assignNewUID(controller)
+		return ctx, controller, failed
+	}
+	t.Run("Live", func(t *testing.T) {
+		ctx, controller, failed := setup(t)
+		bad := createStepPod(ctx, t, controller, failed, "bad")
+
+		reconcileTarget(ctx, t, controller)
+
+		a := storedAction(ctx, t, controller, "r1")
+		assert.Equal(t, wfv1.WorkflowActionFailed, a.Status.Phase)
+		assert.Equal(t, wfv1.WorkflowActionReasonInvalidAction, a.Status.Reason)
+		assert.Contains(t, a.Status.Message, "is still in the cluster")
+		assert.Zero(t, workflowUpdates(controller))
+		assert.False(t, controller.PodController.TestingCleanupQueued("argo/"+bad.Name+"/deletePodByUID/"+string(bad.UID)))
+	})
+	t.Run("DeletedButStillInTheInformer", func(t *testing.T) {
+		ctx, controller, failed := setup(t)
+		require.NoError(t, controller.wfclientset.ArgoprojV1alpha1().Workflows("argo").Delete(ctx, failed.Name, metav1.DeleteOptions{}))
+
+		reconcileTarget(ctx, t, controller)
+		assert.False(t, storedAction(ctx, t, controller, "r1").Status.Fulfilled(), "waits for the informer")
+		assert.Positive(t, controller.wfQueue.NumRequeues(retryTargetKey))
+
+		un, err := util.ToUnstructured(failed)
+		require.NoError(t, err)
+		require.NoError(t, controller.wfInformer.GetStore().Delete(un))
+		a := processAction(ctx, t, controller, "r1")
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, a.Status.Phase, a.Status.Message)
+		assert.Equal(t, types.UID("new-uid"), storedTarget(ctx, t, controller).UID)
+	})
+}
+
 // A Retry pending on an incomplete workflow when that is deleted was for the live one too.
 func TestRetryActionRunningWorkflowDeleted(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
@@ -686,17 +727,19 @@ func TestRetryActionOffloadedNodes(t *testing.T) {
 type memoryOffloadRepo struct {
 	sqldb.OffloadNodeStatusRepo
 	records map[sqldb.UUIDVersion]wfv1.Nodes
-	saveErr func(uid string) error
-	getErr  error
+	// namespaces holds the namespace of each UID
+	namespaces map[string]string
+	saveErr    func(uid string) error
+	getErr     error
 }
 
 func newMemoryOffloadRepo() *memoryOffloadRepo {
-	return &memoryOffloadRepo{records: map[sqldb.UUIDVersion]wfv1.Nodes{}}
+	return &memoryOffloadRepo{records: map[sqldb.UUIDVersion]wfv1.Nodes{}, namespaces: map[string]string{}}
 }
 
 func (r *memoryOffloadRepo) IsEnabled() bool { return true }
 
-func (r *memoryOffloadRepo) Save(_ context.Context, uid, _ string, nodes wfv1.Nodes) (string, error) {
+func (r *memoryOffloadRepo) Save(_ context.Context, uid, namespace string, nodes wfv1.Nodes) (string, error) {
 	if r.saveErr != nil {
 		if err := r.saveErr(uid); err != nil {
 			return "", err
@@ -708,7 +751,15 @@ func (r *memoryOffloadRepo) Save(_ context.Context, uid, _ string, nodes wfv1.No
 	}
 	version := fmt.Sprintf("crc32:%x", crc32.ChecksumIEEE(data))
 	r.records[sqldb.UUIDVersion{UID: uid, Version: version}] = nodes.DeepCopy()
+	r.namespaces[uid] = namespace
 	return version, nil
+}
+
+func (r *memoryOffloadRepo) GetInNamespace(ctx context.Context, uid, namespace, version string) (wfv1.Nodes, error) {
+	if r.namespaces[uid] != namespace {
+		return nil, db.ErrNoMoreRows
+	}
+	return r.Get(ctx, uid, version)
 }
 
 func (r *memoryOffloadRepo) Get(_ context.Context, uid, version string) (wfv1.Nodes, error) {
@@ -1066,6 +1117,7 @@ func TestRetryArchivedWorkflowOffload(t *testing.T) {
 		require.Equal(t, wfv1.WorkflowActionSucceeded, a.Status.Phase, a.Status.Message)
 		wf := storedTarget(ctx, t, controller)
 		require.NotEmpty(t, wf.Status.OffloadNodeStatusVersion)
+		assert.NotContains(t, wf.Annotations, common.AnnotationKeyOffloadedNodesUID)
 		require.NoError(t, controller.hydrator.Hydrate(ctx, wf), "the controller can read the recreated workflow's nodes")
 		assert.NotNil(t, wf.Status.Nodes.FindByDisplayName("ok"))
 	})
@@ -1136,6 +1188,48 @@ func TestRetryArchivedWorkflowOffload(t *testing.T) {
 		assert.Empty(t, storedWorkflows(ctx, t, controller))
 		processAction(ctx, t, controller, "r1")
 		assertUsable(ctx, t, controller)
+	})
+	// the workflow was recreated, but the Retry that did is gone before its nodes were stored
+	retryDeleted := func(t *testing.T) (context.Context, *WorkflowController, *memoryOffloadRepo) {
+		t.Helper()
+		ctx, controller, repo := setup(t)
+		repo.saveErr = failNewUID
+		processAction(ctx, t, controller, "r1")
+		observeCreated(ctx, t, controller)
+		require.NoError(t, controller.wfclientset.ArgoprojV1alpha1().WorkflowActions("argo").Delete(ctx, "r1", metav1.DeleteOptions{}))
+		require.Eventually(t, func() bool { return len(controller.pendingActionsForKey(retryTargetKey)) == 0 }, 5*time.Second, 5*time.Millisecond)
+		return ctx, controller, repo
+	}
+	t.Run("RetryDeletedBeforeItWasUsable", func(t *testing.T) {
+		ctx, controller, repo := retryDeleted(t)
+		reconcileTarget(ctx, t, controller)
+		assert.Equal(t, wfv1.WorkflowUnknown, storedTarget(ctx, t, controller).Status.Phase, "not failed for want of its nodes")
+		assert.Positive(t, controller.wfQueue.NumRequeues(retryTargetKey))
+
+		repo.saveErr, repo.getErr = nil, sqldb.ErrOffloadNotSupported
+		reconcileTarget(ctx, t, controller)
+		assert.Equal(t, wfv1.WorkflowUnknown, storedTarget(ctx, t, controller).Status.Phase, "offloading may be configured again")
+
+		repo.getErr = nil
+		reconcileTarget(ctx, t, controller)
+		wf := storedTarget(ctx, t, controller)
+		assert.NotContains(t, wf.Annotations, common.AnnotationKeyOffloadedNodesUID)
+		require.NoError(t, controller.hydrator.Hydrate(ctx, wf))
+		assert.NotNil(t, wf.Status.Nodes.FindByDisplayName("ok"))
+	})
+	t.Run("RetryDeletedAndNodesGarbageCollected", func(t *testing.T) {
+		ctx, controller, repo := retryDeleted(t)
+		clear(repo.records)
+		reconcileTarget(ctx, t, controller)
+		assert.Equal(t, wfv1.WorkflowError, storedTarget(ctx, t, controller).Status.Phase)
+	})
+	t.Run("NodesOfAnotherNamespace", func(t *testing.T) {
+		ctx, controller, repo := retryDeleted(t)
+		repo.saveErr = nil
+		repo.namespaces["target-uid"] = "secret"
+		reconcileTarget(ctx, t, controller)
+		assert.Equal(t, wfv1.WorkflowError, storedTarget(ctx, t, controller).Status.Phase)
+		assert.NotContains(t, repo.namespaces, "new-uid", "they are not copied")
 	})
 	t.Run("DeletedBeforeItWasUsable", func(t *testing.T) {
 		ctx, controller, repo := setup(t)
@@ -1226,6 +1320,26 @@ func TestActionAfterArchivedRetryWaits(t *testing.T) {
 	// the workflow the Stop is for has yet to be recreated
 	assert.False(t, processAction(ctx, t, controller, "stop").Status.Fulfilled())
 	assert.Positive(t, controller.wfActionQueue.NumRequeues("argo/stop"))
+}
+
+// A newer archived Retry must not recreate the workflow while an older one waits.
+func TestRetryArchivedWorkflowAfterOlderRetry(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	older := newArchivedRetryAction()
+	older.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Minute))
+	newer := newArchivedRetryAction()
+	newer.Name, newer.UID = "r2", "uid-r2"
+	archive := &archiveOf{workflows: []*wfv1.Workflow{archivedWorkflow(ctx, t)}}
+	cancel, controller := newController(ctx, older, newer, useArchive(archive))
+	defer cancel()
+	assignNewUID(controller)
+
+	assert.False(t, processAction(ctx, t, controller, "r2").Status.Fulfilled())
+	assert.Empty(t, storedWorkflows(ctx, t, controller))
+	assert.Positive(t, controller.wfActionQueue.NumRequeues("argo/r2"))
+
+	assert.Equal(t, wfv1.WorkflowActionSucceeded, processAction(ctx, t, controller, "r1").Status.Phase)
+	assert.Equal(t, []string{"uid-r1"}, storedTarget(ctx, t, controller).Status.AppliedActions)
 }
 
 func TestRetryActionWorkflowBeingDeleted(t *testing.T) {

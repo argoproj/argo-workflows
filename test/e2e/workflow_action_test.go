@@ -13,6 +13,7 @@ import (
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/test/e2e/fixtures"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 type WorkflowActionSuite struct {
@@ -213,19 +214,25 @@ func (s *WorkflowActionSuite) TestRetryImmediately() {
 		When().
 		SubmitWorkflow().
 		WaitForWorkflow(fixtures.ToBeFailed)
-	w.CreateWorkflowAction(wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeRetry})
 	failed := w.GetWorkflow().Status.Nodes.FindByDisplayName("second")
 	s.Require().NotNil(failed)
-	w.WaitForWorkflowAction(60*time.Second, actionSucceeded).
-		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
-			second := wf.Status.Nodes.FindByDisplayName("second")
-			return wf.Status.Phase == wfv1.WorkflowFailed && second != nil && second.StartedAt.After(failed.FinishedAt.Time),
-				"the second step ran, and failed, again"
-		})).
+	pods, err := s.KubeClient.CoreV1().Pods(fixtures.Namespace).List(s.T().Context(), metav1.ListOptions{LabelSelector: common.LabelKeyWorkflow + "=" + w.GetWorkflow().Name})
+	s.Require().NoError(err)
+	var failedPod *apiv1.Pod
+	for _, pod := range pods.Items {
+		if pod.Annotations[common.AnnotationKeyNodeID] == failed.ID {
+			failedPod = &pod
+		}
+	}
+	s.Require().NotNil(failedPod)
+	w.CreateWorkflowAction(wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeRetry}).
+		// the workflow is written as incomplete before the action succeeds
+		WaitForWorkflowAction(60*time.Second, actionSucceeded).
+		WaitForWorkflow(fixtures.ToBeFailed).
 		Then().
 		ExpectWorkflowNode(wfv1.NodeWithDisplayName("second"), func(t *testing.T, node *wfv1.NodeStatus, pod *apiv1.Pod) {
 			if assert.NotNil(t, pod) {
-				assert.False(t, pod.CreationTimestamp.Time.Before(failed.FinishedAt.Time), "in a new pod")
+				assert.NotEqual(t, failedPod.UID, pod.UID, "in a new pod")
 			}
 		})
 }

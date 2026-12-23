@@ -233,11 +233,16 @@ func (c *Controller) deleteWorkflow(ctx context.Context, key string) error {
 		//nolint: nilerr
 		return nil
 	}
+	options := metav1.DeleteOptions{PropagationPolicy: commonutil.GetDeletePropagation()}
 	if exists {
 		un, ok := obj.(*unstructured.Unstructured)
 		if ok && !common.IsDone(un) {
 			c.log.WithField("workflow", key).Info(ctx, "Workflow is not completed due to a retry operation, ignore deletion")
 			return nil
+		}
+		if ok {
+			// a Retry may have been applied since, which the informer has yet to see
+			options.Preconditions = &metav1.Preconditions{UID: new(un.GetUID()), ResourceVersion: new(un.GetResourceVersion())}
 		}
 	}
 
@@ -249,7 +254,12 @@ func (c *Controller) deleteWorkflow(ctx context.Context, key string) error {
 
 	// Any workflow that was queued must need deleting, therefore we do not check the expiry again.
 	c.log.WithField("workflow", key).Info(ctx, "Deleting garbage collected workflow")
-	err = c.wfclientset.ArgoprojV1alpha1().Workflows(namespace).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: commonutil.GetDeletePropagation()})
+	err = c.wfclientset.ArgoprojV1alpha1().Workflows(namespace).Delete(ctx, name, options)
+	if apierr.IsConflict(err) {
+		c.log.WithField("workflow", key).Info(ctx, "Workflow has changed, checking again whether to delete it")
+		c.workqueue.AddAfter(key, time.Second)
+		return nil
+	}
 	if err != nil {
 		if !apierr.IsNotFound(err) {
 			return err
