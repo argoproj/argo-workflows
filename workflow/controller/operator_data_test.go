@@ -188,7 +188,7 @@ status:
       id: artifact-passing-z9j6n-2656044291
       name: artifact-passing-z9j6n[0].generate-artifact
       outputs:
-        result: '["foo/script.py","script.py"]'
+        result: '["foo/script.py", "script.py"]'
       phase: Succeeded
       startedAt: "2021-02-22T18:01:00Z"
       templateName: generate-artifacts
@@ -242,10 +242,7 @@ status:
 func TestDataTemplateCreatesPod(t *testing.T) {
 	wf := wfv1.MustUnmarshalWorkflow(fmt.Sprintf(inMemoryDataNode, `artifactPaths: {s3: {bucket: "test"}}`))
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	_, woc := operateWorkflow(ctx, t, wf)
 
 	node := woc.wf.Status.Nodes.FindByDisplayName("collect-artifact")
 	require.NotNil(t, node)

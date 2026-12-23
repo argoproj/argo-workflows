@@ -12,6 +12,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/cmd/argoexec/executor"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 func NewArtifactPluginInitCommand() *cobra.Command {
@@ -22,12 +23,23 @@ func NewArtifactPluginInitCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			logger := logging.RequireLoggerFromContext(ctx)
+			containerName := os.Getenv(common.EnvVarContainerName)
+			includeScriptOutput := os.Getenv(common.EnvVarIncludeScriptOutput) == "true"
+
+			// The plugin server binds its socket inside this directory, so it has to exist
+			// before the server starts. If the server wins that race, bind() fails with
+			// ENOENT, the server exits, and the load below waits out its full 120s timeout
+			// for a socket that can never appear.
+			pluginName := wfv1.ArtifactPluginName(artifactPlugin)
+			if err := os.MkdirAll(pluginName.SocketDir(), 0o755); err != nil {
+				return fmt.Errorf("failed to create artifact plugin socket directory: %w", err)
+			}
 
 			name, args := args[0], args[1:]
 			logger.WithFields(logging.Fields{"name": name, "args": args}).Debug(ctx, "starting command")
 
 			go func() {
-				command, closer, err := startCommand(ctx, name, args, template)
+				command, closer, err := startCommand(ctx, name, args, &wfv1.Template{}, containerName, includeScriptOutput)
 				if err != nil {
 					logger.WithError(err).Error(ctx, "failed to start command")
 					return
@@ -39,9 +51,10 @@ func NewArtifactPluginInitCommand() *cobra.Command {
 				signal.Notify(signals)
 				defer signal.Reset()
 
-				forwardSignals(ctx, signals, command.Process.Pid, false)
+				stopForwarding := forwardSignals(ctx, signals, command.Process.Pid, false)
+				defer stopForwarding()
 			}()
-			err := loadArtifactPlugin(ctx, wfv1.ArtifactPluginName(artifactPlugin))
+			err := loadArtifactPlugin(ctx, pluginName)
 			if err != nil {
 				return fmt.Errorf("%w", err)
 			}
@@ -53,9 +66,6 @@ func NewArtifactPluginInitCommand() *cobra.Command {
 }
 
 func loadArtifactPlugin(ctx context.Context, pluginName wfv1.ArtifactPluginName) error {
-	if err := os.MkdirAll(pluginName.SocketDir(), 0755); err != nil {
-		return err
-	}
 	wfExecutor := executor.Init(ctx, clientConfig, varRunArgo)
 	errHandler := wfExecutor.HandleError(ctx)
 	defer errHandler()

@@ -3,22 +3,50 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"strconv"
 
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/cache"
 
 	argoerrors "github.com/argoproj/argo-workflows/v4/errors"
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
-	"github.com/argoproj/argo-workflows/v4/util/logging"
+	argokubeerr "github.com/argoproj/argo-workflows/v4/util/kube/errors"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	controllercache "github.com/argoproj/argo-workflows/v4/workflow/controller/cache"
 )
 
+// onWorkflowTaskSetUpdate keeps routine updates rate-limited, but optionally
+// applies a minimum completion delay, capped at the default requeue delay,
+// when a task result first becomes terminal.
+// Updates without a valid object key are ignored; repeated terminal results
+// retain normal rate limiting rather than triggering the completion delay again.
+func (wfc *WorkflowController) onWorkflowTaskSetUpdate(ctx context.Context, old, newObj any) {
+	key, err := cache.MetaNamespaceKeyFunc(newObj)
+	if err != nil {
+		return
+	}
+	if wfc.minCompletionRequeueDelay != nil {
+		previous := old.(*wfv1.WorkflowTaskSet)
+		current := newObj.(*wfv1.WorkflowTaskSet)
+		for id, result := range current.Status.Nodes {
+			if result.Phase.Fulfilled(nil) && !previous.Status.Nodes[id].Phase.Fulfilled(nil) {
+				wfc.enqueueNodeCompletion(ctx, key, current.OwnerReferences)
+				return
+			}
+		}
+	}
+	wfc.wfQueue.AddRateLimited(key)
+}
+
 func (woc *wfOperationCtx) mergePatchTaskSet(ctx context.Context, patch any, subresources ...string) error {
+	if err := woc.checkAgentTaskSetName(); err != nil {
+		return err
+	}
 	patchByte, err := json.Marshal(patch)
 	if err != nil {
 		return argoerrors.InternalWrapError(err)
@@ -60,6 +88,35 @@ func (woc *wfOperationCtx) markTaskSetNodesError(ctx context.Context, err error)
 	}
 }
 
+// markUnwrittenTaskSetNodesError marks the nodes dispatched this operation
+// whose tasks are not yet in the WorkflowTaskSet as Error, after writing them
+// failed. Tasks already in the taskset are left to the agent. The taskset is
+// read from the API server rather than the informer, which may not have seen
+// an earlier write yet; if it can't be read, nothing is marked and the next
+// reconcile tries the write again.
+func (woc *wfOperationCtx) markUnwrittenTaskSetNodesError(ctx context.Context, err error) {
+	var written map[string]wfv1.Template
+	workflowTaskSet, getErr := woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskSets(woc.wf.Namespace).Get(ctx, woc.wf.Name, metav1.GetOptions{})
+	switch {
+	case apierr.IsNotFound(getErr):
+	case getErr != nil:
+		woc.log.WithError(getErr).Warn(ctx, "failed to get workflowtaskset, not marking unwritten taskset nodes as error")
+		return
+	default:
+		written = workflowTaskSet.Spec.Tasks
+	}
+	for nodeID := range woc.taskSet {
+		if _, ok := written[nodeID]; ok {
+			continue
+		}
+		node, getErr := woc.wf.Status.Nodes.Get(nodeID)
+		if getErr != nil || node.Fulfilled() {
+			continue
+		}
+		woc.markNodeError(ctx, node.Name, err)
+	}
+}
+
 func (woc *wfOperationCtx) hasTaskSetNodes() bool {
 	return woc.wf.Status.Nodes.Any(func(node wfv1.NodeStatus) bool {
 		return node.IsTaskSetNode()
@@ -98,9 +155,55 @@ func (woc *wfOperationCtx) getWorkflowTaskSet() (*wfv1.WorkflowTaskSet, error) {
 	return taskSet.(*wfv1.WorkflowTaskSet), nil
 }
 
+// errPooledTaskSetName is a workflow's agent TaskSet name being a pooled
+// task's TaskSet.
+var errPooledTaskSetName = errors.New("is a pooled task's, not this workflow's: rename the workflow")
+
+// checkAgentTaskSetName fails with errPooledTaskSetName if the TaskSet named
+// after the workflow, which every write of its agent tasks patches, is a
+// pooled task's: a pooled task's TaskSet is named after its node, so a
+// workflow can be named like one, and patching it would hand this workflow's
+// agent tasks to it and mark it completed. The pooled TaskSet informer holds
+// every pooled TaskSet of this controller instance, so the check reads
+// nothing: only a pooled TaskSet created so recently that it isn't cached
+// yet, under exactly this workflow's name, would be missed.
+func (woc *wfOperationCtx) checkAgentTaskSetName() error {
+	_, pooled, err := woc.controller.pooledTaskSetInformer.GetStore().GetByKey(woc.wf.Namespace + "/" + woc.wf.Name)
+	switch {
+	case err != nil:
+		return fmt.Errorf("looking up WorkflowTaskSet %s/%s: %w", woc.wf.Namespace, woc.wf.Name, err)
+	case pooled:
+		return fmt.Errorf("WorkflowTaskSet %s/%s %w", woc.wf.Namespace, woc.wf.Name, errPooledTaskSetName)
+	}
+	return nil
+}
+
+// taskSetResultReconciliation merges the agent's results for HTTP and plugin
+// nodes into the workflow. operate calls it only when pod reconciliation
+// succeeds, after the deadline and shutdown handling, and before
+// reconcileTemplate, so the
+// reconcile that sees a node complete also starts the nodes that depend on it.
+func (woc *wfOperationCtx) taskSetResultReconciliation(ctx context.Context) {
+	if err := woc.mergeTaskSetResults(ctx); err != nil {
+		woc.log.WithError(err).Error(ctx, "error merging workflowtaskset results")
+	}
+}
+
+// taskSetReconciliation hands the unfinished HTTP and plugin nodes this
+// operation visited (woc.taskSet) to the agent: it writes them to the
+// WorkflowTaskSet and makes sure the agent pod exists. It runs after
+// reconcileTemplate, which creates the new ones.
 func (woc *wfOperationCtx) taskSetReconciliation(ctx context.Context) {
-	if err := woc.reconcileTaskSet(ctx); err != nil {
+	if err := woc.createTaskSet(ctx); err != nil {
 		woc.log.WithError(err).Error(ctx, "error in workflowtaskset reconciliation")
+		// The same write fails on every reconcile, so error the tasks that do not
+		// fit rather than leave them pending with no message.
+		switch {
+		case argokubeerr.IsRequestEntityTooLargeErr(err):
+			woc.markUnwrittenTaskSetNodesError(ctx, fmt.Errorf("WorkflowTaskSet would exceed the Kubernetes object size limit; reduce the number or size of HTTP and plugin templates running at once: %w", err))
+		case errors.Is(err, errPooledTaskSetName):
+			woc.markUnwrittenTaskSetNodesError(ctx, err)
+		}
 		return
 	}
 	if err := woc.reconcileAgentPod(ctx); err != nil {
@@ -123,8 +226,8 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 		// If any of the node's children need an HTTP reconciliation, the parent node will also need one
 		childNodeName, err := woc.wf.Status.Nodes.GetName(child)
 		if err != nil {
-			woc.log.WithField("nodeID", child).WithFatal().Error(ctx, "was unable to get child node name for nodeID")
-			panic("unable to obtain child node name")
+			woc.log.WithField("nodeID", child).Error(ctx, "was unable to get child node name for nodeID")
+			os.Exit(1)
 		}
 		if woc.nodeRequiresTaskSetReconciliation(ctx, childNodeName) {
 			return true
@@ -134,20 +237,32 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 	return false
 }
 
-func (woc *wfOperationCtx) reconcileTaskSet(ctx context.Context) error {
+// mergeTaskSetResults copies the results the agent has reported in the
+// WorkflowTaskSet onto their nodes. A node it completes is finished, by
+// finishMergedTaskSetNodes, after exportCompletedNodes has exported its
+// globalName outputs.
+func (woc *wfOperationCtx) mergeTaskSetResults(ctx context.Context) error {
 	workflowTaskSet, err := woc.getWorkflowTaskSet()
 	if err != nil {
 		return err
 	}
 
-	woc.log.Info(ctx, "TaskSet Reconciliation")
 	if workflowTaskSet != nil && len(workflowTaskSet.Status.Nodes) > 0 {
+		woc.log.Debug(ctx, "Merging TaskSet results")
 		for nodeID, taskResult := range workflowTaskSet.Status.Nodes {
 			node, err := woc.wf.Status.Nodes.Get(nodeID)
 			if err != nil {
-				woc.log.Warn(ctx, "returning but assumed validity before")
-				woc.log.WithField("nodeID", nodeID).Error(ctx, "was unable to obtain node for nodeID")
-				return err
+				// No node yet: the operation that created and dispatched it
+				// failed to save the workflow, and the next one has not created
+				// it again. Merge the other results; this one is merged once the
+				// node exists.
+				woc.log.WithField("nodeID", nodeID).Warn(ctx, "skipping a TaskSet result for a node the workflow does not have")
+				continue
+			}
+			// A node already finished, e.g. errored because the agent pod
+			// failed, must not be overwritten by a stale result.
+			if node.Fulfilled() {
+				continue
 			}
 
 			node.Outputs = taskResult.Outputs.DeepCopy()
@@ -155,18 +270,20 @@ func (woc *wfOperationCtx) reconcileTaskSet(ctx context.Context) error {
 			node.Message = taskResult.Message
 			node.FinishedAt = metav1.Now()
 
-			woc.wf.Status.Nodes.Set(ctx, nodeID, *node)
-			if node.MemoizationStatus != nil && node.Succeeded() {
-				c := woc.controller.cacheFactory.GetCache(controllercache.ConfigMapCache, node.MemoizationStatus.CacheName)
-				err := c.Save(ctx, node.MemoizationStatus.Key, node.ID, node.Outputs)
-				if err != nil {
-					woc.log.WithFields(logging.Fields{"nodeID": node.ID}).WithError(err).Error(ctx, "Failed to save node outputs to cache")
+			if node.Succeeded() {
+				if err := woc.saveMemoizationCache(ctx, node); err != nil {
+					woc.log.WithField("nodeID", node.ID).WithError(err).Error(ctx, "Failed to save node outputs to cache")
+					node.Phase = wfv1.NodeError
+					node.Message = err.Error()
 				}
 			}
+			woc.wf.Status.Nodes.Set(ctx, nodeID, *node)
+			// The task set holds the template the node was dispatched with.
+			woc.mergedTaskSetNodes[nodeID] = workflowTaskSet.Spec.Tasks[nodeID]
 			woc.updated = true
 		}
 	}
-	return woc.createTaskSet(ctx)
+	return nil
 }
 
 func (woc *wfOperationCtx) createTaskSet(ctx context.Context) error {
@@ -226,4 +343,22 @@ func (woc *wfOperationCtx) createTaskSet(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// finishMergedTaskSetNodes finishes the nodes mergeTaskSetResults completed in
+// this operation (handleNodeFulfilled releases their locks and emits their
+// completion metrics). operate calls it after exportCompletedNodes, which
+// exports their outputs with the pods' in FinishedAt order (the merge sets a
+// merged node's FinishedAt to the time of the merge), and before any
+// return that would stop reconcileTemplate from reaching them, such as a
+// suspended workflow: the next operation sees them already fulfilled and would
+// not finish them.
+func (woc *wfOperationCtx) finishMergedTaskSetNodes(ctx context.Context) {
+	for nodeID, tmpl := range woc.mergedTaskSetNodes {
+		node, err := woc.wf.Status.Nodes.Get(nodeID)
+		if err != nil {
+			continue
+		}
+		woc.handleNodeFulfilled(ctx, node, &tmpl)
+	}
 }

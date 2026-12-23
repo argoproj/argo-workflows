@@ -64,40 +64,9 @@ Please check out the following resources if you are interested in contributing:
 
 To run Argo Workflows locally for development: [running locally](running-locally.md).
 
-#### Committing
+#### Raising a PR
 
-See the [Committing Guidelines](running-locally.md#committing).
-
-#### Dependencies
-
-Dependencies increase the risk of security issues and have on-going maintenance costs.
-
-The dependency must pass these test:
-
-* A strong use case.
-* It has an acceptable license (e.g. MIT).
-* It is actively maintained.
-* It has no security issues.
-
-Example, should we add `fasttemplate`, [view the Snyk report](https://snyk.io/advisor/golang/github.com/valyala/fasttemplate):
-
-| Test                                    | Outcome                             |
-|-----------------------------------------|-------------------------------------|
-| A strong use case.                      | ❌ Fail. We can use `text/template`. |
-| It has an acceptable license (e.g. MIT) | ✅ Pass. MIT license.               |
-| It is actively maintained.              | ❌ Fail. Project is inactive.        |
-| It has no security issues.              | ✅ Pass. No known security issues.  |
-
-No, we should not add that dependency.
-
-#### Test Policy
-
-Changes without either unit or e2e tests are unlikely to be accepted.
-See [the pull request template](https://github.com/argoproj/argo-workflows/blob/main/.github/pull_request_template.md).
-
-#### Use of Generative AI
-
-Contributors using generative AI tools (for example ChatGPT) to help prepare contributions must follow the [Argo project Generative AI policy](https://github.com/argoproj/argoproj/blob/main/community/genai.md) and declare such use in the `AI` section of the pull request template.
+Follow the [pull request checklist](pull-requests.md).
 
 ### Other Contributions
 
@@ -155,12 +124,10 @@ As a member (see [roles](https://github.com/argoproj/argoproj/blob/main/communit
 
 * `/retest` - re-run any failing test cases
 
-If your PR contains a bug fix, and you want to have that fix backported to a previous release branch, please label your PR with `cherry-pick/x.y` (example: `cherry-pick/3.1`).
+If your PR contains a bug fix, and you want to have that fix backported to a previous release branch, label your PR with `cherry-pick/x.y` (example: `cherry-pick/4.1`).
+The cherry-pick bot opens the backport PR once your PR is merged, or straight away if you add the label after it is merged.
 If you do not have access to add labels, ask a maintainer to add them for you.
-
-If you add labels before the PR is merged, the cherry-pick bot will open the backport PRs when your PR is merged.
-
-Adding a label after the PR is merged will also cause the bot to open the backport PR.
+See [Backporting Fixes](backporting-fixes.md) for details, including what to do when the cherry-pick fails.
 
 ## Get involved
 

@@ -292,6 +292,22 @@ spec:
                                       type: object
                                       x-kubernetes-map-type: atomic
                                   type: object
+                                bearer:
+                                  properties:
+                                    tokenSecret:
+                                      properties:
+                                        key:
+                                          type: string
+                                        name:
+                                          default: ""
+                                          type: string
+                                        optional:
+                                          type: boolean
+                                      required:
+                                      - key
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                  type: object
                                 clientCert:
                                   properties:
                                     clientCertSecret:
@@ -570,6 +586,11 @@ spec:
                               - key
                               type: object
                               x-kubernetes-map-type: atomic
+                            tokenExpirationSeconds:
+                              format: int32
+                              maximum: 43200
+                              minimum: 900
+                              type: integer
                             useSDKCreds:
                               type: boolean
                           type: object
@@ -853,6 +874,22 @@ spec:
                                         type: object
                                         x-kubernetes-map-type: atomic
                                       usernameSecret:
+                                        properties:
+                                          key:
+                                            type: string
+                                          name:
+                                            default: ""
+                                            type: string
+                                          optional:
+                                            type: boolean
+                                        required:
+                                        - key
+                                        type: object
+                                        x-kubernetes-map-type: atomic
+                                    type: object
+                                  bearer:
+                                    properties:
+                                      tokenSecret:
                                         properties:
                                           key:
                                             type: string
@@ -1158,6 +1195,11 @@ spec:
                                 - key
                                 type: object
                                 x-kubernetes-map-type: atomic
+                              tokenExpirationSeconds:
+                                format: int32
+                                maximum: 43200
+                                minimum: 900
+                                type: integer
                               useSDKCreds:
                                 type: boolean
                             type: object

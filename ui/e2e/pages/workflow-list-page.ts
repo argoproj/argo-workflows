@@ -5,11 +5,13 @@ import {NAMESPACE} from '../fixtures/auth';
 // Page object for the workflows list (ui/src/workflows/components/workflows-list).
 export class WorkflowListPage {
     readonly nameFilter: Locator;
+    readonly submitButton: Locator;
 
     constructor(private readonly page: Page) {
         // The name filter is an unlabelled InputFilter; workflow-filters.tsx tags
         // its container with data-testid="workflow-name-filter".
         this.nameFilter = page.getByTestId('workflow-name-filter').locator('input');
+        this.submitButton = page.getByRole('button', {name: 'Submit New Workflow'});
     }
 
     async goto(): Promise<void> {
@@ -21,15 +23,21 @@ export class WorkflowListPage {
         return this.page.locator(`a[href*="/workflows/${NAMESPACE}/${name}"]`);
     }
 
+    /** The whole list row: its name link, status cell, SHOW/HIDE toggle and drawer. */
+    rowContainer(name: string): Locator {
+        return this.page.locator('.workflows-list__row-container').filter({has: this.row(name)});
+    }
+
     /** The phase icon within a given row's status cell. */
     rowStatusIcon(name: string): Locator {
         // Scope to the row container holding this workflow's name link, then its
         // status cell (a stable data-testid), rather than walking the row markup.
-        return this.page
-            .locator('.workflows-list__row-container')
-            .filter({has: this.row(name)})
-            .getByTestId('workflow-status')
-            .locator('i');
+        return this.rowContainer(name).getByTestId('workflow-status').locator('i');
+    }
+
+    /** A given row's ARCHIVED cell: `true` for a workflow served from the archive. */
+    rowArchived(name: string): Locator {
+        return this.rowContainer(name).getByTestId('workflow-archived');
     }
 
     async filterByName(name: string): Promise<void> {
@@ -46,5 +54,38 @@ export class WorkflowListPage {
     async openWorkflow(name: string): Promise<void> {
         await this.row(name).click();
         await expect(this.page).toHaveURL(new RegExp(`/workflows/${NAMESPACE}/${name}`));
+    }
+
+    /**
+     * Creates a workflow through the submit panel, taking the pre-filled example
+     * manifest (ui/src/shared/examples.ts) exactly as offered: the editor is
+     * Monaco, so tests must not type into it.
+     */
+    async submitExampleWorkflow(): Promise<void> {
+        await this.submitButton.click();
+        // The panel opens on a workflow-template picker; this link switches it to
+        // the full editor, which seeds itself with the example manifest.
+        await this.page.getByText('Edit using full workflow options').click();
+        await this.page.getByRole('button', {name: 'Create'}).click();
+    }
+
+    /** The selection checkbox in a given workflow's row, which arms the bulk toolbar. */
+    rowCheckbox(name: string): Locator {
+        return this.rowContainer(name).locator('input[type=checkbox]');
+    }
+
+    /** Clicks a given row's SHOW/HIDE toggle, which opens or closes its drawer. */
+    async toggleDrawer(name: string): Promise<void> {
+        await this.rowContainer(name).locator('.workflows-row__action').click();
+    }
+
+    /** A given row's drawer, which renders the title and description annotations as Markdown. */
+    drawer(name: string): Locator {
+        return this.rowContainer(name).locator('.workflow-drawer');
+    }
+
+    /** A bulk action button, enabled only while at least one row is selected. */
+    bulkAction(title: string): Locator {
+        return this.page.locator('.workflows-toolbar__actions').getByRole('button', {name: title});
     }
 }

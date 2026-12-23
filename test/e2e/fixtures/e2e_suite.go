@@ -1,6 +1,7 @@
 package fixtures
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -45,11 +46,11 @@ const (
 	Backfill  = workflow.WorkflowFullName + "/backfill" // clean backfill workflows
 )
 
-var timeoutBias = env.LookupEnvDurationOr(logging.InitLoggerInContext(), "E2E_WAIT_TIMEOUT_BIAS", 0*time.Second)
+var timeoutBias = env.LookupEnvDurationOr(logging.TestContext(context.Background()), "E2E_WAIT_TIMEOUT_BIAS", 0*time.Second)
 
-var defaultTimeout = env.LookupEnvDurationOr(logging.InitLoggerInContext(), "E2E_WAIT_TIMEOUT", 60*time.Second) + timeoutBias
+var defaultTimeout = env.LookupEnvDurationOr(logging.TestContext(context.Background()), "E2E_WAIT_TIMEOUT", 60*time.Second) + timeoutBias
 
-var EnvFactor = env.LookupEnvIntOr(logging.InitLoggerInContext(), "E2E_ENV_FACTOR", 1)
+var EnvFactor = env.LookupEnvIntOr(logging.TestContext(context.Background()), "E2E_ENV_FACTOR", 1)
 
 // AuxContainerName returns the name of Argo's auxiliary executor container for
 // the pod layout under test: "supervisor" when the controller runs the init-less
@@ -73,6 +74,7 @@ type E2ESuite struct {
 	wfebClient        v1alpha1.WorkflowEventBindingInterface
 	wfTemplateClient  v1alpha1.WorkflowTemplateInterface
 	wftsClient        v1alpha1.WorkflowTaskSetInterface
+	actionClient      v1alpha1.WorkflowActionInterface
 	cwfTemplateClient v1alpha1.ClusterWorkflowTemplateInterface
 	cronClient        v1alpha1.CronWorkflowInterface
 	KubeClient        kubernetes.Interface
@@ -98,6 +100,7 @@ func (s *E2ESuite) SetupSuite() {
 	s.wfTemplateClient = versioned.NewForConfigOrDie(s.RestConfig).ArgoprojV1alpha1().WorkflowTemplates(Namespace)
 	s.wftsClient = versioned.NewForConfigOrDie(s.RestConfig).ArgoprojV1alpha1().WorkflowTaskSets(Namespace)
 	s.cronClient = versioned.NewForConfigOrDie(s.RestConfig).ArgoprojV1alpha1().CronWorkflows(Namespace)
+	s.actionClient = versioned.NewForConfigOrDie(s.RestConfig).ArgoprojV1alpha1().WorkflowActions(Namespace)
 	s.Persistence = NewPersistence(ctx, s.KubeClient, s.Config)
 	s.hydrator = hydrator.New(s.Persistence.OffloadNodeStatusRepo)
 	s.cwfTemplateClient = versioned.NewForConfigOrDie(s.RestConfig).ArgoprojV1alpha1().ClusterWorkflowTemplates()
@@ -154,6 +157,7 @@ func (s *E2ESuite) DeleteResources() {
 		{Group: workflow.Group, Version: workflow.Version, Resource: workflow.WorkflowTemplatePlural},
 		{Group: workflow.Group, Version: workflow.Version, Resource: workflow.ClusterWorkflowTemplatePlural},
 		{Group: workflow.Group, Version: workflow.Version, Resource: workflow.WorkflowEventBindingPlural},
+		{Group: workflow.Group, Version: workflow.Version, Resource: workflow.WorkflowActionPlural},
 		{Group: workflow.Group, Version: workflow.Version, Resource: "sensors"},
 		{Group: workflow.Group, Version: workflow.Version, Resource: "eventsources"},
 		pods,
@@ -267,6 +271,7 @@ func (s *E2ESuite) Given() *Given {
 		wftsClient:        s.wftsClient,
 		cwfTemplateClient: s.cwfTemplateClient,
 		cronClient:        s.cronClient,
+		actionClient:      s.actionClient,
 		hydrator:          s.hydrator,
 		kubeClient:        s.KubeClient,
 		bearerToken:       bearerToken,
