@@ -43,7 +43,7 @@ You will then need to set:
 
 	ARGO_NAMESPACE=argo
 
-And:
+And either log in with SSO ('argo auth login') or set:
 
 	ARGO_TOKEN='Bearer ******' ;# Should always start with "Bearer " or "Basic ".
 
@@ -82,7 +82,7 @@ argo [flags]
       --context string                          The name of the kubeconfig context to use
       --disable-compression[=true|false]        If true, opt-out of response compression for all requests to the server
       --gloglevel int                           Set the glog logging level
-  -H, --header strings                          Sets additional header to all requests made by Argo CLI. (Can be repeated multiple times to add multiple headers, also supports comma separated headers) Used only when either ARGO_HTTP1 or --argo-http1 is set to true.
+  -H, --header strings                          Sets additional header to all requests made by Argo CLI. (Can be repeated multiple times to add multiple headers, also supports comma separated headers) Used when ARGO_HTTP1 or --argo-http1 is set to true, and for HTTP requests such as 'argo auth login' preflight.
   -h, --help[=true|false]                       help for argo
       --insecure-skip-tls-verify[=true|false]   If true, the server's certificate will not be checked for validity. This will make your HTTPS connections insecure
   -k, --insecure-skip-verify[=true|false]       If true, the Argo Server's certificate will not be checked for validity. This will make your HTTPS connections insecure. Defaults to the ARGO_INSECURE_SKIP_VERIFY environment variable.

@@ -206,15 +206,18 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                                 .then(async yes => {
                                     if (!yes) return;
 
+                                    let deletionFailed = false;
+                                    const reportDeleteError = (err: Error) => {
+                                        deletionFailed = true;
+                                        setError(err);
+                                    };
                                     const allPromises = [];
-                                    if (isWorkflowInCluster(workflow)) {
-                                        allPromises.push(services.workflows.delete(workflow.metadata.name, workflow.metadata.namespace).catch(setError));
-                                    }
+                                    allPromises.push(services.workflows.deleteLive(workflow).catch(reportDeleteError));
                                     if (isArchivedWorkflow(workflow) && (globalDeleteArchived || !isWorkflowInCluster(workflow))) {
-                                        allPromises.push(services.workflows.deleteArchived(workflow.metadata.uid, workflow.metadata.namespace).catch(setError));
+                                        allPromises.push(services.workflows.deleteArchived(workflow.metadata.uid, workflow.metadata.namespace).catch(reportDeleteError));
                                     }
                                     await Promise.all(allPromises);
-                                    if (error !== null) {
+                                    if (deletionFailed) {
                                         return;
                                     }
 

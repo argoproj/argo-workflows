@@ -19,12 +19,25 @@ import (
 
 // ArtifactDriver is the artifact driver for artifactory and http URLs
 type ArtifactDriver struct {
-	Username string
-	Password string
-	Client   *http.Client
+	Username    string
+	Password    string
+	BearerToken string
+	Client      *http.Client
 }
 
 var _ common.ArtifactDriver = &ArtifactDriver{}
+
+// setAuth sets the Authorization header on an HTTP artifact request. A bearer
+// token takes precedence over basic auth, and either one replaces an
+// Authorization header from the artifact's headers.
+func (h *ArtifactDriver) setAuth(req *http.Request) {
+	switch {
+	case h.BearerToken != "":
+		req.Header.Set("Authorization", "Bearer "+h.BearerToken)
+	case h.Username != "" && h.Password != "":
+		req.SetBasicAuth(h.Username, h.Password)
+	}
+}
 
 func (h *ArtifactDriver) retrieveContent(ctx context.Context, inputArtifact *wfv1.Artifact) (http.Response, error) {
 	var req *http.Request
@@ -47,9 +60,7 @@ func (h *ArtifactDriver) retrieveContent(ctx context.Context, inputArtifact *wfv
 		for _, h := range inputArtifact.HTTP.Headers {
 			req.Header.Add(h.Name, h.Value)
 		}
-		if h.Username != "" && h.Password != "" {
-			req.SetBasicAuth(h.Username, h.Password)
-		}
+		h.setAuth(req)
 	default:
 		return http.Response{}, errors.InternalErrorf("Either Artifactory or HTTP artifact needs to be configured")
 	}
@@ -122,9 +133,7 @@ func (h *ArtifactDriver) buildPutRequest(ctx context.Context, body io.Reader, ou
 		for _, header := range outputArtifact.HTTP.Headers {
 			req.Header.Add(header.Name, header.Value)
 		}
-		if h.Username != "" && h.Password != "" {
-			req.SetBasicAuth(h.Username, h.Password)
-		}
+		h.setAuth(req)
 		return req, url, nil
 	default:
 		return nil, "", errors.InternalErrorf("Either Artifactory or HTTP artifact needs to be configured")

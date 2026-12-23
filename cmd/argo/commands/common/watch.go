@@ -13,7 +13,6 @@ import (
 	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util"
-	argoerrors "github.com/argoproj/argo-workflows/v4/util/errors"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/packer"
 )
@@ -32,6 +31,7 @@ func WatchWorkflow(ctx context.Context, serviceClient workflowpkg.WorkflowServic
 	}
 
 	wfChan := make(chan *wfv1.Workflow)
+	errChan := make(chan error, 1)
 	go func() {
 		for {
 			event, err := stream.Recv()
@@ -39,10 +39,16 @@ func WatchWorkflow(ctx context.Context, serviceClient workflowpkg.WorkflowServic
 				logger := logging.RequireLoggerFromContext(ctx)
 				logger.Debug(ctx, "Re-establishing workflow watch")
 				stream, err = serviceClient.WatchWorkflows(ctx, req)
-				argoerrors.CheckError(ctx, err)
+				if err != nil {
+					errChan <- err
+					return
+				}
 				continue
 			}
-			argoerrors.CheckError(ctx, err)
+			if err != nil {
+				errChan <- err
+				return
+			}
 			if event == nil {
 				continue
 			}
@@ -52,8 +58,11 @@ func WatchWorkflow(ctx context.Context, serviceClient workflowpkg.WorkflowServic
 
 	var wf *wfv1.Workflow
 	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
 	for {
 		select {
+		case err := <-errChan:
+			return err
 		case newWf := <-wfChan:
 			// If we get a new event, update our workflow
 			if newWf == nil {
