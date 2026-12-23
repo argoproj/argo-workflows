@@ -619,7 +619,7 @@ func (woc *wfOperationCtx) createArtifactGCPod(ctx context.Context, strategy wfv
 	maps.Copy(pod.Annotations, podInfo.podMetadata.Annotations)
 
 	if v := woc.controller.Config.InstanceID; v != "" {
-		pod.Labels[common.EnvVarInstanceID] = v
+		pod.Labels[common.LabelKeyControllerInstanceID] = v
 	}
 
 	_, err = woc.controller.kubeclientset.CoreV1().Pods(woc.wf.Namespace).Create(ctx, pod, metav1.CreateOptions{})
