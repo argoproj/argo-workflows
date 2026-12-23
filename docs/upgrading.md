@@ -7,6 +7,14 @@ the [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/#summar
 
 ## Upgrading to v4.1.9
 
+### `templateReferencing` Strict and Secure reject a Workflow's own `configMapKeyRef` parameters
+
+In v4.1.9 and later, with `templateReferencing: Strict` or `Secure`, a Workflow that sets `valueFrom.configMapKeyRef` on an entry of `arguments.parameters` goes to `Error`.
+Before, it ran.
+It runs only if the ConfigMap and key match the ones the WorkflowTemplate gives that parameter, or the workflow defaults if the WorkflowTemplate does not set it.
+To fix an affected Workflow, move the `configMapKeyRef` into the WorkflowTemplate, or pass a plain `value`.
+[Workflow Restrictions](workflow-restrictions.md) describes the rule.
+
 ### Idle in-memory locks no longer report `locks_held` and `locks_pending`
 
 The controller now forgets a mutex or semaphore within about a minute of nothing holding it or waiting for it, and sets it up again when a workflow next uses it ([#17629](https://github.com/argoproj/argo-workflows/pull/17629)).
