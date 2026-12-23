@@ -215,18 +215,18 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		wfc.createSynchronizationManager(ctx)
 		_ = wfc.initManagers(ctx)
 
-		go wfc.wfInformer.Run(ctx.Done())
-		go wfc.wftmplInformer.Informer().Run(ctx.Done())
+		go wfc.wfInformer.RunWithContext(ctx)
+		go wfc.wftmplInformer.Informer().RunWithContext(ctx)
 		go wfc.PodController.Run(ctx, 0) // Zero workers so we can manually process next item
-		go wfc.wfTaskSetInformer.Informer().Run(ctx.Done())
-		go wfc.artGCTaskInformer.Informer().Run(ctx.Done())
-		go wfc.taskResultInformer.Run(ctx.Done())
-		go wfc.pooledTaskSetInformer.Run(ctx.Done())
-		go wfc.poolPodInformer.Run(ctx.Done())
-		go wfc.wfActionInformer.Run(ctx.Done())
+		go wfc.wfTaskSetInformer.Informer().RunWithContext(ctx)
+		go wfc.artGCTaskInformer.Informer().RunWithContext(ctx)
+		go wfc.taskResultInformer.RunWithContext(ctx)
+		go wfc.pooledTaskSetInformer.RunWithContext(ctx)
+		go wfc.poolPodInformer.RunWithContext(ctx)
+		go wfc.wfActionInformer.RunWithContext(ctx)
 		wfc.cwftmplInformer = informerFactory.Argoproj().V1alpha1().ClusterWorkflowTemplates()
-		go wfc.cwftmplInformer.Informer().Run(ctx.Done())
-		go wfc.typedConfigMapInformer.Run(ctx.Done())
+		go wfc.cwftmplInformer.Informer().RunWithContext(ctx)
+		go wfc.typedConfigMapInformer.RunWithContext(ctx)
 		// wfc.waitForCacheSync() takes minimum 100ms, we can be faster
 		for _, c := range []cache.SharedIndexInformer{
 			wfc.wfInformer,
@@ -1313,7 +1313,7 @@ func TestSemaphoreConfigMapInformer(t *testing.T) {
 	})
 
 	informer := controller.newSemaphoreConfigMapInformer(ctx)
-	go informer.Run(ctx.Done())
+	go informer.RunWithContext(ctx)
 	require.True(t, cache.WaitForCacheSync(ctx.Done(), informer.HasSynced))
 
 	// the add events from the initial sync notify the workflows waiting on the semaphores
@@ -1412,7 +1412,7 @@ func TestControllerConfigMapInformer(t *testing.T) {
 	})
 
 	informer, handlerSynced := controller.newControllerConfigMapInformer(ctx)
-	go informer.Run(ctx.Done())
+	go informer.RunWithContext(ctx)
 
 	// handlerSynced reports true only once the initial sync events have been delivered,
 	// so the config reload that picks up edits made between the load at process start

@@ -300,7 +300,7 @@ func TestOutdatedRetryInformer(t *testing.T) {
 	controller.wfInformer = util.NewWorkflowInformer(ctx, dynamicClient, "", 0, controller.tweakListRequestListOptions, controller.tweakWatchRequestListOptions, cache.Indexers{})
 	queueHandler, err := controller.addWorkflowInformerHandlers(ctx)
 	require.NoError(t, err)
-	go controller.wfInformer.Run(ctx.Done())
+	go controller.wfInformer.RunWithContext(ctx)
 	// The handler registration syncs only once the handler has returned for the
 	// initial add, which enqueues the key twice (AddAfter, then the throttler).
 	require.True(t, cache.WaitForCacheSync(ctx.Done(), controller.wfInformer.HasSynced, queueHandler.HasSynced))

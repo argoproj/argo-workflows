@@ -218,7 +218,7 @@ func TestTaskSetCompletionDelayInformer(t *testing.T) {
 	controller.wfclientset = client
 	queue := controller.wfQueue
 	informer := controller.newWorkflowTaskSetInformer(ctx).Informer()
-	go informer.Run(ctx.Done())
+	go informer.RunWithContext(ctx)
 	require.True(t, cache.WaitForCacheSync(ctx.Done(), informer.HasSynced))
 	completed := initial.DeepCopy()
 	completed.ResourceVersion = "2"
