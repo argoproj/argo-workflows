@@ -8,10 +8,13 @@ import (
 	syncpkg "github.com/argoproj/pkg/sync"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	clientfeatures "k8s.io/client-go/features"
+	clientfeaturestesting "k8s.io/client-go/features/testing"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/cache"
 
@@ -20,6 +23,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/scheme"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/telemetry"
+	"github.com/argoproj/argo-workflows/v4/workflow/controller/pod"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
@@ -331,4 +335,90 @@ func testOutdatedRetryInformer(t *testing.T) {
 	_, err = workflows.Update(ctx, outdatedRetryWorkflow(outdatedRetryWritten), metav1.UpdateOptions{})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return controller.wfQueue.Len() == 1 }, 5*time.Second, time.Millisecond, "the informer update retries the skipped reconcile")
+}
+
+// podInformerDelivers stores the pod in the pod informer and runs the pod event
+// callback for it, as an add.
+func podInformerDelivers(t *testing.T, controller *WorkflowController, podInformer cache.SharedIndexInformer, pod *apiv1.Pod) {
+	t.Helper()
+	require.NoError(t, podInformer.GetIndexer().Add(pod))
+	require.NoError(t, controller.enqueueWfFromPodLabel(logging.TestContext(t.Context()), nil, pod))
+}
+
+// TestOutdatedRetryPods checks that a reconcile skipped because only the pod
+// informer is behind runs again after the completion delay once that informer
+// sees the pod the controller created.
+func TestOutdatedRetryPods(t *testing.T) {
+	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.AtomicFIFO, true)
+	skipped := func(t *testing.T, floor *time.Duration, delay time.Duration) (*WorkflowController, cache.SharedIndexInformer) {
+		t.Helper()
+		ctx := logging.TestContext(t.Context())
+		controller, podInformer, _ := newPodCreateController(t, floor)
+		_, err := podCreateWoc(t, controller).createPod(ctx, outdatedRetryPod(""))
+		require.NoError(t, err)
+		controller.enqueueNodeCompletion(ctx, outdatedRetryKey, podCompletionOwners)
+		processWhenReady(t, controller, delay)
+		require.Zero(t, controller.wfQueue.Len(), "outdated reconcile is skipped")
+		return controller, podInformer
+	}
+	t.Run("caught up", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			controller, podInformer := skipped(t, new(outdatedRetryFloor), outdatedRetryFloor)
+			podInformerDelivers(t, controller, podInformer, outdatedRetryPod("20"))
+			assertReadyAfter(t, controller.wfQueue, outdatedRetryFloor)
+		})
+	})
+	t.Run("still behind, then caught up", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			controller, podInformer := skipped(t, new(outdatedRetryFloor), outdatedRetryFloor)
+			// Neither an event of the workflow, whose informer is current, nor one
+			// of an earlier pod brings the pod informer up to the create.
+			informerDelivers(t, controller, "11")
+			earlier := outdatedRetryPod("19")
+			earlier.Name = "earlier-pod"
+			podInformerDelivers(t, controller, podInformer, earlier)
+			time.Sleep(time.Second)
+			synctest.Wait()
+			require.Zero(t, controller.wfQueue.Len(), "the pod informer is still behind")
+			podInformerDelivers(t, controller, podInformer, outdatedRetryPod("20"))
+			assertReadyAfter(t, controller.wfQueue, outdatedRetryFloor)
+		})
+	})
+	t.Run("disabled", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			controller, podInformer := skipped(t, nil, outdatedRetryRoutineDelay)
+			podInformerDelivers(t, controller, podInformer, outdatedRetryPod("20"))
+			assertReadyAfter(t, controller.wfQueue, outdatedRetryRoutineDelay)
+		})
+	})
+}
+
+// TestOutdatedRetryPodInformer runs the real pod informer and its handlers: the
+// add of the pod the controller created retries the skipped reconcile.
+func TestOutdatedRetryPodInformer(t *testing.T) {
+	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.AtomicFIFO, true)
+	ctx := logging.TestContext(t.Context())
+	// The routine delay is far longer than the test, so only the retry can enqueue in time.
+	controller, _ := newCompletionDelayController(t, time.Hour, new(10*time.Millisecond))
+	recordOutdatedRetryWrite(controller)
+	// The fake API server lists at a lower version than that write, so forget it:
+	// only the pod informer is behind here.
+	controller.writeTracker.forget(outdatedRetryWorkflow(""))
+	dynamicClient := dynamicfake.NewSimpleDynamicClient(scheme.Scheme, outdatedRetryWorkflow(outdatedRetryWritten))
+	controller.wfInformer = util.NewWorkflowInformer(ctx, dynamicClient, "", 0, controller.tweakListRequestListOptions, controller.tweakWatchRequestListOptions, cache.Indexers{})
+	go controller.wfInformer.Run(ctx.Done())
+	client := fake.NewClientset()
+	controller.PodController = pod.NewController(ctx, &controller.Config, nil, "", client, controller.wfInformer, controller.metrics, controller.enqueueWfFromPodLabel)
+	go controller.PodController.Run(ctx, 0)
+	require.True(t, cache.WaitForCacheSync(ctx.Done(), controller.PodController.HasSynced()))
+
+	created := outdatedRetryPod("20")
+	controller.recordPodCreate(outdatedRetryWorkflow(""), created)
+	controller.enqueueNodeCompletion(ctx, outdatedRetryKey, podCompletionOwners)
+	require.True(t, controller.processNextItem(ctx))
+	require.Zero(t, controller.wfQueue.Len(), "outdated reconcile is skipped")
+
+	_, err := client.CoreV1().Pods("default").Create(ctx, created, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return controller.wfQueue.Len() == 1 }, 5*time.Second, time.Millisecond, "the pod event retries the skipped reconcile")
 }

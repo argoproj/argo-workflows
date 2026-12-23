@@ -106,6 +106,7 @@ A counter of the times client-go's ConsistencyStore and the controller's own che
 Only recorded when the client-go `AtomicFIFO` feature gate is on, when the controller uses `ConsistencyStore` to decide whether its workflow informer has caught up with the controller's own writes.
 For one release the controller also runs its own per-workflow resource version check alongside it, and counts each disagreement here.
 The controller acts on what `ConsistencyStore` says.
+Only the workflow informer is compared, since the controller's own check knows nothing about pods: a pod informer that is behind is not a disagreement.
 Any disagreement that remains after the controller re-checks is a bug, either in the controller or in client-go: please report it.
 
 |  attribute  |                                                                                               explanation                                                                                               |
@@ -117,22 +118,23 @@ Any disagreement that remains after the controller re-checks is a bug, either in
 A counter of the times client-go's ConsistencyStore said an informer had not caught up with the controller's writes.
 Only recorded when the client-go `AtomicFIFO` feature gate is on.
 Each check counts, so a reconcile skipped because the informer is behind usually counts more than once: once when the worker skips it, and again when the controller checks whether to retry it.
+For `pods`, the writes are the pods the controller creates for a workflow; it doesn't check for its later changes to them, or for their deletion.
+When both informers are behind, a check counts each of them.
 
-|    attribute     |                                                      explanation                                                       |
-|------------------|------------------------------------------------------------------------------------------------------------------------|
-| `group_resource` | The Kubernetes resource whose informer had not caught up with the controller's writes, such as `workflows.argoproj.io` |
+|    attribute     |                                                       explanation                                                        |
+|------------------|--------------------------------------------------------------------------------------------------------------------------|
+| `group_resource` | The Kubernetes resource whose informer had not caught up with the controller's writes: `workflows.argoproj.io` or `pods` |
 
 #### `consistency_store_time_to_ready`
 
 A histogram of how long an informer took to catch up with the controller's writes, according to client-go's ConsistencyStore.
 Only recorded when the client-go `AtomicFIFO` feature gate is on.
-Measured per workflow, from the first check that found the informer behind to the first check that found it caught up.
+Measured per workflow and resource, from the first check that found the resource's informer behind to the first check that found it caught up.
 A workflow that was never found behind records nothing, and neither does one that completed or was deleted while still behind.
-`group_resource` is the resource that was behind at the first check.
 
-|    attribute     |                                                      explanation                                                       |
-|------------------|------------------------------------------------------------------------------------------------------------------------|
-| `group_resource` | The Kubernetes resource whose informer had not caught up with the controller's writes, such as `workflows.argoproj.io` |
+|    attribute     |                                                       explanation                                                        |
+|------------------|--------------------------------------------------------------------------------------------------------------------------|
+| `group_resource` | The Kubernetes resource whose informer had not caught up with the controller's writes: `workflows.argoproj.io` or `pods` |
 
 Default bucket sizes: 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120
 

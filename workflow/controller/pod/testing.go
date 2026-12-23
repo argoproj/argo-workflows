@@ -21,9 +21,10 @@ func (c *Controller) TestingQueueNumRequeues(key string) int {
 }
 
 // TestingNewController returns a controller that only serves pod lookups from
-// podInformer, with no cleanup queue or background goroutines.
+// podInformer, with no cleanup queue or background goroutines. It watches pods
+// in every namespace, of a controller with no instance ID.
 func TestingNewController(podInformer cache.SharedIndexInformer) *Controller {
-	return &Controller{podInformer: podInformer}
+	return &Controller{podInformer: podInformer, selector: informerSelector("")}
 }
 
 // TestingCleanupQueued reports whether a cleanup is queued, and not yet done,

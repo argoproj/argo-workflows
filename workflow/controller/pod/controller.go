@@ -55,8 +55,12 @@ type Controller struct {
 	workqueue     workqueue.TypedRateLimitingInterface[string]
 	podInformer   cache.SharedIndexInformer
 	callBack      podEventCallback
-	log           logging.Logger
-	restConfig    *rest.Config
+	// namespace and selector are the pod informer's namespace ("" for all) and
+	// label selector.
+	namespace  string
+	selector   labels.Selector
+	log        logging.Logger
+	restConfig *rest.Config
 
 	// cleanupMu protects cleanup requests and their workqueue entries.
 	cleanupMu       sync.Mutex
@@ -75,6 +79,8 @@ func NewController(ctx context.Context, config *argoConfig.Config, restConfig *r
 		podInformer:   newInformer(clientSet, &config.InstanceID, &namespace),
 		log:           log,
 		callBack:      callback,
+		namespace:     namespace,
+		selector:      informerSelector(config.InstanceID),
 		restConfig:    restConfig,
 	}
 	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
@@ -118,6 +124,20 @@ func (c *Controller) eventHandlers(ctx context.Context) cache.ResourceEventHandl
 
 func (c *Controller) HasSynced() func() bool {
 	return c.podInformer.HasSynced
+}
+
+// LastStoreSyncResourceVersion returns the resource version the pod informer's
+// store has reached, from the events and bookmarks it has applied, for
+// client-go's ConsistencyStore. It is empty with the AtomicFIFO feature gate
+// off, and until the informer has synced.
+func (c *Controller) LastStoreSyncResourceVersion() string {
+	return c.podInformer.GetStore().LastStoreSyncResourceVersion()
+}
+
+// Watches reports whether the pod informer watches pod: it is in the
+// informer's namespace and matches its label selector.
+func (c *Controller) Watches(pod *apiv1.Pod) bool {
+	return (c.namespace == "" || pod.Namespace == c.namespace) && c.selector.Matches(labels.Set(pod.Labels))
 }
 
 // Run runs the pod controller
@@ -287,18 +307,24 @@ func (c *Controller) deletePodEvent(ctx context.Context, obj any) {
 	c.commonPodEvent(ctx, pod, true)
 }
 
+// informerSelector is the pod informer's label selector: pods of a workflow,
+// not yet labelled completed, of this controller instance.
+func informerSelector(instanceID string) labels.Selector {
+	return labels.NewSelector().
+		Add(*workflowReq).
+		// completed=false; not sure if we should do this
+		Add(*incompleteReq).
+		Add(util.InstanceIDRequirement(instanceID))
+}
+
 func newWorkflowPodWatch(clientSet kubernetes.Interface, instanceID, namespace *string) *cache.ListWatch {
 	c := clientSet.CoreV1().Pods(*namespace)
-	// completed=false
-	labelSelector := labels.NewSelector().
-		Add(*workflowReq).
-		// not sure if we should do this
-		Add(*incompleteReq).
-		Add(util.InstanceIDRequirement(*instanceID))
+	labelSelector := informerSelector(*instanceID)
 
 	listFunc := func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 		options.LabelSelector = labelSelector.String()
 		var allPods []apiv1.Pod
+		var resourceVersion string
 		continueTok := ""
 		options.Limit = podPaginationLimit
 		for {
@@ -312,12 +338,17 @@ func newWorkflowPodWatch(clientSet kubernetes.Interface, instanceID, namespace *
 				return nil, err
 			}
 			allPods = append(allPods, podList.Items...)
+			// Every page is served from the first page's snapshot.
+			resourceVersion = podList.ResourceVersion
 			if podList.Continue == "" {
 				break
 			}
 			continueTok = podList.Continue
 		}
-		return &apiv1.PodList{Items: allPods}, nil
+		// Keep the list's resourceVersion: the reflector starts its watch from
+		// it, and the informer's store reports it as the version it has reached
+		// until the first event, which client-go's ConsistencyStore relies on.
+		return &apiv1.PodList{ListMeta: metav1.ListMeta{ResourceVersion: resourceVersion}, Items: allPods}, nil
 	}
 	watchFunc := func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 		options.Watch = true

@@ -4,19 +4,29 @@ import (
 	"fmt"
 	gosync "sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+	apiv1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	clientfeatures "k8s.io/client-go/features"
 	clientfeaturestesting "k8s.io/client-go/features/testing"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/util/workqueue"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/telemetry"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/controller/pod"
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
 )
 
@@ -38,10 +48,38 @@ func forEachWriteTracker(t *testing.T, test func(t *testing.T)) {
 func checkInformerCopy(t *testing.T, controller *WorkflowController) (outdated, completed bool) {
 	t.Helper()
 	ctx := logging.TestContext(t.Context())
-	behind := controller.writeTracker.beginRead(ctx, outdatedRetryKey)
+	behind := controller.writeTracker.beginReconcile(ctx, outdatedRetryKey)
 	wf, ok := controller.informerCopy(outdatedRetryKey)
 	require.True(t, ok)
 	return controller.checkOutdated(ctx, wf, behind)
+}
+
+// assertWaited checks that the checks found the informer of resource behind
+// notReady times, then waited for it once, for want.
+func assertWaited(t *testing.T, exporter *telemetry.TestMetricsExporter, resource string, notReady int64, want time.Duration) {
+	t.Helper()
+	ctx := logging.TestContext(t.Context())
+	attribs := attribute.NewSet(attribute.String(telemetry.AttribGroupResource, resource))
+	count, err := exporter.GetInt64CounterValue(ctx, telemetry.InstrumentConsistencyStoreNotReadyTotal.Name(), &attribs)
+	require.NoError(t, err)
+	assert.Equal(t, notReady, count, resource)
+	ready, err := exporter.GetFloat64HistogramData(ctx, telemetry.InstrumentConsistencyStoreTimeToReady.Name(), &attribs)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1), ready.Count, "one wait for %s, measured once", resource)
+	assert.InDelta(t, want.Seconds(), ready.Sum, 0.000001, resource)
+}
+
+// newFakeStoreController builds a controller with AtomicFIFO on, whose informer
+// stores report the given resource versions, and which has written the workflow
+// at outdatedRetryWritten and created a pod at 20.
+func newFakeStoreController(t *testing.T, workflowRVs, podRVs []string) (*WorkflowController, *telemetry.TestMetricsExporter) {
+	t.Helper()
+	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.AtomicFIFO, true)
+	controller, exporter := newOutdatedRetryController(t, nil)
+	controller.writeTracker = newConsistencyWriteTracker(&fakeStoreRV{versions: workflowRVs}, &fakeStoreRV{versions: podRVs}, controller)
+	recordOutdatedRetryWrite(controller)
+	controller.writeTracker.recordPodCreate(outdatedRetryWorkflow(""), outdatedRetryPod("20"))
+	return controller, exporter
 }
 
 func informerHolds(t *testing.T, controller *WorkflowController, resourceVersion string) {
@@ -68,7 +106,9 @@ func TestWriteTrackerChoice(t *testing.T) {
 // TestWriteTrackerCatchUp checks that after the controller writes a workflow,
 // a copy from an informer that has not seen the write is outdated, and the
 // copy the informer gets with the write is not.
-func TestWriteTrackerCatchUp(t *testing.T) { forEachWriteTracker(t, testWriteTrackerCatchUp) }
+func TestWriteTrackerCatchUp(t *testing.T) {
+	forEachWriteTracker(t, func(t *testing.T) { synctest.Test(t, testWriteTrackerCatchUp) })
+}
 
 func testWriteTrackerCatchUp(t *testing.T) {
 	controller, exporter := newOutdatedRetryController(t, nil)
@@ -86,15 +126,8 @@ func testWriteTrackerCatchUp(t *testing.T) {
 	if _, ok := controller.writeTracker.(*consistencyWriteTracker); !ok {
 		return
 	}
-	ctx := logging.TestContext(t.Context())
-	attribs := attribute.NewSet(attribute.String(telemetry.AttribGroupResource, "workflows.argoproj.io"))
-	notReady, err := exporter.GetInt64CounterValue(ctx, telemetry.InstrumentConsistencyStoreNotReadyTotal.Name(), &attribs)
-	require.NoError(t, err)
-	assert.Equal(t, int64(2), notReady)
-	ready, err := exporter.GetFloat64HistogramData(ctx, telemetry.InstrumentConsistencyStoreTimeToReady.Name(), &attribs)
-	require.NoError(t, err)
-	assert.Equal(t, uint64(1), ready.Count, "one wait for the informer, measured once")
-	_, err = exporter.GetInt64CounterValue(ctx, telemetry.InstrumentConsistencyStoreDisagreementsTotal.Name(), nil)
+	assertWaited(t, exporter, "workflows.argoproj.io", 2, 0)
+	_, err := exporter.GetInt64CounterValue(logging.TestContext(t.Context()), telemetry.InstrumentConsistencyStoreDisagreementsTotal.Name(), nil)
 	assert.Error(t, err, "the two checks agreed throughout")
 }
 
@@ -150,9 +183,10 @@ func (f *fakeStoreRV) LastStoreSyncResourceVersion() string {
 // TestWriteTrackerShadowComparison checks that a disagreement between
 // ConsistencyStore and the controller's own check is counted, in the direction
 // of the side that was behind, that the decision follows ConsistencyStore, and
-// that a disagreement a fresher view explains away is not counted.
+// that a disagreement a fresher view explains away is not counted. It compares
+// the workflow informer alone: a pod informer that is behind is not a
+// disagreement, and does not hide one.
 func TestWriteTrackerShadowComparison(t *testing.T) {
-	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.AtomicFIFO, true)
 	for _, tt := range []struct {
 		name       string
 		storeRVs   []string
@@ -170,29 +204,98 @@ func TestWriteTrackerShadowComparison(t *testing.T) {
 			name: "store caught up while reading", storeRVs: []string{"8", "10"}, copyRV: "10", wantBehind: true,
 		},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			controller, exporter := newCompletionDelayController(t, outdatedRetryRoutineDelay, nil)
-			controller.wfInformer = cache.NewSharedIndexInformer(&cache.ListWatch{}, &unstructured.Unstructured{}, 0, cache.Indexers{})
-			controller.writeTracker = newConsistencyWriteTracker(&fakeStoreRV{versions: tt.storeRVs}, controller)
-			recordOutdatedRetryWrite(controller)
-			require.NoError(t, controller.wfInformer.GetIndexer().Add(outdatedRetryWorkflow(tt.copyRV)))
-
-			outdated, completed := checkInformerCopy(t, controller)
-			assert.Equal(t, tt.wantBehind, outdated, "the decision follows ConsistencyStore")
-			assert.False(t, completed)
-
-			ctx := logging.TestContext(t.Context())
-			for _, direction := range []string{metrics.ConsistencyStoreBehind, metrics.LegacyBehind} {
-				attribs := attribute.NewSet(attribute.String(telemetry.AttribConsistencyDisagreement, direction))
-				got, err := exporter.GetInt64CounterValue(ctx, telemetry.InstrumentConsistencyStoreDisagreementsTotal.Name(), &attribs)
-				if direction == tt.want {
-					require.NoError(t, err)
-					assert.Equal(t, int64(1), got, direction)
-				} else {
-					assert.Error(t, err, "no %s disagreement is counted", direction)
+		for _, podsBehind := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/podsBehind=%t", tt.name, podsBehind), func(t *testing.T) {
+				podRV := "20"
+				if podsBehind {
+					podRV = "5"
 				}
-			}
-		})
+				controller, exporter := newFakeStoreController(t, tt.storeRVs, []string{podRV})
+				informerHolds(t, controller, tt.copyRV)
+
+				outdated, completed := checkInformerCopy(t, controller)
+				assert.Equal(t, tt.wantBehind || podsBehind, outdated, "the decision follows ConsistencyStore")
+				assert.False(t, completed)
+
+				ctx := logging.TestContext(t.Context())
+				for _, direction := range []string{metrics.ConsistencyStoreBehind, metrics.LegacyBehind} {
+					attribs := attribute.NewSet(attribute.String(telemetry.AttribConsistencyDisagreement, direction))
+					got, err := exporter.GetInt64CounterValue(ctx, telemetry.InstrumentConsistencyStoreDisagreementsTotal.Name(), &attribs)
+					if direction == tt.want {
+						require.NoError(t, err)
+						assert.Equal(t, int64(1), got, direction)
+					} else {
+						assert.Error(t, err, "no %s disagreement is counted", direction)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestWriteTrackerMetricsPerResource checks that with both informers behind,
+// each is counted, and each wait is measured from when that informer was first
+// found behind to when it caught up, whichever catches up last.
+func TestWriteTrackerMetricsPerResource(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// The first check asks the workflow store twice: the copy read is current,
+		// so the shadow comparison asks again.
+		controller, exporter := newFakeStoreController(t, []string{"8", "8", "10"}, []string{"5", "5", "20"})
+		informerHolds(t, controller, outdatedRetryWritten)
+		for _, step := range []struct {
+			outdated bool
+			wait     time.Duration
+		}{{true, time.Second}, {true, 2 * time.Second}, {false, 0}} {
+			outdated, _ := checkInformerCopy(t, controller)
+			assert.Equal(t, step.outdated, outdated)
+			time.Sleep(step.wait)
+		}
+		assertWaited(t, exporter, "workflows.argoproj.io", 1, time.Second)
+		assertWaited(t, exporter, "pods", 2, 3*time.Second)
+	})
+}
+
+// TestWriteTrackerRecheckEndsWait checks that a workflow informer first seen to
+// have caught up by the shadow comparison's re-check ends the wait then, not at
+// the next check.
+func TestWriteTrackerRecheckEndsWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		controller, exporter := newFakeStoreController(t, []string{"8", "10"}, []string{"20"})
+		informerHolds(t, controller, outdatedRetryWritten)
+		ctx := logging.TestContext(t.Context())
+		behind := controller.writeTracker.beginReconcile(ctx, outdatedRetryKey)
+		time.Sleep(time.Second)
+		wf, ok := controller.informerCopy(outdatedRetryKey)
+		require.True(t, ok)
+		outdated, _ := controller.checkOutdated(ctx, wf, behind)
+		assert.True(t, outdated, "the store was behind when the check started")
+
+		time.Sleep(2 * time.Second)
+		outdated, _ = checkInformerCopy(t, controller)
+		assert.False(t, outdated)
+		assertWaited(t, exporter, "workflows.argoproj.io", 1, time.Second)
+	})
+}
+
+// TestWriteTrackerConcurrentCreate checks that a pod create recorded while an
+// informer's event handler is checking the same workflow is never dropped.
+func TestWriteTrackerConcurrentCreate(t *testing.T) {
+	podStore := &fakeStoreRV{versions: []string{"0"}}
+	controller, _ := newFakeStoreController(t, []string{outdatedRetryWritten}, []string{"20"})
+	tracker := newConsistencyWriteTracker(&fakeStoreRV{versions: []string{outdatedRetryWritten}}, podStore, controller)
+	ctx := logging.TestContext(t.Context())
+	owner := ownerOf(outdatedRetryWorkflow(""))
+	for i := 1; i <= 20000; i++ {
+		// The informer has seen the create before last, so the check is ready
+		// and clears the record while the next create is recorded.
+		seen, created := fmt.Sprint(2*i), fmt.Sprint(2*i+1)
+		podStore.versions = []string{seen}
+		tracker.recordPodCreate(outdatedRetryWorkflow(""), outdatedRetryPod(seen))
+		var wg gosync.WaitGroup
+		wg.Go(func() { _ = tracker.check(ctx, &tracker.pods, owner) })
+		wg.Go(func() { tracker.recordPodCreate(outdatedRetryWorkflow(""), outdatedRetryPod(created)) })
+		wg.Wait()
+		require.NotNil(t, tracker.check(ctx, &tracker.pods, owner), "the create at %s was dropped", created)
 	}
 }
 
@@ -204,15 +307,15 @@ func TestWriteTrackerHandlerCopy(t *testing.T) {
 	controller, exporter := newOutdatedRetryController(t, nil)
 	informerHolds(t, controller, outdatedRetryWritten)
 	ctx := logging.TestContext(t.Context())
-	behind := controller.writeTracker.beginRead(ctx, outdatedRetryKey)
+	behind := controller.writeTracker.beginReconcile(ctx, outdatedRetryKey)
 	outdated, _ := controller.checkOutdated(ctx, outdatedRetryWorkflow("9"), behind)
 	assert.False(t, outdated, "the store has caught up")
 	_, err := exporter.GetInt64CounterValue(ctx, telemetry.InstrumentConsistencyStoreDisagreementsTotal.Name(), nil)
 	assert.Error(t, err, "the informer's current copy has caught up too")
 }
 
-// TestWriteTrackerForget checks that the ConsistencyStore record of a workflow
-// is cleared when it completes or is deleted, including a completed workflow,
+// TestWriteTrackerForget checks that the ConsistencyStore records of a workflow
+// are cleared when it completes or is deleted, including a completed workflow,
 // whose deletion the queue handler filters out after its FilterFunc runs.
 func TestWriteTrackerForget(t *testing.T) {
 	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.AtomicFIFO, true)
@@ -246,13 +349,143 @@ func TestWriteTrackerForget(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			controller, _ := newOutdatedRetryController(t, nil)
+			controller.PodController = pod.TestingNewController(cache.NewSharedIndexInformer(&cache.ListWatch{}, &apiv1.Pod{}, 0, cache.Indexers{}))
 			tracker, ok := controller.writeTracker.(*consistencyWriteTracker)
 			require.True(t, ok)
 			ctx := logging.TestContext(t.Context())
-			require.NotNil(t, tracker.ensureReady(ctx, ownerOf(outdatedRetryWorkflow("")), false), "the informer has not seen the write")
+			owner := ownerOf(outdatedRetryWorkflow(""))
+			tracker.recordPodCreate(outdatedRetryWorkflow(""), outdatedRetryPod("20"))
+			resources := []*trackedResource{&tracker.workflows, &tracker.pods}
+			for _, resource := range resources {
+				require.NotNil(t, tracker.check(ctx, resource, owner), "the %s informer has not seen the write", resource.groupResource)
+			}
 			tt.forget(t, controller)
-			assert.Nil(t, tracker.ensureReady(ctx, ownerOf(outdatedRetryWorkflow("")), false), "the record is gone")
-			assert.Empty(t, tracker.notReadySince)
+			for _, resource := range resources {
+				assert.Empty(t, resource.notReadySince, resource.groupResource)
+				assert.Nil(t, tracker.check(ctx, resource, owner), "the %s record is gone", resource.groupResource)
+			}
 		})
 	}
+}
+
+// outdatedRetryPod is a pod of outdatedRetryWorkflow that the pod informer
+// watches.
+func outdatedRetryPod(resourceVersion string) *apiv1.Pod {
+	return &apiv1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Namespace:       "default",
+		Name:            "workflow-pod",
+		ResourceVersion: resourceVersion,
+		Labels:          map[string]string{common.LabelKeyWorkflow: "workflow", common.LabelKeyCompleted: "false"},
+		OwnerReferences: []metav1.OwnerReference{{Kind: workflow.WorkflowKind, Name: "workflow", UID: "uid", Controller: new(true)}},
+	}}
+}
+
+// newPodWriteController builds a controller like newOutdatedRetryController
+// whose workflow informer has caught up with the controller's last write, with
+// an unstarted pod informer, and a fake API server that gives each created pod
+// resourceVersion 20.
+func newPodCreateController(t *testing.T, floor *time.Duration) (*WorkflowController, cache.SharedIndexInformer, *telemetry.TestMetricsExporter) {
+	t.Helper()
+	controller, exporter := newOutdatedRetryController(t, floor)
+	informerHolds(t, controller, outdatedRetryWritten)
+	podInformer := cache.NewSharedIndexInformer(&cache.ListWatch{}, &apiv1.Pod{}, 0, cache.Indexers{})
+	controller.PodController = pod.TestingNewController(podInformer)
+	kube := fake.NewClientset()
+	kube.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		action.(k8stesting.CreateAction).GetObject().(*apiv1.Pod).ResourceVersion = "20"
+		return false, nil, nil
+	})
+	controller.kubeclientset = kube
+	return controller, podInformer, exporter
+}
+
+// podCreateWoc is an operation on outdatedRetryWorkflow, enough to create pods.
+func podCreateWoc(t *testing.T, controller *WorkflowController) *wfOperationCtx {
+	t.Helper()
+	return &wfOperationCtx{
+		wf:         &wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "workflow", UID: "uid"}},
+		controller: controller,
+		log:        logging.RequireLoggerFromContext(logging.TestContext(t.Context())),
+	}
+}
+
+// TestWriteTrackerPodCatchUp checks that with AtomicFIFO on, after the
+// controller creates a pod, the workflow is outdated until the pod informer has
+// caught up with the create, even though the workflow informer has caught up,
+// and that with AtomicFIFO off pod writes change nothing.
+func TestWriteTrackerPodCatchUp(t *testing.T) {
+	forEachWriteTracker(t, func(t *testing.T) { synctest.Test(t, testWriteTrackerPodCatchUp) })
+}
+
+func testWriteTrackerPodCatchUp(t *testing.T) {
+	controller, podInformer, exporter := newPodCreateController(t, nil)
+	ctx := logging.TestContext(t.Context())
+	created, err := podCreateWoc(t, controller).createPod(ctx, outdatedRetryPod(""))
+	require.NoError(t, err)
+	require.Equal(t, "20", created.ResourceVersion)
+
+	_, tracksPods := controller.writeTracker.(*consistencyWriteTracker)
+	outdated, completed := checkInformerCopy(t, controller)
+	assert.Equal(t, tracksPods, outdated, "outdated only with AtomicFIFO on: the pod informer has not seen the create")
+	assert.False(t, completed)
+	require.NoError(t, podInformer.GetIndexer().Add(outdatedRetryPod("19")))
+	outdated, _ = checkInformerCopy(t, controller)
+	assert.Equal(t, tracksPods, outdated, "the pod informer is still behind the create")
+	require.NoError(t, podInformer.GetIndexer().Update(created))
+	outdated, _ = checkInformerCopy(t, controller)
+	assert.False(t, outdated, "the pod informer has caught up")
+
+	if !tracksPods {
+		return
+	}
+	assertWaited(t, exporter, "pods", 2, 0)
+	workflows := attribute.NewSet(attribute.String(telemetry.AttribGroupResource, "workflows.argoproj.io"))
+	_, err = exporter.GetInt64CounterValue(ctx, telemetry.InstrumentConsistencyStoreNotReadyTotal.Name(), &workflows)
+	require.Error(t, err, "the workflow informer was never behind")
+	_, err = exporter.GetInt64CounterValue(ctx, telemetry.InstrumentConsistencyStoreDisagreementsTotal.Name(), nil)
+	assert.Error(t, err, "a pod informer behind is not a disagreement")
+}
+
+// TestWriteTrackerUnwatchedPod checks that a created pod the pod informer does
+// not watch is not recorded, since the informer would never see it.
+func TestWriteTrackerUnwatchedPod(t *testing.T) {
+	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.AtomicFIFO, true)
+	controller, _, _ := newPodCreateController(t, nil)
+	ctx := logging.TestContext(t.Context())
+	unwatched := outdatedRetryPod("")
+	unwatched.Labels[common.LabelKeyControllerInstanceID] = "another-instance"
+	_, err := podCreateWoc(t, controller).createPod(ctx, unwatched)
+	require.NoError(t, err)
+	outdated, _ := checkInformerCopy(t, controller)
+	assert.False(t, outdated)
+}
+
+// TestWriteTrackerArtifactGCPod checks that the create of an artifact GC pod is
+// recorded, like that of any other pod of the workflow.
+func TestWriteTrackerArtifactGCPod(t *testing.T) {
+	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.AtomicFIFO, true)
+	controller, _, _ := newPodCreateController(t, nil)
+	created, err := podCreateWoc(t, controller).createArtifactGCPod(logging.TestContext(t.Context()), wfv1.ArtifactGCOnWorkflowCompletion, nil, podInfo{}, "gc", nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "gc", created.Name)
+	outdated, _ := checkInformerCopy(t, controller)
+	assert.True(t, outdated, "the pod informer has not seen the create")
+}
+
+// TestArchiveIgnoresPodInformer checks that archiving, which reads no pods, does
+// not wait for the pod informer.
+func TestArchiveIgnoresPodInformer(t *testing.T) {
+	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.AtomicFIFO, true)
+	controller, _, _ := newPodCreateController(t, nil)
+	controller.wfArchiveQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+	defer controller.wfArchiveQueue.ShutDown()
+	ctx := logging.TestContext(t.Context())
+	_, err := podCreateWoc(t, controller).createPod(ctx, outdatedRetryPod(""))
+	require.NoError(t, err)
+	outdated, _ := checkInformerCopy(t, controller)
+	require.True(t, outdated, "a reconcile waits for the pod informer")
+
+	controller.wfArchiveQueue.Add(outdatedRetryKey)
+	require.True(t, controller.processNextArchiveItem(ctx))
+	assert.Zero(t, controller.wfArchiveQueue.NumRequeues(outdatedRetryKey), "the archive worker does not requeue to wait")
 }

@@ -241,8 +241,9 @@ The "Tested Versions" section of the releases page lists the Kubernetes versions
   Two change how informers process events:
   `AtomicFIFO` makes an informer apply a whole list or relist to its cache before it calls the event handlers for the objects in it, and `UnlockWhileProcessingFIFO` lets it queue new watch events while it is still processing earlier ones.
   `UnlockWhileProcessingFIFO` only works with `AtomicFIFO`, so turning off `AtomicFIFO` turns off both.
-  With `AtomicFIFO` on, the workflow controller uses client-go's `ConsistencyStore` to check that its workflow informer has caught up with the controller's own last update of a workflow before it reconciles or archives it.
-  With `AtomicFIFO` off, it uses its own check instead, as earlier versions did: it compares the resource version of each workflow copy with the one it last wrote.
+  With `AtomicFIFO` on, the workflow controller uses client-go's `ConsistencyStore` to check that its workflow informer has caught up with the controller's own last update of a workflow before it reconciles or archives that workflow.
+  Before it reconciles a workflow, it also checks that its pod informer has seen the pods it created for the workflow; it doesn't check for its later changes to those pods, or for their deletion.
+  With `AtomicFIFO` off, it uses its own check instead, as earlier versions did: it compares the resource version of each workflow copy with the one it last wrote, and does not check pods.
   Two change the client's connection to the Kubernetes API server:
   `ClientsAllowCARotation` lets clients that read the API server certificate authority from a file pick up a rotated one without a restart.
   Components running in a pod read it from their service account's `ca.crt` file, but a kubeconfig's `certificate-authority-data` still needs a restart.
