@@ -3520,7 +3520,7 @@ func schema_pkg_apis_workflow_v1alpha1_HTTPAuth(ref common.ReferenceCallback) co
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "HTTPAuth describes how to authenticate to an HTTP artifact server. When more than one method is set, the Authorization header comes from OAuth2 if set, otherwise from Bearer, otherwise from BasicAuth. ClientCert replaces the HTTP client, so setting it disables OAuth2; it combines with a Bearer or BasicAuth header.",
+				Description: "HTTPAuth describes how to authenticate to an HTTP artifact server. When more than one method is set, the Authorization header comes from OAuth2 if set, otherwise from Bearer, otherwise from BasicAuth. ClientCert configures TLS mutual authentication on the HTTP client and combines with OAuth2, Bearer, or BasicAuth.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"clientCert": {
