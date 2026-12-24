@@ -18,6 +18,8 @@
         "downlevelIteration": true,
         "baseUrl": ".",
         "paths": {
+            // The fit addon's declarations augment its scoped module name.
+            "@xterm/addon-fit": ["node_modules/xterm-addon-fit"],
             // uuid@11 (forced via resolutions for GHSA-w5hq-g745-h8pq) ships type
             // declarations that need TypeScript >= 5.0; use @types/uuid instead
             "uuid": ["node_modules/@types/uuid"]
