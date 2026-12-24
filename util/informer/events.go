@@ -8,6 +8,11 @@ import (
 // ResourceVersionUnchanged reports whether an informer update event carries the same
 // resource version on both sides, i.e. it is a store replay (relist or resync) rather
 // than a real change. Objects without accessible metadata are treated as changed.
+//
+// A resync period of 0 doesn't make this check redundant. client-go stops sending
+// replays to a handler that doesn't resync only once the informer's resync check has
+// run, and that never runs if the informer's own resync period is 0. Until then, every
+// relist replays every cached object to every handler.
 func ResourceVersionUnchanged(oldObj, newObj any) bool {
 	oldMeta, err := meta.Accessor(oldObj)
 	if err != nil {

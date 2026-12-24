@@ -33,10 +33,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
-const (
-	podResyncPeriod    = 30 * time.Minute
-	podPaginationLimit = 500
-)
+const podPaginationLimit = 500
 
 var (
 	incompleteReq, _ = labels.NewRequirement(common.LabelKeyCompleted, selection.Equals, []string{"false"})
@@ -99,10 +96,14 @@ func (c *Controller) eventHandlers(ctx context.Context) cache.ResourceEventHandl
 			if err != nil {
 				return
 			}
-			oldPod, newPod := old.(*apiv1.Pod), newVal.(*apiv1.Pod)
-			if oldPod.ResourceVersion == newPod.ResourceVersion {
+			// A relist replays every cached pod, even though the informer never
+			// resyncs. significantPodChange doesn't catch every replay: it always
+			// counts a terminating pod as changed, and every pod if
+			// ALL_POD_CHANGES_SIGNIFICANT is set.
+			if informerutil.ResourceVersionUnchanged(old, newVal) {
 				return
 			}
+			oldPod, newPod := old.(*apiv1.Pod), newVal.(*apiv1.Pod)
 			if !significantPodChange(oldPod, newPod) {
 				c.log.WithField("key", key).Debug(ctx, "insignificant pod change")
 				diff.LogChanges(ctx, oldPod, newPod)
@@ -329,7 +330,10 @@ func newWorkflowPodWatch(clientSet kubernetes.Interface, instanceID, namespace *
 
 func newInformer(clientSet kubernetes.Interface, instanceID, namespace *string) cache.SharedIndexInformer {
 	source := newWorkflowPodWatch(clientSet, instanceID, namespace)
-	informer := cache.NewSharedIndexInformer(cache.ToListWatcherWithWatchListSemantics(source, clientSet), &apiv1.Pod{}, podResyncPeriod, cache.Indexers{
+	// resyncPeriod 0: a resync replays the store as same-resource-version
+	// updates, which eventHandlers drops, so a periodic resync would only walk
+	// every pod for nothing. Nothing else is registered on this informer.
+	informer := cache.NewSharedIndexInformer(cache.ToListWatcherWithWatchListSemantics(source, clientSet), &apiv1.Pod{}, 0, cache.Indexers{
 		indexes.WorkflowIndex: indexes.MetaWorkflowIndexFunc,
 		indexes.NodeIDIndex:   indexes.MetaNodeIDIndexFunc,
 		indexes.PodPhaseIndex: indexes.PodPhaseIndexFunc,
