@@ -14,9 +14,10 @@ type Claims struct {
 	// omitzero (not omitempty): an empty non-nil slice is kept as "groups": [],
 	// so RBAC rules that reference groups evaluate for users with no groups.
 	// A nil slice is omitted.
-	Groups                  []string       `json:"groups,omitzero"`
-	Email                   string         `json:"email,omitempty"`
-	EmailVerified           bool           `json:"-"`
+	Groups []string `json:"groups,omitzero"`
+	Email  string   `json:"email,omitempty"`
+	// no omitempty: RBAC rules must be able to reference email_verified when it is false.
+	EmailVerified           bool           `json:"email_verified"`
 	Name                    string         `json:"name,omitempty"`
 	ServiceAccountName      string         `json:"service_account_name,omitempty"`
 	ServiceAccountNamespace string         `json:"service_account_namespace,omitempty"`
@@ -44,8 +45,13 @@ func (c *Claims) UnmarshalJSON(data []byte) error {
 	type claimAlias Claims
 	var localClaim = claimAlias(*c)
 
-	// Populate the claims struct as much as possible
-	err := json.Unmarshal(data, &localClaim)
+	// Populate the claims struct as much as possible. Some providers send
+	// email_verified as a string, so shadow the bool field here and set it from
+	// the raw claims below.
+	err := json.Unmarshal(data, &struct {
+		*claimAlias
+		EmailVerified any `json:"email_verified"`
+	}{claimAlias: &localClaim})
 	if err != nil {
 		return err
 	}
