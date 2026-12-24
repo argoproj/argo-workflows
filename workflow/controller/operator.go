@@ -1176,6 +1176,37 @@ func (woc *wfOperationCtx) requeue() {
 	woc.controller.wfQueue.AddRateLimited(key)
 }
 
+type retryIneligibilityReason int
+
+const (
+	retryEligibilityUnknown retryIneligibilityReason = iota
+	retryEligible
+	retryIneligiblePolicy
+	retryIneligibleNode
+	retryIneligibleLimit
+	retryIneligibleExpression
+)
+
+type retryEligibilityEvaluationMode int
+
+const (
+	retryEligibilityForDecision retryEligibilityEvaluationMode = iota
+	retryEligibilityForMetric
+)
+
+type retryEligibility struct {
+	reason          retryIneligibilityReason
+	retryOnFailed   bool
+	retryOnError    bool
+	policyEvaluated bool
+	terminalPhase   wfv1.NodePhase
+	terminalMessage string
+}
+
+func (r retryEligibility) eligible() bool {
+	return r.reason == retryEligible
+}
+
 // processNodeRetries updates the retry node state based on the child node state and the retry strategy and returns the node.
 func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.NodeStatus, retryStrategy wfv1.RetryStrategy, opts *executeTemplateOpts) (*wfv1.NodeStatus, bool, error) {
 	if node.Phase.Fulfilled(node.TaskResultSynced) {
@@ -1225,6 +1256,15 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 		woc.log.Info(ctx, message)
 		return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, message), true, nil
 	}
+	recordDurationTermination := func(reason metrics.RetryStrategyTerminationReason) {
+		evaluatedEligibility, err := woc.evaluateRetryEligibility(ctx, node, lastChildNode, childNodeIds, retryStrategy, retryEligibilityForMetric)
+		if err != nil {
+			woc.log.Warn(ctx, "Unable to determine whether retry would otherwise proceed; recording duration budget termination")
+		}
+		if err != nil || evaluatedEligibility.eligible() {
+			woc.controller.metrics.RecordRetryStrategyTermination(ctx, reason, woc.wf.Namespace)
+		}
+	}
 
 	if retryStrategy.Backoff != nil {
 		maxDurationDeadline := time.Time{}
@@ -1240,6 +1280,7 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 			}
 			maxDurationDeadline = firstChildNode.StartedAt.Add(maxDuration)
 			if time.Now().After(maxDurationDeadline) {
+				recordDurationTermination(metrics.RetryStrategyTerminationReasonMaxDurationExceeded)
 				woc.log.Info(ctx, "Max duration limit exceeded. Failing...")
 				return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, "Max duration limit exceeded"), true, nil
 			}
@@ -1254,6 +1295,7 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 
 		// If the waiting deadline is after the max duration deadline, then it's futile to wait until then. Stop early
 		if !maxDurationDeadline.IsZero() && waitingDeadline.After(maxDurationDeadline) {
+			recordDurationTermination(metrics.RetryStrategyTerminationReasonBackoffWouldExceedMaxDuration)
 			woc.log.Info(ctx, "Backoff would exceed max duration limit. Failing...")
 			return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, "Backoff would exceed max duration limit"), true, nil
 		}
@@ -1271,44 +1313,83 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 		node = woc.markNodePhase(ctx, node.Name, node.Phase, "")
 	}
 
-	retryOnFailed, retryOnError, err := retryPolicyAllows(ctx, lastChildNode, retryStrategy)
+	eligibility, err := woc.evaluateRetryEligibility(ctx, node, lastChildNode, childNodeIds, retryStrategy, retryEligibilityForDecision)
+	if eligibility.policyEvaluated {
+		woc.log.WithFields(logging.Fields{"policy": retryStrategy.RetryPolicyActual(), "onFailed": eligibility.retryOnFailed, "onError": eligibility.retryOnError}).Info(ctx, "Retry Policy")
+	}
 	if err != nil {
 		return nil, false, err
 	}
-	woc.log.WithFields(logging.Fields{"policy": retryStrategy.RetryPolicyActual(), "onFailed": retryOnFailed, "onError": retryOnError}).Info(ctx, "Retry Policy")
 
-	if ((lastChildNode.Phase == wfv1.NodeFailed || lastChildNode.IsDaemoned() && (lastChildNode.Phase == wfv1.NodeSucceeded)) && !retryOnFailed) || (lastChildNode.Phase == wfv1.NodeError && !retryOnError) {
+	switch eligibility.reason {
+	case retryIneligiblePolicy:
 		woc.log.WithField("phase", lastChildNode.Phase).Info(ctx, "Node not set to be retried")
-		return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, lastChildNode.Message), true, nil
-	}
-
-	if !lastChildNode.CanRetry() {
+	case retryIneligibleNode:
 		woc.log.Info(ctx, "Node cannot be retried, marking it failed")
-		return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, lastChildNode.Message), true, nil
-	}
-
-	limit, err := intstr.Int32(retryStrategy.Limit)
-	if err != nil {
-		return nil, false, err
-	}
-	if retryStrategy.Limit != nil && limit != nil && int32(len(childNodeIds)) > *limit {
+	case retryIneligibleLimit:
 		woc.log.Info(ctx, "No more retries left. Failing...")
-		return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, "No more retries left"), true, nil
 	}
-
-	if retryStrategy.Expression != "" && len(childNodeIds) > 0 {
-		localScope := buildRetryStrategyLocalScope(node, woc.wf.Status.Nodes)
-		shouldContinue, err := argoexpr.EvalBool(retryStrategy.Expression, env.GetFuncMap(localScope))
-		if err != nil {
-			return nil, false, err
-		}
-		if !shouldContinue && lastChildNode.Fulfilled() {
-			return woc.markNodePhase(ctx, node.Name, lastChildNode.Phase, "retryStrategy.expression evaluated to false"), true, nil
-		}
+	if !eligibility.eligible() {
+		return woc.markNodePhase(ctx, node.Name, eligibility.terminalPhase, eligibility.terminalMessage), true, nil
 	}
 
 	woc.log.WithFields(logging.Fields{"count": len(childNodeIds), "nodeName": node.Name}).Info(ctx, "child nodes failed, trying again")
 	return node, true, nil
+}
+
+// evaluateRetryEligibility is the single source of truth for deciding whether
+// policy, node state, retry limit, and expression permit another attempt.
+func (woc *wfOperationCtx) evaluateRetryEligibility(ctx context.Context, node, lastChildNode *wfv1.NodeStatus, childNodeIDs []string, retryStrategy wfv1.RetryStrategy, mode retryEligibilityEvaluationMode) (retryEligibility, error) {
+	eligibility := retryEligibility{}
+	retryOnFailed, retryOnError, err := retryPolicyAllows(ctx, lastChildNode, retryStrategy, mode)
+	if err != nil {
+		return eligibility, err
+	}
+	eligibility.retryOnFailed = retryOnFailed
+	eligibility.retryOnError = retryOnError
+	eligibility.policyEvaluated = true
+
+	if ((lastChildNode.Phase == wfv1.NodeFailed || lastChildNode.IsDaemoned() && (lastChildNode.Phase == wfv1.NodeSucceeded)) && !retryOnFailed) || (lastChildNode.Phase == wfv1.NodeError && !retryOnError) {
+		eligibility.reason = retryIneligiblePolicy
+		eligibility.terminalPhase = lastChildNode.Phase
+		eligibility.terminalMessage = lastChildNode.Message
+		return eligibility, nil
+	}
+
+	if !lastChildNode.CanRetry() {
+		eligibility.reason = retryIneligibleNode
+		eligibility.terminalPhase = lastChildNode.Phase
+		eligibility.terminalMessage = lastChildNode.Message
+		return eligibility, nil
+	}
+
+	limit, err := intstr.Int32(retryStrategy.Limit)
+	if err != nil {
+		return eligibility, err
+	}
+	if retryStrategy.Limit != nil && limit != nil && int32(len(childNodeIDs)) > *limit {
+		eligibility.reason = retryIneligibleLimit
+		eligibility.terminalPhase = lastChildNode.Phase
+		eligibility.terminalMessage = "No more retries left"
+		return eligibility, nil
+	}
+
+	if retryStrategy.Expression != "" && len(childNodeIDs) > 0 {
+		localScope := buildRetryStrategyLocalScope(node, woc.wf.Status.Nodes)
+		shouldContinue, err := argoexpr.EvalBool(retryStrategy.Expression, env.GetFuncMap(localScope))
+		if err != nil {
+			return eligibility, err
+		}
+		if !shouldContinue && lastChildNode.Fulfilled() {
+			eligibility.reason = retryIneligibleExpression
+			eligibility.terminalPhase = lastChildNode.Phase
+			eligibility.terminalMessage = "retryStrategy.expression evaluated to false"
+			return eligibility, nil
+		}
+	}
+
+	eligibility.reason = retryEligible
+	return eligibility, nil
 }
 
 // markRetryNodeDaemoned records that a retry node's running attempt is a
@@ -1328,17 +1409,24 @@ func (woc *wfOperationCtx) markRetryNodeDaemoned(ctx context.Context, name strin
 // retryPolicyAllows reports whether the retry policy permits retrying a child
 // that ended in lastChild's phase. OnTransientError additionally requires the
 // child's message to classify as a transient error.
-func retryPolicyAllows(ctx context.Context, lastChild *wfv1.NodeStatus, retryStrategy wfv1.RetryStrategy) (retryOnFailed, retryOnError bool, err error) {
+func retryPolicyAllows(ctx context.Context, lastChild *wfv1.NodeStatus, retryStrategy wfv1.RetryStrategy, mode retryEligibilityEvaluationMode) (retryOnFailed, retryOnError bool, err error) {
 	switch retryStrategy.RetryPolicyActual() {
 	case wfv1.RetryPolicyAlways:
 		return true, true, nil
 	case wfv1.RetryPolicyOnError:
 		return false, true, nil
 	case wfv1.RetryPolicyOnTransientError:
-		if (lastChild.Phase == wfv1.NodeFailed || lastChild.Phase == wfv1.NodeError) && errorsutil.IsTransientErr(ctx, argoerrors.InternalError(lastChild.Message)) {
-			return true, true, nil
+		if !lastChild.FailedOrError() {
+			return false, false, nil
 		}
-		return false, false, nil
+		cause := argoerrors.InternalError(lastChild.Message)
+		var transient bool
+		if mode == retryEligibilityForMetric {
+			transient = errorsutil.IsTransientErrWithoutLogging(cause)
+		} else {
+			transient = errorsutil.IsTransientErr(ctx, cause)
+		}
+		return transient, transient, nil
 	case wfv1.RetryPolicyOnFailure:
 		return true, false, nil
 	default:
@@ -4339,14 +4427,36 @@ func (woc *wfOperationCtx) computeMetrics(ctx context.Context, metricList []*wfv
 }
 
 func (woc *wfOperationCtx) reportMetricEmissionError(ctx context.Context, errorString string) {
-	woc.wf.Status.Conditions.UpsertConditionMessage(
+	woc.log.Error(ctx, errorString)
+	for i := range woc.wf.Status.Conditions {
+		condition := &woc.wf.Status.Conditions[i]
+		if condition.Type != wfv1.ConditionTypeMetricsError {
+			continue
+		}
+		if condition.Status != metav1.ConditionTrue {
+			condition.Status = metav1.ConditionTrue
+			woc.updated = true
+		}
+		// Realtime metrics run on every reconciliation. Match at the existing
+		// message separator boundaries so repeated errors do not trigger more
+		// Workflow updates, while ordinary substrings remain distinct errors.
+		if !strings.Contains(", "+condition.Message+", ", ", "+errorString+", ") {
+			if condition.Message == "" {
+				condition.Message = errorString
+			} else {
+				condition.Message += ", " + errorString
+			}
+			woc.updated = true
+		}
+		return
+	}
+	woc.wf.Status.Conditions.UpsertCondition(
 		wfv1.Condition{
 			Status:  metav1.ConditionTrue,
 			Type:    wfv1.ConditionTypeMetricsError,
 			Message: errorString,
 		})
 	woc.updated = true
-	woc.log.Error(ctx, errorString)
 }
 
 func (woc *wfOperationCtx) createPDBResource(ctx context.Context) error {

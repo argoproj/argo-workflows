@@ -3,6 +3,57 @@
 //go:generate go run ./builder --metricsListGo metrics_list.go
 package telemetry
 
+import "strings"
+
+var builtinInstrumentNames = map[string]struct{}{
+	"client_rate_limiter_latency":               {},
+	"cronworkflows_concurrencypolicy_triggered": {},
+	"cronworkflows_triggered_total":             {},
+	"deprecated_feature":                        {},
+	"error_count":                               {},
+	"gauge":                                     {},
+	"is_leader":                                 {},
+	"k8s_request_duration":                      {},
+	"k8s_request_total":                         {},
+	"locks_held":                                {},
+	"locks_pending":                             {},
+	"locks_taken_total":                         {},
+	"log_messages":                              {},
+	"operation_duration_seconds":                {},
+	"pod_missing":                               {},
+	"pod_pending_count":                         {},
+	"pod_restarts_total":                        {},
+	"pods_gauge":                                {},
+	"pods_total_count":                          {},
+	"pool_backlog":                              {},
+	"pool_claimed_tasks":                        {},
+	"pool_ready_pods":                           {},
+	"queue_adds_count":                          {},
+	"queue_depth_gauge":                         {},
+	"queue_duration":                            {},
+	"queue_latency":                             {},
+	"queue_longest_running":                     {},
+	"queue_retries":                             {},
+	"queue_unfinished_work":                     {},
+	"resource_rate_limiter_latency":             {},
+	"retry_strategy_terminations_total":         {},
+	"total_count":                               {},
+	"version":                                   {},
+	"workers_busy_count":                        {},
+	"workflow_completion_requeue_delay":         {},
+	"workflow_condition":                        {},
+	"workflow_reconcile_utilization":            {},
+	"workflowactions_processed_total":           {},
+	"workflowtemplate_runtime":                  {},
+	"workflowtemplate_triggered_total":          {},
+}
+
+// IsBuiltinInstrumentName reports whether name is reserved for a built-in telemetry instrument.
+func IsBuiltinInstrumentName(name string) bool {
+	_, ok := builtinInstrumentNames[strings.ToLower(name)]
+	return ok
+}
+
 var InstrumentClientRateLimiterLatency = BuiltinInstrument{
 	name:        "client_rate_limiter_latency",
 	description: "A histogram of the time spent waiting for the client-side rate limiter",
@@ -479,6 +530,21 @@ var InstrumentResourceRateLimiterLatency = BuiltinInstrument{
 		30.000000,
 		60.000000,
 		180.000000,
+	},
+}
+
+var InstrumentRetryStrategyTerminationsTotal = BuiltinInstrument{
+	name:        "retry_strategy_terminations_total",
+	description: "A counter of retries that would otherwise run but that `backoff.maxDuration` stops",
+	unit:        "{retry_strategy}",
+	instType:    Int64Counter,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribRetryStrategyTerminationReason,
+		},
+		{
+			name: AttribWorkflowNamespace,
+		},
 	},
 }
 
