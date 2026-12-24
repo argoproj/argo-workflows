@@ -3491,9 +3491,9 @@ create-require@^1.1.0:
   integrity sha512-dcKFX3jn0MpIaXjisoRvexIJVEKzaq7z2rZKxf+MSr9TkdmHmsU4m2lcLojrj/FHl8mk5VxMmYA+ftRkP/3oKQ==
 
 cron-parser@^5.10.1:
-  version "5.11.0"
-  resolved "https://registry.yarnpkg.com/cron-parser/-/cron-parser-5.11.0.tgz#4dfa54671a71aa3078c0c8c73d5750f2046c5761"
-  integrity sha512-xdyeE3iQWwgRPaS3DJfVD/ZJ5doAdR6xZ8nSXxwWhfupKAUJ32kJKSYGycYl7BWNWoZUXsXKnizs/GcR2DkHyA==
+  version "5.12.0"
+  resolved "https://registry.yarnpkg.com/cron-parser/-/cron-parser-5.12.0.tgz#0975634fa5d67d84b182cf3a5a80ce7f24f7906d"
+  integrity sha512-yDoIDkBWB+pzzd556dl91UxHK+nTZN5HU7a6IONqIP9Ai3YiOuP/FshROunHxE1ty3T4lbFY4Twewr2wANi4xQ==
   dependencies:
     luxon "^3.7.2"
 
