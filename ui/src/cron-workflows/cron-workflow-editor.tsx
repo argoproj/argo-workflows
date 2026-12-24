@@ -37,7 +37,7 @@ export function CronWorkflowEditor({
             selectedTabKey={selectedTabKey}
             onTabSelected={onTabSelected}
             tabs={[
-                ...(cronWorkflow.status
+                ...(cronWorkflow?.status
                     ? [
                           {
                               key: 'status',
@@ -63,20 +63,20 @@ export function CronWorkflowEditor({
                 {
                     key: 'cron',
                     title: 'Cron',
-                    content: <CronWorkflowSpecEditor spec={cronWorkflow.spec} onChange={spec => onChange({...cronWorkflow, spec})} />
+                    content: <CronWorkflowSpecEditor spec={cronWorkflow?.spec ?? ({} as CronWorkflow['spec'])} onChange={spec => onChange({...cronWorkflow, spec})} />
                 },
                 {
                     key: 'metadata',
                     title: 'MetaData',
-                    content: <MetadataEditor value={cronWorkflow.metadata} onChange={metadata => onChange({...cronWorkflow, metadata})} />
+                    content: <MetadataEditor value={cronWorkflow?.metadata} onChange={metadata => onChange({...cronWorkflow, metadata})} />
                 },
                 {
                     key: 'workflow',
                     title: 'Workflow',
                     content: (
                         <WorkflowParametersEditor
-                            value={cronWorkflow.spec.workflowSpec}
-                            onChange={workflowSpec => onChange({...cronWorkflow, spec: {...cronWorkflow.spec, workflowSpec}})}
+                            value={cronWorkflow?.spec?.workflowSpec}
+                            onChange={workflowSpec => onChange({...cronWorkflow, spec: {...cronWorkflow?.spec, workflowSpec}})}
                             onError={onError}
                         />
                     )
@@ -86,11 +86,11 @@ export function CronWorkflowEditor({
                     title: 'Workflow MetaData',
                     content: (
                         <LabelsAndAnnotationsEditor
-                            value={cronWorkflow.spec.workflowMetadata}
+                            value={cronWorkflow?.spec?.workflowMetadata}
                             onChange={workflowMetadata =>
                                 onChange({
                                     ...cronWorkflow,
-                                    spec: {...cronWorkflow.spec, workflowMetadata}
+                                    spec: {...cronWorkflow?.spec, workflowMetadata}
                                 })
                             }
                         />

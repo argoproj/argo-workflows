@@ -3,6 +3,7 @@ import {useState} from 'react';
 
 import {Button} from '../shared/components/button';
 import {ErrorNotice} from '../shared/components/error-notice';
+import {asObject} from '../shared/components/object-parser';
 import {UploadButton} from '../shared/components/upload-button';
 import {exampleSensor} from '../shared/examples';
 import {Sensor} from '../shared/models';
@@ -12,7 +13,9 @@ import {useEditableObject} from '../shared/use-editable-object';
 import {SensorEditor} from './sensor-editor';
 
 export function SensorCreator({namespace, onCreate}: {namespace: string; onCreate: (sensor: Sensor) => void}) {
-    const {object: sensor, setObject: setSensor, serialization, lang, setLang} = useEditableObject(exampleSensor(nsUtils.getNamespaceWithDefault(namespace)));
+    const {object, setObject: setSensor, serialization, lang, setLang} = useEditableObject(exampleSensor(nsUtils.getNamespaceWithDefault(namespace)));
+    // A cleared or unfinished draft can parse to null, a string or an array.
+    const sensor = asObject(object);
     const [error, setError] = useState<Error>();
     return (
         <>
@@ -22,7 +25,7 @@ export function SensorCreator({namespace, onCreate}: {namespace: string; onCreat
                     icon='plus'
                     onClick={async () => {
                         try {
-                            const newSensor = await services.sensor.create(sensor, nsUtils.getNamespaceWithDefault(sensor.metadata.namespace));
+                            const newSensor = await services.sensor.create(sensor, nsUtils.getNamespaceWithDefault(sensor?.metadata?.namespace || namespace));
                             onCreate(newSensor);
                         } catch (err) {
                             setError(err);

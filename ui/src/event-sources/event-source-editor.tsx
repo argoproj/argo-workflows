@@ -49,7 +49,7 @@ export function EventSourceEditor({
                 {
                     key: 'metadata',
                     title: 'MetaData',
-                    content: <MetadataEditor value={eventSource.metadata} onChange={metadata => onChange({...eventSource, metadata})} />
+                    content: <MetadataEditor value={eventSource?.metadata} onChange={metadata => onChange({...eventSource, metadata})} />
                 }
             ]}
         />

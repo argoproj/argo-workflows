@@ -13,6 +13,11 @@ export function parse<T>(value: string): T {
     return YAML.parse(value, {version: yamlVersion, strict: false}) as T;
 }
 
+/** A cleared or unfinished draft can parse to null, a string or an array; editors only accept a mapping. */
+export function asObject<T>(value: T): T | null {
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
 export function stringify<T>(value: T, type: Lang) {
     return type === 'yaml' ? YAML.stringify(value, {aliasDuplicateObjects: false, version: yamlVersion, strict: false}) : JSON.stringify(value, null, '  ');
 }

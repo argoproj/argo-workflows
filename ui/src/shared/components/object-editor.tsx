@@ -110,7 +110,9 @@ export function ObjectEditor<T>({type, value, text, lang, onChange, onLangChange
                         guides: {
                             indentation: false
                         },
-                        scrollBeyondLastLine: true
+                        scrollBeyondLastLine: true,
+                        // no inline completions are offered, and its async trigger throws if a tab switch unmounts the editor
+                        inlineSuggest: {enabled: false}
                     }}
                     onChange={v => {
                         if (onChange) {

@@ -4,6 +4,7 @@ import {useState} from 'react';
 import {Button} from '../shared/components/button';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {ExampleManifests} from '../shared/components/example-manifests';
+import {asObject} from '../shared/components/object-parser';
 import {UploadButton} from '../shared/components/upload-button';
 import {exampleClusterWorkflowTemplate} from '../shared/examples';
 import {ClusterWorkflowTemplate} from '../shared/models';
@@ -12,7 +13,9 @@ import {useEditableObject} from '../shared/use-editable-object';
 import {WorkflowTemplateEditor} from '../workflow-templates/workflow-template-editor';
 
 export function ClusterWorkflowTemplateCreator({onCreate}: {onCreate: (workflow: ClusterWorkflowTemplate) => void}) {
-    const {object: template, setObject: setTemplate, serialization, lang, setLang} = useEditableObject(exampleClusterWorkflowTemplate());
+    const {object, setObject: setTemplate, serialization, lang, setLang} = useEditableObject(exampleClusterWorkflowTemplate());
+    // A cleared or unfinished draft can parse to null, a string or an array.
+    const template = asObject(object);
     const [error, setError] = useState<Error>();
     return (
         <>

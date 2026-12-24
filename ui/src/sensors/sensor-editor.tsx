@@ -41,7 +41,7 @@ export function SensorEditor({
                 {
                     key: 'metadata',
                     title: 'MetaData',
-                    content: <MetadataEditor value={sensor.metadata} onChange={metadata => onChange({...sensor, metadata})} />
+                    content: <MetadataEditor value={sensor?.metadata} onChange={metadata => onChange({...sensor, metadata})} />
                 }
             ]}
         />
