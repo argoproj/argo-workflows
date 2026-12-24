@@ -27,19 +27,9 @@ import (
 // concurrency policies, so each must leave the same-named Workflows in the CronWorkflow's namespace alone.
 func TestSyncAllIgnoresOwnerReferencesFromOtherNamespaces(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	const cronWfYAML = `apiVersion: argoproj.io/v1alpha1
-kind: CronWorkflow
-metadata:
-  name: my-cron
-  namespace: ns-b
-  uid: my-cron-uid
-spec:
-  schedules:
-    - "0 0 1 1 *"
-  successfulJobsHistoryLimit: 0
-`
+	const cronWfFixture = "@testdata/sync-all-cron-workflow.yaml"
 	var cronWf unstructured.Unstructured
-	v1alpha1.MustUnmarshal(cronWfYAML, &cronWf)
+	v1alpha1.MustUnmarshal(cronWfFixture, &cronWf)
 	child := func(namespace, name string, phase v1alpha1.WorkflowPhase) *v1alpha1.Workflow {
 		return &v1alpha1.Workflow{
 			ObjectMeta: v1.ObjectMeta{
@@ -65,7 +55,7 @@ spec:
 		unowned("unrelated"),
 		unowned("unrelated-running"),
 	}
-	objs := []runtime.Object{v1alpha1.MustUnmarshalCronWorkflow(cronWfYAML)}
+	objs := []runtime.Object{v1alpha1.MustUnmarshalCronWorkflow(cronWfFixture)}
 	for _, wf := range wfs {
 		objs = append(objs, wf)
 	}
