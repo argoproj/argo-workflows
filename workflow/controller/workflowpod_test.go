@@ -26,9 +26,11 @@ import (
 	"github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/test/util"
+	errorsutil "github.com/argoproj/argo-workflows/v4/util/errors"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	armocks "github.com/argoproj/argo-workflows/v4/workflow/artifactrepositories/mocks"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/controller/entrypoint"
 	wfutil "github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
@@ -289,6 +291,40 @@ func TestCtrlLevelExecutorSecurityContext(t *testing.T) {
 			assert.Equal(t, int64(1000), *waitCtr.SecurityContext.RunAsUser)
 		}
 	}
+}
+
+type contextImageIndex struct{}
+
+func (contextImageIndex) Lookup(ctx context.Context, _ string, _ entrypoint.Options) (*entrypoint.Image, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &entrypoint.Image{Entrypoint: []string{"/app"}}, nil
+}
+
+func TestLookupImageOperationDeadline(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	woc := &wfOperationCtx{
+		controller: &WorkflowController{entrypoint: contextImageIndex{}},
+		deadline:   time.Now().Add(-time.Second),
+	}
+	lookup := func(policy apiv1.PullPolicy) (*entrypoint.Image, error) {
+		return lookupEntrypoint(ctx, woc.lookupImage, "example.com/app:latest", "default", &wfv1.WorkflowSpec{}, policy)
+	}
+
+	_, err := lookup(apiv1.PullAlways)
+	require.Error(t, err)
+	assert.True(t, errorsutil.IsTransientErrQuiet(ctx, err))
+	require.NoError(t, ctx.Err())
+
+	for _, policy := range []apiv1.PullPolicy{"", apiv1.PullIfNotPresent, apiv1.PullNever} {
+		_, err = lookup(policy)
+		require.NoError(t, err)
+	}
+
+	woc.deadline = time.Time{}
+	_, err = lookup(apiv1.PullAlways)
+	require.NoError(t, err)
 }
 
 // TestImagePullSecrets verifies the ability to carry forward imagePullSecrets from workflow.spec
