@@ -801,30 +801,7 @@ func findWaitingSyncNodeByID(wf *wfv1.Workflow, id string) *wfv1.NodeStatus {
 	return nil
 }
 
-const dagWithSequenceMutex = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-seq-mutex
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: client
-        template: client
-        withSequence:
-          count: "3"
-  - name: client
-    synchronization:
-      mutexes:
-        - name: dag-seq-mutex-shared
-    container:
-      image: alpine:3.23
-      command: [echo, hi]
-`
+const dagWithSequenceMutex = "@testdata/operator_concurrency/dag-with-sequence-mutex.yaml"
 
 // TestSynchronizationWithDAGWithSequence verifies that when a DAG task uses
 // withSequence and each child holds the same mutex, the lock held by a completed
@@ -895,36 +872,7 @@ func TestSynchronizationWithDAGWithSequence(t *testing.T) {
 		"exactly one sibling holds the mutex; the other still waits")
 }
 
-const dagWithItemsMutex = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-items-mutex
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: client
-        template: client
-        arguments:
-          parameters:
-          - name: msg
-            value: "{{item}}"
-        withItems: ["a", "b", "c"]
-  - name: client
-    inputs:
-      parameters:
-      - name: msg
-    synchronization:
-      mutexes:
-        - name: dag-items-mutex-shared
-    container:
-      image: alpine:3.23
-      command: [echo, "{{inputs.parameters.msg}}"]
-`
+const dagWithItemsMutex = "@testdata/operator_concurrency/dag-with-items-mutex.yaml"
 
 // TestSynchronizationWithDAGWithItems mirrors TestSynchronizationWithDAGWithSequence
 // but uses withItems instead. Same per-item reconciliation path; different expansion source.
@@ -1052,45 +1000,7 @@ func TestSynchronizationWithDAGWithSequenceCompletesAll(t *testing.T) {
 	assert.Len(t, completed, 3, "every child should have held and released the mutex exactly once")
 }
 
-const dagWithParamMutex = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-param-mutex
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: source
-        template: produce-list
-      - name: client
-        depends: source
-        template: client
-        arguments:
-          parameters:
-          - name: msg
-            value: "{{item}}"
-        withParam: "{{tasks.source.outputs.result}}"
-  - name: produce-list
-    script:
-      image: alpine:3.23
-      command: [sh, -c]
-      source: |
-        echo '["a","b","c"]'
-  - name: client
-    inputs:
-      parameters:
-      - name: msg
-    synchronization:
-      mutexes:
-        - name: dag-param-mutex-shared
-    container:
-      image: alpine:3.23
-      command: [echo, "{{inputs.parameters.msg}}"]
-`
+const dagWithParamMutex = "@testdata/operator_concurrency/dag-with-param-mutex.yaml"
 
 // TestSynchronizationWithDAGWithParam covers the third expansion mechanism
 // (withParam, where the item set comes from an upstream task's output rather
@@ -1130,29 +1040,7 @@ func TestSynchronizationWithDAGWithParam(t *testing.T) {
 		"after the first child finishes, the next withParam child must take the lock")
 }
 
-const stepsWithSequenceMutex = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: steps-seq-mutex
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: client
-        template: client
-        withSequence:
-          count: "3"
-  - name: client
-    synchronization:
-      mutexes:
-        - name: steps-seq-mutex-shared
-    container:
-      image: alpine:3.23
-      command: [echo, hi]
-`
+const stepsWithSequenceMutex = "@testdata/operator_concurrency/steps-with-sequence-mutex.yaml"
 
 // TestSynchronizationWithStepsWithSequence verifies the per-item path also
 // works under a Steps template (different boundary naming: "[0].client" vs
@@ -1183,30 +1071,7 @@ func TestSynchronizationWithStepsWithSequence(t *testing.T) {
 		"the freed Steps mutex must be picked up by the next sibling")
 }
 
-const dagSequenceMutexFailFirstChild = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-seq-fail-first
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: client
-        template: client
-        withSequence:
-          count: "3"
-  - name: client
-    synchronization:
-      mutexes:
-        - name: dag-seq-fail-first-shared
-    container:
-      image: alpine:3.23
-      command: [echo, hi]
-`
+const dagSequenceMutexFailFirstChild = "@testdata/operator_concurrency/dag-sequence-mutex-fail-first-child.yaml"
 
 // TestSynchronizationFailedFirstChildReleasesLock guards against a regression
 // where a Failed child wouldn't release the mutex (the lock is released in
