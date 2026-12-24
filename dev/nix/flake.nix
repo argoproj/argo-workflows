@@ -74,6 +74,8 @@
               patches = builtins.filter (patch: !(lib.hasInfix "iana-etc" (toString patch))) old.patches;
             });
           buildGoModule = (pkgs.${buildGoModuleAttr} or (throw "go.mod requires Go ${goVersion}, but nixpkgs does not provide ${buildGoModuleAttr}")).override { inherit go; };
+          # A versioned name stops Nix reusing the old store path when the hash is stale.
+          fetchFromGitHub = args: pkgs.fetchFromGitHub ({ name = lib.repoRevToName "versioned" args.repo args.rev null; } // args);
 
           # dependencies for building the go binaries
           initialFilteredSrc = filter {
@@ -206,7 +208,7 @@
             kubeauto = buildGoModule rec {
               pname = "kubeauto";
               version = toolVersions.kubeauto;
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "kitproj";
                 repo = "kubeauto";
                 rev = "v${version}";
@@ -217,7 +219,7 @@
 
             mockery = (pkgs.go-mockery.override { buildGo127Module = buildGoModule; }).overrideAttrs(old: rec {
               version = toolVersions.mockery;
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "vektra";
                 repo = "mockery";
                 rev = "v${version}";
@@ -234,7 +236,7 @@
               pname = "protoc-gen-go";
               version = toolVersions.protocGenGo;
 
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "protocolbuffers";
                 repo = "protobuf-go";
                 rev = "v${version}";
@@ -248,7 +250,7 @@
               pname = "protoc-gen-go-grpc";
               version = toolVersions.protocGenGoGrpc;
 
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "grpc";
                 repo = "grpc-go";
                 rev = "cmd/protoc-gen-go-grpc/v${version}";
@@ -262,20 +264,20 @@
               pname = "grpc-ecosystem";
               version = toolVersions.grpcGateway;
 
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "grpc-ecosystem";
                 repo = "grpc-gateway";
                 rev = "v${version}";
-                sha256 = "sha256-ell+E75F5KC5OAwuP/tjdeyIouLLAGmcXqeWsJG/HC0=";
+                sha256 = "sha256-4xxMNAv15zMD5cQrXeEyM4rsn3cJA0MeOA4VCwMMW2U=";
               };
               subPackages = [ "protoc-gen-grpc-gateway" "protoc-gen-openapiv2" ];
               doCheck = false;
-              vendorHash = "sha256-0EiubUU7p0HsHWnTLITzpBVB8D1JQSwCe3LmXp52/4A=";
+              vendorHash = "sha256-ZClNPKyvDzNFugBD8P8AhScJOQT/GnB7p6u+Gs/EE+k=";
             };
 
             go-swagger = (pkgs.go-swagger.override { inherit buildGoModule; }).overrideAttrs (old: rec {
               version = toolVersions.goSwagger;
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "go-swagger";
                 repo = "go-swagger";
                 rev = "v${version}";
@@ -286,7 +288,7 @@
 
             controller-tools = (pkgs.kubernetes-controller-tools.override { inherit buildGoModule; }).overrideAttrs (old: rec {
               version = toolVersions.controllerTools;
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "kubernetes-sigs";
                 repo = "controller-tools";
                 rev = "v${version}";
@@ -299,20 +301,20 @@
               pname = "k8sio-tools";
               version = toolVersions.codeGenerator;
 
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "kubernetes";
                 repo = "code-generator";
                 rev = "v${version}";
-                sha256 = "sha256-5c72/ySGNA1FtU0LVn4GyFvkIMUfD/FRtBgG5QrLqK4=";
+                sha256 = "sha256-3hNaaNokKAykjVwDm7x9h05nDPvUscR7KgIChLpG+sE=";
               };
-              vendorHash = "sha256-ZeeY4CLIwZ77pKK2yX2LoE83ij4Sp0Bs2u3xTIZOHsg=";
+              vendorHash = "sha256-DgOsjmXvLqAgMggOOip62sqgdXXkWFw+cir9f7rvX+U=";
               doCheck = false;
             };
 
             goreman = buildGoModule rec {
               pname = "goreman";
               version = "0.3.11"; # upgrade this in the Makefile if upgraded here
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "mattn";
                 repo = "goreman";
                 rev = "v${version}";
@@ -325,7 +327,7 @@
             stern = buildGoModule rec {
               pname = "stern";
               version = "1.25.0"; # upgrade this in the Makefile if upgraded here
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "stern";
                 repo = "stern";
                 rev = "v${version}";
@@ -338,11 +340,11 @@
             buf = buildGoModule rec {
               pname = "buf";
               version = toolVersions.buf;
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "bufbuild";
                 repo = "buf";
                 rev = "v${version}";
-                sha256 = "1vgwp4nm1kqisrywph6wdp6rvc3wsbzldvvdh8wnd7gd303j255s";
+                hash = "sha256-uhQhBxjtnWY5gm3vRv/SfLCdzW3cwMt91hHPUC25/O0=";
               };
               vendorHash = "sha256-8Vh6txDsPOGad6rsW9hkahT+3Dku+aECaWpkGHgW7fs=";
               doCheck = false;
@@ -351,7 +353,7 @@
             openapi-gen = buildGoModule rec {
               pname = "openapi-gen";
               version = toolVersions.kubeOpenapi;
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "kubernetes";
                 repo = "kube-openapi";
                 rev = "be32def86098";
@@ -365,7 +367,7 @@
             goimports = buildGoModule rec {
               pname = "goimports";
               version = toolVersions.goimports;
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "golang";
                 repo = "tools";
                 rev = "v${version}";
@@ -379,7 +381,7 @@
             gotestsum = buildGoModule rec {
               pname = "gotestsum";
               version = toolVersions.gotestsum;
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "gotestyourself";
                 repo = "gotestsum";
                 rev = "v${version}";
@@ -392,7 +394,7 @@
             snipdoc = pkgs.rustPlatform.buildRustPackage rec {
               pname = "snipdoc";
               version = "0.1.12";
-              src = pkgs.fetchFromGitHub {
+              src = fetchFromGitHub {
                 owner = "kaplanelad";
                 repo = "snipdoc";
                 rev = "v${version}";
