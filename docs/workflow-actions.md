@@ -41,6 +41,7 @@ kubectl describe wfa my-wf-resume-abcde  # the outcome is also recorded as an Ev
 
 `outputParameters` requires a `nodeFieldSelector`: the API rejects an action that sets `outputParameters` without one.
 A `nodeFieldSelector` on its own is valid, and is what `argo resume --node-field-selector` sends.
+[Resume](#resume) describes the other `resume` parameters.
 If the controller is configured with an [instance ID](scaling.md#declarative-usage), the action must carry the `workflows.argoproj.io/controller-instanceid` label, like every other resource that controller watches; without it the action is never processed and stays `Pending`.
 
 The `resume` parameter block is only valid with `action: Resume`, `stop` only with `action: Stop`, `set` only with `action: Set`, and `retry` only with `action: Retry`:
@@ -73,10 +74,45 @@ spec:
 It must set at least one of `phase`, `message` and `outputParameters`, and records `message` on the nodes as given.
 As in the Resume example, `outputParameters` only work for parameters the node's suspend template declares with `valueFrom.supplied`, and each can be set only once.
 Without a `phase` the nodes stay suspended, so a Set can fill in output parameters ahead of a later Resume.
-A Resume without a `nodeFieldSelector` appends its own message to one a Set left on a node; a Resume with one replaces it.
+A Resume with `allNodes` appends its own message to one a Set left on a node; a Resume with a `nodeFieldSelector` replaces it.
 
 `Suspend` and `Terminate` take no parameters.
 The spec is immutable after creation.
+
+## Resume
+
+A Workflow can be held by its own suspension, which comes from a Suspend action, `spec.startSuspended` or `spec.suspend`, and by suspend nodes that are waiting.
+A Resume names which of them it resumes, in its `resume` parameter block:
+
+| Field | Resumes |
+|---|---|
+| `workflow: true` | The Workflow's own suspension. On its own it leaves suspend nodes waiting. |
+| `nodeFieldSelector` | The waiting suspend nodes that match it. On its own it leaves the Workflow's own suspension in place. |
+| `allNodes: even-ones-i-have-not-seen` | Every suspend node that is waiting when the controller applies the action. On its own it leaves the Workflow's own suspension in place. |
+
+Set `workflow` together with `nodeFieldSelector` or `allNodes` to resume both in one action:
+
+```yaml
+spec:
+  workflowRef:
+    name: my-wf
+  action: Resume
+  resume:
+    workflow: true
+    nodeFieldSelector: id=my-wf-1234567890
+```
+
+The action either applies completely or fails and leaves the Workflow unchanged.
+You can't combine `allNodes` with `nodeFieldSelector`.
+
+A Resume that sets none of the three resumes the Workflow's own suspension, but only if no suspend node is waiting.
+If one is waiting, the action fails with `InvalidAction` and changes nothing, and its `message` lists the waiting nodes with the `id=` selector of each.
+A Resume therefore only completes the suspend nodes it names.
+Otherwise a Resume that is sent twice, or sent from a page that is out of date, completes a suspend node that started waiting after its requester last looked.
+`allNodes` does complete such nodes, so its only valid value says so; use `nodeFieldSelector: id=<node ID>` unless you want that.
+
+`argo resume` sets `workflow` with `--workflow`, `nodeFieldSelector` with `--node-field-selector` and `allNodes` with `--all-nodes`.
+When it fails because suspend nodes are waiting, it prints the command that resumes each of them.
 
 ## Retry
 
@@ -155,17 +191,18 @@ status:
 | `Succeeded` | | The action was applied, or the Workflow was already in the requested state, for example a Suspend of a suspended Workflow. |
 | `Failed` | `WorkflowNotFound` | The target Workflow does not exist, or exists with a different `uid` than the one in `workflowRef`. For a Retry with `archived`, it isn't in the archive either. The action is not attempted again. |
 | `Failed` | `WorkflowCompleted` | The target Workflow already completed, and the action isn't a Retry. |
-| `Failed` | `InvalidAction` | The action could not be applied, for example a `nodeFieldSelector` matching no suspended nodes, as when repeating a Stop, Resume or Set whose nodes an earlier action already completed, a Set of an output parameter that is already set, or a Retry of a Workflow that isn't completed; `message` has the details. |
+| `Failed` | `InvalidAction` | The action could not be applied, for example a `nodeFieldSelector` matching no suspended nodes, as when repeating a Stop, Resume or Set whose nodes an earlier action already completed, a [Resume](#resume) that names nothing while a suspend node is waiting, a Set of an output parameter that is already set, or a Retry of a Workflow that isn't completed; `message` has the details. |
 | `Failed` | `InternalError` | The action was valid, but the controller could not carry it out, for example because a resource quota prevented a change, or the retried Workflow would be too large to store; `message` has the details. |
 
-You can repeat a Suspend, a Terminate, or a Stop or Resume without a `nodeFieldSelector`: it succeeds when the Workflow is already in the requested state.
+You can repeat a Suspend, a Terminate, a Stop without a `nodeFieldSelector`, or a Resume that names only the Workflow's own suspension: it succeeds when the Workflow is already in the requested state.
+Repeating a Resume with `allNodes` completes the suspend nodes that started waiting since the first one.
 A Set that only sets a `message` can be repeated while the nodes are suspended.
 
 A Terminate, or a Stop without a `nodeFieldSelector`, is recorded in the Workflow's `status.shutdown`, which supersedes `spec.shutdown`.
 A Stop with a `nodeFieldSelector` only fails the matching suspended nodes.
 The Workflow's `status.suspended` records the suspension state accepted by the controller, mirrored with the deprecated `spec.suspend` so older clients can still suspend and resume.
-A Resume without a `nodeFieldSelector` clears both; with one, it completes only the matching suspend nodes and leaves both unchanged, as a Set does.
-So on a suspended Workflow, a node completed by a Set or a Resume with a `nodeFieldSelector` does not let the Workflow continue until a Resume without one.
+A Resume of the Workflow's own suspension clears both; a Resume that names only suspend nodes completes them and leaves both unchanged, as a Set does.
+So on a suspended Workflow, a node completed by a Set, or by a Resume that doesn't set `workflow`, does not let the Workflow continue until a Resume of the Workflow's own suspension.
 The requester's identity labels on the action (set by the Argo Server) are copied to the Workflow when the action is applied, replacing those of any earlier action, as is the `workflows.argoproj.io/action` label (for example `Set` after `argo node set`).
 Anyone who can create a WorkflowAction can set these labels themselves, so for an action created directly with `kubectl` they are only a claim; the Kubernetes audit log records who created it.
 When an action is applied, the controller emits an Event on both the action and the Workflow.

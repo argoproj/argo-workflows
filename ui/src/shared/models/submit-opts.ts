@@ -17,3 +17,12 @@ export interface RetryOpts {
     restartSuccessful?: boolean;
     nodeFieldSelector?: string;
 }
+
+export interface ResumeOpts {
+    // Complete the waiting suspend nodes this selects; the request fails if none match.
+    nodeFieldSelector?: string;
+    // Supplied output parameters of those nodes; needs nodeFieldSelector.
+    outputParameters?: {[name: string]: string};
+    // Lift the workflow's own suspension. Alone, it leaves suspend nodes waiting.
+    workflow?: boolean;
+}

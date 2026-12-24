@@ -36,7 +36,11 @@ export function WorkflowsToolbar(props: WorkflowsToolbarProps) {
                 iconClassName: action.iconClassName,
                 isDisabled: props.disabledActions[actionName],
                 action: async () => {
-                    const confirmed = await popup.confirm('Confirm', `Are you sure you want to ${action.title.toLowerCase()} all selected workflows?`);
+                    let message = `Are you sure you want to ${action.title.toLowerCase()} all selected workflows?`;
+                    if (action.title === 'RESUME') {
+                        message += " This lifts each workflow's own suspension. Suspend nodes keep waiting: resume those from the workflow's page.";
+                    }
+                    const confirmed = await popup.confirm('Confirm', message);
                     if (!confirmed) {
                         return;
                     }

@@ -5825,12 +5825,12 @@ func schema_pkg_apis_workflow_v1alpha1_ResumeAction(ref common.ReferenceCallback
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ResumeAction parameterizes a Resume action",
+				Description: "ResumeAction parameterizes a Resume action. A Resume names what it resumes: the workflow's own suspension (workflow), suspend nodes (nodeFieldSelector or allNodes), or both. With none of them set, it lifts the workflow's suspension if no suspend node is waiting, and fails otherwise.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"nodeFieldSelector": {
 						SchemaProps: spec.SchemaProps{
-							Description: "NodeFieldSelector selects suspended nodes to resume. Empty resumes the whole workflow.",
+							Description: "NodeFieldSelector selects the waiting suspend nodes to complete. It leaves the workflow's own suspension in place unless workflow is also set.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -5848,6 +5848,20 @@ func schema_pkg_apis_workflow_v1alpha1_ResumeAction(ref common.ReferenceCallback
 									},
 								},
 							},
+						},
+					},
+					"workflow": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Workflow lifts the workflow's own suspension, from a Suspend action, startSuspended or spec.suspend. On its own it leaves suspend nodes waiting.",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"allNodes": {
+						SchemaProps: spec.SchemaProps{
+							Description: "AllNodes completes every suspend node that is waiting when the controller applies the action, including any that started waiting after the action was requested. To ask for that, set it to \"even-ones-i-have-not-seen\". Prefer nodeFieldSelector, which names the nodes to complete.",
+							Type:        []string{"string"},
+							Format:      "",
 						},
 					},
 				},

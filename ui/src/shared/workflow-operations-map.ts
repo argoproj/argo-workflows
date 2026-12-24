@@ -47,7 +47,10 @@ export const WorkflowOperationsMap: WorkflowOperations = {
         title: 'RESUME',
         iconClassName: 'fa fa-play',
         disabled: (wf: Workflow) => !isWorkflowRunning(wf) || !isWorkflowSuspended(wf),
-        action: (wf: Workflow) => services.workflows.resume(wf.metadata.name, wf.metadata.namespace, null)
+        // Lifts the workflow's own suspension and leaves its suspend nodes waiting. That is all the
+        // workflows list can offer, as it never loads the nodes a resume would complete; the
+        // workflow's page asks what to resume instead of calling this.
+        action: (wf: Workflow) => services.workflows.resume(wf.metadata.name, wf.metadata.namespace, {workflow: true})
     },
     STOP: {
         title: 'STOP',

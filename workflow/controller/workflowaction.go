@@ -471,25 +471,7 @@ func (woc *wfOperationCtx) applyAction(ctx context.Context, a *wfv1.WorkflowActi
 		woc.copyActorLabels(a)
 		return true, nil
 	case wfv1.ActionTypeResume:
-		if a.Spec.Resume != nil && a.Spec.Resume.NodeFieldSelector != "" {
-			return woc.applyNodeSet(ctx, a, a.Spec.Resume.NodeFieldSelector, util.SetOperationValues{Phase: wfv1.NodeSucceeded, Message: resumeMessage(a), OutputParameters: a.Spec.Resume.OutputParameters})
-		}
-		// ApplyResume mutates the workflow incrementally and can error partway, so apply it to a
-		// copy and commit only on success — a failed action must leave no partial effect.
-		wfCopy := woc.wf.DeepCopy()
-		changed, err := util.ApplyResume(ctx, wfCopy, resumeMessage(a))
-		if err != nil {
-			return false, err
-		}
-		before := woc.wf.Status.Nodes
-		woc.commitWorkflowCopy(wfCopy)
-		woc.exportCompletedNodes(ctx, before)
-		woc.execWf.Spec.Suspend = nil
-		if changed {
-			woc.disarmStartSuspended()
-			woc.copyActorLabels(a)
-		}
-		return changed, nil
+		return woc.applyResume(ctx, a)
 	case wfv1.ActionTypeSet:
 		if a.Spec.Set == nil {
 			return false, fmt.Errorf("action: Set requires set parameters")
@@ -515,6 +497,35 @@ func (woc *wfOperationCtx) applyShutdown(a *wfv1.WorkflowAction, strategy wfv1.S
 	woc.wf.Status.Shutdown = strategy
 	woc.copyActorLabels(a)
 	return true
+}
+
+// applyResume applies a Resume to the workflow's own suspension, to its suspend nodes, or to both,
+// as the action names them: see util.ApplyResume.
+func (woc *wfOperationCtx) applyResume(ctx context.Context, a *wfv1.WorkflowAction) (bool, error) {
+	// ApplyResume changes the workflow step by step and can fail partway, so apply it to a copy
+	// and commit only on success: a failed action must leave no partial effect.
+	wfCopy := woc.wf.DeepCopy()
+	effect, err := util.ApplyResume(ctx, wfCopy, a.Spec.Resume, resumeMessage(a))
+	if err != nil {
+		return false, err
+	}
+	before := woc.wf.Status.Nodes
+	woc.commitWorkflowCopy(wfCopy)
+	if effect.NodesCompleted {
+		// as in applyNodeSet: refresh the global scope, and export in action order
+		woc.setGlobalOutputParameters()
+		woc.exportCompletedNodes(ctx, before)
+	}
+	if effect.Workflow {
+		woc.execWf.Spec.Suspend = nil
+	}
+	if effect.Unsuspended {
+		woc.disarmStartSuspended()
+	}
+	if effect.Changed() {
+		woc.copyActorLabels(a)
+	}
+	return effect.Changed(), nil
 }
 
 func (woc *wfOperationCtx) applyNodeSet(ctx context.Context, a *wfv1.WorkflowAction, nodeFieldSelector string, values util.SetOperationValues) (bool, error) {

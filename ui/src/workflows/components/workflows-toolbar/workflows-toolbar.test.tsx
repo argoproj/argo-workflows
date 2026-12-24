@@ -84,3 +84,31 @@ describe('bulk workflow delete', () => {
         expect(request.mock.calls).toEqual([[liveURL], [archiveURL], ['api/v1/workflows/argo/other?deleteOptions.preconditions.uid=other-uid']]);
     });
 });
+
+describe('bulk workflow resume', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it("lifts each selected workflow's suspension and says that suspend nodes keep waiting", async () => {
+        const send = jest.fn().mockResolvedValue({body: {}});
+        const put = jest.spyOn(requests, 'put').mockReturnValue({send} as any);
+        const confirm = jest.fn().mockResolvedValue(true);
+        const loadWorkflows = jest.fn();
+        const workflows = ['first', 'second'].map(name => ({metadata: {name, namespace: 'argo', uid: name}, spec: {suspend: true}}) as Workflow);
+        const {getByRole} = render(
+            <Context.Provider value={{popup: {confirm, prompt: jest.fn()}, notifications: {show: jest.fn()}, navigation: null, history: createMemoryHistory()}}>
+                <WorkflowsToolbar
+                    selectedWorkflows={new Map(workflows.map(wf => [wf.metadata.uid, wf]))}
+                    disabledActions={{} as OperationDisabled}
+                    clearSelection={jest.fn()}
+                    loadWorkflows={loadWorkflows}
+                />
+            </Context.Provider>
+        );
+        fireEvent.click(getByRole('button', {name: 'RESUME'}));
+        await waitFor(() => expect(loadWorkflows).toHaveBeenCalledTimes(1));
+
+        expect(confirm).toHaveBeenCalledWith('Confirm', expect.stringContaining('Suspend nodes keep waiting'));
+        expect(put.mock.calls).toEqual([['api/v1/workflows/argo/first/resume'], ['api/v1/workflows/argo/second/resume']]);
+        expect(send.mock.calls).toEqual([[{workflow: true}], [{workflow: true}]]);
+    });
+});

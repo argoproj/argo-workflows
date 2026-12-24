@@ -41,10 +41,19 @@ spec:
       args: ["hello world"]
 ```
 
-Once suspended, a Workflow will not schedule any new steps until it is resumed. It can be resumed manually by
+Once suspended, a Workflow will not schedule any new steps until it is resumed.
+Resume a Workflow that you suspended with `argo suspend` manually with:
 
 ```bash
 argo resume WORKFLOW
 ```
 
-Or automatically with a `duration` limit as the example above.
+A suspend template makes its node wait, without suspending the rest of the Workflow.
+Resume the node by naming it:
+
+```bash
+argo resume WORKFLOW --node-field-selector displayName=approve
+```
+
+While suspend nodes are waiting, `argo resume WORKFLOW` on its own fails and prints the command that resumes each of them.
+A node also resumes automatically with a `duration` limit, as in the example above.

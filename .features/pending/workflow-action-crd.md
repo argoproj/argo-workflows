@@ -14,4 +14,7 @@ An Argo Server v4.2 or later requires a workflow controller v4.2 or later to per
 Completed WorkflowActions are deleted by the controller after a configurable TTL (`workflowActionTTLSeconds`, default 86400, 24 hours).
 A Set action sets the phase, message or supplied output parameters of a Workflow's suspend nodes, as `argo node set` does; `argo node set` therefore no longer needs `update` on `workflows`.
 Resuming a suspended node with output parameters from the UI is now a single Resume action, and the resume endpoint accepts `outputParameters` alongside `nodeFieldSelector`.
+A resume now only completes the suspend nodes it names, with `argo resume --node-field-selector`, `nodeFieldSelector` in the request, or the UI's RESUME dialog, which lists what is holding the Workflow.
+`argo resume` without it, like the resume endpoint, resumes only the Workflow's own suspension, and fails while suspend nodes are waiting, printing the command that resumes each one.
+`--workflow` resumes the Workflow's own suspension and leaves suspend nodes waiting, and `--all-nodes=even-ones-i-have-not-seen` completes every waiting suspend node as before.
 A Retry action retries a live Workflow, or one that is only in the archive, so the Argo Server no longer needs `delete` on `pods`, and `kubectl` users can retry.

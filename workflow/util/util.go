@@ -586,21 +586,123 @@ func AddParamToGlobalScope(ctx context.Context, wf *wfv1.Workflow, param wfv1.Pa
 	return wfUpdated
 }
 
-// ApplyResume clears spec.suspend and status.suspended and marks every active suspend node of a
-// hydrated, in-memory workflow as succeeded, defaulting any unset raw output parameters. uiMsg is
-// recorded as the resumed nodes' message. It is the resume logic behind the controller's
-// WorkflowAction handling, and reports whether the workflow was changed.
-func ApplyResume(ctx context.Context, wf *wfv1.Workflow, uiMsg string) (bool, error) {
-	workflowUpdated := false
+// ResumeEffect is what ApplyResume did to a workflow.
+type ResumeEffect struct {
+	// Workflow is whether the Resume applied to the workflow's own suspension, suspended or not
+	Workflow bool
+	// Unsuspended is whether it lifted the workflow's own suspension
+	Unsuspended bool
+	// NodesCompleted is whether it completed any suspend node
+	NodesCompleted bool
+}
+
+// Changed reports whether the Resume changed the workflow.
+func (e ResumeEffect) Changed() bool {
+	return e.Unsuspended || e.NodesCompleted
+}
+
+// maxWaitingNodesInError bounds how many waiting suspend nodes an error message lists.
+const maxWaitingNodesInError = 10
+
+// ValidateResumeAction checks a Resume WorkflowAction's parameters before they are applied. A nil
+// resume is valid: it names nothing.
+func ValidateResumeAction(resume *wfv1.ResumeAction) error {
+	if resume == nil {
+		return nil
+	}
+	if resume.AllNodes != "" && resume.AllNodes != wfv1.ResumeAllNodesAcknowledgement {
+		return fmt.Errorf("allNodes must be %q: it completes every waiting suspend node, including any that started waiting after the request", wfv1.ResumeAllNodesAcknowledgement)
+	}
+	if resume.AllNodes != "" && resume.NodeFieldSelector != "" {
+		return fmt.Errorf("allNodes cannot be combined with nodeFieldSelector")
+	}
+	if len(resume.OutputParameters) > 0 && resume.NodeFieldSelector == "" {
+		return fmt.Errorf("outputParameters requires a nodeFieldSelector")
+	}
+	if _, err := fields.ParseSelector(resume.NodeFieldSelector); err != nil {
+		return fmt.Errorf("invalid nodeFieldSelector: %w", err)
+	}
+	return nil
+}
+
+// ApplyResume applies a Resume WorkflowAction to a hydrated, in-memory workflow, and reports what
+// it did. A Resume names what it resumes: the workflow's own suspension (workflow), the suspend
+// nodes matching nodeFieldSelector, or every waiting suspend node (allNodes). A Resume that names
+// nothing lifts the workflow's suspension, but only when no suspend node is waiting: it fails
+// otherwise, because it used to complete those nodes too, including ones the requester never saw.
+// uiMsg is recorded as the resumed nodes' message. On an error the workflow may be partly
+// changed, so apply it to a copy.
+func ApplyResume(ctx context.Context, wf *wfv1.Workflow, resume *wfv1.ResumeAction, uiMsg string) (ResumeEffect, error) {
+	if resume == nil {
+		resume = &wfv1.ResumeAction{}
+	}
+	if err := ValidateResumeAction(resume); err != nil {
+		return ResumeEffect{}, err
+	}
+	effect := ResumeEffect{Workflow: resume.Workflow}
+	var err error
+	switch {
+	case resume.NodeFieldSelector != "":
+		effect.NodesCompleted, err = ApplySuspendedNodeSetOperation(ctx, wf, resume.NodeFieldSelector, SetOperationValues{Phase: wfv1.NodeSucceeded, Message: uiMsg, OutputParameters: resume.OutputParameters})
+	case resume.AllNodes != "":
+		effect.NodesCompleted, err = completeSuspendNodes(ctx, wf, uiMsg)
+	case !resume.Workflow:
+		if err = waitingSuspendNodesError(wf); err == nil {
+			effect.Workflow = true
+		}
+	}
+	if err != nil {
+		return ResumeEffect{}, err
+	}
+	if effect.Workflow {
+		effect.Unsuspended = unsuspend(wf)
+	}
+	return effect, nil
+}
+
+// unsuspend lifts the workflow's own suspension, and reports whether there was one.
+func unsuspend(wf *wfv1.Workflow) bool {
+	unsuspended := false
 	if wf.Spec.Suspend != nil && *wf.Spec.Suspend {
 		wf.Spec.Suspend = nil
-		workflowUpdated = true
+		unsuspended = true
 	}
 	if wf.Status.Suspended {
 		wf.Status.Suspended = false
-		workflowUpdated = true
+		unsuspended = true
 	}
+	return unsuspended
+}
 
+// waitingSuspendNodesError is the error for a Resume that names nothing while suspend nodes are
+// waiting. It lists them, with the selector for each, in name order; nil if none is waiting.
+func waitingSuspendNodesError(wf *wfv1.Workflow) error {
+	var waiting []wfv1.NodeStatus
+	for _, node := range wf.Status.Nodes {
+		if node.IsActiveSuspendNode() {
+			waiting = append(waiting, node)
+		}
+	}
+	if len(waiting) == 0 {
+		return nil
+	}
+	slices.SortFunc(waiting, func(a, b wfv1.NodeStatus) int { return strings.Compare(a.Name, b.Name) })
+	var names []string
+	for _, node := range waiting[:min(len(waiting), maxWaitingNodesInError)] {
+		names = append(names, fmt.Sprintf("%s (id=%s)", node.DisplayName, node.ID))
+	}
+	list := strings.Join(names, ", ")
+	if more := len(waiting) - len(names); more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	return fmt.Errorf("suspend nodes are waiting, so the Resume must name what it resumes: %s; "+
+		"name the nodes to complete with nodeFieldSelector, or set workflow to lift only the workflow's own suspension", list)
+}
+
+// completeSuspendNodes marks every active suspend node as succeeded, defaulting any unset raw
+// output parameters, and reports whether there was one.
+func completeSuspendNodes(ctx context.Context, wf *wfv1.Workflow, uiMsg string) (bool, error) {
+	completed := false
 	// one time for every node: the controller exports their outputs in FinishedAt order, then by name,
 	// and the order of this loop is random
 	finishedAt := metav1.Time{Time: time.Now().UTC()}
@@ -625,10 +727,10 @@ func ApplyResume(ctx context.Context, wf *wfv1.Workflow, uiMsg string) (bool, er
 			node.Message = msg
 			node.FinishedAt = finishedAt
 			wf.Status.Nodes.Set(ctx, nodeID, node)
-			workflowUpdated = true
+			completed = true
 		}
 	}
-	return workflowUpdated, nil
+	return completed, nil
 }
 
 // ApplySuspendedNodeSetOperation applies values to the active suspend nodes of a hydrated,
@@ -640,7 +742,7 @@ func ApplySuspendedNodeSetOperation(ctx context.Context, wf *wfv1.Workflow, node
 		return false, err
 	}
 	nodeUpdated := false
-	// one time for every node, as in ApplyResume
+	// one time for every node, as in completeSuspendNodes
 	finishedAt := metav1.Time{Time: time.Now().UTC()}
 	for nodeID, node := range wf.Status.Nodes {
 		if node.IsActiveSuspendNode() {

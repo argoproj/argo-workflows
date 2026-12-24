@@ -576,12 +576,20 @@ func (s *workflowServer) ResumeWorkflow(ctx context.Context, req *workflowpkg.Wo
 	if err != nil {
 		return nil, err
 	}
-	if len(req.OutputParameters) > 0 && req.NodeFieldSelector == "" {
-		return nil, status.Error(codes.InvalidArgument, "outputParameters requires a nodeFieldSelector")
+	resume := &wfv1.ResumeAction{
+		NodeFieldSelector: req.NodeFieldSelector,
+		OutputParameters:  req.OutputParameters,
+		Workflow:          req.Workflow,
+		AllNodes:          req.AllNodes,
+	}
+	if err := util.ValidateResumeAction(resume); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	spec := wfv1.WorkflowActionSpec{WorkflowRef: workflowaction.Ref(wf), Action: wfv1.ActionTypeResume}
-	if req.NodeFieldSelector != "" {
-		spec.Resume = &wfv1.ResumeAction{NodeFieldSelector: req.NodeFieldSelector, OutputParameters: req.OutputParameters}
+	// A request that names nothing gets no resume block: the controller lifts the workflow's
+	// suspension, or fails the action if a suspend node is waiting when it applies it.
+	if req.NodeFieldSelector != "" || req.Workflow || req.AllNodes != "" {
+		spec.Resume = resume
 	}
 	return s.performAction(ctx, wf, spec, creator.ActionResume)
 }

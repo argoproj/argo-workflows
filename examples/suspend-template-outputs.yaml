@@ -5,7 +5,7 @@
 # Example:
 #   argo node set suspend-outputs -p message="Hello, world!" --node-field-selector displayName=approve
 #   argo node set suspend-outputs --message="Test message" --node-field-selector displayName=approve
-#   argo resume suspend-outputs
+#   argo resume suspend-outputs --node-field-selector displayName=approve
 
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow

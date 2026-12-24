@@ -70,6 +70,19 @@ func (s *WorkflowActionSuite) TestSuspendResumeViaAction() {
 		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
 			return wf.Status.Suspended, "workflow suspended"
 		})).
+		// A Resume that names nothing completes no suspend node: it fails and changes nothing.
+		CreateWorkflowAction(wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeResume}).
+		WaitForWorkflowAction(30*time.Second, func(a *wfv1.WorkflowAction) bool {
+			return a.Status.Phase == wfv1.WorkflowActionFailed && a.Status.Reason == wfv1.WorkflowActionReasonInvalidAction
+		}).
+		// Resuming only the workflow leaves its suspend node waiting.
+		CreateWorkflowAction(wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeResume, Resume: &wfv1.ResumeAction{Workflow: true}}).
+		WaitForWorkflowAction(30*time.Second, actionSucceeded).
+		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
+			return !wf.Status.Suspended && wf.Status.AnyActiveSuspendNode(), "workflow resumed, approve still waiting"
+		})).
+		CreateWorkflowAction(wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeSuspend}).
+		WaitForWorkflowAction(30*time.Second, actionSucceeded).
 		// Resuming only the node leaves the workflow suspended. The controller stores the
 		// resumed node before it settles the action, in the reconcile that would also start
 		// the next step if the workflow weren't suspended.
