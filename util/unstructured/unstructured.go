@@ -12,6 +12,8 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/informers/internalinterfaces"
 	"k8s.io/client-go/tools/cache"
+
+	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
 )
 
 const workflowPaginationLimit = 500
@@ -26,33 +28,9 @@ func NewFilteredUnstructuredInformer(ctx context.Context, resource schema.GroupV
 				if tweakListRequestListOptions != nil {
 					tweakListRequestListOptions(&options)
 				}
-				var allWorkflows []unstructured.Unstructured
-				continueTok := ""
-				options.Limit = workflowPaginationLimit
-				for {
-					options.Continue = continueTok
-					if options.Continue != "" {
-						options.ResourceVersion = ""
-						options.ResourceVersionMatch = ""
-					}
-					unList, err := client.Resource(resource).Namespace(namespace).List(ctx, options)
-					if err != nil {
-						return nil, err
-					}
-					allWorkflows = append(allWorkflows, unList.Items...)
-
-					if unList.GetContinue() == "" {
-						break
-					}
-					continueTok = unList.GetContinue()
-				}
-				return &unstructured.UnstructuredList{
-					Object: map[string]any{
-						"apiVersion": "v1",
-						"kind":       "List",
-					},
-					Items: allWorkflows,
-				}, nil
+				return informerutil.ListPages(ctx, options, workflowPaginationLimit, func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+					return client.Resource(resource).Namespace(namespace).List(ctx, options)
+				})
 			},
 			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 				if tweakWatchRequestListOptions != nil {
