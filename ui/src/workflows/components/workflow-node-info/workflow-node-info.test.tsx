@@ -39,10 +39,10 @@ const pooledTask = (extra: Partial<PooledTaskStatus>): PooledTaskStatus => ({
 
 const archivedLogs = {outputs: {artifacts: [{name: 'main-logs', s3: {key: 'my-wf/my-wf-work-123/main.log'}}]}};
 
-function renderNode(node: NodeStatus) {
+function renderNode(node: NodeStatus, wf = workflow(node)) {
     const onShowContainerLogs = jest.fn();
     const onShowEvents = jest.fn();
-    render(<WorkflowNodeInfo node={node} workflow={workflow(node)} links={[]} archived={false} onShowContainerLogs={onShowContainerLogs} onShowEvents={onShowEvents} />);
+    render(<WorkflowNodeInfo node={node} workflow={wf} links={[]} archived={false} onShowContainerLogs={onShowContainerLogs} onShowEvents={onShowEvents} />);
     return {onShowContainerLogs};
 }
 
@@ -52,6 +52,33 @@ describe('WorkflowNodeInfo', () => {
     });
 
     afterEach(() => jest.restoreAllMocks());
+
+    it('lists envFrom sources in order even without explicit env variables', () => {
+        const node = podNode();
+        const wf = workflow(node);
+        wf.spec.templates[0].container.envFrom = [{prefix: 'APP_', configMapRef: {name: 'settings'}}, {secretRef: {name: 'credentials', optional: true}}];
+        renderNode(node, wf);
+        fireEvent.click(screen.getByText('CONTAINERS'));
+
+        expect(screen.getByText('ENV FROM')).toBeInTheDocument();
+        expect(screen.getByText(/ConfigMap\/settings/).textContent).toBe('ConfigMap/settings (prefix APP_)\nSecret/credentials (optional)');
+    });
+
+    it.each([
+        ['omitted', {}],
+        ['null', {envFrom: null}],
+        ['empty', {envFrom: []}],
+        ['missing source names', {envFrom: [null, {}, {secretRef: {}}]}]
+    ])('keeps ENV visible and hides ENV FROM when envFrom is %s', (_, sources) => {
+        const node = podNode();
+        const wf = workflow(node);
+        Object.assign(wf.spec.templates[0].container, {env: [{name: 'MODE', value: 'dev'}]}, sources);
+        renderNode(node, wf);
+        fireEvent.click(screen.getByText('CONTAINERS'));
+
+        expect(screen.getByText('MODE=dev')).toBeInTheDocument();
+        expect(screen.queryByText('ENV FROM')).not.toBeInTheDocument();
+    });
 
     it('offers live logs, events and pod links for a pod', async () => {
         renderNode(podNode());
