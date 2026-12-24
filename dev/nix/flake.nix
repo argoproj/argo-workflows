@@ -78,11 +78,6 @@
             bom = "0.2.0";
             # renovate: datasource=go depName=github.com/spdx/spdx-sbom-generator
             spdxSbomGenerator = "0.0.13";
-            # Only the Makefile's non-Nix install reads these two: the Nix shells take tilt and cspell from flake.lock.
-            # renovate: datasource=github-releases depName=tilt-dev/tilt
-            tilt = "0.37.7";
-            # renovate: datasource=npm depName=cspell
-            cspell = "10.7.0";
           };
           goVersion = argoConfig.goVersion;
           goVersionParts = lib.splitString "." goVersion;
@@ -629,7 +624,6 @@
               ];
             };
             ci = pkgs.mkShell {
-              USE_NIX = "true";
               packages = ciPackages;
             };
 

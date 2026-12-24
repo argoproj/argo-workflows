@@ -5,7 +5,7 @@
 You have two options for setting up your development environment:
 
 1. Use the [Dev Container](#development-container), either locally or via [GitHub Codespaces](https://github.com/codespaces). This is usually the fastest and easiest way to get started.
-1. [Manual installation](#manual-installation) of the necessary tooling. This requires a basic understanding of administering Kubernetes and package management for your OS.
+1. [Manual installation](#manual-installation) with [Nix](https://nixos.org/download/). This requires a basic understanding of administering Kubernetes.
 
 ### Initial Local Setup
 
@@ -21,10 +21,10 @@ The first start downloads the tools into the Nix store.
 You can use the development container in a few different ways:
 
 1. [Visual Studio Code](https://code.visualstudio.com/) with [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers). Open your `argo-workflows` folder in VSCode and it should offer to use the development container automatically. VSCode will allow you to forward ports to allow your external browser to access the running components.
-1. [`devcontainer` CLI](https://github.com/devcontainers/cli). In your `argo-workflows` folder, run `make devcontainer-up`, which will automatically install the CLI and start the container. Then, use `devcontainer exec --workspace-folder . /bin/bash` to get a shell where you can build the code. You can use any editor outside the container to edit code; any changes will be mirrored inside the container. Unlike the VS Code extension, the CLI does not forward ports to your host. The dev stack binds its services (UI `8080`, server `2746`, metrics `9090`, Tilt UI `10350`) to `0.0.0.0`, so reach them via the container's IP — `docker inspect <container> --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'`, then e.g. `http://<ip>:8080`.
+1. [`devcontainer` CLI](https://github.com/devcontainers/cli). In your `argo-workflows` folder, run `make devcontainer-up` from the Nix shell (`nix develop ./dev/nix#ci`), which provides the CLI and starts the container. Then, use `devcontainer exec --workspace-folder . /bin/bash` to get a shell where you can build the code. You can use any editor outside the container to edit code; any changes will be mirrored inside the container. Unlike the VS Code extension, the CLI does not forward ports to your host. The dev stack binds its services (UI `8080`, server `2746`, metrics `9090`, Tilt UI `10350`) to `0.0.0.0`, so reach them via the container's IP — `docker inspect <container> --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'`, then e.g. `http://<ip>:8080`.
 1. [GitHub Codespaces](https://github.com/codespaces). You can start editing as soon as VSCode is open, though you may want to wait for `pre-build.sh` to finish installing dependencies, building binaries, and setting up the cluster before running any commands in the terminal. Once you start running services (see next steps below), you can click on the "PORTS" tab in the VSCode terminal to see all forwarded ports. You can open the Web UI in a new tab from there.
 
-Once you have entered the container, continue to [Developing Locally](#developing-locally).
+Once you have entered the container, run `nix develop ./dev/nix#ci` to get a shell with every tool, and continue to [Developing Locally](#developing-locally).
 
 The container runs [k3d](https://k3d.io/) via [docker-in-docker](https://github.com/devcontainers/features/tree/main/src/docker-in-docker) so you have a cluster to test against. To communicate with services running either in other development containers or directly on the local machine (e.g. a database), the following URL can be used in the workflow spec: `host.docker.internal:<PORT>`. This facilitates the implementation of workflows which need to connect to a database or an API server.
 
@@ -34,13 +34,9 @@ Note for Windows: configure [`.wslconfig`](https://docs.microsoft.com/en-us/wind
 
 To build on your own machine without using the Dev Container you will need:
 
-* [Go](https://golang.org/dl/)
-* [Yarn](https://classic.yarnpkg.com/en/docs/install/#mac-stable)
+* [Nix](https://nixos.org/download/), with the `nix-command` and `flakes` experimental features
+  (Nix does not support Intel Macs, `x86_64-darwin`: use the [Dev Container](#development-container) there)
 * [Docker](https://docs.docker.com/get-docker/)
-* [`protoc`](http://google.github.io/proto-lens/installing-protoc.html)
-* [`node`](https://nodejs.org/download/release/latest-v26.x/) for running the UI
-* [`k3d`](https://k3d.io/) to run a local Kubernetes cluster
-* [Tilt](https://tilt.dev/) to build images and run Argo in that cluster
 * The following entries in your `/etc/hosts` file:
 
     ```text
@@ -50,6 +46,12 @@ To build on your own machine without using the Dev Container you will need:
     127.0.0.1 mysql
     127.0.0.1 azurite
     ```
+
+Run every `make` command inside the Nix shell, which gives Go, Node, Yarn, `protoc`, `k3d`, Tilt and the code generators at the versions in `dev/nix/flake.nix`:
+
+```bash
+nix develop ./dev/nix#ci
+```
 
 We use [k3d](https://k3d.io/) for the local Kubernetes cluster since it is fast and lets you test RBAC set-up. You don't
 need to create the cluster by hand — `make start` (below) runs `make k3d-up`, which creates it if needed (pinned to a

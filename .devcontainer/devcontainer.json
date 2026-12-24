@@ -27,7 +27,6 @@
   },
   "remoteEnv": {
     "PATH": "/home/vscode/.nix-profile/bin:${containerEnv:PATH}:/home/vscode/go/bin",
-    "USE_NIX": "true",
     "GOPATH": "/home/vscode/go"
   },
   "customizations": {
