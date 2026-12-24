@@ -34,9 +34,9 @@ func NewResourceCache(client kubernetes.Interface, namespace string) *ResourceCa
 	return NewResourceCacheWithTimeout(client, namespace, time.Minute*1)
 }
 
-func (c *ResourceCache) Run(stopCh <-chan struct{}) {
-	c.informerFactory.Start(stopCh)
-	c.informerFactory.WaitForCacheSync(stopCh)
+func (c *ResourceCache) Run(ctx context.Context) {
+	c.informerFactory.StartWithContext(ctx)
+	c.informerFactory.WaitForCacheSyncWithContext(ctx)
 }
 
 func (c *ResourceCache) GetSecret(ctx context.Context, namespace string, secretName string) (*corev1.Secret, error) {
