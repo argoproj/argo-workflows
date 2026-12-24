@@ -3,6 +3,7 @@ package controller
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -72,11 +73,12 @@ func (wfc *WorkflowController) runActionWorker(ctx context.Context) {
 // the workflow appears in the cache.
 const actionBindGracePeriod = 10 * time.Second
 
-// processNextActionItem binds a pending action to its target workflow: actions whose target is
-// completed fail immediately, and a target missing from the cache is retried until the grace
-// period since the action's creation has elapsed, then failed (no reattempt after that);
-// otherwise the target workflow is enqueued and the action is drained inside operate(),
-// serialized with reconciliation.
+// processNextActionItem binds a pending action to its target workflow. A target missing from the
+// cache is looked for again until the grace period since the action's creation has elapsed, and the
+// action then failed, unless it is a Retry that asks for an archived workflow. An action on a
+// completed workflow fails at once, unless a Retry may run the workflow again first. Otherwise the
+// target workflow is enqueued, and its worker applies the action: in operate(), serialized with
+// reconciliation, or for a Retry instead of it.
 func (wfc *WorkflowController) processNextActionItem(ctx context.Context) bool {
 	key, quit := wfc.wfActionQueue.Get()
 	if quit {
@@ -106,6 +108,15 @@ func (wfc *WorkflowController) processNextActionItem(ctx context.Context) bool {
 		return true
 	}
 	log := logging.RequireLoggerFromContext(ctx).WithFields(logging.Fields{"workflowaction": key, "workflow": wfKey})
+	if !wfExists && wfc.olderRetryPending(a, retriesArchived) {
+		// that Retry may be about to recreate the workflow from the archive
+		wfc.wfActionQueue.AddRateLimited(key)
+		return true
+	}
+	if !wfExists && retriesArchived(a) {
+		wfc.retryArchivedWorkflow(ctx, key, a)
+		return true
+	}
 	if !wfExists {
 		// the workflow informer may lag the action informer, so keep retrying (with backoff)
 		// for a grace period before declaring the target genuinely missing
@@ -115,35 +126,68 @@ func (wfc *WorkflowController) processNextActionItem(ctx context.Context) bool {
 		}
 		wfc.wfActionQueue.Forget(key)
 		log.Info(ctx, "Failing workflow action: target workflow not found")
-		wfc.failActionOutcome(ctx, a, wfv1.WorkflowActionReasonWorkflowNotFound,
-			fmt.Sprintf("workflow %q not found", wfKey))
+		message := fmt.Sprintf("workflow %q not found", wfKey)
+		if a.Spec.Action == wfv1.ActionTypeRetry {
+			message += "; to retry an archived workflow, set retry.archived"
+		}
+		wfc.failActionOutcome(ctx, a, wfv1.WorkflowActionReasonWorkflowNotFound, message)
 		return true
 	}
-	wfc.wfActionQueue.Forget(key)
 	un, ok := wfObj.(*unstructured.Unstructured)
 	if !ok {
+		wfc.wfActionQueue.Forget(key)
 		return true
 	}
-	// A pinned UID that no longer matches means the named workflow was recreated: the intended
-	// target is gone, so fail rather than act on its replacement.
-	if !actionTargets(a, un.GetUID()) {
-		log.Info(ctx, "Failing workflow action: target workflow UID mismatch")
-		wfc.failActionUIDMismatch(ctx, a, un.GetUID())
+	if actionApplied(a, un) && recreatedBy(a, un) {
+		// not settled until the recreated workflow can run
+		wfc.retryArchivedWorkflow(ctx, key, a)
 		return true
 	}
-	// WAL recovery first: an already-applied action must succeed even if the workflow since completed
-	if applied, _, _ := unstructured.NestedStringSlice(un.Object, "status", "appliedActions"); slices.Contains(applied, string(a.UID)) {
-		wfc.recordActionOutcome(ctx, a, wfv1.WorkflowActionSucceeded, "", "")
+	if wfc.settleWithoutApplying(ctx, a, un) {
+		wfc.wfActionQueue.Forget(key)
 		return true
 	}
-	if common.UnstructuredHasCompletedLabel(un) {
+	if common.UnstructuredHasCompletedLabel(un) && a.Spec.Action != wfv1.ActionTypeRetry &&
+		!wfc.olderRetryPending(a, func(r *wfv1.WorkflowAction) bool { return actionTargets(r, un.GetUID()) }) {
+		if outdated, _ := wfc.isOutdated(ctx, un); outdated {
+			// a Retry has reset the workflow since, which the informer has yet to see
+			wfc.wfActionQueue.AddRateLimited(key)
+			return true
+		}
+		wfc.wfActionQueue.Forget(key)
 		log.Info(ctx, "Failing workflow action: target workflow is completed")
 		wfc.failActionOutcome(ctx, a, wfv1.WorkflowActionReasonWorkflowCompleted, completedWorkflowMessage(a))
 		return true
 	}
 	// Add, not AddRateLimited: the workflow queue's limiter is a fixed requeue interval, which
 	// would delay every action by that interval; the target is validated, reconcile it now.
+	wfc.wfActionQueue.Forget(key)
 	wfc.wfQueue.Add(wfKey)
+	return true
+}
+
+// actionApplied reports whether the workflow un records the action as applied, in its write-ahead
+// record.
+func actionApplied(a *wfv1.WorkflowAction, un *unstructured.Unstructured) bool {
+	applied, _, _ := unstructured.NestedStringSlice(un.Object, "status", "appliedActions")
+	return slices.Contains(applied, string(a.UID))
+}
+
+// settleWithoutApplying settles an action on the workflow un that must not be applied to it, and
+// reports whether it did. Recovery from the write-ahead record comes first: an action that was
+// applied succeeds even if the workflow since completed, and whatever UID it names, as a Retry that
+// recreated an archived workflow is recorded on the new one, and names the old. Otherwise a pinned
+// UID that doesn't match means that the workflow was replaced: the intended target is gone, so the
+// action fails rather than act on its replacement.
+func (wfc *WorkflowController) settleWithoutApplying(ctx context.Context, a *wfv1.WorkflowAction, un *unstructured.Unstructured) bool {
+	switch {
+	case actionApplied(a, un):
+		wfc.settleAppliedAction(ctx, a, un)
+	case !actionTargets(a, un.GetUID()):
+		wfc.failActionUIDMismatch(ctx, a, un.GetUID())
+	default:
+		return false
+	}
 	return true
 }
 
@@ -154,19 +198,23 @@ func (wfc *WorkflowController) processNextActionItem(ctx context.Context) bool {
 // Only actions aimed at this incarnation of the workflow are settled: a delete event can arrive
 // after a workflow of the same name was created, and actions for that one are left to the binder.
 func (wfc *WorkflowController) settlePendingActions(ctx context.Context, un *unstructured.Unstructured, reason string) {
-	applied, _, _ := unstructured.NestedStringSlice(un.Object, "status", "appliedActions")
 	replaced := wfc.nameReplaced(un)
 	for _, a := range wfc.pendingActionsFor(un.GetNamespace(), un.GetName()) {
+		if actionApplied(a, un) {
+			wfc.settleAppliedAction(ctx, a, un)
+			continue
+		}
 		if !actionTargets(a, un.GetUID()) || (replaced && a.Spec.WorkflowRef.UID == "") {
 			continue
 		}
-		if slices.Contains(applied, string(a.UID)) {
-			wfc.recordActionOutcome(ctx, a, wfv1.WorkflowActionSucceeded, "", "")
-			continue
+		if a.Spec.Action == wfv1.ActionTypeRetry && reason == wfv1.WorkflowActionReasonWorkflowCompleted {
+			// what a Retry is for: it, and the actions after it, are settled on the workflow's key
+			wfc.wfQueue.Add(indexes.WorkflowIndexValue(un.GetNamespace(), un.GetName()))
+			return
 		}
 		message := completedWorkflowMessage(a)
 		if reason == wfv1.WorkflowActionReasonWorkflowNotFound {
-			message = fmt.Sprintf("workflow %q was deleted", un.GetName())
+			message = deletedWorkflowMessage(a)
 		}
 		wfc.failActionOutcome(ctx, a, reason, message)
 	}
@@ -185,6 +233,13 @@ func (wfc *WorkflowController) settleDroppedWorkflowActions(ctx context.Context,
 		if current, ok := obj.(*unstructured.Unstructured); ok && current.GetUID() == un.GetUID() {
 			if reconciliationNeeded(current) {
 				// back in play since (argo retry): operate() drains its actions
+				return
+			}
+			if outdated, _ := wfc.isOutdated(ctx, current); outdated {
+				// retried since, which the informer has yet to see: the binder waits for it
+				for _, a := range wfc.pendingActionsFor(un.GetNamespace(), un.GetName()) {
+					wfc.enqueueAction(a)
+				}
 				return
 			}
 			wfc.settlePendingActions(ctx, current, wfv1.WorkflowActionReasonWorkflowCompleted)
@@ -213,9 +268,16 @@ func actionTargets(a *wfv1.WorkflowAction, uid types.UID) bool {
 // failActionUIDMismatch fails an action pinned to a workflow that has since been replaced under
 // the same name: the intended target is gone, so it must not act on the replacement.
 func (wfc *WorkflowController) failActionUIDMismatch(ctx context.Context, a *wfv1.WorkflowAction, currentUID types.UID) {
+	wfc.failActionOutcome(ctx, a, wfv1.WorkflowActionReasonWorkflowNotFound, uidMismatchMessage(a, currentUID))
+}
+
+func uidMismatchMessage(a *wfv1.WorkflowAction, currentUID types.UID) string {
 	wfKey := indexes.WorkflowIndexValue(a.Namespace, a.Spec.WorkflowRef.Name)
-	wfc.failActionOutcome(ctx, a, wfv1.WorkflowActionReasonWorkflowNotFound,
-		fmt.Sprintf("workflow %q with uid %q not found (current uid %q)", wfKey, a.Spec.WorkflowRef.UID, currentUID))
+	return fmt.Sprintf("workflow %q with uid %q not found (current uid %q)", wfKey, a.Spec.WorkflowRef.UID, currentUID)
+}
+
+func deletedWorkflowMessage(a *wfv1.WorkflowAction) string {
+	return fmt.Sprintf("workflow %q was deleted", a.Spec.WorkflowRef.Name)
 }
 
 func completedWorkflowMessage(a *wfv1.WorkflowAction) string {
@@ -223,12 +285,13 @@ func completedWorkflowMessage(a *wfv1.WorkflowAction) string {
 }
 
 func (wfc *WorkflowController) failActionOutcome(ctx context.Context, a *wfv1.WorkflowAction, reason, message string) {
-	wfc.recordActionOutcome(ctx, a, wfv1.WorkflowActionFailed, reason, message)
+	wfc.recordActionOutcome(ctx, a, wfv1.WorkflowActionFailed, reason, message, nil)
 }
 
 // recordActionOutcome writes a terminal phase to the action's status, retrying conflicts, and
 // schedules the action for TTL deletion. It is a no-op for actions that are already terminal.
-func (wfc *WorkflowController) recordActionOutcome(ctx context.Context, a *wfv1.WorkflowAction, phase wfv1.WorkflowActionPhase, reason, message string) {
+// resulting is the workflow the action created, if any.
+func (wfc *WorkflowController) recordActionOutcome(ctx context.Context, a *wfv1.WorkflowAction, phase wfv1.WorkflowActionPhase, reason, message string, resulting *wfv1.WorkflowActionRef) {
 	key, _ := cache.MetaNamespaceKeyFunc(a)
 	log := logging.RequireLoggerFromContext(ctx).WithFields(logging.Fields{"workflowaction": key, "phase": phase, "reason": reason})
 	actionIf := wfc.wfclientset.ArgoprojV1alpha1().WorkflowActions(a.Namespace)
@@ -249,10 +312,11 @@ func (wfc *WorkflowController) recordActionOutcome(ctx context.Context, a *wfv1.
 			return true, nil
 		}
 		latest.Status = wfv1.WorkflowActionStatus{
-			Phase:          phase,
-			Reason:         reason,
-			Message:        message,
-			CompletionTime: &metav1.Time{Time: time.Now().UTC()},
+			Phase:             phase,
+			Reason:            reason,
+			Message:           message,
+			CompletionTime:    &metav1.Time{Time: time.Now().UTC()},
+			ResultingWorkflow: resulting,
 		}
 		updated, updateErr := actionIf.UpdateStatus(ctx, latest, metav1.UpdateOptions{})
 		if updateErr != nil {
@@ -351,17 +415,22 @@ func (woc *wfOperationCtx) actionReconciliation(ctx context.Context) {
 	}
 	woc.pruneAppliedActions(actions)
 	for _, a := range actions {
-		if !actionTargets(a, woc.wf.UID) {
-			// the binder normally fails these first, but this workflow may reconcile before it does
-			woc.controller.failActionUIDMismatch(ctx, a, woc.wf.UID)
-			continue
-		}
 		if slices.Contains(woc.wf.Status.AppliedActions, string(a.UID)) {
 			// crash recovery: the effect is already persisted, only the action status is missing
 			woc.pendingActionResults = append(woc.pendingActionResults, actionResult{action: a, phase: wfv1.WorkflowActionSucceeded})
 			continue
 		}
+		if !actionTargets(a, woc.wf.UID) {
+			// the binder normally fails these first, but this workflow may reconcile before it does
+			woc.controller.failActionUIDMismatch(ctx, a, woc.wf.UID)
+			continue
+		}
 		if woc.wf.Status.Fulfilled() {
+			if a.Spec.Action == wfv1.ActionTypeRetry {
+				// it, and the actions after it, are settled before operate() on the next pass
+				woc.controller.wfQueue.Add(indexes.WorkflowIndexValue(woc.wf.Namespace, woc.wf.Name))
+				return
+			}
 			// the binder normally fails these before we get here; defense for races
 			woc.controller.failActionOutcome(ctx, a, wfv1.WorkflowActionReasonWorkflowCompleted, completedWorkflowMessage(a))
 			continue
@@ -431,6 +500,9 @@ func (woc *wfOperationCtx) applyAction(ctx context.Context, a *wfv1.WorkflowActi
 			return false, err
 		}
 		return woc.applyNodeSet(ctx, a, a.Spec.Set.NodeFieldSelector, util.SetActionValues(a.Spec.Set))
+	case wfv1.ActionTypeRetry:
+		// a completed workflow is retried by completedActionReconciliation, before operate()
+		return false, errors.New("cannot retry a workflow that has not completed")
 	default:
 		return false, fmt.Errorf("unsupported action %q", a.Spec.Action)
 	}
@@ -538,22 +610,31 @@ func (woc *wfOperationCtx) setSuspended() {
 }
 
 // copyActorLabels carries the requester's identity from the action onto the workflow, preserving
-// the audit labels the server used to patch directly (#14102). As with creator.LabelActor, the
-// labels describe the latest action: any actor labels from an earlier action are removed first,
-// so an action without identity (created with kubectl) does not keep the previous requester's.
-func (woc *wfOperationCtx) copyActorLabels(a *wfv1.WorkflowAction) {
+// the audit labels the server used to patch directly (#14102), and reports whether it changed any.
+// As with creator.LabelActor, the labels describe the latest action: any actor labels from an
+// earlier action are removed first, so an action without identity (created with kubectl) does not
+// keep the previous requester's.
+func copyActorLabels(wf *wfv1.Workflow, a *wfv1.WorkflowAction) bool {
+	changed := false
 	for _, k := range []string{common.LabelKeyAction, common.LabelKeyActor, common.LabelKeyActorEmail, common.LabelKeyActorPreferredUsername} {
-		if _, had := woc.wf.Labels[k]; had {
-			delete(woc.wf.Labels, k)
-			woc.updated = true
+		if _, had := wf.Labels[k]; had {
+			delete(wf.Labels, k)
+			changed = true
 		}
 		if v, ok := a.Labels[k]; ok {
-			if woc.wf.Labels == nil {
-				woc.wf.Labels = map[string]string{}
+			if wf.Labels == nil {
+				wf.Labels = map[string]string{}
 			}
-			woc.wf.Labels[k] = v
-			woc.updated = true
+			wf.Labels[k] = v
+			changed = true
 		}
+	}
+	return changed
+}
+
+func (woc *wfOperationCtx) copyActorLabels(a *wfv1.WorkflowAction) {
+	if copyActorLabels(woc.wf, a) {
+		woc.updated = true
 	}
 }
 
@@ -579,13 +660,18 @@ func (woc *wfOperationCtx) pruneAppliedActions(pending []*wfv1.WorkflowAction) {
 	if len(woc.wf.Status.AppliedActions) == 0 {
 		return
 	}
-	kept := slices.DeleteFunc(slices.Clone(woc.wf.Status.AppliedActions), func(uid string) bool {
-		return !slices.ContainsFunc(pending, func(a *wfv1.WorkflowAction) bool { return string(a.UID) == uid })
-	})
+	kept := stillPending(woc.wf.Status.AppliedActions, pending)
 	if len(kept) != len(woc.wf.Status.AppliedActions) {
 		woc.wf.Status.AppliedActions = kept
 		woc.updated = true
 	}
+}
+
+// stillPending returns the applied action UIDs whose action is among pending.
+func stillPending(applied []string, pending []*wfv1.WorkflowAction) []string {
+	return slices.DeleteFunc(slices.Clone(applied), func(uid string) bool {
+		return !slices.ContainsFunc(pending, func(a *wfv1.WorkflowAction) bool { return string(a.UID) == uid })
+	})
 }
 
 // reportActionOutcomes records the status of actions whose effects have been persisted. It is
@@ -593,11 +679,14 @@ func (woc *wfOperationCtx) pruneAppliedActions(pending []*wfv1.WorkflowAction) {
 // changed nothing).
 func (woc *wfOperationCtx) reportActionOutcomes(ctx context.Context) {
 	for _, r := range woc.pendingActionResults {
-		woc.controller.recordActionOutcome(ctx, r.action, r.phase, r.reason, r.message)
-		woc.eventRecorder.Event(woc.wf, apiv1.EventTypeNormal, "WorkflowActionApplied",
-			fmt.Sprintf("%s requested by WorkflowAction %s", r.action.Spec.Action, r.action.Name))
+		woc.controller.recordActionOutcome(ctx, r.action, r.phase, r.reason, r.message, resultingWorkflow(r.action, woc.wf))
+		woc.eventRecorder.Event(woc.wf, apiv1.EventTypeNormal, "WorkflowActionApplied", appliedActionMessage(r.action))
 	}
 	woc.pendingActionResults = nil
+}
+
+func appliedActionMessage(a *wfv1.WorkflowAction) string {
+	return fmt.Sprintf("%s requested by WorkflowAction %s", a.Spec.Action, a.Name)
 }
 
 // enqueueActionGC schedules a terminal action for deletion once its TTL expires.

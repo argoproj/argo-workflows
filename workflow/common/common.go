@@ -61,6 +61,9 @@ const (
 	// AnnotationKeyPodNameVersion stores the pod naming convention version
 	AnnotationKeyPodNameVersion = workflow.WorkflowFullName + "/pod-name-format"
 
+	// AnnotationKeyOffloadedNodesUID is on a workflow that was recreated from the archive and whose offloaded nodes are yet to be stored under its own UID: the UID they are stored under.
+	AnnotationKeyOffloadedNodesUID = workflow.WorkflowFullName + "/offloaded-nodes-uid"
+
 	// AnnotationKeyProgress is N/M progress for the node
 	AnnotationKeyProgress = workflow.WorkflowFullName + "/progress"
 
