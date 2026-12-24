@@ -1,0 +1,16 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: other
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      synchronization:
+        semaphores:
+          - configMapKeyRef:
+              name: scale-config
+              key: test-scale
+      container:
+        image: busybox
