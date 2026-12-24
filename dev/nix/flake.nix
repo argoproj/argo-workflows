@@ -57,6 +57,23 @@
           goMajorMinor = "${goMajor}.${goMinor}";
           goPackageAttr = "go_${goMajor}_${goMinor}";
           buildGoModuleAttr = "buildGo${goMajor}${goMinor}Module";
+          nixpkgsGo = pkgs.${goPackageAttr} or (throw "go.mod requires Go ${goVersion}, but nixpkgs does not provide ${goPackageAttr}");
+          # The shells, the tools built here and the controller use this Go. nixpkgs packages keep nixpkgs' Go, so they come from the binary cache.
+          go =
+            if lib.versions.majorMinor nixpkgsGo.version != goMajorMinor
+            then throw "go.mod requires Go ${goVersion}; nixpkgs ${goPackageAttr} provides ${nixpkgsGo.version}, which is not ${goMajorMinor}.x"
+            else nixpkgsGo.overrideAttrs (old: {
+              version = goVersion;
+              src =
+                if nixpkgsGo.version == goVersion then old.src
+                else pkgs.fetchurl {
+                  url = "https://go.dev/dl/go${goVersion}.src.tar.gz";
+                  hash = argoConfig.goSrcHash;
+                };
+              # The iana-etc patch replaces /etc/services and /etc/protocols with store paths; the mailcap and tzdata patches only add a store path before the host paths.
+              patches = builtins.filter (patch: !(lib.hasInfix "iana-etc" (toString patch))) old.patches;
+            });
+          buildGoModule = (pkgs.${buildGoModuleAttr} or (throw "go.mod requires Go ${goVersion}, but nixpkgs does not provide ${buildGoModuleAttr}")).override { inherit go; };
 
           # dependencies for building the go binaries
           initialFilteredSrc = filter {
@@ -159,41 +176,12 @@
             overlays = [
               inputs.gomod2nix.overlays.default
               inputs.rust-overlay.overlays.default
-              (self: super:
-                let
-                  nixpkgsGo = if builtins.hasAttr goPackageAttr super
-                    then builtins.getAttr goPackageAttr super
-                    else throw "go.mod requires Go ${goVersion}, but nixpkgs does not provide ${goPackageAttr}";
-                  # Go patch releases reach nixpkgs via staging, so they can lag
-                  # go.mod by weeks. Until one lands, build goVersion from source
-                  # with nixpkgs' own derivation (same patches and build steps).
-                  goPackage =
-                    if lib.versions.majorMinor nixpkgsGo.version != goMajorMinor
-                    then throw "go.mod requires Go ${goVersion}; nixpkgs ${goPackageAttr} provides ${nixpkgsGo.version}, which is not ${goMajorMinor}.x"
-                    else if lib.versionOlder nixpkgsGo.version goVersion
-                    then nixpkgsGo.overrideAttrs {
-                      version = goVersion;
-                      src = super.fetchurl {
-                        url = "https://go.dev/dl/go${goVersion}.src.tar.gz";
-                        hash = argoConfig.goSrcHash;
-                      };
-                    }
-                    else nixpkgsGo;
-                in
-                {
-                  # buildGo<MM>Module is built against buildPackages.go_<M>_<M>,
-                  # so replacing that attribute makes it use goPackage too.
-                  ${goPackageAttr} = goPackage;
-                  go = builtins.getAttr goPackageAttr self;
-                  buildGoModule = if builtins.hasAttr buildGoModuleAttr self
-                    then builtins.getAttr buildGoModuleAttr self
-                    else throw "go.mod requires Go ${goVersion}, but nixpkgs does not provide ${buildGoModuleAttr}";
-                })
             ];
           };
 
           packages = {
             ${package.name} = pkgs.buildGoApplication {
+              inherit go;
               pname = package.name;
               inherit (package) version;
               src = pkgs.runCommand "${package.name}-src-with-placeholder-ui" {
@@ -215,7 +203,7 @@
               doCheck = false;
             };
 
-            kubeauto = pkgs.buildGoModule rec {
+            kubeauto = buildGoModule rec {
               pname = "kubeauto";
               version = toolVersions.kubeauto;
               src = pkgs.fetchFromGitHub {
@@ -227,7 +215,7 @@
               vendorHash = "sha256-de5YVcBpU3tNpqilBwx68nuqBzU4e5ca/WNDPCsFPKA=";
             };
 
-            mockery = pkgs.go-mockery.overrideAttrs(old: rec {
+            mockery = (pkgs.go-mockery.override { buildGo127Module = buildGoModule; }).overrideAttrs(old: rec {
               version = toolVersions.mockery;
               src = pkgs.fetchFromGitHub {
                 owner = "vektra";
@@ -242,7 +230,7 @@
               doCheck = false;
             });
 
-            protoc-gen-go = pkgs.buildGoModule rec {
+            protoc-gen-go = buildGoModule rec {
               pname = "protoc-gen-go";
               version = toolVersions.protocGenGo;
 
@@ -256,7 +244,7 @@
               doCheck = false;
               vendorHash = "sha256-EAkrbx9pTBhZ0y0ub14PnMINrk1M6yEgnGapzpgXqBU=";
             };
-            protoc-gen-go-grpc = pkgs.buildGoModule rec {
+            protoc-gen-go-grpc = buildGoModule rec {
               pname = "protoc-gen-go-grpc";
               version = toolVersions.protocGenGoGrpc;
 
@@ -270,7 +258,7 @@
               doCheck = false;
               vendorHash = "sha256-lBOgdAE2FT5ZQxfG/ugqxtH5RB3946VJYjm+VUT1AEI=";
             };
-            grpc-ecosystem = pkgs.buildGoModule rec {
+            grpc-ecosystem = buildGoModule rec {
               pname = "grpc-ecosystem";
               version = toolVersions.grpcGateway;
 
@@ -285,7 +273,7 @@
               vendorHash = "sha256-0EiubUU7p0HsHWnTLITzpBVB8D1JQSwCe3LmXp52/4A=";
             };
 
-            go-swagger = pkgs.go-swagger.overrideAttrs (old: rec {
+            go-swagger = (pkgs.go-swagger.override { inherit buildGoModule; }).overrideAttrs (old: rec {
               version = toolVersions.goSwagger;
               src = pkgs.fetchFromGitHub {
                 owner = "go-swagger";
@@ -296,7 +284,7 @@
               vendorHash = "sha256-x3fTIXmI5NnOKph1D84MHzf1Kod+WLYn1JtnWLr4x+U=";
             });
 
-            controller-tools = pkgs.kubernetes-controller-tools.overrideAttrs (old: rec {
+            controller-tools = (pkgs.kubernetes-controller-tools.override { inherit buildGoModule; }).overrideAttrs (old: rec {
               version = toolVersions.controllerTools;
               src = pkgs.fetchFromGitHub {
                 owner = "kubernetes-sigs";
@@ -307,7 +295,7 @@
               vendorHash = "sha256-eGp5KRangcOwvAEFDJrKBFZGLqB4tqK2AiltFlG4hM0=";
             });
 
-            k8sio-tools = pkgs.buildGoModule rec {
+            k8sio-tools = buildGoModule rec {
               pname = "k8sio-tools";
               version = toolVersions.codeGenerator;
 
@@ -321,7 +309,7 @@
               doCheck = false;
             };
 
-            goreman = pkgs.buildGoModule rec {
+            goreman = buildGoModule rec {
               pname = "goreman";
               version = "0.3.11"; # upgrade this in the Makefile if upgraded here
               src = pkgs.fetchFromGitHub {
@@ -334,7 +322,7 @@
               doCheck = false;
             };
 
-            stern = pkgs.buildGoModule rec {
+            stern = buildGoModule rec {
               pname = "stern";
               version = "1.25.0"; # upgrade this in the Makefile if upgraded here
               src = pkgs.fetchFromGitHub {
@@ -347,7 +335,7 @@
               doCheck = false;
             };
 
-            buf = pkgs.buildGoModule rec {
+            buf = buildGoModule rec {
               pname = "buf";
               version = toolVersions.buf;
               src = pkgs.fetchFromGitHub {
@@ -360,7 +348,7 @@
               doCheck = false;
             };
 
-            openapi-gen = pkgs.buildGoModule rec {
+            openapi-gen = buildGoModule rec {
               pname = "openapi-gen";
               version = toolVersions.kubeOpenapi;
               src = pkgs.fetchFromGitHub {
@@ -374,7 +362,7 @@
               doCheck = false;
             };
 
-            goimports = pkgs.buildGoModule rec {
+            goimports = buildGoModule rec {
               pname = "goimports";
               version = toolVersions.goimports;
               src = pkgs.fetchFromGitHub {
@@ -388,7 +376,7 @@
               doCheck = false;
             };
 
-            gotestsum = pkgs.buildGoModule rec {
+            gotestsum = buildGoModule rec {
               pname = "gotestsum";
               version = toolVersions.gotestsum;
               src = pkgs.fetchFromGitHub {
@@ -416,7 +404,9 @@
 
             nodeDependencies = nodePackages.shell.nodeDependencies;
 
-            inherit (pkgs) go jq protobuf diffutils golangci-lint kustomize gotools kubectl k3d docker gettext lsof typos cspell gomod2nix;
+            inherit (pkgs) jq protobuf diffutils golangci-lint kustomize gotools kubectl k3d docker gettext lsof typos cspell;
+            inherit go;
+            gomod2nix = pkgs.gomod2nix.override { inherit go; };
             inherit nodejs;
             yarn = myyarn;
 
@@ -467,7 +457,7 @@
                 myyarn
                 diffutils
                 kustomize
-                gomod2nix
+                config.packages.gomod2nix
                 config.packages.gotestsum
                 golangci-lint
                 gotools
