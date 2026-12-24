@@ -1,7 +1,7 @@
 # Docker-in-Docker Using Sidecars
 
 !!! Note "Alternatives"
-    Alternative methods of building containers, such as [Kaniko](https://github.com/GoogleContainerTools/kaniko) or [Buildkit](https://github.com/moby/buildkit) can be simpler and more secure.
+    Alternative methods of building containers, such as [Buildkit](https://github.com/moby/buildkit) or a remote build service like [Depot](https://depot.dev/docs/container-builds/overview), can be simpler and more secure.
     See the [Buildkit template](https://github.com/argoproj/argo-workflows/blob/main/examples/buildkit-template.yaml) as an example.
 
 You can use [sidecars](sidecars.md) to implement Docker-in-Docker (DIND).
