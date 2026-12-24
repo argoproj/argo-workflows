@@ -53,7 +53,12 @@ func Duration(d time.Duration) string {
 		remainingMinutes := int64(math.Mod(d.Minutes(), 60))
 		return fmt.Sprintf("%s %d minutes", TruncatedDuration(d), remainingMinutes)
 	}
-	remainingHours := int64(math.Mod(d.Hours(), 24))
+	// TruncatedDuration switches to weeks and months, dropping whole days
+	// that the remaining hours cannot represent.
+	remainingHours := d % gohumanize.Day / time.Hour
+	if d >= gohumanize.Week {
+		return fmt.Sprintf("%d days %d hours", d/gohumanize.Day, remainingHours)
+	}
 	return fmt.Sprintf("%s %d hours", TruncatedDuration(d), remainingHours)
 }
 
