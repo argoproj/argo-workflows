@@ -730,21 +730,12 @@ $(TOOL_CUSTOM_GCL): .custom-gcl.yml
 
 .PHONY: lint lint-go lint-ui
 lint: lint-go lint-ui features-validate ## Lint the project
-ifneq ($(USE_NIX), true)
-# golangci-lint loads packages in implicit vendor mode, so the vendor tree must
-# be fresh. Skipped under Nix, which deletes vendor/ in the recipe below.
-lint-go: vendor/modules.txt
-endif
-lint-go: $(TOOL_CUSTOM_GCL) ui/dist/app/index.html
-ifeq ($(USE_NIX), true)
-	rm -Rf v3 vendor
-endif
+# golangci-lint loads packages in implicit vendor mode, so the vendor tree must be fresh.
+lint-go: vendor/modules.txt $(TOOL_CUSTOM_GCL) ui/dist/app/index.html
 	# Tidy Go modules
 	go mod tidy
-ifneq ($(USE_NIX), true)
 	# Re-vendor if tidy changed go.mod or go.sum, so the lint below sees a consistent tree
 	[ vendor/modules.txt -nt go.mod ] && [ vendor/modules.txt -nt go.sum ] || $(MAKE) vendor
-endif
 	# Lint Go files (with auto-discovered build tags)
 	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) $(TOOL_CUSTOM_GCL) run --fix --verbose --build-tags="$(GO_BUILD_TAGS)"
 
@@ -1011,6 +1002,7 @@ pkg/apis/workflow/v1alpha1/zz_generated.deepcopy.go: $(TOOL_GO_TO_PROTOBUF)
 endif
 pkg/apis/workflow/v1alpha1/zz_generated.deepcopy.go: $(TYPES) vendor/modules.txt
 	export GOTOOLCHAIN=$(GOMOD_TOOLCHAIN); \
+	go mod download k8s.io/code-generator@v$(CODE_GENERATOR_VERSION); \
 	CODEGEN_DIR=$$(go list -mod=mod -m -f '{{.Dir}}' k8s.io/code-generator@v$(CODE_GENERATOR_VERSION)); \
 	bash -c "source $$CODEGEN_DIR/kube_codegen.sh && \
 		kube::codegen::gen_helpers \

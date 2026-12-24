@@ -1,0 +1,80 @@
+name: Set up Nix
+description: >-
+  Install Nix, restore the Nix store from the Actions cache, and load the
+  dev/nix `ci` shell into the job environment. Every tool the job runs then
+  comes from dev/nix/flake.nix.
+
+inputs:
+  go-cache:
+    description: >-
+      Name of the Go module and build cache entry, such as the job name. Jobs
+      that build different packages need different names. Empty: no Go cache.
+    default: ""
+  yarn-cache:
+    description: Restore and save the Yarn cache for ui/yarn.lock.
+    default: "false"
+  save-nix-store:
+    description: Save the Nix store to the cache. The store is always saved on main.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+      with:
+        nix_conf: |
+          keep-outputs = true
+          max-jobs = auto
+    - name: Read the Go version of the flake
+      id: go
+      shell: bash
+      run: echo "version=$(nix --extra-experimental-features nix-command eval --raw -f dev/nix/conf.nix goVersion)" >> "$GITHUB_OUTPUT"
+    - name: Map the user name runner to the current user
+      # cache-nix-action runs `chown runner:runner`, and the CNCF runners use the user ubuntu.
+      shell: bash
+      run: |
+        getent group runner >/dev/null || sudo groupadd --non-unique --gid "$(id -g)" runner
+        id runner >/dev/null 2>&1 || sudo useradd --non-unique --uid "$(id -u)" --gid "$(id -g)" --no-create-home runner
+    - name: Restore and save the Nix store
+      uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+      with:
+        # The flake reads only the go directive of go.mod.
+        primary-key: nix-${{ runner.os }}-${{ runner.arch }}-go${{ steps.go.outputs.version }}-${{ hashFiles('dev/nix/flake.nix', 'dev/nix/flake.lock', 'dev/nix/conf.nix') }}
+        restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+        save: ${{ inputs.save-nix-store == 'true' || github.ref == 'refs/heads/main' }}
+        gc-max-store-size-linux: 5G
+    - name: Own the restored Nix store
+      # The cache keeps the uid of the runner that saved it, and CNCF and GitHub-hosted runners use different uids.
+      shell: bash
+      run: sudo chown -R "$(id -u):$(id -g)" /nix
+    - name: Load the dev/nix ci shell
+      uses: nicknovitski/nix-develop@9be7cfb4b10451d3390a75dc18ad0465bed4932a # v1.2.1
+      with:
+        # The profile is a GC root: without it, the cache step's GC deletes the shell before it saves the store.
+        arguments: ./dev/nix#ci --profile /tmp/nix-ci-profile
+    - name: Reset the variables of the Nix build environment
+      # nix develop exports a TMPDIR whose Unix socket paths pass the 108-byte limit, and a SOURCE_DATE_EPOCH of 1980 that buildx gives to BuildKit.
+      shell: bash
+      run: |
+        printf 'TMPDIR=/tmp\nTMP=/tmp\nTEMP=/tmp\nTEMPDIR=/tmp\n' >> "$GITHUB_ENV"
+        echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+    - name: Enable flakes for later Nix commands
+      # nix build in later steps reported nix-command as disabled, so pass the setting in the environment too.
+      shell: bash
+      run: echo 'NIX_CONFIG=extra-experimental-features = nix-command flakes' >> "$GITHUB_ENV"
+    - name: Restore and save the Go caches
+      if: inputs.go-cache != ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: go-${{ runner.os }}-${{ runner.arch }}-go${{ steps.go.outputs.version }}-${{ inputs.go-cache }}-${{ hashFiles('go.sum') }}
+        restore-keys: go-${{ runner.os }}-${{ runner.arch }}-go${{ steps.go.outputs.version }}-${{ inputs.go-cache }}-
+    - name: Restore and save the Yarn cache
+      if: inputs.yarn-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/yarn
+        key: yarn-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/yarn.lock') }}
+        restore-keys: yarn-${{ runner.os }}-${{ runner.arch }}-
