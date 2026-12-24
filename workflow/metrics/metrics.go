@@ -61,6 +61,7 @@ func New(ctx context.Context, serviceName, prometheusName string, config *teleme
 		addWorkflowTemplateCounter,
 		addWorkflowTemplateHistogram,
 		addOperationDurationHistogram,
+		addRetryStrategyTerminationsCounter,
 		addCompletionRequeueHistograms,
 		addErrorCounter,
 		addLogCounter,
