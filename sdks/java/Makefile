@@ -15,12 +15,16 @@ WD                    := $(shell echo "`pwd`/client")
 
 DOCKER = docker run --rm --user $(shell id -u):$(shell id -g) -v $(WD):/wd --workdir /wd
 # The Maven Central plugin needs Maven 3.9.2 or later.
+ifeq ($(USE_NIX), true)
+MVN = mvn -f $(WD) -s $(WD)/settings.xml
+else
 # Secrets are passed by name (-e NAME) so their values stay out of the command line; MAVEN_GPG_KEY is multi-line.
 MVN = $(DOCKER) -v $(HOME)/.m2:/tmp/.m2 \
 	-e JAVA_SDK_MAVEN_PASSWORD \
 	-e CENTRAL_TOKEN_USERNAME -e CENTRAL_TOKEN_PASSWORD \
 	-e MAVEN_GPG_KEY -e MAVEN_GPG_PASSPHRASE \
 	maven:3-eclipse-temurin-11 mvn -Duser.home=/tmp -s settings.xml
+endif
 CHOWN = chown -R $(shell id -u):$(shell id -g)
 
 # GitHub Packages first, so a Maven Central failure doesn't block the existing release path.
