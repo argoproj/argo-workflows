@@ -894,8 +894,8 @@ schema = 3
     hash = 'sha256-uYXpFkXMT4AXWJShrCRnu51vhGQAuAU3LFQhhGVJ+74='
 
   [mod.'github.com/prometheus/common']
-    version = 'v0.74.0'
-    hash = 'sha256-E8O4VKQMzEcDWF/qqlmHwA62Df2jKIlSnEq9AnQO2DE='
+    version = 'v0.75.0'
+    hash = 'sha256-5SYplkAnPnPvEGoPE+FqFLGyOfcNxQjJoqMHnvuF/Fo='
 
   [mod.'github.com/prometheus/otlptranslator']
     version = 'v1.0.0'
