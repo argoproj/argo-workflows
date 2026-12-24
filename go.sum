@@ -559,8 +559,8 @@ github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
 github.com/mxk/go-flowrate v0.0.0-20140419014527-cca7078d478f h1:y5//uYreIhSUg3J1GEMiLbxo1LJaP8RfCpH6pymGZus=
 github.com/mxk/go-flowrate v0.0.0-20140419014527-cca7078d478f/go.mod h1:ZdcZmHo+o7JKHSa8/e818NopupXU1YMK5fe1lsApnBw=
-github.com/nao1215/markdown v1.3.1 h1:dkBSwuh28EbO4xLWbeV4i2iWrfgxKU3rTRu/B4p/x9Q=
-github.com/nao1215/markdown v1.3.1/go.mod h1:poNXkXY9Y0Ih7U9BBVzhW7oAXk0e+6CVA3qTV+JsBgI=
+github.com/nao1215/markdown v1.3.2 h1:jC4jT4PT3MG8Rdl2A+NS1ovLJqDcu9uqIo/XvHlnA+0=
+github.com/nao1215/markdown v1.3.2/go.mod h1:poNXkXY9Y0Ih7U9BBVzhW7oAXk0e+6CVA3qTV+JsBgI=
 github.com/ncruces/go-strftime v1.0.0 h1:HMFp8mLCTPp341M/ZnA4qaf7ZlsbTc+miZjCLOFAw7w=
 github.com/ncruces/go-strftime v1.0.0/go.mod h1:Fwc5htZGVVkseilnfgOVb9mKy6w1naJmn9CehxcKcls=
 github.com/niemeyer/pretty v0.0.0-20200227124842-a10e7caefd8e/go.mod h1:zD1mROLANZcx1PVRCS0qkT7pwLkGfwJo4zjcN/Tysno=
