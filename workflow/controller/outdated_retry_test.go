@@ -20,6 +20,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/scheme"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/telemetry"
+	"github.com/argoproj/argo-workflows/v4/workflow/controller/indexes"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
@@ -41,6 +42,8 @@ func newOutdatedRetryController(t *testing.T, floor *time.Duration) (*WorkflowCo
 	t.Helper()
 	controller, exporter := newCompletionDelayController(t, outdatedRetryRoutineDelay, floor)
 	controller.wfInformer = cache.NewSharedIndexInformer(&cache.ListWatch{}, &unstructured.Unstructured{}, 0, cache.Indexers{})
+	controller.wfActionInformer = cache.NewSharedIndexInformer(&cache.ListWatch{}, &wfv1.WorkflowAction{}, 0,
+		cache.Indexers{indexes.WorkflowActionIndex: indexes.WorkflowActionIndexFunc})
 	recordOutdatedRetryWrite(controller)
 	require.NoError(t, controller.wfInformer.GetIndexer().Add(outdatedRetryWorkflow(outdatedRetryBehind)))
 	return controller, exporter

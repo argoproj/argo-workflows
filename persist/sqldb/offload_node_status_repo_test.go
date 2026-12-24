@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/upper/db/v4"
+
 	testcontainers "github.com/testcontainers/testcontainers-go"
 	testpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -327,4 +329,25 @@ func TestSaveDuplicateZeroRowsReturnsError(t *testing.T) {
 	// Verify the record is indeed gone.
 	_, err = repo.Get(ctx, uid, version)
 	require.Error(t, err)
+}
+
+func TestGetInNamespace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test requires Linux containers")
+	}
+	ctx := logging.TestContext(t.Context())
+	repo := setupOffloadNodeStatusRepo(t)
+	nodes := wfv1.Nodes{"my-node": wfv1.NodeStatus{ID: "my-node"}}
+	version, err := repo.Save(ctx, "my-uid", "my-ns", nodes)
+	require.NoError(t, err)
+
+	got, err := repo.GetInNamespace(ctx, "my-uid", "my-ns", version)
+	require.NoError(t, err)
+	assert.Equal(t, nodes, got)
+	got, err = repo.Get(ctx, "my-uid", version)
+	require.NoError(t, err)
+	assert.Equal(t, nodes, got)
+
+	_, err = repo.GetInNamespace(ctx, "my-uid", "another-ns", version)
+	require.ErrorIs(t, err, db.ErrNoMoreRows)
 }

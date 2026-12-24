@@ -1,6 +1,8 @@
 package pod
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -16,7 +18,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 
 	"github.com/argoproj/argo-workflows/v4/config"
@@ -40,18 +44,18 @@ func TestPodCleanupQueueNormalEvents(t *testing.T) {
 			c.queuePodForCleanup(ctx, "ns", "completed", labelPodCompleted)
 		}
 		c.queuePodForCleanup(ctx, "ns", "running", terminateContainers)
-		c.queuePodForCleanupAfter(ctx, "ns", "zero", deletePod, 0)
-		c.queuePodForCleanupAfter(ctx, "ns", "expired", deletePod, -time.Second)
+		c.queuePodForCleanupByUIDAfter(ctx, "ns", "zero", deletePodByUID, "uid", 0)
+		c.queuePodForCleanupByUIDAfter(ctx, "ns", "expired", deletePodByUID, "uid", -time.Second)
 		c.queuePodForCleanupByUID(ctx, "ns", "replacement", "pod-uid")
-		c.queuePodForCleanupAfter(ctx, "ns", "delayed", deletePod, time.Minute)
+		c.queuePodForCleanupByUIDAfter(ctx, "ns", "delayed", deletePodByUID, "uid", time.Minute)
 		synctest.Wait()
 		assert.True(t, bucket.AllowN(time.Now(), burst), "normal events must leave all retry tokens available")
 
 		ready := []string{
 			"ns/completed/labelPodCompleted",
 			"ns/running/terminateContainers",
-			"ns/zero/deletePod",
-			"ns/expired/deletePod",
+			"ns/zero/deletePodByUID/uid",
+			"ns/expired/deletePodByUID/uid",
 			"ns/replacement/deletePodByUID/pod-uid",
 		}
 		require.Equal(t, len(ready), queue.Len())
@@ -71,7 +75,7 @@ func TestPodCleanupQueueNormalEvents(t *testing.T) {
 		require.Equal(t, 1, queue.Len())
 		key, _ := queue.Get()
 		_, cleanupKey, _ := strings.Cut(key, ":")
-		assert.Equal(t, "ns/delayed/deletePod", cleanupKey)
+		assert.Equal(t, "ns/delayed/deletePodByUID/uid", cleanupKey)
 		queue.Done(key)
 	})
 }
@@ -265,9 +269,9 @@ func TestPodCleanupQueueSupersedesDelay(t *testing.T) {
 			attempts++
 			return true, nil, nil
 		})
-		c.queuePodForCleanupAfter(ctx, "ns", "pod", deletePod, time.Second)
+		c.queuePodForCleanupByUIDAfter(ctx, "ns", "pod", deletePodByUID, "uid", time.Second)
 		synctest.Wait()
-		c.queuePodForCleanup(ctx, "ns", "pod", deletePod)
+		c.queuePodForCleanupByUID(ctx, "ns", "pod", "uid")
 		require.True(t, c.processNextPodCleanupItem(ctx))
 		require.Equal(t, 1, attempts)
 
@@ -388,4 +392,93 @@ func TestPodCleanupPatch(t *testing.T) {
 	patch, err = c.getPodCleanupPatch(pod, false)
 	require.NoError(t, err)
 	assert.Nil(t, patch)
+}
+
+// Pod names are deterministic, so `argo retry` soon after `argo stop` gives a new pod the name of one
+// whose SIGKILL is still to come.
+func TestKillContainersSparesReplacement(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	execs := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/exec") {
+			execs++
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	podWithUID := func(uid types.UID) *apiv1.Pod {
+		return &apiv1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "step", UID: uid},
+			Spec:       apiv1.PodSpec{TerminationGracePeriodSeconds: new(int64(0)), Containers: []apiv1.Container{{Name: "main"}}},
+			Status: apiv1.PodStatus{Phase: apiv1.PodRunning, ContainerStatuses: []apiv1.ContainerStatus{{
+				Name: "main", State: apiv1.ContainerState{Running: &apiv1.ContainerStateRunning{}},
+			}}},
+		}
+	}
+	for name, tt := range map[string]struct {
+		uid  types.UID // of the pod that exists when the kill is due
+		want bool
+	}{
+		"SamePod":     {uid: "old", want: true},
+		"Replacement": {uid: "new", want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			informer := cache.NewSharedIndexInformer(&cache.ListWatch{}, &apiv1.Pod{}, 0, cache.Indexers{})
+			queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+			defer queue.ShutDown()
+			c := &Controller{workqueue: queue, log: logging.RequireLoggerFromContext(ctx), podInformer: informer, restConfig: &rest.Config{Host: server.URL}}
+			old := podWithUID("old")
+			old.Spec.TerminationGracePeriodSeconds = new(int64(1))
+			require.NoError(t, informer.GetStore().Add(old))
+			c.TerminateContainers(ctx, "ns", "step")
+			require.True(t, c.processNextPodCleanupItem(ctx))
+
+			require.NoError(t, informer.GetStore().Update(podWithUID(tt.uid)))
+			execs = 0
+			require.True(t, c.processNextPodCleanupItem(ctx), "the kill, once the grace period is over")
+			assert.Equal(t, tt.want, execs > 0)
+		})
+	}
+}
+
+// Cleaning up after a deleted pod is delayed, and by then a retried step's new pod may have its name.
+func TestDelayedFinalizerRemovalSparesReplacement(t *testing.T) {
+	t.Setenv(common.EnvVarPodStatusCaptureFinalizer, "true")
+	synctest.Test(t, func(t *testing.T) {
+		ctx := logging.TestContext(t.Context())
+		old := &apiv1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "step", UID: "old", Finalizers: []string{common.FinalizerPodStatus}}}
+		old.Status.Conditions = []apiv1.PodCondition{{LastTransitionTime: metav1.Now()}}
+		replacement := old.DeepCopy()
+		replacement.UID = "new"
+		client := fake.NewClientset(replacement)
+		queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+		defer queue.ShutDown()
+		informer := newInformer(client, new(""), new("ns"))
+		require.NoError(t, informer.GetStore().Add(replacement))
+		c := &Controller{config: &config.Config{}, kubeclientset: client, podInformer: informer, workqueue: queue, log: logging.RequireLoggerFromContext(ctx)}
+
+		c.commonPodEvent(ctx, old, true)
+		time.Sleep(3 * time.Minute)
+		synctest.Wait()
+		require.Equal(t, 1, queue.Len())
+		require.True(t, c.processNextPodCleanupItem(ctx))
+
+		live, err := client.CoreV1().Pods("ns").Get(ctx, "step", metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, []string{common.FinalizerPodStatus}, live.Finalizers)
+	})
+}
+
+func TestTerminatePendingPodByUID(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	informer := cache.NewSharedIndexInformer(&cache.ListWatch{}, &apiv1.Pod{}, 0, cache.Indexers{})
+	require.NoError(t, informer.GetStore().Add(&apiv1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "step", UID: "uid"}, Status: apiv1.PodStatus{Phase: apiv1.PodPending}}))
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+	defer queue.ShutDown()
+	c := &Controller{workqueue: queue, log: logging.RequireLoggerFromContext(ctx), podInformer: informer}
+
+	c.TerminateContainers(ctx, "ns", "step")
+	require.True(t, c.processNextPodCleanupItem(ctx))
+
+	assert.True(t, c.TestingCleanupQueued("ns/step/deletePodByUID/uid"))
 }

@@ -228,6 +228,8 @@ func (*ResourceTemplate) ProtoMessage() {}
 
 func (*ResumeAction) ProtoMessage() {}
 
+func (*RetryAction) ProtoMessage() {}
+
 func (*RetryAffinity) ProtoMessage() {}
 
 func (*RetryNodeAntiAffinity) ProtoMessage() {}
