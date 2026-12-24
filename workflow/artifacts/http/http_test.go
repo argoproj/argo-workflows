@@ -428,3 +428,46 @@ func TestSaveRetry(t *testing.T) {
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 }
+
+// TestErrorsRedactSignedURLs checks that no operation's error has the query of a
+// pre-signed URL, which grants access to the object.
+func TestErrorsRedactSignedURLs(t *testing.T) {
+	t.Setenv("EXECUTOR_RETRY_BACKOFF_STEPS", "1")
+	ctx := logging.TestContext(t.Context())
+	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			w.Header().Set("Location", "https://s3.example.com/b/%zz?X-Amz-Signature=secret")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer svr.Close()
+	driver := &ArtifactDriver{Client: &http.Client{}}
+	file := filepath.Join(t.TempDir(), "out")
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
+
+	for _, tt := range []struct{ name, url, want string }{
+		{"error response", svr.URL + "/b/k?X-Amz-Expires=60&X-Amz-Signature=secret", svr.URL + "/b/k?REDACTED failed"},
+		{"no response", "http://127.0.0.1:1/b/k?X-Goog-Signature=secret", "http://127.0.0.1:1/b/k?REDACTED"},
+		{"unparsable URL", "https://example.com/b/%zz?sv=1&sig=secret", "https://example.com/b/%zz?REDACTED"},
+		{"unparsable redirect", svr.URL + "/redirect", "https://s3.example.com/b/%zz?REDACTED"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for kind, loc := range map[string]wfv1.ArtifactLocation{
+				"http":        {HTTP: &wfv1.HTTPArtifact{URL: tt.url}},
+				"artifactory": {Artifactory: &wfv1.ArtifactoryArtifact{URL: tt.url}},
+			} {
+				art := &wfv1.Artifact{ArtifactLocation: loc}
+				for op, err := range map[string]error{
+					"load":        driver.Load(ctx, art, filepath.Join(t.TempDir(), "in")),
+					"save":        driver.Save(ctx, file, art),
+					"save stream": driver.SaveStream(ctx, strings.NewReader("x"), art),
+				} {
+					require.ErrorContains(t, err, tt.want, "%s %s", kind, op)
+					assert.NotContains(t, err.Error(), "secret", "%s %s", kind, op)
+				}
+			}
+		})
+	}
+}
