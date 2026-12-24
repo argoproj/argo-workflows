@@ -614,50 +614,31 @@ func (s *s3client) getFromEnvS3UploadPartSizeMiB() int64 {
 	return partSizeMiB
 }
 
-// Return the part size in bytes. It is strictly negative when:
-// configuredPartSizeMiB is negative
-// or configuredPartSizeMiB < 5MiB or > 5GiB (must be inside Minio part size range)
-// or configuredPartSizeMiB < file size
-// Otherwise the configured part size in bytes (not in MiB) is returned
+// Return the part size in bytes, or a value <= 0 when the configured part size
+// cannot be used for the file and the default part size should be used instead.
 func (s *s3client) getCheckedPartSize(path string, configuredPartSizeMiB int64) (int64, error) {
 	if configuredPartSizeMiB <= 0 {
 		return -1, nil
 	}
-	// Checking if part size is inside Minio valid range (see https://github.com/minio/minio-go/blob/v7.0.98/constants.go#L20)
-	const partSizeMiBMin = 5
-	const partSizeMiBMax = 5 * 1024
-	if configuredPartSizeMiB < partSizeMiBMin {
-		logging.RequireLoggerFromContext(s.ctx).WithFields(logging.Fields{"configuredPartSizeMiB": configuredPartSizeMiB, "partSizeMiBMin": partSizeMiBMin}).Warn(s.ctx, "Ignoring configured part size from env var because this must be true: configuredPartSizeMiB >= partSizeMiBMin.")
-		return -2, nil
-	}
-	if configuredPartSizeMiB > partSizeMiBMax {
-		logging.RequireLoggerFromContext(s.ctx).WithFields(logging.Fields{"configuredPartSizeMiB": configuredPartSizeMiB, "partSizeMiBMax": partSizeMiBMax}).Warn(s.ctx, "Ignoring configured part size from env var because this must be true: configuredPartSizeMiB <= partSizeMiBMax.")
-		return -3, nil
-	}
-
-	// Checking if the file is smaller than the part size.
-	fileReader, err := os.Open(path)
+	fileStat, err := os.Stat(path)
 	if err != nil {
 		return -4, err
 	}
-	defer fileReader.Close()
-
-	// Save the file stat.
-	fileStat, err := fileReader.Stat()
-	if err != nil {
-		return -5, err
-	}
-
-	configuredPartSizeBytes := configuredPartSizeMiB * 1024 * 1024
-
-	// Save the file size.
 	fileSize := fileStat.Size()
-	if fileSize < configuredPartSizeBytes {
-		// Part size is bigger than file so ignoring it.
-		logging.RequireLoggerFromContext(s.ctx).WithFields(logging.Fields{"fileSize": fileSize, "configuredPartSizeBytes": configuredPartSizeBytes}).Warn(s.ctx, "Ignoring configured part size from env var because this must be true: configuredPartSizeBytes <= fileSize.")
-		return -6, nil
+	configuredPartSizeBytes := configuredPartSizeMiB * 1024 * 1024
+	_, partSize, _, partSizeErr := minio.OptimalPartInfo(fileSize, uint64(configuredPartSizeBytes))
+	if partSizeErr == nil {
+		return partSize, nil
 	}
-	return configuredPartSizeBytes, nil
+	logging.RequireLoggerFromContext(s.ctx).WithFields(logging.Fields{
+		"configuredPartSizeMiB": configuredPartSizeMiB,
+		"fileSize":              fileSize,
+	}).WithError(partSizeErr).Warn(s.ctx, "Ignoring configured part size from env var because it cannot be used to upload this file.")
+	_, defaultPartSize, _, defaultPartErr := minio.OptimalPartInfo(fileSize, 0)
+	if defaultPartErr == nil {
+		return defaultPartSize, nil
+	}
+	return -1, nil
 }
 
 // PutFile puts a single file to a bucket at the specified key
