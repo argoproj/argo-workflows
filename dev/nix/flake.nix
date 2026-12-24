@@ -37,13 +37,13 @@
             # renovate: datasource=go depName=sigs.k8s.io/controller-tools
             controllerTools = "0.23.0";
             # renovate: datasource=go depName=k8s.io/code-generator
-            codeGenerator = "0.37.2";
+            codeGenerator = "0.38.0";
             # renovate: datasource=go depName=google.golang.org/protobuf
             protocGenGo = "1.36.12";
             # renovate: datasource=go depName=google.golang.org/grpc/cmd/protoc-gen-go-grpc
             protocGenGoGrpc = "1.6.2";
             # renovate: datasource=go depName=github.com/grpc-ecosystem/grpc-gateway/v2
-            grpcGateway = "2.34.0";
+            grpcGateway = "2.35.0";
             kubeOpenapi = "0.0.0-20260821135717-be32def86098";
             goSwagger = "0.33.1";
             goimports = "0.35.0";

@@ -26,6 +26,10 @@ func (n *explosiveOffloadNodeStatusRepo) Get(context.Context, string, string) (w
 	return nil, ErrOffloadNotSupported
 }
 
+func (n *explosiveOffloadNodeStatusRepo) GetInNamespace(context.Context, string, string, string) (wfv1.Nodes, error) {
+	return nil, ErrOffloadNotSupported
+}
+
 func (n *explosiveOffloadNodeStatusRepo) List(context.Context, string) (map[UUIDVersion]wfv1.Nodes, error) {
 	return nil, ErrOffloadNotSupported
 }

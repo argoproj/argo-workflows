@@ -87,7 +87,7 @@ func newTestController(t *testing.T, wf *unstructured.Unstructured, pods ...*api
 
 func assertRecheckScheduled(t *testing.T, c *Controller, before time.Time) {
 	t.Helper()
-	req := c.cleanupRequests["test/my-pod/recheckHeldPod"]
+	req := c.cleanupRequests["test/my-pod/recheckHeldPod/pod-uid"]
 	require.NotNil(t, req)
 	assert.False(t, req.readyAt.Before(before.Add(time.Minute)))
 	assert.False(t, req.readyAt.After(time.Now().Add(time.Minute)))
@@ -166,7 +166,7 @@ func TestCommonPodEventDeletingPod(t *testing.T) {
 			if tt.want == recheckHeldPod {
 				assertRecheckScheduled(t, c, before)
 			} else {
-				assert.True(t, c.TestingCleanupQueued("test/my-pod/removeFinalizer"))
+				assert.True(t, c.TestingCleanupQueued("test/my-pod/removeFinalizer/pod-uid"))
 				assert.Equal(t, 1, c.workqueue.Len())
 			}
 		})
@@ -204,7 +204,7 @@ func TestRecheckHeldPod(t *testing.T) {
 			if tt.startedAgo != 0 {
 				c.startedAt = time.Now().Add(-tt.startedAgo)
 			}
-			c.addPodCleanup("test/my-pod/recheckHeldPod", 0)
+			c.addPodCleanup("test/my-pod/recheckHeldPod/pod-uid", 0)
 			before := time.Now()
 			require.True(t, c.processNextPodCleanupItem(ctx))
 			pod, err := c.kubeclientset.CoreV1().Pods("test").Get(ctx, "my-pod", metav1.GetOptions{})
@@ -258,6 +258,11 @@ func TestRecheckHeldPodStopsWhenNoLongerHeld(t *testing.T) {
 		pod  *apiv1.Pod
 	}{
 		{name: "pod gone"},
+		{name: "replacement pod also being deleted", pod: func() *apiv1.Pod {
+			pod := deletingPod(apiv1.PodRunning, time.Now().Add(-3*time.Minute))
+			pod.UID = "new-uid"
+			return pod
+		}()},
 		{name: "pod not being deleted", pod: func() *apiv1.Pod {
 			pod := deletingPod(apiv1.PodSucceeded, time.Now())
 			pod.DeletionTimestamp = nil
@@ -276,7 +281,7 @@ func TestRecheckHeldPodStopsWhenNoLongerHeld(t *testing.T) {
 				pods = append(pods, tt.pod)
 			}
 			c := newTestController(t, testWorkflow(nil), pods...)
-			c.addPodCleanup("test/my-pod/recheckHeldPod", 0)
+			c.addPodCleanup("test/my-pod/recheckHeldPod/pod-uid", 0)
 			require.True(t, c.processNextPodCleanupItem(logging.TestContext(t.Context())))
 			assert.Empty(t, c.cleanupRequests, "not rechecked again")
 			for _, action := range c.kubeclientset.(*fake.Clientset).Actions() {

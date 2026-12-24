@@ -67,6 +67,29 @@ func (_m *OffloadNodeStatusRepo) Get(ctx context.Context, uid string, version st
 	return r0, r1
 }
 
+// GetInNamespace provides a mock function with given fields: uid, namespace, version
+func (_m *OffloadNodeStatusRepo) GetInNamespace(ctx context.Context, uid string, namespace string, version string) (v1alpha1.Nodes, error) {
+	ret := _m.Called(uid, namespace, version)
+
+	var r0 v1alpha1.Nodes
+	if rf, ok := ret.Get(0).(func(string, string, string) v1alpha1.Nodes); ok {
+		r0 = rf(uid, namespace, version)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(v1alpha1.Nodes)
+		}
+	}
+
+	var r1 error
+	if rf, ok := ret.Get(1).(func(string, string, string) error); ok {
+		r1 = rf(uid, namespace, version)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // IsEnabled provides a mock function with given fields:
 func (_m *OffloadNodeStatusRepo) IsEnabled() bool {
 	ret := _m.Called()

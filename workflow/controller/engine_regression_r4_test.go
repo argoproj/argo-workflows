@@ -5123,7 +5123,7 @@ spec:
 	cancel, controller := newController(ctx, wf)
 	t.Cleanup(cancel)
 	woc := r4Operate(t, ctx, controller, wf)
-	r4SetPodsPhase(t, ctx, woc, apiv1.PodUnknown, r4PodForNode("r4-c72.A"))
+	r4SetPodsPhase(t, ctx, woc, apiv1.PodUnknown, r4PodForNode("r4-c72.A")) //nolint:staticcheck // kubelets no longer set Unknown, but the controller must still handle it
 	r4SetPodsPhase(t, ctx, woc, apiv1.PodFailed, r4PodForNode("r4-c72.C"))
 	for range 4 {
 		woc = r4Operate(t, ctx, controller, woc.wf)
@@ -6202,7 +6202,7 @@ func TestRegressionR4_C35_RetryAfterRejectedSuspendStep(t *testing.T) {
 		woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
 	}
 	dumpNodes(t, "suspended", woc.wf)
-	// Emulate util.updateSuspendedNode for `argo stop --node-field-selector`.
+	// Emulate util.ApplySuspendedNodeSetOperation for `argo stop --node-field-selector`.
 	found := false
 	for id, n := range woc.wf.Status.Nodes {
 		if n.IsActiveSuspendNode() && n.DisplayName == "approve" {

@@ -105,6 +105,7 @@ var containerFields = fieldTable{
 	"TerminationMessagePolicy": hashed,
 	"ImagePullPolicy":          hashed,
 	"SecurityContext":          hashed,
+	"HostCgroupNamespace":      hashed,
 	"Stdin":                    hashed,
 	"StdinOnce":                hashed,
 	"TTY":                      hashed,

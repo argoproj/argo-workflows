@@ -275,7 +275,7 @@ func (c *Controller) commonPodEvent(ctx context.Context, pod *apiv1.Pod, deletin
 				// no kubelet finished it 2m after its deletionTimestamp (e.g. force deleted on an unreachable
 				// node), or if the workflow has not taken its result after heldPodTimeout.
 				c.log.WithFields(logging.Fields{"namespace": pod.Namespace, "podName": pod.Name}).Info(ctx, "Leaving finalizer for the workflow to remove")
-				c.queuePodForCleanupAfter(ctx, pod.Namespace, pod.Name, recheckHeldPod, c.recheckPeriod)
+				c.queuePodForCleanupByUIDAfter(ctx, pod.Namespace, pod.Name, recheckHeldPod, string(pod.UID), c.recheckPeriod)
 				return
 			}
 			c.log.WithFields(logging.Fields{"pod.Finalizers": pod.Finalizers}).Info(ctx, "Removing finalizers during a delete")
@@ -307,14 +307,10 @@ func (c *Controller) commonPodEvent(ctx context.Context, pod *apiv1.Pod, deletin
 			delay = time.Until(lastTransition.Add(delayDuration))
 		}
 		c.log.WithFields(logging.Fields{"action": action, "namespace": pod.Namespace, "podName": pod.Name, "podGC": podGC, "delay": delay}).Info(ctx, "queuing pod delay")
-		switch {
-		case action == deletePod:
-			c.queuePodForCleanupByUIDAfter(ctx, pod.Namespace, pod.Name, string(pod.UID), delay)
-		case delay > 0:
-			c.queuePodForCleanupAfter(ctx, pod.Namespace, pod.Name, action, delay)
-		default:
-			c.queuePodForCleanup(ctx, pod.Namespace, pod.Name, action)
+		if action == deletePod {
+			action = deletePodByUID
 		}
+		c.queuePodForCleanupByUIDAfter(ctx, pod.Namespace, pod.Name, action, string(pod.UID), delay)
 	}
 }
 

@@ -132,11 +132,6 @@ func succeedPod(pod *apiv1.Pod) {
 	pod.Status.Conditions = []apiv1.PodCondition{{Type: apiv1.PodReady, LastTransitionTime: metav1.NewTime(time.Now().Add(-10 * time.Minute))}}
 }
 
-func workflowUpdates(controller *WorkflowController) int {
-	actions := controller.wfclientset.(*fakewfclientset.Clientset).Actions()
-	return len(slices.DeleteFunc(actions, func(action k8stesting.Action) bool { return action.GetVerb() != "update" }))
-}
-
 func cleanupKey(pod *apiv1.Pod, action string) string {
 	return "test/" + pod.Name + "/" + action
 }
@@ -146,7 +141,7 @@ func cleanupKey(pod *apiv1.Pod, action string) string {
 func assertHeld(ctx context.Context, t *testing.T, controller *WorkflowController, pod *apiv1.Pod) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		return controller.PodController.TestingCleanupQueued(cleanupKey(pod, "recheckHeldPod"))
+		return controller.PodController.TestingCleanupQueued(cleanupKey(pod, "recheckHeldPod/"+string(pod.UID)))
 	}, 5*time.Second, time.Millisecond, "%s is not held for its workflow", pod.Name)
 	require.True(t, controller.PodController.TestingProcessNextItem(ctx))
 	current, err := controller.kubeclientset.CoreV1().Pods("test").Get(ctx, pod.Name, metav1.GetOptions{})
@@ -231,6 +226,7 @@ func TestStatusFinalizerKeptForUnpersistedNode(t *testing.T) {
 
 			reconcile(ctx, t, controller2) // creates node b again, which adopts pod b
 			assert.False(t, controller2.PodController.TestingCleanupQueued(cleanupKey(podB, "removeFinalizer")))
+			assert.False(t, controller2.PodController.TestingCleanupQueued(cleanupKey(podB, "removeFinalizer/"+string(podB.UID))))
 			wf = reconcile(ctx, t, controller2)
 			assert.Equal(t, wfv1.NodeSucceeded, wf.Status.Nodes.FindByName("my-wf[1].b").Phase)
 			assertReleasedBy(ctx, t, controller2, podB, "labelPodCompleted")
@@ -295,7 +291,7 @@ func TestStatusFinalizerReleasedForForceDeletedPod(t *testing.T) {
 	podA.Status.Phase = apiv1.PodRunning
 	podA.DeletionTimestamp = new(metav1.NewTime(time.Now().Add(-3 * time.Minute)))
 	updatePod(ctx, t, controller, podA)
-	assertReleasedBy(ctx, t, controller, podA, "recheckHeldPod")
+	assertReleasedBy(ctx, t, controller, podA, "recheckHeldPod/"+string(podA.UID))
 }
 
 // The node of a running pod was lost: PodGC marked the pod Failed and deleted it 3m ago, with its containers still
@@ -326,7 +322,7 @@ func TestStatusFinalizerReleasedForLostNode(t *testing.T) {
 	updatePod(ctx, t, controller, podA)
 	node := reconcile(ctx, t, controller).Status.Nodes.FindByName("my-wf[0].a")
 	require.False(t, node.Fulfilled(), "node a is %s, task result synced: %v", node.Phase, *node.TaskResultSynced)
-	assertReleasedBy(ctx, t, controller, podA, "recheckHeldPod")
+	assertReleasedBy(ctx, t, controller, podA, "recheckHeldPod/"+string(podA.UID))
 }
 
 // failedPodRestart reset node a to Pending to re-create its failed pod and queued that pod's deletion, which the
@@ -361,7 +357,7 @@ func TestStatusFinalizerNotHeldForPendingPod(t *testing.T) {
 	podA.Status.Conditions = []apiv1.PodCondition{{Type: apiv1.PodScheduled, Status: apiv1.ConditionFalse, Reason: "Unschedulable", LastTransitionTime: metav1.NewTime(time.Now().Add(-10 * time.Minute))}}
 	podA.DeletionTimestamp = new(metav1.Now())
 	updatePod(ctx, t, controller, podA)
-	assertReleasedBy(ctx, t, controller, podA, "removeFinalizer")
+	assertReleasedBy(ctx, t, controller, podA, "removeFinalizer/"+string(podA.UID))
 
 	// the API server removes the unscheduled pod once its finalizers are gone
 	require.NoError(t, controller.kubeclientset.CoreV1().Pods("test").Delete(ctx, podA.Name, metav1.DeleteOptions{}))
