@@ -1,6 +1,6 @@
 import {Select} from 'argo-ui/src/components/select/select';
 import {History} from 'history';
-import React, {useContext, useEffect, useMemo, useState} from 'react';
+import React, {useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 
 import {uiUrl} from '../../shared/base';
 import {ArtifactsInput, ArtifactUploadResponse} from '../../shared/components/artifacts-input';
@@ -44,13 +44,34 @@ export function SubmitWorkflowPanel(props: Props) {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [uploadedArtifacts, setUploadedArtifacts] = useState<Record<string, ArtifactUploadResponse>>({});
     const [uploadingArtifacts, setUploadingArtifacts] = useState<Set<string>>(new Set());
+    const [artifactsNamespace, setArtifactsNamespace] = useState(props.namespace);
+    const [artifactsDiscarded, setArtifactsDiscarded] = useState(false);
+
+    if (artifactsNamespace !== props.namespace) {
+        setArtifactsNamespace(props.namespace);
+        if (Object.keys(uploadedArtifacts).length > 0 || uploadingArtifacts.size > 0) {
+            setUploadedArtifacts({});
+            setUploadingArtifacts(new Set());
+            setArtifactsDiscarded(true);
+        }
+    }
 
     const handleArtifactUploadStart = (artifactName: string) => {
         setUploadingArtifacts(prev => new Set(prev).add(artifactName));
     };
 
-    const handleArtifactUpload = (artifactName: string, response: ArtifactUploadResponse) => {
+    const currentNamespace = useRef(props.namespace);
+    useLayoutEffect(() => {
+        currentNamespace.current = props.namespace;
+    }, [props.namespace]);
+
+    const handleArtifactUpload = (artifactName: string, uploadNamespace: string, response: ArtifactUploadResponse) => {
+        // A load can land after the namespace changed and before the unmount abort ran.
+        if (uploadNamespace !== currentNamespace.current) {
+            return;
+        }
         setUploadedArtifacts(prev => ({...prev, [artifactName]: response}));
+        setArtifactsDiscarded(false);
         setUploadingArtifacts(prev => {
             const next = new Set(prev);
             next.delete(artifactName);
@@ -58,7 +79,11 @@ export function SubmitWorkflowPanel(props: Props) {
         });
     };
 
-    const handleArtifactUploadError = (artifactName: string, err: Error) => {
+    const handleArtifactUploadError = (artifactName: string, uploadNamespace: string, err: Error) => {
+        // A failure can land after the namespace changed and before the unmount abort ran.
+        if (uploadNamespace !== currentNamespace.current) {
+            return;
+        }
         setError(err);
         // Clear the upload-in-progress marker on failure too, otherwise the Submit
         // button stays disabled ("Uploading...") until the page is reloaded.
@@ -154,19 +179,26 @@ export function SubmitWorkflowPanel(props: Props) {
                         <></>
                     )}
                 </div>
-                {props.workflowArtifacts && props.workflowArtifacts.length > 0 && (
+                {props.namespace && props.workflowArtifacts && props.workflowArtifacts.length > 0 && (
                     <div key='artifacts' style={{marginBottom: 25}}>
                         <label>Input Artifacts</label>
+                        {artifactsDiscarded && (
+                            <div>
+                                <i className='fa fa-exclamation-triangle' style={{color: '#f4c030'}} /> <small>Namespace changed. Upload the input artifacts again.</small>
+                            </div>
+                        )}
                         {props.workflowArtifacts.map(artifact => (
                             <div key={artifact.name} style={{marginTop: 10}}>
                                 <label style={{fontWeight: 'normal', fontSize: '0.9em'}}>{artifact.name}</label>
                                 <ArtifactsInput
+                                    key={props.namespace}
                                     namespace={props.namespace}
                                     workflowTemplateName={props.name}
                                     artifactName={artifact.name}
+                                    clusterScope={props.kind === 'ClusterWorkflowTemplate'}
                                     onUploadStart={() => handleArtifactUploadStart(artifact.name)}
-                                    onUploadComplete={response => handleArtifactUpload(artifact.name, response)}
-                                    onError={err => handleArtifactUploadError(artifact.name, err)}
+                                    onUploadComplete={response => handleArtifactUpload(artifact.name, props.namespace, response)}
+                                    onError={err => handleArtifactUploadError(artifact.name, props.namespace, err)}
                                 />
                                 {uploadedArtifacts[artifact.name] && <small style={{color: 'green'}}>✓ Uploaded: {uploadedArtifacts[artifact.name].key}</small>}
                             </div>

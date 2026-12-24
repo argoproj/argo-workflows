@@ -960,32 +960,20 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 			"artifacts":           req.SubmitOptions.Artifacts,
 			"workflowTemplateRef": wf.Spec.WorkflowTemplateRef.Name,
 		}).Debug(ctx, "Processing artifact overrides for workflowTemplateRef")
-		var tmplArtifacts []wfv1.Artifact
-		var artifactRepositoryRef *wfv1.ArtifactRepositoryRef
+		kind := workflow.WorkflowTemplateKind
 		if wf.Spec.WorkflowTemplateRef.ClusterScope {
-			cwftmpl, getErr := wfClient.ArgoprojV1alpha1().ClusterWorkflowTemplates().Get(ctx, wf.Spec.WorkflowTemplateRef.Name, metav1.GetOptions{})
-			if getErr != nil {
-				return nil, sutils.ToStatusError(fmt.Errorf("failed to get ClusterWorkflowTemplate for artifact override: %w", getErr), codes.Internal)
-			}
-			// This Get bypasses the instance-ID-filtered template store, so enforce the
-			// instance-ID boundary here to avoid copying artifact config from a template
-			// managed by a different Argo Server instance.
-			if validateErr := s.instanceIDService.Validate(cwftmpl); validateErr != nil {
-				return nil, sutils.ToStatusError(fmt.Errorf("ClusterWorkflowTemplate %q not found", wf.Spec.WorkflowTemplateRef.Name), codes.NotFound)
-			}
-			tmplArtifacts = cwftmpl.Spec.Arguments.Artifacts
-			artifactRepositoryRef = cwftmpl.Spec.ArtifactRepositoryRef
-		} else {
-			wftmpl, getErr := wfClient.ArgoprojV1alpha1().WorkflowTemplates(req.Namespace).Get(ctx, wf.Spec.WorkflowTemplateRef.Name, metav1.GetOptions{})
-			if getErr != nil {
-				return nil, sutils.ToStatusError(fmt.Errorf("failed to get WorkflowTemplate for artifact override: %w", getErr), codes.Internal)
-			}
-			if validateErr := s.instanceIDService.Validate(wftmpl); validateErr != nil {
-				return nil, sutils.ToStatusError(fmt.Errorf("WorkflowTemplate %q not found", wf.Spec.WorkflowTemplateRef.Name), codes.NotFound)
-			}
-			tmplArtifacts = wftmpl.Spec.Arguments.Artifacts
-			artifactRepositoryRef = wftmpl.Spec.ArtifactRepositoryRef
+			kind = workflow.ClusterWorkflowTemplateKind
 		}
+		// This Get bypasses the instance-ID-filtered template store, so the helper checks the instance ID.
+		tmpl, getErr := sutils.GetWorkflowSpecHolder(ctx, wfClient, s.instanceIDService, wf.Spec.WorkflowTemplateRef.ClusterScope, req.Namespace, wf.Spec.WorkflowTemplateRef.Name)
+		if getErr != nil {
+			if stderrors.Is(getErr, sutils.ErrTemplateNotManaged) {
+				return nil, sutils.ToStatusError(fmt.Errorf("%s %q not found", kind, wf.Spec.WorkflowTemplateRef.Name), codes.NotFound)
+			}
+			return nil, sutils.ToStatusError(fmt.Errorf("failed to get %s for artifact override: %w", kind, getErr), codes.Internal)
+		}
+		tmplArtifacts := tmpl.GetWorkflowSpec().Arguments.Artifacts
+		artifactRepositoryRef := tmpl.GetWorkflowSpec().ArtifactRepositoryRef
 
 		overrides, parseErr := util.ParseArtifactOverrides(req.SubmitOptions.Artifacts)
 		if parseErr != nil {
