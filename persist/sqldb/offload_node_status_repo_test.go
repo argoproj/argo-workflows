@@ -36,7 +36,7 @@ func Test_nodeStatusVersion(t *testing.T) {
 	})
 }
 
-func setupOffloadNodeStatusRepo(t *testing.T) *nodeOffloadRepo {
+func setupPostgresSession(t *testing.T, clusterName, tableName string) *usqldb.SessionProxy {
 	t.Helper()
 
 	ctx := logging.TestContext(t.Context())
@@ -92,13 +92,20 @@ func setupOffloadNodeStatusRepo(t *testing.T) *nodeOffloadRepo {
 		}
 	})
 
+	err = Migrate(ctx, sessionProxy.Session(ctx), clusterName, tableName, sessionProxy.DBType())
+	require.NoError(t, err)
+	return sessionProxy
+}
+
+func setupOffloadNodeStatusRepo(t *testing.T) *nodeOffloadRepo {
+	t.Helper()
+
 	const (
 		clusterName = "test"
 		tableName   = "argo_workflows"
 	)
-
-	err = Migrate(ctx, sessionProxy.Session(ctx), clusterName, tableName, sessionProxy.DBType())
-	require.NoError(t, err)
+	ctx := logging.TestContext(t.Context())
+	sessionProxy := setupPostgresSession(t, clusterName, tableName)
 
 	return &nodeOffloadRepo{
 		sessionProxy: sessionProxy,

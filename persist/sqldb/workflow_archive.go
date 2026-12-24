@@ -303,11 +303,8 @@ func (r *workflowArchive) ListWorkflows(ctx context.Context, options sutils.List
 	return wfs, nil
 }
 
+// CountWorkflows returns the total number of matching workflows across all pages.
 func (r *workflowArchive) CountWorkflows(ctx context.Context, options sutils.ListOptions) (int64, error) {
-	if options.Limit > 0 && options.Offset > 0 {
-		return r.countWorkflowsOptimized(ctx, options)
-	}
-
 	var result int64
 	err := r.sessionProxy.With(ctx, func(s db.Session) error {
 		total := &archivedWorkflowCount{}
@@ -372,77 +369,6 @@ func (r *workflowArchive) CountWorkflows(ctx context.Context, options sutils.Lis
 		}
 
 		result = int64(total.Total)
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return result, nil
-}
-
-func (r *workflowArchive) countWorkflowsOptimized(ctx context.Context, options sutils.ListOptions) (int64, error) {
-	var result int64
-	err := r.sessionProxy.With(ctx, func(s db.Session) error {
-		sampleSelector := s.SQL().
-			Select(db.Raw("count(*) as total")).
-			From(archiveTableName).
-			Where(r.clusterManagedNamespaceAndInstanceID())
-
-		if options.NamespaceFilter == "NotEquals" {
-			sampleSelector = sampleSelector.And(namespaceNotEqual(options.Namespace))
-		} else {
-			sampleSelector = sampleSelector.And(namespaceEqual(options.Namespace))
-		}
-
-		sampleSelector = sampleSelector.
-			And(namePrefixClause(options.NamePrefix)).
-			And(startedAtFromClause(options.MinStartedAt)).
-			And(startedAtToClause(options.MaxStartedAt)).
-			And(createdAfterClause(options.CreatedAfter)).
-			And(finishedBeforeClause(options.FinishedBefore))
-
-		if options.Name != "" {
-			nameFilter := options.NameFilter
-			if nameFilter == "" {
-				nameFilter = "Exact"
-			}
-			if nameFilter == "Exact" {
-				sampleSelector = sampleSelector.And(nameEqual(options.Name))
-			}
-			if nameFilter == "Contains" {
-				sampleSelector = sampleSelector.And(nameContainsClause(options.Name))
-			}
-			if nameFilter == "Prefix" {
-				sampleSelector = sampleSelector.And(namePrefixClause(options.Name))
-			}
-			if nameFilter == "NotEquals" {
-				sampleSelector = sampleSelector.And(nameNotEqual(options.Name))
-			}
-		}
-
-		if options.Offset < 1000 {
-			total := &archivedWorkflowCount{}
-			if err := sampleSelector.One(total); err != nil {
-				return err
-			}
-			result = int64(total.Total)
-			return nil
-		}
-
-		sampleSize := 1000
-		sampleSelector = sampleSelector.Limit(sampleSize)
-
-		sampleTotal := &archivedWorkflowCount{}
-		if err := sampleSelector.One(sampleTotal); err != nil {
-			return err
-		}
-
-		if int64(sampleTotal.Total) < int64(sampleSize) {
-			result = int64(sampleTotal.Total)
-			return nil
-		}
-
-		result = int64(options.Offset) + int64(sampleTotal.Total) + int64(options.Limit)
 		return nil
 	})
 	if err != nil {
