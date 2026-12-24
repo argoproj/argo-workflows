@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/upper/db/v4"
 	runtimeutil "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
@@ -935,13 +934,10 @@ func (sm *Manager) dbControllerHeartbeat(ctx context.Context, period *int) {
 	// This doesn't need be be transactional, if someone else has the same controller name as us
 	// you've got much worse problems
 	// Failure here is not critical, so we don't check errors, we may already be in the table
-	ll := db.LC().Level()
-	db.LC().SetLevel(db.LogLevelError)
 	_ = sm.queries.InsertControllerHealth(ctx, &syncdb.ControllerHealthRecord{
 		Controller: sm.dbInfo.Config.ControllerName,
 		Time:       time.Now(),
 	})
-	db.LC().SetLevel(ll)
 
 	sm.dbControllerUpdate(ctx)
 	go wait.UntilWithContext(ctx, func(_ context.Context) { sm.dbControllerUpdate(ctx) },

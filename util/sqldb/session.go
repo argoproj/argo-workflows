@@ -142,7 +142,6 @@ func NewSessionProxy(ctx context.Context, config SessionProxyConfig) (*SessionPr
 	if err := validateProxyParams(proxy); err != nil {
 		return nil, err
 	}
-	useOurLoggerForQueries(ctx)
 
 	if proxy.maxRetries == 0 {
 		proxy.maxRetries = 5
