@@ -27,9 +27,9 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	v1 "k8s.io/client-go/informers/core/v1"
+	k8sinformers "k8s.io/client-go/informers/internalinterfaces"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
-	"k8s.io/client-go/metadata/metadatainformer"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
@@ -43,6 +43,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	wfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions"
+	wfinformers "github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions/internalinterfaces"
 	wfextvv1alpha1 "github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/pkg/plugins/spec"
 	authutil "github.com/argoproj/argo-workflows/v4/util/auth"
@@ -170,6 +171,9 @@ type WorkflowController struct {
 	minCompletionRequeueDelay  *time.Duration
 	completionDutyCyclePercent int
 
+	// informerNames reserves the names the informers Run builds publish client-go's
+	// informer metrics under. Nil (in tests) builds the informers without names.
+	informerNames *informerutil.Names
 	// datastructures to support the processing of workflows and workflow pods
 	wfInformer      cache.SharedIndexInformer
 	nsInformer      cache.SharedIndexInformer
@@ -375,6 +379,10 @@ func NewWorkflowController(ctx context.Context, restConfig *rest.Config, kubecli
 	wfc.entrypoint = entrypoint.New(kubeclientset, wfc.Config.Images)
 
 	workqueue.SetProvider(wfc.metrics) // must execute SetProvider before we create the queues
+	// Must run before any informer is built: an informer takes the provider when it is
+	// built and started, and only the first call in the process has any effect.
+	cache.SetInformerMetricsProvider(wfc.metrics)
+	wfc.informerNames = &informerutil.Names{}
 	wfc.wfQueue = wfc.metrics.RateLimiterWithBusyWorkers(ctx, &fixedItemIntervalRateLimiter{requeueTime: wfc.requeueTime}, "workflow_queue")
 	wfc.throttler = wfc.newThrottler()
 	wfc.wfArchiveQueue = wfc.metrics.RateLimiterWithBusyWorkers(ctx, workqueue.DefaultTypedControllerRateLimiter[string](), "workflow_archive_queue")
@@ -408,7 +416,8 @@ func (wfc *WorkflowController) runPodController(ctx context.Context, podGCWorker
 func (wfc *WorkflowController) runCronController(ctx context.Context, cronWorkflowWorkers int) {
 	defer runtimeutil.HandleCrashWithContext(ctx, runtimeutil.PanicHandlers...)
 
-	cronController := cron.NewCronController(ctx, wfc.wfclientset, wfc.dynamicInterface, wfc.namespace, wfc.GetManagedNamespace(), wfc.Config.InstanceID, wfc.metrics, wfc.eventRecorderManager, cronWorkflowWorkers, wfc.wftmplInformer, wfc.cwftmplInformer, wfc.mergedWorkflowDefaults)
+	cronController := cron.NewCronController(ctx, wfc.wfclientset, wfc.dynamicInterface, wfc.namespace, wfc.GetManagedNamespace(), wfc.Config.InstanceID, wfc.metrics, wfc.eventRecorderManager, cronWorkflowWorkers, wfc.wftmplInformer, wfc.cwftmplInformer, wfc.mergedWorkflowDefaults,
+		wfc.informerNames.Reserve(ctx, informerutil.NameCronWorkflows), wfc.informerNames.Reserve(ctx, informerutil.NameCronControllerWorkflows))
 	cronController.Run(ctx)
 }
 
@@ -487,20 +496,20 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 		"workflowArchive":     wfArchiveWorkers,
 	}).Info(ctx, "Current Worker Numbers")
 
-	wfc.wfInformer = util.NewWorkflowInformer(ctx, wfc.dynamicInterface, wfc.GetManagedNamespace(), workflowResyncPeriod, wfc.tweakListRequestListOptions, wfc.tweakWatchRequestListOptions, newIndexers(wfc.indexWorkflowSemaphoreKeys))
+	wfc.wfInformer = util.NewWorkflowInformer(ctx, wfc.dynamicInterface, wfc.GetManagedNamespace(), workflowResyncPeriod, wfc.tweakListRequestListOptions, wfc.tweakWatchRequestListOptions, newIndexers(wfc.indexWorkflowSemaphoreKeys), wfc.informerNames.Reserve(ctx, informerutil.NameWorkflows))
 	nsInformer, err := wfc.newNamespaceInformer(ctx, wfc.kubeclientset)
 	if err != nil {
 		logger.WithError(err).Error(ctx, "Failed to create namespace informer")
 		os.Exit(1)
 	}
 	wfc.nsInformer = nsInformer
-	wfc.wftmplInformer = informer.NewTolerantWorkflowTemplateInformer(wfc.dynamicInterface, workflowTemplateResyncPeriod, wfc.managedNamespace)
+	wfc.wftmplInformer = informer.NewTolerantWorkflowTemplateInformer(wfc.dynamicInterface, workflowTemplateResyncPeriod, wfc.managedNamespace, wfc.informerNames.Reserve(ctx, informerutil.NameWorkflowTemplates))
 	// Controller's copy only; see StripLastAppliedConfiguration in util/informer.
 	//nolint:errcheck // only errors once the informer has started, and it hasn't
 	wfc.wftmplInformer.Informer().SetTransform(informerutil.StripTemplateCacheFields)
 
 	wfc.wfTaskSetInformer = wfc.newWorkflowTaskSetInformer(ctx)
-	wfc.artGCTaskInformer = wfc.newArtGCTaskInformer()
+	wfc.artGCTaskInformer = wfc.newArtGCTaskInformer(ctx)
 	wfc.taskResultInformer = wfc.newWorkflowTaskResultInformer(ctx)
 	wfc.pooledTaskSetInformer = wfc.newPooledTaskSetInformer(ctx)
 	wfc.poolPodInformer = wfc.newPoolPodInformer(ctx)
@@ -518,7 +527,7 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 		os.Exit(1)
 	}
 	wfc.PodController = pod.NewController(ctx, &wfc.Config, wfc.restConfig, wfc.GetManagedNamespace(), wfc.kubeclientset, wfc.wfInformer, wfc.metrics,
-		wfc.enqueueWfFromPodLabel)
+		wfc.enqueueWfFromPodLabel, wfc.informerNames.Reserve(ctx, informerutil.NamePods))
 
 	wfc.updateEstimatorFactory(ctx)
 
@@ -716,8 +725,12 @@ func (wfc *WorkflowController) newControllerConfigMapInformer(ctx context.Contex
 	}
 	// resyncPeriod 0: resyncs replay the store as same-resource-version updates, which
 	// the RV-equality guard in UpdateFunc drops, so periodic resyncs would be pure churn
-	informer := v1.NewFilteredConfigMapInformer(wfc.kubeclientset, wfc.configController.GetNamespace(), 0, cache.Indexers{}, func(opts *metav1.ListOptions) {
-		opts.FieldSelector = fmt.Sprintf("metadata.name=%s", wfc.configController.GetName())
+	informer := v1.NewConfigMapInformerWithOptions(wfc.kubeclientset, wfc.configController.GetNamespace(), k8sinformers.InformerOptions{
+		Indexers: cache.Indexers{},
+		TweakListOptions: func(opts *metav1.ListOptions) {
+			opts.FieldSelector = fmt.Sprintf("metadata.name=%s", wfc.configController.GetName())
+		},
+		InformerName: wfc.informerNames.Reserve(ctx, informerutil.NameControllerConfigMap),
 	})
 	// the ignored error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
 	registration, _ := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
@@ -789,7 +802,8 @@ func (wfc *WorkflowController) newSemaphoreConfigMapInformer(ctx context.Context
 	// resyncPeriod 0: resyncs replay the store as same-resource-version updates, which
 	// the RV-equality guard in UpdateFunc drops, so periodic resyncs would only be a
 	// pointless walk of every configmap in scope
-	informer := metadatainformer.NewFilteredMetadataInformer(wfc.metadataInterface, apiv1.SchemeGroupVersion.WithResource("configmaps"), wfc.GetManagedNamespace(), 0, cache.Indexers{}, nil).Informer()
+	informer := informerutil.NewFilteredMetadataInformer(wfc.metadataInterface, apiv1.SchemeGroupVersion.WithResource("configmaps"), wfc.GetManagedNamespace(), 0, cache.Indexers{}, nil,
+		wfc.informerNames.Reserve(ctx, informerutil.NameSemaphoreConfigMaps))
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
 	informer.SetTransform(func(obj any) (any, error) {
 		m, ok := obj.(*metav1.PartialObjectMetadata)
@@ -865,7 +879,8 @@ func (wfc *WorkflowController) notifySemaphoreConfigUpdate(ctx context.Context, 
 func (wfc *WorkflowController) createClusterWorkflowTemplateInformer(ctx context.Context) {
 	logger := logging.RequireLoggerFromContext(ctx)
 	if rbacutil.HasAccessToClusterWorkflowTemplates(ctx, wfc.kubeclientset) {
-		wfc.cwftmplInformer = informer.NewTolerantClusterWorkflowTemplateInformer(wfc.dynamicInterface, clusterWorkflowTemplateResyncPeriod)
+		wfc.cwftmplInformer = informer.NewTolerantClusterWorkflowTemplateInformer(wfc.dynamicInterface, clusterWorkflowTemplateResyncPeriod,
+			wfc.informerNames.Reserve(ctx, informerutil.NameClusterWorkflowTemplates))
 		// Controller's copy only; see the comment on wftmplInformer above.
 		//nolint:errcheck // only errors once the informer has started, and it hasn't
 		wfc.cwftmplInformer.Informer().SetTransform(informerutil.StripTemplateCacheFields)
@@ -1388,14 +1403,19 @@ func tweakListOptions(labelSelector string, options *metav1.ListOptions) {
 }
 
 // newFilteredInformer builds one of the controller's secondary informers (task results, actions)
-// from a generated NewFiltered*Informer constructor: filtered by labelSelector with the standard
-// list-option tweaks, resyncing every 20 minutes, with managedFields stripped from the cache.
-func (wfc *WorkflowController) newFilteredInformer(ctx context.Context, what, labelSelector string,
-	newInformer func(namespace string, resync time.Duration, tweak func(*metav1.ListOptions)) cache.SharedIndexInformer,
+// from a generated New*InformerWithOptions constructor: filtered by labelSelector with the standard
+// list-option tweaks, resyncing every 20 minutes, named name for client-go's informer metrics, with
+// managedFields stripped from the cache. newInformer sets the options' indexers.
+func (wfc *WorkflowController) newFilteredInformer(ctx context.Context, what, name, labelSelector string,
+	newInformer func(namespace string, options wfinformers.InformerOptions) cache.SharedIndexInformer,
 ) cache.SharedIndexInformer {
 	logging.RequireLoggerFromContext(ctx).WithField("labelSelector", labelSelector).Info(ctx, "Watching "+what)
-	informer := newInformer(wfc.GetManagedNamespace(), 20*time.Minute, func(options *metav1.ListOptions) {
-		tweakListOptions(labelSelector, options)
+	informer := newInformer(wfc.GetManagedNamespace(), wfinformers.InformerOptions{
+		ResyncPeriod: 20 * time.Minute,
+		TweakListOptions: func(options *metav1.ListOptions) {
+			tweakListOptions(labelSelector, options)
+		},
+		InformerName: wfc.informerNames.Reserve(ctx, name),
 	})
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
 	informer.SetTransform(informerutil.StripManagedFields)
@@ -1708,10 +1728,15 @@ func (wfc *WorkflowController) instanceIDReq() labels.Requirement {
 }
 
 func (wfc *WorkflowController) newTypedConfigMapInformer(ctx context.Context) cache.SharedIndexInformer {
-	indexInformer := v1.NewFilteredConfigMapInformer(wfc.kubeclientset, wfc.GetManagedNamespace(), configMapResyncPeriod, cache.Indexers{
-		indexes.ConfigMapLabelsIndex: indexes.ConfigMapIndexFunc,
-	}, func(opts *metav1.ListOptions) {
-		opts.LabelSelector = common.LabelKeyConfigMapType
+	indexInformer := v1.NewConfigMapInformerWithOptions(wfc.kubeclientset, wfc.GetManagedNamespace(), k8sinformers.InformerOptions{
+		ResyncPeriod: configMapResyncPeriod,
+		Indexers: cache.Indexers{
+			indexes.ConfigMapLabelsIndex: indexes.ConfigMapIndexFunc,
+		},
+		TweakListOptions: func(opts *metav1.ListOptions) {
+			opts.LabelSelector = common.LabelKeyConfigMapType
+		},
+		InformerName: wfc.informerNames.Reserve(ctx, informerutil.NameConfigMaps),
 	})
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
 	indexInformer.SetTransform(informerutil.StripManagedFields)
@@ -1925,7 +1950,9 @@ func (wfc *WorkflowController) newWorkflowTaskSetInformer(ctx context.Context) w
 			// is right only for agent TaskSets.
 			x.LabelSelector = labels.NewSelector().Add(wfc.instanceIDReq(), *noPoolHashReq).String()
 		}),
-		externalversions.WithTransform(informerutil.StripManagedFields)).Argoproj().V1alpha1().WorkflowTaskSets()
+		externalversions.WithTransform(informerutil.StripManagedFields),
+		externalversions.WithInformerName(wfc.informerNames.Reserve(ctx, informerutil.NameWorkflowTaskSets)),
+	).Argoproj().V1alpha1().WorkflowTaskSets()
 	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
 	informer.Informer().AddEventHandler(
 		cache.ResourceEventHandlerFuncs{
@@ -1936,7 +1963,7 @@ func (wfc *WorkflowController) newWorkflowTaskSetInformer(ctx context.Context) w
 	return informer
 }
 
-func (wfc *WorkflowController) newArtGCTaskInformer() wfextvv1alpha1.WorkflowArtifactGCTaskInformer {
+func (wfc *WorkflowController) newArtGCTaskInformer(ctx context.Context) wfextvv1alpha1.WorkflowArtifactGCTaskInformer {
 	informer := externalversions.NewSharedInformerFactoryWithOptions(
 		wfc.wfclientset,
 		workflowTaskSetResyncPeriod,
@@ -1945,7 +1972,9 @@ func (wfc *WorkflowController) newArtGCTaskInformer() wfextvv1alpha1.WorkflowArt
 			r := util.InstanceIDRequirement(wfc.Config.InstanceID)
 			x.LabelSelector = r.String()
 		}),
-		externalversions.WithTransform(informerutil.StripManagedFields)).Argoproj().V1alpha1().WorkflowArtifactGCTasks()
+		externalversions.WithTransform(informerutil.StripManagedFields),
+		externalversions.WithInformerName(wfc.informerNames.Reserve(ctx, informerutil.NameArtifactGCTasks)),
+	).Argoproj().V1alpha1().WorkflowArtifactGCTasks()
 	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
 	informer.Informer().AddEventHandler(
 		cache.ResourceEventHandlerFuncs{

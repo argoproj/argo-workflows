@@ -297,7 +297,7 @@ func TestOutdatedRetryInformer(t *testing.T) {
 	controller.kubeclientset = fake.NewClientset()
 	dynamicClient := dynamicfake.NewSimpleDynamicClient(scheme.Scheme, outdatedRetryWorkflow(outdatedRetryBehind))
 	workflows := dynamicClient.Resource(wfv1.WorkflowSchemaGroupVersionKind.GroupVersion().WithResource(workflow.WorkflowPlural)).Namespace("default")
-	controller.wfInformer = util.NewWorkflowInformer(ctx, dynamicClient, "", 0, controller.tweakListRequestListOptions, controller.tweakWatchRequestListOptions, cache.Indexers{})
+	controller.wfInformer = util.NewWorkflowInformer(ctx, dynamicClient, "", 0, controller.tweakListRequestListOptions, controller.tweakWatchRequestListOptions, cache.Indexers{}, nil)
 	queueHandler, err := controller.addWorkflowInformerHandlers(ctx)
 	require.NoError(t, err)
 	go controller.wfInformer.Run(ctx.Done())

@@ -19,7 +19,6 @@ import (
 	runtimeutil "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
@@ -56,9 +55,13 @@ type Controller struct {
 	dynamicInterface     dynamic.Interface
 	metrics              *metrics.Metrics
 	eventRecorderManager events.EventRecorderManager
-	cronWorkflowWorkers  int
-	logger               logging.Logger
-	syncPeriod           time.Duration
+	// The names Run's informers publish client-go's informer metrics under, or
+	// none if nil.
+	cronWfInformerName  *cache.InformerName
+	wfInformerName      *cache.InformerName
+	cronWorkflowWorkers int
+	logger              logging.Logger
+	syncPeriod          time.Duration
 }
 
 const (
@@ -72,9 +75,12 @@ func init() {
 	}
 }
 
-// NewCronController creates a new cron controller
+// NewCronController creates a new cron controller. Its CronWorkflow and Workflow
+// informers publish client-go's informer metrics under cronWfInformerName and
+// wfInformerName, or none if nil.
 func NewCronController(ctx context.Context, wfclientset versioned.Interface, dynamicInterface dynamic.Interface, namespace string, managedNamespace string, instanceID string, metrics *metrics.Metrics,
 	eventRecorderManager events.EventRecorderManager, cronWorkflowWorkers int, wftmplInformer wfextvv1alpha1.WorkflowTemplateInformer, cwftmplInformer wfextvv1alpha1.ClusterWorkflowTemplateInformer, wfDefaults namespacedefaults.Func,
+	cronWfInformerName, wfInformerName *cache.InformerName,
 ) *Controller {
 	ctx, logger := logging.RequireLoggerFromContext(ctx).WithField("component", "cron").InContext(ctx)
 
@@ -98,6 +104,8 @@ func NewCronController(ctx context.Context, wfclientset versioned.Interface, dyn
 		cronWorkflowWorkers:  cronWorkflowWorkers,
 		logger:               logger,
 		syncPeriod:           syncPeriod,
+		cronWfInformerName:   cronWfInformerName,
+		wfInformerName:       wfInformerName,
 	}
 }
 
@@ -107,9 +115,11 @@ func (cc *Controller) Run(ctx context.Context) {
 	defer cc.cronWfQueue.ShutDown()
 	cc.logger.WithField("instanceID", cc.instanceID).Info(ctx, "Starting CronWorkflow controller")
 
-	cc.cronWfInformer = dynamicinformer.NewFilteredDynamicSharedInformerFactory(cc.dynamicInterface, cronWorkflowResyncPeriod, cc.managedNamespace, func(options *v1.ListOptions) {
-		cronWfInformerListOptionsFunc(options, cc.instanceID)
-	}).ForResource(schema.GroupVersionResource{Group: workflow.Group, Version: workflow.Version, Resource: workflow.CronWorkflowPlural})
+	cc.cronWfInformer = informerutil.NewFilteredDynamicInformer(cc.dynamicInterface,
+		schema.GroupVersionResource{Group: workflow.Group, Version: workflow.Version, Resource: workflow.CronWorkflowPlural},
+		cc.managedNamespace, cronWorkflowResyncPeriod,
+		func(options *v1.ListOptions) { cronWfInformerListOptionsFunc(options, cc.instanceID) },
+		cc.cronWfInformerName)
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
 	cc.cronWfInformer.Informer().SetTransform(informerutil.StripManagedFields)
 	err := cc.addCronWorkflowInformerHandler(ctx)
@@ -121,7 +131,8 @@ func (cc *Controller) Run(ctx context.Context) {
 	wfInformer := util.NewWorkflowInformer(ctx, cc.dynamicInterface, cc.managedNamespace, cronWorkflowResyncPeriod,
 		func(options *v1.ListOptions) { wfInformerListOptionsFunc(options, cc.instanceID) },
 		func(options *v1.ListOptions) { wfInformerListOptionsFunc(options, cc.instanceID) },
-		cache.Indexers{})
+		cache.Indexers{},
+		cc.wfInformerName)
 	go wfInformer.Run(ctx.Done())
 
 	cc.wfLister = util.NewWorkflowLister(ctx, wfInformer)

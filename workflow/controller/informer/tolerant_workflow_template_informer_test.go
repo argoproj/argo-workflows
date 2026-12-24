@@ -61,7 +61,7 @@ func TestTolerantInformersKeepLastAppliedConfiguration(t *testing.T) {
 		seeded := annotatedTemplate("WorkflowTemplate", "my-ns")
 		client := dynamicfake.NewSimpleDynamicClient(scheme.Scheme, seeded)
 
-		cached := cachedTemplate(t, NewTolerantWorkflowTemplateInformer(client, 0, "my-ns").Informer())
+		cached := cachedTemplate(t, NewTolerantWorkflowTemplateInformer(client, 0, "my-ns", nil).Informer())
 
 		assert.Contains(t, cached.GetAnnotations(), apiv1.LastAppliedConfigAnnotation,
 			"argo-server serves this cache to clients, so the annotation must survive")
@@ -72,7 +72,7 @@ func TestTolerantInformersKeepLastAppliedConfiguration(t *testing.T) {
 		seeded := annotatedTemplate("ClusterWorkflowTemplate", "")
 		client := dynamicfake.NewSimpleDynamicClient(scheme.Scheme, seeded)
 
-		cached := cachedTemplate(t, NewTolerantClusterWorkflowTemplateInformer(client, 0).Informer())
+		cached := cachedTemplate(t, NewTolerantClusterWorkflowTemplateInformer(client, 0, nil).Informer())
 
 		assert.Contains(t, cached.GetAnnotations(), apiv1.LastAppliedConfigAnnotation,
 			"argo-server serves this cache to clients, so the annotation must survive")
