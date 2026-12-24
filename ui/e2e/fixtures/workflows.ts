@@ -143,3 +143,23 @@ export function approvalWorkflow(generateName = 'e2e-approval-'): TestResource {
         }
     };
 }
+
+/** The step names of `gatesWorkflow`'s suspend steps, which double as their nodes' display names. */
+export const GATES = ['first-gate', 'second-gate'];
+
+/**
+ * A workflow of suspend steps alone, side by side: it waits at every one of
+ * `gates` at once and succeeds once they have all been resumed. It runs no pods.
+ */
+export function gatesWorkflow(gates = GATES, generateName = 'e2e-gates-'): TestResource {
+    return {
+        ...base(generateName),
+        spec: {
+            entrypoint: 'main',
+            templates: [
+                {name: 'main', steps: [gates.map(name => ({name, template: 'gate'}))]},
+                {name: 'gate', suspend: {}}
+            ]
+        }
+    };
+}

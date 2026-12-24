@@ -343,23 +343,6 @@ func TestActionReconciliationSuspend(t *testing.T) {
 	assert.Equal(t, wfv1.WorkflowActionSucceeded, a.Status.Phase)
 }
 
-func TestActionReconciliationResume(t *testing.T) {
-	ctx := logging.TestContext(t.Context())
-	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
-	wf.Spec.Suspend = new(true)
-	cancel, controller := newController(ctx, wf, newTestAction("r1", "suspend", wfv1.ActionTypeResume))
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
-
-	assert.Nil(t, woc.wf.Spec.Suspend)
-	assert.False(t, woc.wf.Status.Suspended)
-	assert.Equal(t, wfv1.NodeSucceeded, woc.wf.Status.Nodes.FindByDisplayName("approve").Phase)
-	a := getTestAction(t, controller, "r1")
-	assert.Equal(t, wfv1.WorkflowActionSucceeded, a.Status.Phase)
-}
-
 func TestActionReconciliationStopSelector(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
@@ -418,6 +401,12 @@ func TestActionReconciliationOrdering(t *testing.T) {
 			newer := newTestAction("a-second", "suspend", tt.second, func(a *wfv1.WorkflowAction) {
 				a.CreationTimestamp = metav1.Time{Time: time.Now().Add(-time.Hour)}
 			})
+			for _, a := range []*wfv1.WorkflowAction{older, newer} {
+				if a.Spec.Action == wfv1.ActionTypeResume {
+					// a suspend node is waiting, so the Resume has to name the workflow
+					a.Spec.Resume = &wfv1.ResumeAction{Workflow: true}
+				}
+			}
 			cancel, controller := newController(ctx, wf, newer, older)
 			defer cancel()
 
@@ -438,7 +427,7 @@ func TestActionReconciliationSameSecondOrdering(t *testing.T) {
 	// the Suspend was created first, although the Resume's name sorts before it
 	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
 	cancel, controller := newController(ctx, wf,
-		newTestAction("suspend-resume-zzzzz", "suspend", wfv1.ActionTypeResume, sameSecond("101")),
+		newTestAction("suspend-resume-zzzzz", "suspend", wfv1.ActionTypeResume, sameSecond("101"), resuming(wfv1.ResumeAction{Workflow: true})),
 		newTestAction("suspend-suspend-abcde", "suspend", wfv1.ActionTypeSuspend, sameSecond("100")))
 	defer cancel()
 
@@ -465,13 +454,13 @@ func withSuppliedOutput(wf *wfv1.Workflow, globalName string) {
 
 func TestFailedResumeLeavesWorkflowUntouched(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	// A Resume clears the workflow's suspension before it reaches the node, which it can't
-	// resume: the node's output parameter was never supplied and has no default.
+	// A Resume of the workflow and all its nodes can't resume the node: its output parameter was
+	// never supplied and has no default. The workflow's suspension must stay too.
 	wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
 	wf.Spec.Suspend = new(true)
 	wf.Status.Suspended = true
 	withSuppliedOutput(wf, "")
-	cancel, controller := newController(ctx, wf, newTestAction("r1", "suspend", wfv1.ActionTypeResume))
+	cancel, controller := newController(ctx, wf, newTestAction("r1", "suspend", wfv1.ActionTypeResume, resuming(resumeEverything)))
 	defer cancel()
 
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
@@ -928,7 +917,7 @@ func TestActionReconciliationWALReplayAfterNoOp(t *testing.T) {
 	older := newTestAction("a-suspend", "suspend", wfv1.ActionTypeSuspend, func(a *wfv1.WorkflowAction) {
 		a.CreationTimestamp = metav1.Time{Time: time.Now().Add(-2 * time.Hour)}
 	})
-	newer := newTestAction("b-resume", "suspend", wfv1.ActionTypeResume, func(a *wfv1.WorkflowAction) {
+	newer := newTestAction("b-resume", "suspend", wfv1.ActionTypeResume, resuming(resumeEverything), func(a *wfv1.WorkflowAction) {
 		a.CreationTimestamp = metav1.Time{Time: time.Now().Add(-time.Hour)}
 	})
 
@@ -1499,8 +1488,8 @@ func TestResumeGlobalOutputVisibleInSameReconcile(t *testing.T) {
 			},
 			want: "hello",
 		},
-		// a Resume without a selector takes the output from the parameter's default
-		"WholeWorkflow": {want: "from-default"},
+		// a Resume of all nodes takes the output from the parameter's default
+		"AllNodes": {resume: &wfv1.ResumeAction{AllNodes: wfv1.ResumeAllNodesAcknowledgement}, want: "from-default"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := logging.TestContext(t.Context())
@@ -1859,8 +1848,8 @@ func TestActionReconciliationSetMessageKeepsNodeSuspended(t *testing.T) {
 	assert.Equal(t, wfv1.NodeRunning, node.Phase, "a Set without a phase leaves the node suspended")
 	assert.Equal(t, "Test message", node.Message)
 
-	// a later Resume appends to the message the Set left
-	cancel2, controller2 := newController(ctx, woc.wf, newTestAction("r1", "suspend", wfv1.ActionTypeResume))
+	// a later Resume of all nodes appends to the message the Set left
+	cancel2, controller2 := newController(ctx, woc.wf, newTestAction("r1", "suspend", wfv1.ActionTypeResume, resuming(resumeEverything)))
 	defer cancel2()
 	woc = newWorkflowOperationCtx(ctx, woc.wf, controller2)
 	woc.operate(ctx)
@@ -1965,8 +1954,9 @@ spec:
 func TestActionReconciliationGlobalOutputsOfNodesCompletedTogether(t *testing.T) {
 	const selector = "templateName=approve"
 	for name, completeAll := range map[string]func(*wfv1.WorkflowAction){
-		"ResumeWorkflow": func(a *wfv1.WorkflowAction) {
+		"ResumeAllNodes": func(a *wfv1.WorkflowAction) {
 			a.Spec.Action = wfv1.ActionTypeResume
+			a.Spec.Resume = &wfv1.ResumeAction{AllNodes: wfv1.ResumeAllNodesAcknowledgement}
 		},
 		"ResumeNodes": func(a *wfv1.WorkflowAction) {
 			a.Spec.Action = wfv1.ActionTypeResume

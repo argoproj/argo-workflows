@@ -416,15 +416,24 @@ func (x *WorkflowRetryRequest) GetParameters() []string {
 	return nil
 }
 
+// A resume names what it resumes: the workflow's own suspension (workflow), suspend nodes
+// (nodeFieldSelector or allNodes), or both. With none of them set, it lifts the workflow's
+// suspension if no suspend node is waiting, and fails otherwise.
 type WorkflowResumeRequest struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Name              string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Namespace         string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
-	NodeFieldSelector string                 `protobuf:"bytes,3,opt,name=nodeFieldSelector,proto3" json:"nodeFieldSelector,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Name      string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Namespace string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	// nodeFieldSelector selects the waiting suspend nodes to complete
+	NodeFieldSelector string `protobuf:"bytes,3,opt,name=nodeFieldSelector,proto3" json:"nodeFieldSelector,omitempty"`
 	// outputParameters sets supplied output parameters of the resumed nodes; requires nodeFieldSelector
 	OutputParameters map[string]string `protobuf:"bytes,4,rep,name=outputParameters,proto3" json:"outputParameters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// workflow lifts the workflow's own suspension; on its own it leaves suspend nodes waiting
+	Workflow bool `protobuf:"varint,5,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	// allNodes completes every suspend node that is waiting when the resume is applied, including
+	// any that started waiting after the request; to ask for that, set it to "even-ones-i-have-not-seen"
+	AllNodes      string `protobuf:"bytes,6,opt,name=allNodes,proto3" json:"allNodes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WorkflowResumeRequest) Reset() {
@@ -483,6 +492,20 @@ func (x *WorkflowResumeRequest) GetOutputParameters() map[string]string {
 		return x.OutputParameters
 	}
 	return nil
+}
+
+func (x *WorkflowResumeRequest) GetWorkflow() bool {
+	if x != nil {
+		return x.Workflow
+	}
+	return false
+}
+
+func (x *WorkflowResumeRequest) GetAllNodes() string {
+	if x != nil {
+		return x.AllNodes
+	}
+	return ""
 }
 
 type WorkflowTerminateRequest struct {
@@ -1365,12 +1388,14 @@ const file_pkg_apiclient_workflow_workflow_proto_rawDesc = "" +
 	"\x11nodeFieldSelector\x18\x04 \x01(\tR\x11nodeFieldSelector\x12\x1e\n" +
 	"\n" +
 	"parameters\x18\x05 \x03(\tR\n" +
-	"parameters\"\x9f\x02\n" +
+	"parameters\"\xd7\x02\n" +
 	"\x15WorkflowResumeRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1c\n" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12,\n" +
 	"\x11nodeFieldSelector\x18\x03 \x01(\tR\x11nodeFieldSelector\x12a\n" +
-	"\x10outputParameters\x18\x04 \x03(\v25.workflow.WorkflowResumeRequest.OutputParametersEntryR\x10outputParameters\x1aC\n" +
+	"\x10outputParameters\x18\x04 \x03(\v25.workflow.WorkflowResumeRequest.OutputParametersEntryR\x10outputParameters\x12\x1a\n" +
+	"\bworkflow\x18\x05 \x01(\bR\bworkflow\x12\x1a\n" +
+	"\ballNodes\x18\x06 \x01(\tR\ballNodes\x1aC\n" +
 	"\x15OutputParametersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"L\n" +

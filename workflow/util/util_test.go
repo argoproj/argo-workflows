@@ -2908,20 +2908,149 @@ func TestApplySubmitOptsWithArtifacts(t *testing.T) {
 	})
 }
 
-func TestApplyResumeInMemory(t *testing.T) {
+func TestApplyResume(t *testing.T) {
+	allNodes := wfv1.ResumeAllNodesAcknowledgement
+	for name, tt := range map[string]struct {
+		suspended     bool // whether the workflow itself is suspended, as well as its node "approve" waiting
+		resume        *wfv1.ResumeAction
+		want          ResumeEffect
+		wantSuspended bool
+		wantNodePhase wfv1.NodePhase
+	}{
+		"WorkflowOnly": {
+			suspended: true, resume: &wfv1.ResumeAction{Workflow: true},
+			want: ResumeEffect{Workflow: true, Unsuspended: true}, wantNodePhase: wfv1.NodeRunning,
+		},
+		"WorkflowOnlyWhenNotSuspended": {
+			resume: &wfv1.ResumeAction{Workflow: true},
+			want:   ResumeEffect{Workflow: true}, wantNodePhase: wfv1.NodeRunning,
+		},
+		"NodeOnly": {
+			suspended: true, resume: &wfv1.ResumeAction{NodeFieldSelector: "displayName=approve"},
+			want: ResumeEffect{NodesCompleted: true}, wantSuspended: true, wantNodePhase: wfv1.NodeSucceeded,
+		},
+		"NodeAndWorkflow": {
+			suspended: true, resume: &wfv1.ResumeAction{Workflow: true, NodeFieldSelector: "displayName=approve"},
+			want: ResumeEffect{Workflow: true, Unsuspended: true, NodesCompleted: true}, wantNodePhase: wfv1.NodeSucceeded,
+		},
+		"AllNodesOnly": {
+			suspended: true, resume: &wfv1.ResumeAction{AllNodes: allNodes},
+			want: ResumeEffect{NodesCompleted: true}, wantSuspended: true, wantNodePhase: wfv1.NodeSucceeded,
+		},
+		"AllNodesAndWorkflow": {
+			suspended: true, resume: &wfv1.ResumeAction{Workflow: true, AllNodes: allNodes},
+			want: ResumeEffect{Workflow: true, Unsuspended: true, NodesCompleted: true}, wantNodePhase: wfv1.NodeSucceeded,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			wf := wfv1.MustUnmarshalWorkflow("@testdata/util/suspended-wf.yaml")
+			if tt.suspended {
+				wf.Spec.Suspend = new(true)
+				wf.Status.Suspended = true
+			}
+
+			effect, err := ApplyResume(ctx, wf, tt.resume, "Resumed by: tester")
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, effect)
+			assert.Equal(t, tt.wantSuspended, wf.Status.Suspended)
+			assert.Equal(t, tt.wantSuspended, wf.Spec.SuspendRequested())
+			node := wf.Status.Nodes.FindByDisplayName("approve")
+			assert.Equal(t, tt.wantNodePhase, node.Phase)
+			if tt.wantNodePhase == wfv1.NodeSucceeded {
+				assert.Contains(t, node.Message, "Resumed by: tester")
+			}
+
+			// repeating it never completes or lifts anything else
+			effect, err = ApplyResume(ctx, wf, tt.resume, "again")
+			if tt.resume.NodeFieldSelector != "" {
+				require.ErrorContains(t, err, "no suspend nodes matching nodeFieldSelector")
+			} else {
+				require.NoError(t, err)
+				assert.False(t, effect.Changed())
+			}
+		})
+	}
+}
+
+func TestApplyResumeNamingNothing(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	for name, resume := range map[string]*wfv1.ResumeAction{"NoResumeBlock": nil, "EmptyResumeBlock": {}} {
+		t.Run(name+"/FailsWhileASuspendNodeWaits", func(t *testing.T) {
+			wf := wfv1.MustUnmarshalWorkflow("@testdata/util/suspended-wf.yaml")
+			wf.Spec.Suspend = new(true)
+			wf.Status.Suspended = true
+			node := wf.Status.Nodes.FindByDisplayName("approve")
+
+			_, err := ApplyResume(ctx, wf, resume, "")
+
+			// it names the waiting node, how to select it, and how to resume only the workflow
+			require.ErrorContains(t, err, "approve (id="+node.ID+")")
+			require.ErrorContains(t, err, "nodeFieldSelector")
+			require.ErrorContains(t, err, "workflow")
+			assert.True(t, wf.Status.Suspended)
+			assert.True(t, wf.Spec.SuspendRequested())
+			assert.Equal(t, wfv1.NodeRunning, wf.Status.Nodes.FindByDisplayName("approve").Phase)
+		})
+		t.Run(name+"/LiftsTheSuspensionWhenNoSuspendNodeWaits", func(t *testing.T) {
+			wf := wfv1.MustUnmarshalWorkflow("@testdata/util/suspended-wf.yaml")
+			wf.Spec.Suspend = new(true)
+			wf.Status.Suspended = true
+			node := wf.Status.Nodes.FindByDisplayName("approve")
+			node.Phase = wfv1.NodeSucceeded
+			wf.Status.Nodes.Set(ctx, node.ID, *node)
+
+			effect, err := ApplyResume(ctx, wf, resume, "")
+
+			require.NoError(t, err)
+			assert.Equal(t, ResumeEffect{Workflow: true, Unsuspended: true}, effect)
+			assert.False(t, wf.Status.Suspended)
+			assert.False(t, wf.Spec.SuspendRequested())
+		})
+	}
+}
+
+func TestApplyResumeNamingNothingListsAtMostTenNodes(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wf := wfv1.MustUnmarshalWorkflow("@testdata/util/suspended-wf.yaml")
-	changed, err := ApplyResume(ctx, wf, "Resumed by: tester")
-	require.NoError(t, err)
-	assert.True(t, changed)
-	assert.Nil(t, wf.Spec.Suspend)
-	assert.Equal(t, wfv1.NodeSucceeded, wf.Status.Nodes.FindByDisplayName("approve").Phase)
-	assert.Contains(t, wf.Status.Nodes.FindByDisplayName("approve").Message, "Resumed by: tester")
+	for i := range 12 {
+		id := fmt.Sprintf("gate-%02d", i)
+		wf.Status.Nodes.Set(ctx, id, wfv1.NodeStatus{ID: id, Name: id, DisplayName: id, Type: wfv1.NodeTypeSuspend, Phase: wfv1.NodeRunning})
+	}
 
-	// second call is an idempotent no-op
-	changed, err = ApplyResume(ctx, wf, "again")
-	require.NoError(t, err)
-	assert.False(t, changed)
+	_, err := ApplyResume(ctx, wf, nil, "")
+
+	require.ErrorContains(t, err, "gate-00 (id=gate-00)")
+	require.ErrorContains(t, err, "gate-09 (id=gate-09)")
+	assert.NotContains(t, err.Error(), "gate-10")
+	require.ErrorContains(t, err, "and 3 more")
+}
+
+func TestValidateResumeAction(t *testing.T) {
+	allNodes := wfv1.ResumeAllNodesAcknowledgement
+	for name, tt := range map[string]struct {
+		resume  *wfv1.ResumeAction
+		wantErr string
+	}{
+		"Nil":                               {nil, ""},
+		"Workflow":                          {&wfv1.ResumeAction{Workflow: true}, ""},
+		"SelectorWithOutputs":               {&wfv1.ResumeAction{NodeFieldSelector: "id=a", OutputParameters: map[string]string{"a": "b"}}, ""},
+		"AllNodes":                          {&wfv1.ResumeAction{AllNodes: allNodes, Workflow: true}, ""},
+		"AllNodesWithoutTheAcknowledgement": {&wfv1.ResumeAction{AllNodes: "true"}, `allNodes must be "even-ones-i-have-not-seen"`},
+		"AllNodesWithASelector":             {&wfv1.ResumeAction{AllNodes: allNodes, NodeFieldSelector: "id=a"}, "allNodes cannot be combined with nodeFieldSelector"},
+		"OutputsWithoutASelector":           {&wfv1.ResumeAction{Workflow: true, OutputParameters: map[string]string{"a": "b"}}, "outputParameters requires a nodeFieldSelector"},
+		"BadSelector":                       {&wfv1.ResumeAction{NodeFieldSelector: "==="}, "nodeFieldSelector"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := ValidateResumeAction(tt.resume)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
+			}
+		})
+	}
 }
 
 func TestApplySuspendedNodeSetOperationNoMatch(t *testing.T) {

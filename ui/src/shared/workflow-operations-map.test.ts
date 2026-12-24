@@ -1,5 +1,8 @@
 import {Workflow} from './models';
+import requests from './services/requests';
 import {WorkflowOperationsMap} from './workflow-operations-map';
+
+jest.mock('./services/requests');
 
 const suspendedWorkflow = (shutdown?: 'Terminate' | 'Stop'): Workflow =>
     ({
@@ -23,6 +26,16 @@ const failedWorkflow = (suspend?: boolean): Workflow =>
     }) as unknown as Workflow;
 
 describe('WorkflowOperationsMap RESUME', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    test("lifts the workflow's own suspension and names no suspend nodes", async () => {
+        const send = jest.fn().mockResolvedValue({body: {}});
+        const put = jest.spyOn(requests, 'put').mockReturnValue({send} as any);
+        await WorkflowOperationsMap.RESUME.action(suspendedWorkflow());
+        expect(put.mock.calls).toEqual([['api/v1/workflows/argo/hello-world/resume']]);
+        expect(send.mock.calls).toEqual([[{workflow: true}]]);
+    });
+
     test('enabled for a suspended workflow with no shutdown strategy', () => {
         expect(WorkflowOperationsMap.RESUME.disabled(suspendedWorkflow())).toBe(false);
     });

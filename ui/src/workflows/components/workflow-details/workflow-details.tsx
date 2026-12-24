@@ -17,6 +17,7 @@ import {Context} from '../../../shared/context';
 import {historyUrl} from '../../../shared/history';
 import {archivalStatus, ArtifactRepository, execSpec, isArchivedWorkflow, isWorkflowInCluster, Link, Parameter, Workflow} from '../../../shared/models';
 import {getPodName} from '../../../shared/pod-name';
+import {defaultResumeSelection, resumeRequests, resumeTargets} from '../../../shared/resume-targets';
 import {RetryWatch} from '../../../shared/retry-watch';
 import {services} from '../../../shared/services';
 import {getMainContainerNames, getResolvedTemplates} from '../../../shared/template-resolution';
@@ -40,6 +41,7 @@ import {WorkflowSummaryPanel} from '../workflow-summary-panel';
 import {WorkflowTimeline} from '../workflow-timeline/workflow-timeline';
 import {WorkflowYamlViewer} from '../workflow-yaml-viewer/workflow-yaml-viewer';
 import {ArtifactPanel} from './artifact-panel';
+import {ResumeChecklist} from './resume-checklist';
 import {SuspendInputs} from './suspend-inputs';
 import {WorkflowResourcePanel} from './workflow-resource-panel';
 
@@ -227,6 +229,8 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                             setSidePanel('resubmit');
                         } else if (workflowOperation.title === 'RETRY') {
                             setSidePanel('retry');
+                        } else if (workflowOperation.title === 'RESUME') {
+                            renderResumeWorkflowPopup();
                         } else {
                             popup.confirm('Confirm', `Are you sure you want to ${workflowOperation.title.toLowerCase()} this workflow?`).then(yes => {
                                 if (!yes) return;
@@ -469,8 +473,30 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
             if (!yes) return;
 
             // one request, so the outputs are set and the node resumed together
-            services.workflows.resume(workflow.metadata.name, workflow.metadata.namespace, 'id=' + nodeId, getOutputParameters()).catch(setError);
+            services.workflows
+                .resume(workflow.metadata.name, workflow.metadata.namespace, {nodeFieldSelector: 'id=' + nodeId, outputParameters: getOutputParameters()})
+                .catch(setError);
         });
+    }
+
+    function renderResumeWorkflowPopup() {
+        // The dialog keeps the list it opened with, so a resume releases only what the user was shown.
+        const targets = resumeTargets(workflow);
+        let selected = defaultResumeSelection(targets);
+        return popup
+            .confirm('Resume', () => <ResumeChecklist targets={targets} initial={selected} onChange={next => (selected = next)} />)
+            .then(async yes => {
+                if (!yes) return;
+
+                try {
+                    // in order, stopping at the first failure
+                    for (const opts of resumeRequests(selected)) {
+                        await services.workflows.resume(workflow.metadata.name, workflow.metadata.namespace, opts);
+                    }
+                } catch (err) {
+                    setError(err);
+                }
+            });
     }
 
     const podName = workflow && selectedNode ? getPodName(workflow, selectedNode) : nodeId;

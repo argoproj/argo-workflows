@@ -6865,8 +6865,14 @@
       "type": "object"
     },
     "io.argoproj.workflow.v1alpha1.ResumeWorkflowBody": {
+      "description": "A resume names what it resumes: the workflow's own suspension (workflow), suspend nodes\n(nodeFieldSelector or allNodes), or both. With none of them set, it lifts the workflow's\nsuspension if no suspend node is waiting, and fails otherwise.",
       "properties": {
+        "allNodes": {
+          "title": "allNodes completes every suspend node that is waiting when the resume is applied, including\nany that started waiting after the request; to ask for that, set it to \"even-ones-i-have-not-seen\"",
+          "type": "string"
+        },
         "nodeFieldSelector": {
+          "title": "nodeFieldSelector selects the waiting suspend nodes to complete",
           "type": "string"
         },
         "outputParameters": {
@@ -6875,6 +6881,10 @@
           },
           "title": "outputParameters sets supplied output parameters of the resumed nodes; requires nodeFieldSelector",
           "type": "object"
+        },
+        "workflow": {
+          "title": "workflow lifts the workflow's own suspension; on its own it leaves suspend nodes waiting",
+          "type": "boolean"
         }
       },
       "type": "object"

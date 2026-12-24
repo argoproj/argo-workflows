@@ -323,6 +323,16 @@ The set endpoint now reports a request it cannot apply, such as a `nodeFieldSele
 A retry now starts only once the pods of the nodes it runs again are gone, which usually takes a few seconds, and can outlast the 30 seconds if there are many pods or one is slow to terminate.
 Setting `spec.shutdown` or `spec.suspend` on a running Workflow directly is deprecated.
 
+A resume now only completes the suspend nodes it names.
+`argo resume my-wf`, a request to the resume endpoint without a `nodeFieldSelector`, and the UI's RESUME button used to resume a suspended Workflow and also complete every suspend node that was waiting, including one that started waiting after you last looked.
+They now resume only the Workflow's own suspension, from `argo suspend`, `spec.startSuspended` or `spec.suspend`, and fail with `InvalidArgument` while a suspend node is waiting.
+`argo resume` then prints the command that resumes each waiting node, and the UI asks which of them to resume.
+Change scripts and API clients that resume a suspend node to name it: `argo resume my-wf --node-field-selector displayName=approve`, or `nodeFieldSelector` in the request.
+To resume the Workflow's own suspension while suspend nodes are waiting, pass `--workflow`, or `"workflow": true` in the request; add it to a node's selector to resume both at once.
+To keep completing every waiting suspend node, pass `--all-nodes=even-ones-i-have-not-seen`, or `"allNodes": "even-ones-i-have-not-seen"` in the request, with `--workflow` as well if the Workflow itself may be suspended.
+An older Argo Server ignores `workflow` and `allNodes`, and completes every waiting suspend node for a request without a `nodeFieldSelector`, so finish upgrading every Argo Server replica before anyone uses `argo resume --workflow` or the new UI's RESUME button.
+An older `argo` CLI or UI page still sends such requests: reload open UI pages after the upgrade.
+
 ### Java SDK versions no longer have a `v` prefix
 
 Argo Workflows now publishes the Java SDK without the `v` prefix, so depend on `4.2.0` rather than `v4.2.0`.

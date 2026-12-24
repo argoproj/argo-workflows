@@ -5,7 +5,7 @@ import {NameFilterKeys} from '../../workflows/components/workflow-filters/workfl
 import {uiUrl} from '../base';
 import * as models from '../models';
 import {Event, isWorkflowInCluster, LogEntry, NodeStatus, Workflow, WorkflowList, WorkflowPhase} from '../models';
-import {ResubmitOpts, RetryOpts} from '../models';
+import {ResubmitOpts, ResumeOpts, RetryOpts} from '../models';
 import {SubmitOpts} from '../models/submit-opts';
 import {Pagination} from '../pagination';
 import requests from './requests';
@@ -172,10 +172,12 @@ export const WorkflowsService = {
         return requests.put(`api/v1/workflows/${namespace}/${name}/suspend`).then(res => res.body as Workflow);
     },
 
-    resume(name: string, namespace: string, nodeFieldSelector: string, outputParameters?: {[name: string]: string}) {
+    // A resume names what it releases: the server rejects a request with empty
+    // `opts` while a suspend node is waiting.
+    resume(name: string, namespace: string, opts: ResumeOpts) {
         return requests
             .put(`api/v1/workflows/${namespace}/${name}/resume`)
-            .send({nodeFieldSelector, outputParameters})
+            .send(opts)
             .then(res => res.body as Workflow);
     },
 

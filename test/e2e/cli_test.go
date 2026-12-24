@@ -2017,8 +2017,21 @@ spec:
 `).
 		When().
 		SubmitWorkflow().
-		WaitForWorkflow(fixtures.ToStart).
+		WaitForWorkflow(fixtures.Condition(func(wf *wfv1.Workflow) (bool, string) {
+			return len(wf.Status.Nodes.Filter(func(n wfv1.NodeStatus) bool { return n.IsActiveSuspendNode() })) == 2, "both suspend nodes waiting"
+		})).
 		RunCli([]string{"resume", "@latest"}, func(t *testing.T, output string, err error) {
+			// a resume that names nothing completes no suspend node: it lists the command for each
+			require.Error(t, err)
+			assert.Contains(t, output, "suspend nodes are waiting, so say what to resume")
+			assert.Regexp(t, `argo resume -n argo \S+ --node-field-selector id=\S+ +# suspend node approve\n`, output)
+			assert.Regexp(t, `argo resume -n argo \S+ --node-field-selector id=\S+ +# suspend node approve-no-vars\n`, output)
+		}).
+		RunCli([]string{"resume", "@latest", "--all-nodes", "true"}, func(t *testing.T, output string, err error) {
+			require.Error(t, err)
+			assert.Contains(t, output, "--all-nodes="+wfv1.ResumeAllNodesAcknowledgement)
+		}).
+		RunCli([]string{"resume", "@latest", "--all-nodes", wfv1.ResumeAllNodesAcknowledgement}, func(t *testing.T, output string, err error) {
 			require.Error(t, err)
 			assert.Contains(t, output, "has not been set and does not have a default value")
 		}).
@@ -2039,7 +2052,7 @@ spec:
 			require.NoError(t, err)
 			assert.Contains(t, output, "workflow values set")
 		}).
-		RunCli([]string{"resume", "@latest"}, func(t *testing.T, output string, err error) {
+		RunCli([]string{"resume", "@latest", "--all-nodes", wfv1.ResumeAllNodesAcknowledgement}, func(t *testing.T, output string, err error) {
 			require.NoError(t, err)
 			assert.Contains(t, output, "workflow @latest resumed")
 		}).
