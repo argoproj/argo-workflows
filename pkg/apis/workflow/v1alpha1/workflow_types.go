@@ -602,16 +602,14 @@ func (w *Workflow) GetSemaphoreKeys() []string {
 	if w.Spec.WorkflowTemplateRef == nil {
 		templates = w.Spec.Templates
 		if w.Spec.Synchronization != nil {
-			for _, configMapRef := range w.Spec.Synchronization.getSemaphoreConfigMapRefs() {
-				key := fmt.Sprintf("%s/%s", namespace, configMapRef.Name)
+			for _, key := range w.Spec.Synchronization.getSemaphoreConfigMapKeys(namespace) {
 				keyMap[key] = true
 			}
 		}
 	} else if w.Status.StoredWorkflowSpec != nil {
 		templates = w.Status.StoredWorkflowSpec.Templates
 		if w.Status.StoredWorkflowSpec.Synchronization != nil {
-			for _, configMapRef := range w.Status.StoredWorkflowSpec.Synchronization.getSemaphoreConfigMapRefs() {
-				key := fmt.Sprintf("%s/%s", namespace, configMapRef.Name)
+			for _, key := range w.Status.StoredWorkflowSpec.Synchronization.getSemaphoreConfigMapKeys(namespace) {
 				keyMap[key] = true
 			}
 		}
@@ -619,8 +617,7 @@ func (w *Workflow) GetSemaphoreKeys() []string {
 
 	for _, tmpl := range templates {
 		if tmpl.Synchronization != nil {
-			for _, configMapRef := range tmpl.Synchronization.getSemaphoreConfigMapRefs() {
-				key := fmt.Sprintf("%s/%s", namespace, configMapRef.Name)
+			for _, key := range tmpl.Synchronization.getSemaphoreConfigMapKeys(namespace) {
 				keyMap[key] = true
 			}
 		}
@@ -1969,14 +1966,18 @@ type Synchronization struct {
 	Mutexes []*Mutex `json:"mutexes,omitempty" protobuf:"bytes,4,opt,name=mutexes"`
 }
 
-func (s *Synchronization) getSemaphoreConfigMapRefs() []*apiv1.ConfigMapKeySelector {
-	selectors := make([]*apiv1.ConfigMapKeySelector, 0)
+func (s *Synchronization) getSemaphoreConfigMapKeys(defaultNamespace string) []string {
+	keys := make([]string, 0)
 	for _, semaphore := range s.Semaphores {
 		if semaphore.ConfigMapKeyRef != nil {
-			selectors = append(selectors, semaphore.ConfigMapKeyRef)
+			namespace := semaphore.Namespace
+			if namespace == "" {
+				namespace = defaultNamespace
+			}
+			keys = append(keys, fmt.Sprintf("%s/%s", namespace, semaphore.ConfigMapKeyRef.Name))
 		}
 	}
-	return selectors
+	return keys
 }
 
 type SyncDatabaseRef struct {
