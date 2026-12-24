@@ -159,6 +159,7 @@ var blockedUserOverrideFields = map[string]bool{
 	"PodResources":                 true,
 	"ExecutorPlugins":              true,
 	"ResourceClaims":               true,
+	"ActorGC":                      true,
 }
 
 func TestValidateUserOverrides_AllowedFields(t *testing.T) {

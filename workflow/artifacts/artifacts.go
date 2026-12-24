@@ -105,7 +105,7 @@ func newDriver(ctx context.Context, art *wfv1.Artifact, ri resource.Interface) (
 			AccessKey:             accessKey,
 			SecretKey:             secretKey,
 			SessionToken:          sessionToken,
-			Secure:                art.S3.Insecure == nil || !*art.S3.Insecure,
+			Secure:                art.S3.IsSecure(),
 			TrustedCA:             caKey,
 			Region:                art.S3.Region,
 			RoleARN:               art.S3.RoleARN,

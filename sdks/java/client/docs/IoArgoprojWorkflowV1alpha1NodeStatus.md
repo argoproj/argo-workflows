@@ -8,6 +8,7 @@ NodeStatus contains status information about an individual node in the workflow
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
+**actorTask** | [**IoArgoprojWorkflowV1alpha1ActorTaskStatus**](IoArgoprojWorkflowV1alpha1ActorTaskStatus.md) |  |  [optional]
 **boundaryID** | **String** | BoundaryID indicates the node ID of the associated template root node in which this node belongs to |  [optional]
 **children** | **List&lt;String&gt;** | Children is a list of child node IDs |  [optional]
 **daemoned** | **Boolean** | Daemoned tracks whether or not this node was daemoned and need to be terminated |  [optional]

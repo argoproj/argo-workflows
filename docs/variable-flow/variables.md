@@ -22,7 +22,7 @@ A runnable [variables-showcase.yaml](https://raw.githubusercontent.com/argoproj/
 | `duration`                                | metric        | string         | metric-emission                                            | Current node's elapsed duration in seconds                                                                                                                                                                                                                                                                                                                        |
 | `exitCode`                                | metric        | string         | metric-emission                                            | Current node's container exit code                                                                                                                                                                                                                                                                                                                                |
 | `inputs.artifacts.<name>`                 | input         | wfv1.Artifact  | during-execute                                             | Input artifact object (for fromExpression use)                                                                                                                                                                                                                                                                                                                    |
-| `inputs.artifacts.<name>.path`            | input         | string         | during-execute                                             | Mount path of the input artifact inside the pod                                                                                                                                                                                                                                                                                                                   |
+| `inputs.artifacts.<name>.path`            | input         | string         | during-execute                                             | Path of the input artifact inside the pod or actor                                                                                                                                                                                                                                                                                                                |
 | `inputs.parameters`                       | input         | json           | during-execute                                             | All input parameters as a JSON array                                                                                                                                                                                                                                                                                                                              |
 | `inputs.parameters.<name>`                | input         | string         | during-execute                                             | Resolved input parameter value                                                                                                                                                                                                                                                                                                                                    |
 | `item`                                    | item          | string or json | inside-loop                                                | Current loop iteration value (withItems/withParam). JSON for map/list items.                                                                                                                                                                                                                                                                                      |
@@ -32,10 +32,10 @@ A runnable [variables-showcase.yaml](https://raw.githubusercontent.com/argoproj/
 | `lastRetry.message`                       | retry         | string         | inside-retry                                               | Message of the previous attempt. For a failed DAG template: `child '<node ID>' failed`, naming the first failed task                                                                                                                                                                                                                                              |
 | `lastRetry.status`                        | retry         | string         | inside-retry                                               | Phase of the previous attempt (or empty on first)                                                                                                                                                                                                                                                                                                                 |
 | `node.name`                               | node-ctx      | string         | pre-dispatch, during-execute                               | Full node name                                                                                                                                                                                                                                                                                                                                                    |
-| `node.taskName`                           | node-ctx      | string         | pre-dispatch, during-execute                               | Name of this attempt of the node, the same as pod.name for pod-producing templates                                                                                                                                                                                                                                                                                |
-| `outputs.artifacts.<name>.path`           | output        | string         | during-execute                                             | Declared output artifact path for the current template (pod side)                                                                                                                                                                                                                                                                                                 |
+| `node.taskName`                           | node-ctx      | string         | pre-dispatch, during-execute                               | Name of this attempt of the node, the same as pod.name for pod-producing templates, and the name its pod would have had for actor templates                                                                                                                                                                                                                       |
+| `outputs.artifacts.<name>.path`           | output        | string         | during-execute                                             | Declared output artifact path for the current template (inside the pod or actor)                                                                                                                                                                                                                                                                                  |
 | `outputs.parameters.<name>`               | metric        | string         | metric-emission                                            | Current node's named output parameter value (metric scope only)                                                                                                                                                                                                                                                                                                   |
-| `outputs.parameters.<name>.path`          | output        | string         | during-execute                                             | Declared output parameter path for the current template (pod side)                                                                                                                                                                                                                                                                                                |
+| `outputs.parameters.<name>.path`          | output        | string         | during-execute                                             | Declared output parameter path for the current template (inside the pod or actor)                                                                                                                                                                                                                                                                                 |
 | `outputs.result`                          | metric        | string         | metric-emission                                            | Current node's captured stdout (metric scope only)                                                                                                                                                                                                                                                                                                                |
 | `pod.name`                                | node-ctx      | string         | pre-dispatch, during-execute                               | Computed pod name for pod-producing templates                                                                                                                                                                                                                                                                                                                     |
 | `resourcesDuration.<resource>`            | metric        | string         | metric-emission                                            | Current node's resource duration in seconds, keyed by Kubernetes resource name (e.g. cpu, memory)                                                                                                                                                                                                                                                                 |
@@ -132,19 +132,19 @@ A runnable [variables-showcase.yaml](https://raw.githubusercontent.com/argoproj/
 
 ### Input
 
-|              Key               |     Type      |  Availability  |                   Description                   |
-|--------------------------------|---------------|----------------|-------------------------------------------------|
-| `inputs.artifacts.<name>`      | wfv1.Artifact | during-execute | Input artifact object (for fromExpression use)  |
-| `inputs.artifacts.<name>.path` | string        | during-execute | Mount path of the input artifact inside the pod |
-| `inputs.parameters`            | json          | during-execute | All input parameters as a JSON array            |
-| `inputs.parameters.<name>`     | string        | during-execute | Resolved input parameter value                  |
+|              Key               |     Type      |  Availability  |                    Description                     |
+|--------------------------------|---------------|----------------|----------------------------------------------------|
+| `inputs.artifacts.<name>`      | wfv1.Artifact | during-execute | Input artifact object (for fromExpression use)     |
+| `inputs.artifacts.<name>.path` | string        | during-execute | Path of the input artifact inside the pod or actor |
+| `inputs.parameters`            | json          | during-execute | All input parameters as a JSON array               |
+| `inputs.parameters.<name>`     | string        | during-execute | Resolved input parameter value                     |
 
 ### Output
 
-|               Key                |  Type  |  Availability  |                            Description                             |
-|----------------------------------|--------|----------------|--------------------------------------------------------------------|
-| `outputs.artifacts.<name>.path`  | string | during-execute | Declared output artifact path for the current template (pod side)  |
-| `outputs.parameters.<name>.path` | string | during-execute | Declared output parameter path for the current template (pod side) |
+|               Key                |  Type  |  Availability  |                                    Description                                    |
+|----------------------------------|--------|----------------|-----------------------------------------------------------------------------------|
+| `outputs.artifacts.<name>.path`  | string | during-execute | Declared output artifact path for the current template (inside the pod or actor)  |
+| `outputs.parameters.<name>.path` | string | during-execute | Declared output parameter path for the current template (inside the pod or actor) |
 
 ### Node-ref
 
@@ -198,13 +198,13 @@ A runnable [variables-showcase.yaml](https://raw.githubusercontent.com/argoproj/
 
 ### Node-ctx
 
-|       Key       |  Type  |         Availability         |                                    Description                                     |
-|-----------------|--------|------------------------------|------------------------------------------------------------------------------------|
-| `node.name`     | string | pre-dispatch, during-execute | Full node name                                                                     |
-| `node.taskName` | string | pre-dispatch, during-execute | Name of this attempt of the node, the same as pod.name for pod-producing templates |
-| `pod.name`      | string | pre-dispatch, during-execute | Computed pod name for pod-producing templates                                      |
-| `steps.name`    | string | pre-dispatch, during-execute | Name of the current step (inside a Steps template body)                            |
-| `tasks.name`    | string | pre-dispatch, during-execute | Name of the current task (inside a DAG template body)                              |
+|       Key       |  Type  |         Availability         |                                                                 Description                                                                 |
+|-----------------|--------|------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|
+| `node.name`     | string | pre-dispatch, during-execute | Full node name                                                                                                                              |
+| `node.taskName` | string | pre-dispatch, during-execute | Name of this attempt of the node, the same as pod.name for pod-producing templates, and the name its pod would have had for actor templates |
+| `pod.name`      | string | pre-dispatch, during-execute | Computed pod name for pod-producing templates                                                                                               |
+| `steps.name`    | string | pre-dispatch, during-execute | Name of the current step (inside a Steps template body)                                                                                     |
+| `tasks.name`    | string | pre-dispatch, during-execute | Name of the current task (inside a DAG template body)                                                                                       |
 
 ### Metric
 
@@ -235,110 +235,112 @@ A runnable [variables-showcase.yaml](https://raw.githubusercontent.com/argoproj/
 
 Which variables are in scope for each template type. `•` = in scope, blank = not in scope.
 
-|                    Key                    | any | container | container-set | script | resource | steps | dag | data | suspend | http | plugin | exit-handler | cron-workflow |
-|-------------------------------------------|-----|-----------|---------------|--------|----------|-------|-----|------|---------|------|--------|--------------|---------------|
-| `cronworkflow.annotations`                |     |           |               |        |          |       |     |      |         |      |        |              | •             |
-| `cronworkflow.annotations.json`           |     |           |               |        |          |       |     |      |         |      |        |              | •             |
-| `cronworkflow.failed`                     |     |           |               |        |          |       |     |      |         |      |        |              | •             |
-| `cronworkflow.labels`                     |     |           |               |        |          |       |     |      |         |      |        |              | •             |
-| `cronworkflow.labels.json`                |     |           |               |        |          |       |     |      |         |      |        |              | •             |
-| `cronworkflow.lastScheduledTime`          |     |           |               |        |          |       |     |      |         |      |        |              | •             |
-| `cronworkflow.name`                       |     |           |               |        |          |       |     |      |         |      |        |              | •             |
-| `cronworkflow.namespace`                  |     |           |               |        |          |       |     |      |         |      |        |              | •             |
-| `cronworkflow.succeeded`                  |     |           |               |        |          |       |     |      |         |      |        |              | •             |
-| `duration`                                | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `exitCode`                                | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `inputs.artifacts.<name>`                 | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `inputs.artifacts.<name>.path`            |     | •         | •             | •      | •        |       |     | •    |         |      |        | •            |               |
-| `inputs.parameters`                       | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `inputs.parameters.<name>`                | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `item`                                    | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      |              |               |
-| `item.<key>`                              | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      |              |               |
-| `lastRetry.duration`                      |     | •         | •             | •      | •        | •     | •   | •    |         | •    | •      |              |               |
-| `lastRetry.exitCode`                      |     | •         | •             | •      | •        | •     | •   | •    |         | •    | •      |              |               |
-| `lastRetry.message`                       |     | •         | •             | •      | •        | •     | •   | •    |         | •    | •      |              |               |
-| `lastRetry.status`                        |     | •         | •             | •      | •        | •     | •   | •    |         | •    | •      |              |               |
-| `node.name`                               | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `node.taskName`                           |     | •         | •             | •      | •        |       |     | •    |         |      |        | •            |               |
-| `outputs.artifacts.<name>.path`           |     | •         | •             | •      | •        |       |     | •    |         |      |        | •            |               |
-| `outputs.parameters.<name>`               | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `outputs.parameters.<name>.path`          |     | •         | •             | •      | •        |       |     | •    |         |      |        | •            |               |
-| `outputs.result`                          | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `pod.name`                                |     | •         | •             | •      | •        |       |     | •    |         |      |        | •            |               |
-| `resourcesDuration.<resource>`            | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `retries`                                 |     | •         | •             | •      | •        | •     | •   | •    |         | •    | •      |              |               |
-| `status`                                  | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `steps.<loopName>.outputs.parameters`     |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.<loopName>.outputs.parameters.<p>` |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.<loopName>.outputs.result`         |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.<name>.exitCode`                   |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.<name>.finishedAt`                 |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.<name>.hostNodeName`               |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.<name>.id`                         |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.<name>.ip`                         |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.<name>.outputs.artifacts.<a>`      |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.<name>.outputs.parameters.<p>`     |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.<name>.outputs.result`             |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.<name>.startedAt`                  |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.<name>.status`                     |     |           |               |        |          | •     |     |      |         |      |        | •            |               |
-| `steps.name`                              |     |           |               |        |          | •     |     |      |         |      |        |              |               |
-| `tasks.<loopName>.outputs.parameters`     |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.<loopName>.outputs.parameters.<p>` |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.<loopName>.outputs.result`         |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.<name>.exitCode`                   |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.<name>.finishedAt`                 |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.<name>.hostNodeName`               |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.<name>.id`                         |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.<name>.ip`                         |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.<name>.outputs.artifacts.<a>`      |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.<name>.outputs.parameters.<p>`     |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.<name>.outputs.result`             |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.<name>.startedAt`                  |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.<name>.status`                     |     |           |               |        |          |       | •   |      |         |      |        | •            |               |
-| `tasks.name`                              |     |           |               |        |          |       | •   |      |         |      |        |              |               |
-| `workflow.annotations`                    | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.annotations.<name>`             | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.annotations.json`               | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.creationTimestamp`              | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.creationTimestamp.<fmt>`        | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.creationTimestamp.RFC3339`      | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.creationTimestamp.s`            | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.duration`                       | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.failures`                       | •   |           |               |        |          |       |     |      |         |      |        | •            |               |
-| `workflow.labels`                         | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.labels.<name>`                  | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.labels.json`                    | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.mainEntrypoint`                 | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.name`                           | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.namespace`                      | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.outputs.artifacts.<name>`       | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.outputs.parameters.<name>`      | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.parameters`                     | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.parameters.<name>`              | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.parameters.json`                | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.priority`                       | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.scheduledTime`                  | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.serviceAccountName`             | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.status`                         | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
-| `workflow.uid`                            | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •            |               |
+Actor templates are not complete yet, and can't run: the `actor` column shows only which variables `argo lint` accepts in them.
+
+|                    Key                    | any | container | container-set | script | resource | steps | dag | data | suspend | http | plugin | actor | exit-handler | cron-workflow |
+|-------------------------------------------|-----|-----------|---------------|--------|----------|-------|-----|------|---------|------|--------|-------|--------------|---------------|
+| `cronworkflow.annotations`                |     |           |               |        |          |       |     |      |         |      |        |       |              | •             |
+| `cronworkflow.annotations.json`           |     |           |               |        |          |       |     |      |         |      |        |       |              | •             |
+| `cronworkflow.failed`                     |     |           |               |        |          |       |     |      |         |      |        |       |              | •             |
+| `cronworkflow.labels`                     |     |           |               |        |          |       |     |      |         |      |        |       |              | •             |
+| `cronworkflow.labels.json`                |     |           |               |        |          |       |     |      |         |      |        |       |              | •             |
+| `cronworkflow.lastScheduledTime`          |     |           |               |        |          |       |     |      |         |      |        |       |              | •             |
+| `cronworkflow.name`                       |     |           |               |        |          |       |     |      |         |      |        |       |              | •             |
+| `cronworkflow.namespace`                  |     |           |               |        |          |       |     |      |         |      |        |       |              | •             |
+| `cronworkflow.succeeded`                  |     |           |               |        |          |       |     |      |         |      |        |       |              | •             |
+| `duration`                                | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `exitCode`                                | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `inputs.artifacts.<name>`                 | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `inputs.artifacts.<name>.path`            |     | •         | •             | •      | •        |       |     | •    |         |      |        | •     | •            |               |
+| `inputs.parameters`                       | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `inputs.parameters.<name>`                | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `item`                                    | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     |              |               |
+| `item.<key>`                              | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     |              |               |
+| `lastRetry.duration`                      |     | •         | •             | •      | •        | •     | •   | •    |         | •    | •      | •     |              |               |
+| `lastRetry.exitCode`                      |     | •         | •             | •      | •        | •     | •   | •    |         | •    | •      | •     |              |               |
+| `lastRetry.message`                       |     | •         | •             | •      | •        | •     | •   | •    |         | •    | •      | •     |              |               |
+| `lastRetry.status`                        |     | •         | •             | •      | •        | •     | •   | •    |         | •    | •      | •     |              |               |
+| `node.name`                               | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `node.taskName`                           |     | •         | •             | •      | •        |       |     | •    |         |      |        | •     | •            |               |
+| `outputs.artifacts.<name>.path`           |     | •         | •             | •      | •        |       |     | •    |         |      |        | •     | •            |               |
+| `outputs.parameters.<name>`               | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `outputs.parameters.<name>.path`          |     | •         | •             | •      | •        |       |     | •    |         |      |        | •     | •            |               |
+| `outputs.result`                          | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `pod.name`                                |     | •         | •             | •      | •        |       |     | •    |         |      |        |       | •            |               |
+| `resourcesDuration.<resource>`            | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `retries`                                 |     | •         | •             | •      | •        | •     | •   | •    |         | •    | •      | •     |              |               |
+| `status`                                  | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `steps.<loopName>.outputs.parameters`     |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.<loopName>.outputs.parameters.<p>` |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.<loopName>.outputs.result`         |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.<name>.exitCode`                   |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.<name>.finishedAt`                 |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.<name>.hostNodeName`               |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.<name>.id`                         |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.<name>.ip`                         |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.<name>.outputs.artifacts.<a>`      |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.<name>.outputs.parameters.<p>`     |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.<name>.outputs.result`             |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.<name>.startedAt`                  |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.<name>.status`                     |     |           |               |        |          | •     |     |      |         |      |        |       | •            |               |
+| `steps.name`                              |     |           |               |        |          | •     |     |      |         |      |        |       |              |               |
+| `tasks.<loopName>.outputs.parameters`     |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.<loopName>.outputs.parameters.<p>` |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.<loopName>.outputs.result`         |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.<name>.exitCode`                   |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.<name>.finishedAt`                 |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.<name>.hostNodeName`               |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.<name>.id`                         |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.<name>.ip`                         |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.<name>.outputs.artifacts.<a>`      |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.<name>.outputs.parameters.<p>`     |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.<name>.outputs.result`             |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.<name>.startedAt`                  |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.<name>.status`                     |     |           |               |        |          |       | •   |      |         |      |        |       | •            |               |
+| `tasks.name`                              |     |           |               |        |          |       | •   |      |         |      |        |       |              |               |
+| `workflow.annotations`                    | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.annotations.<name>`             | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.annotations.json`               | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.creationTimestamp`              | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.creationTimestamp.<fmt>`        | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.creationTimestamp.RFC3339`      | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.creationTimestamp.s`            | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.duration`                       | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.failures`                       | •   |           |               |        |          |       |     |      |         |      |        |       | •            |               |
+| `workflow.labels`                         | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.labels.<name>`                  | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.labels.json`                    | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.mainEntrypoint`                 | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.name`                           | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.namespace`                      | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.outputs.artifacts.<name>`       | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.outputs.parameters.<name>`      | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.parameters`                     | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.parameters.<name>`              | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.parameters.json`                | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.priority`                       | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.scheduledTime`                  | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.serviceAccountName`             | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.status`                         | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
+| `workflow.uid`                            | •   | •         | •             | •      | •        | •     | •   | •    | •       | •    | •      | •     | •            |               |
 
 ## 4. Grouped by LifecyclePhase
 
-|        Phase         |                                                                                                                        Meaning                                                                                                                        |
-|----------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| workflow-start       | Globals populated once, up front, before any template runs.                                                                                                                                                                                           |
-| pre-dispatch         | Immediately before a template's pod is created; pod.name / node.taskName / node.name / steps.name / tasks.name are set.                                                                                                                               |
-| during-execute       | Inside a template body; inputs.* are bound.                                                                                                                                                                                                           |
-| inside-loop          | Inside a withItems/withParam expansion; `item`, `item.<key>` are bound.                                                                                                                                                                               |
-| inside-retry         | Inside a retryStrategy template; retries.* are bound.                                                                                                                                                                                                 |
-| after-node-init      | A referenced node has been initialized by the controller (id, status, startedAt are populated — startedAt is set at node-init time, before any pod is created, for all node types including non-pod ones like Suspend / HTTP / Plugin / Steps / DAG). |
-| after-pod-start      | The referenced node's pod has started; ip, hostNodeName are populated (k8s-supplied; meaningless for non-pod node types).                                                                                                                             |
-| after-node-complete  | The referenced node has finished (any terminal phase); finishedAt, exitCode are populated.                                                                                                                                                            |
-| after-node-succeeded | The referenced node has finished with Succeeded; outputs.result, outputs.parameters.*, outputs.artifacts.* are populated.                                                                                                                             |
-| after-loop           | Every child of a withItems/withParam group has completed; aggregated outputs appear.                                                                                                                                                                  |
-| exit-handler         | The onExit template runs. workflow.{status,failures,duration} are final. Any earlier-phase variable is also visible here (scope accumulates).                                                                                                         |
-| metric-emission      | Inside a Prometheus metric expression. Adds duration, status, exitCode, `resourcesDuration.<resource>`, and the current node's bare outputs.result / `outputs.parameters.<name>`.                                                                     |
-| cron-eval            | Evaluating a CronWorkflow `spec.when` or `spec.stopStrategy.expression`. Adds cronworkflow.* variables describing the cron object's identity, labels/annotations, and run counts.                                                                     |
+|        Phase         |                                                                                                                            Meaning                                                                                                                            |
+|----------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| workflow-start       | Globals populated once, up front, before any template runs.                                                                                                                                                                                                   |
+| pre-dispatch         | Immediately before a template's pod is created; pod.name / node.taskName / node.name / steps.name / tasks.name are set.                                                                                                                                       |
+| during-execute       | Inside a template body; inputs.* are bound.                                                                                                                                                                                                                   |
+| inside-loop          | Inside a withItems/withParam expansion; `item`, `item.<key>` are bound.                                                                                                                                                                                       |
+| inside-retry         | Inside a retryStrategy template; retries.* are bound.                                                                                                                                                                                                         |
+| after-node-init      | A referenced node has been initialized by the controller (id, status, startedAt are populated — startedAt is set at node-init time, before any pod is created, for all node types including non-pod ones like Suspend / HTTP / Plugin / Actor / Steps / DAG). |
+| after-pod-start      | The referenced node's pod has started; ip, hostNodeName are populated (k8s-supplied; meaningless for non-pod node types).                                                                                                                                     |
+| after-node-complete  | The referenced node has finished (any terminal phase); finishedAt, exitCode are populated.                                                                                                                                                                    |
+| after-node-succeeded | The referenced node has finished with Succeeded; outputs.result, outputs.parameters.*, outputs.artifacts.* are populated.                                                                                                                                     |
+| after-loop           | Every child of a withItems/withParam group has completed; aggregated outputs appear.                                                                                                                                                                          |
+| exit-handler         | The onExit template runs. workflow.{status,failures,duration} are final. Any earlier-phase variable is also visible here (scope accumulates).                                                                                                                 |
+| metric-emission      | Inside a Prometheus metric expression. Adds duration, status, exitCode, `resourcesDuration.<resource>`, and the current node's bare outputs.result / `outputs.parameters.<name>`.                                                                             |
+| cron-eval            | Evaluating a CronWorkflow `spec.when` or `spec.stopStrategy.expression`. Adds cronworkflow.* variables describing the cron object's identity, labels/annotations, and run counts.                                                                             |
 
 ### workflow-start (20 variables)
 

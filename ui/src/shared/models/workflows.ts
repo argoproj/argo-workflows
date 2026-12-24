@@ -589,7 +589,7 @@ export function isArchivedWorkflow(wf?: Workflow): boolean {
     return labelValue === 'Archived' || labelValue === 'Persisted';
 }
 
-export type NodeType = 'Pod' | 'Container' | 'Steps' | 'StepGroup' | 'DAG' | 'Retry' | 'Skipped' | 'TaskGroup' | 'Suspend';
+export type NodeType = 'Pod' | 'Container' | 'Steps' | 'StepGroup' | 'DAG' | 'Retry' | 'Skipped' | 'TaskGroup' | 'Suspend' | 'Actor';
 
 export interface NodeStatus {
     /**

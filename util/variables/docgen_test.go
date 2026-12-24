@@ -2,7 +2,9 @@ package variables_test
 
 import (
 	"flag"
+	"math"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,5 +33,51 @@ func TestGenerateMarkdown(t *testing.T) {
 	}
 	if err := os.WriteFile("../../docs/variable-flow/variables.md", []byte(md), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
+	}
+}
+
+// TestActorMatrixColumn pins which variables the generated matrix marks for an
+// actor template, which is a leaf but runs no pod.
+func TestActorMatrixColumn(t *testing.T) {
+	col := -1
+	marked := map[string]bool{}
+	for line := range strings.Lines(v.GenerateMarkdown()) {
+		cells := strings.Split(line, "|")
+		for i := range cells {
+			cells[i] = strings.TrimSpace(cells[i])
+		}
+		switch {
+		case col < 0:
+			col = slices.Index(cells, "actor")
+		case len(cells) > col:
+			marked[strings.Trim(cells[1], "`")] = cells[col] == "•"
+		default:
+			// The end of the matrix.
+			if len(marked) > 0 {
+				col = math.MaxInt
+			}
+		}
+	}
+	if len(marked) == 0 {
+		t.Fatal("the matrix has no actor column")
+	}
+	for key, want := range map[string]bool{
+		"pod.name":                       false,
+		"node.taskName":                  true,
+		"node.name":                      true,
+		"item":                           true,
+		"retries":                        true,
+		"lastRetry.exitCode":             true,
+		"inputs.parameters.<name>":       true,
+		"inputs.artifacts.<name>.path":   true,
+		"outputs.artifacts.<name>.path":  true,
+		"outputs.parameters.<name>.path": true,
+		"status":                         true,
+		"steps.name":                     false,
+		"cronworkflow.name":              false,
+	} {
+		if got, ok := marked[key]; !ok || got != want {
+			t.Errorf("actor column for %s: marked %v (in the matrix: %v), want %v", key, got, ok, want)
+		}
 	}
 }

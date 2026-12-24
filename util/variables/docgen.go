@@ -48,6 +48,8 @@ func GenerateMarkdown() string {
 	mdoc.PlainText("")
 	mdoc.PlainText("Which variables are in scope for each template type. `•` = in scope, blank = not in scope.")
 	mdoc.PlainText("")
+	mdoc.PlainText("Actor templates are not complete yet, and can't run: the `actor` column shows only which variables `argo lint` accepts in them.")
+	mdoc.PlainText("")
 	writeMatrix(mdoc, all)
 
 	mdoc.H2("4. Grouped by LifecyclePhase")
@@ -152,7 +154,7 @@ func writePhaseLegend(mdoc *md.Markdown) {
 		{string(PhDuringExecute), "Inside a template body; inputs.* are bound."},
 		{string(PhInsideLoop), "Inside a withItems/withParam expansion; `item`, `item.<key>` are bound."},
 		{string(PhInsideRetry), "Inside a retryStrategy template; retries.* are bound."},
-		{string(PhAfterNodeInit), "A referenced node has been initialized by the controller (id, status, startedAt are populated — startedAt is set at node-init time, before any pod is created, for all node types including non-pod ones like Suspend / HTTP / Plugin / Steps / DAG)."},
+		{string(PhAfterNodeInit), "A referenced node has been initialized by the controller (id, status, startedAt are populated — startedAt is set at node-init time, before any pod is created, for all node types including non-pod ones like Suspend / HTTP / Plugin / Actor / Steps / DAG)."},
 		{string(PhAfterPodStart), "The referenced node's pod has started; ip, hostNodeName are populated (k8s-supplied; meaningless for non-pod node types)."},
 		{string(PhAfterNodeComplete), "The referenced node has finished (any terminal phase); finishedAt, exitCode are populated."},
 		{string(PhAfterNodeSucceeded), "The referenced node has finished with Succeeded; outputs.result, outputs.parameters.*, outputs.artifacts.* are populated."},

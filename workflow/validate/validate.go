@@ -51,6 +51,11 @@ type Opts struct {
 	// Submit indicates that the current operation is a workflow submission. This will impose
 	// more stringent requirements (e.g. require input values for all spec arguments)
 	Submit bool
+
+	// ActorRuntime describes the workflow controller's actor runtime, for the
+	// actor template checks that depend on its configuration. nil means it is
+	// not known, as in offline lint, and those checks are skipped.
+	ActorRuntime *ActorRuntimeInfo
 }
 
 // templateValidationCtx is the context for validating a workflow spec
@@ -72,6 +77,12 @@ type templateValidationCtx struct {
 	// first needed.
 	workflowSpecLayers []*wfv1.WorkflowSpec
 	mergedWorkflowSpec *wfv1.WorkflowSpec
+
+	// hasActorTemplate says whether an actor template was validated, whether
+	// or not a step runs it, for the workflow-wide actor checks.
+	hasActorTemplate bool
+	// reachedByHooks are the named templates validateHookActors has checked.
+	reachedByHooks map[string]bool
 }
 
 func newTemplateValidationCtx(wf *wfv1.Workflow, opts Opts) *templateValidationCtx {
@@ -86,6 +97,8 @@ func newTemplateValidationCtx(wf *wfv1.Workflow, opts Opts) *templateValidationC
 		globalParams: globalParams,
 		results:      make(map[string]bool),
 		wf:           wf,
+
+		reachedByHooks: make(map[string]bool),
 	}
 }
 
@@ -196,6 +209,8 @@ func Workflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTempl
 	if hasWorkflowTemplateRef {
 		tctx.workflowSpecLayers = append(tctx.workflowSpecLayers, wfSpecHolder.GetWorkflowSpec())
 	}
+	// The specs the user submitted, without the workflow defaults.
+	submittedSpecs := tctx.workflowSpecLayers
 	if wfDefaults != nil {
 		tctx.workflowSpecLayers = append(tctx.workflowSpecLayers, &wfDefaults.Spec)
 	}
@@ -350,6 +365,14 @@ func Workflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTempl
 	if err != nil {
 		return err
 	}
+	if err = tctx.validateHookActors(ctx, tmplCtx, wf.Spec.Hooks, nil); err != nil {
+		return err
+	}
+	if hasWorkflowTemplateRef {
+		if err = tctx.validateHookActors(ctx, tmplCtx, wfSpecHolder.GetWorkflowSpec().Hooks, nil); err != nil {
+			return err
+		}
+	}
 
 	if !wf.Spec.PodGC.GetStrategy().IsValid() {
 		return errors.Errorf(errors.CodeBadRequest, "podGC.strategy unknown strategy '%s'", wf.Spec.PodGC.Strategy)
@@ -371,16 +394,16 @@ func Workflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTempl
 				return errors.Errorf(errors.CodeBadRequest, "templates.%s %s", template.Name, err.Error())
 			}
 		}
-		return nil
-	}
-	// If the templates are inlined in Workflow, then the inlined templates will be validated.
-	for _, template := range wf.Spec.Templates {
-		_, err := tctx.validateTemplateHolder(ctx, &wfv1.WorkflowStep{Template: template.Name}, tmplCtx, &FakeArguments{}, opts.WorkflowTemplateValidation)
-		if err != nil {
-			return errors.Errorf(errors.CodeBadRequest, "templates.%s %s", template.Name, err.Error())
+	} else {
+		// If the templates are inlined in Workflow, then the inlined templates will be validated.
+		for _, template := range wf.Spec.Templates {
+			_, err := tctx.validateTemplateHolder(ctx, &wfv1.WorkflowStep{Template: template.Name}, tmplCtx, &FakeArguments{}, opts.WorkflowTemplateValidation)
+			if err != nil {
+				return errors.Errorf(errors.CodeBadRequest, "templates.%s %s", template.Name, err.Error())
+			}
 		}
 	}
-	return nil
+	return tctx.validateActorSteps(submittedSpecs)
 }
 
 // construct a Set of unique keys
@@ -448,7 +471,7 @@ func ClusterWorkflowTemplate(ctx context.Context, wftmplGetter templateresolutio
 }
 
 // CronWorkflow validates a CronWorkflow
-func CronWorkflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTemplateNamespacedGetter, cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter, cronWf *wfv1.CronWorkflow, wfDefaults *wfv1.Workflow) error {
+func CronWorkflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTemplateNamespacedGetter, cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter, cronWf *wfv1.CronWorkflow, wfDefaults *wfv1.Workflow, opts Opts) error {
 	// CronWorkflows have fewer max chars allowed in their name because when workflows are created from them, they
 	// are appended with the unix timestamp (`-1615836720`). This lower character allowance allows for that timestamp
 	// to still fit within the 63 character maximum.
@@ -485,7 +508,7 @@ func CronWorkflow(ctx context.Context, wftmplGetter templateresolution.WorkflowT
 
 	wf := common.ConvertCronWorkflowToWorkflow(cronWf)
 
-	err := Workflow(ctx, wftmplGetter, cwftmplGetter, wf, wfDefaults, Opts{})
+	err := Workflow(ctx, wftmplGetter, cwftmplGetter, wf, wfDefaults, opts)
 	if err != nil {
 		return errors.Errorf(errors.CodeBadRequest, "cannot validate Workflow: %s", err)
 	}
@@ -504,6 +527,12 @@ func (tctx *templateValidationCtx) validateInitContainers(containers []wfv1.User
 func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *wfv1.Template, tmplCtx *templateresolution.TemplateContext, args wfv1.ArgumentsProvider, workflowTemplateValidation bool) error {
 	if err := validateTemplateType(tmpl); err != nil {
 		return err
+	}
+	if tmpl.Actor != nil {
+		tctx.hasActorTemplate = true
+		if err := tctx.validateActorTemplate(tmpl); err != nil {
+			return err
+		}
 	}
 
 	if tmpl.PodResources != nil {
@@ -566,7 +595,8 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 
 	// Claims are attached to the pod a template runs, so a template that never
 	// creates one has nowhere to put them: Steps, DAG and Suspend orchestrate
-	// other templates, and HTTP and Plugin run on the shared agent pod.
+	// other templates, HTTP and Plugin run on the shared agent pod, and Actor
+	// runs in an actor.
 	//
 	// Which kind a template is can itself be written as a parameter, so this is
 	// asked of the substituted template rather than the one as written.
@@ -746,7 +776,7 @@ func validatePodResources(errPrefix string, r *apiv1.ResourceRequirements) error
 // validateTemplateType validates that only one template type is defined
 func validateTemplateType(tmpl *wfv1.Template) error {
 	numTypes := 0
-	for _, tmplType := range []any{tmpl.Container, tmpl.ContainerSet, tmpl.Steps, tmpl.Script, tmpl.Resource, tmpl.DAG, tmpl.Suspend, tmpl.Data, tmpl.HTTP, tmpl.Plugin} {
+	for _, tmplType := range []any{tmpl.Container, tmpl.ContainerSet, tmpl.Steps, tmpl.Script, tmpl.Resource, tmpl.DAG, tmpl.Suspend, tmpl.Data, tmpl.HTTP, tmpl.Plugin, tmpl.Actor} {
 		if !reflect.ValueOf(tmplType).IsNil() {
 			numTypes++
 		}
@@ -1134,6 +1164,9 @@ func (tctx *templateValidationCtx) validateSteps(ctx context.Context, scope map[
 			if err != nil {
 				return err
 			}
+			if err = tctx.validateHookActors(ctx, tmplCtx, step.Hooks, step.GetExitHook(step.Arguments)); err != nil {
+				return errors.Errorf(errors.CodeBadRequest, "templates.%s.steps[%d].%s %s", tmpl.Name, i, step.Name, err.Error())
+			}
 
 			stepBytes, err := json.Marshal(step)
 			if err != nil {
@@ -1163,6 +1196,9 @@ func (tctx *templateValidationCtx) validateSteps(ctx context.Context, scope map[
 			if err != nil {
 				return errors.Errorf(errors.CodeBadRequest, "templates.%s.steps[%d].%s %s", tmpl.Name, i, step.Name, err.Error())
 			}
+		}
+		if err := checkStepActorKeys(tmpl.Name, stepGroup.Steps, resolvedTemplates); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -1317,7 +1353,7 @@ func validateOutputs(scope map[string]any, globalParams map[string]string, tmpl 
 		if param.ValueFrom != nil {
 			tmplType := tmpl.GetType()
 			switch tmplType {
-			case wfv1.TemplateTypeContainer, wfv1.TemplateTypeContainerSet, wfv1.TemplateTypeScript:
+			case wfv1.TemplateTypeContainer, wfv1.TemplateTypeContainerSet, wfv1.TemplateTypeScript, wfv1.TemplateTypeActor:
 				if param.ValueFrom.Path == "" {
 					return errors.Errorf(errors.CodeBadRequest, "%s.path must be specified for %s templates", paramRef, tmplType)
 				}
@@ -1515,6 +1551,9 @@ func (tctx *templateValidationCtx) validateDAG(ctx context.Context, scope map[st
 		}
 
 		resolvedTemplates[task.Name] = resolvedTmpl
+		if err = tctx.validateHookActors(ctx, tmplCtx, task.Hooks, task.GetExitHook(task.Arguments)); err != nil {
+			return errors.Errorf(errors.CodeBadRequest, "templates.%s.tasks.%s %s", tmpl.Name, task.Name, err.Error())
+		}
 
 		aggregate := len(task.WithItems) > 0 || task.WithParam != ""
 		tctx.addOutputsToScope(ctx, resolvedTmpl, varkeys.TasksNodeRef, varkeys.TasksAggregate, task.Name, scope, aggregate, false)
@@ -1546,6 +1585,9 @@ func (tctx *templateValidationCtx) validateDAG(ctx context.Context, scope map[st
 		return errors.Errorf(errors.CodeBadRequest, "templates.%s.targets %s", tmpl.Name, err.Error())
 	}
 	if err = validateDAGTargets(tmpl, dagValidationCtx.tasks); err != nil {
+		return err
+	}
+	if err = checkDAGActorKeys(ctx, tmpl, dagValidationCtx, resolvedTemplates); err != nil {
 		return err
 	}
 

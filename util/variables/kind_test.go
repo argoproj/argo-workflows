@@ -47,7 +47,7 @@ func TestReachablePhases(t *testing.T) {
 			v.PhAfterNodeInit, v.PhAfterPodStart, v.PhAfterNodeComplete,
 			v.PhAfterNodeSucceeded, v.PhAfterLoop, v.PhExitHandler, v.PhMetricEmission,
 		}},
-		// Pod-producing and agent-driven leaves share one reachable set.
+		// Pod-producing, agent-driven and actor leaves share one reachable set.
 		{v.TmplContainer, bodyLeaf},
 		{v.TmplContainerSet, bodyLeaf},
 		{v.TmplScript, bodyLeaf},
@@ -55,6 +55,7 @@ func TestReachablePhases(t *testing.T) {
 		{v.TmplData, bodyLeaf},
 		{v.TmplHTTP, bodyLeaf},
 		{v.TmplPlugin, bodyLeaf},
+		{v.TmplActor, bodyLeaf},
 		{v.TmplSteps, []v.LifecyclePhase{
 			v.PhWorkflowStart, v.PhPreDispatch, v.PhDuringExecute,
 			v.PhInsideLoop, v.PhInsideRetry,

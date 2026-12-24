@@ -2579,6 +2579,13 @@ func (woc *wfOperationCtx) executeProcessedTemplate(ctx context.Context, nodeNam
 		return node, err
 	}
 
+	// Validation refuses actor templates, but can't see one behind a
+	// templateRef that holds a variable. It is refused before memoization, so
+	// a cache hit can't make it look successful.
+	if processedTmpl.GetType() == wfv1.TemplateTypeActor {
+		return node, errors.New(validate.ActorRuntimeNotConfiguredMessage)
+	}
+
 	// Determine the template scope for node creation.
 	// When opts.templateScope is set, it represents the parent scope (where the template reference was made from).
 	// The tmplCtx may be the resolved context (for child template resolution within DAG/Steps).
@@ -4491,7 +4498,9 @@ func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context
 
 	// Perform one-time workflow validation
 	if woc.wf.Status.Phase == wfv1.WorkflowUnknown {
-		validateOpts := validate.Opts{}
+		// The controller has no actor runtime, so validation refuses every
+		// actor template it can resolve.
+		validateOpts := validate.Opts{ActorRuntime: validate.ActorRuntimeFromConfig(nil)}
 		apiWftmplGetter := templateresolution.WrapWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(woc.wf.Namespace))
 		apiCwftmplGetter := templateresolution.WrapClusterWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
 		wftmplGetter := templateresolution.WrapWorkflowTemplateListerWithFallback(woc.controller.wftmplInformer.Lister().WorkflowTemplates(woc.wf.Namespace), apiWftmplGetter)

@@ -1,4 +1,5 @@
 export const genres = {
+    Actor: true,
     Artifact: true,
     Collapsed: true,
     Container: true,

@@ -290,7 +290,7 @@ func (e *Engine) hookScope(ctx context.Context, task dag.Task) (*wfScope, error)
 	}
 	group, _ := stepGroupIndexOf(task.GetName())
 	for _, step := range e.tmpl.Steps[group].Steps {
-		if node := e.getTaskNode(ctx, stepTaskNameFor(group, step.Name)); node != nil {
+		if node := e.getTaskNode(ctx, common.StepTaskName(group, step.Name)); node != nil {
 			varkeys.StepsNodeRef.Status.Set(scope.scope, string(node.Phase), step.Name)
 		}
 	}
@@ -390,7 +390,7 @@ func (e *Engine) stepGroupOutcome(ctx context.Context, i int) (phase wfv1.NodePh
 	phase = wfv1.NodeSucceeded
 	allOmitted := len(steps) > 0 || e.previousStepGroupPhase(i) != wfv1.NodeSucceeded
 	for _, step := range steps {
-		node := e.getTaskNode(ctx, stepTaskNameFor(i, step.Name))
+		node := e.getTaskNode(ctx, common.StepTaskName(i, step.Name))
 		if node == nil && e.hookErr != nil {
 			continue // never starts: a hook error stops new tasks
 		}
@@ -1033,9 +1033,9 @@ func (e *Engine) desiredTask(ctx context.Context, task dag.Task) (DesiredTask, e
 	}, nil
 }
 
-// taskNodeName is the node name of a task in this boundary (dag.TaskNodeName).
+// taskNodeName is the node name of a task in this boundary (common.TaskNodeName).
 func (e *Engine) taskNodeName(taskName string) string {
-	return dag.TaskNodeName(e.nodeName, taskName)
+	return common.TaskNodeName(e.nodeName, taskName)
 }
 
 // taskNodeID is the node ID of a task in this boundary (dag.TaskNodeID).
@@ -1386,7 +1386,7 @@ func (e *Engine) setDAGOutputs(ctx context.Context) error {
 	if e.tmpl.GetType() == wfv1.TemplateTypeSteps {
 		for i, stepGroup := range e.tmpl.Steps {
 			for _, step := range stepGroup.Steps {
-				if err = e.addTaskToScope(ctx, scope, stepTaskNameFor(i, step.Name)); err != nil {
+				if err = e.addTaskToScope(ctx, scope, common.StepTaskName(i, step.Name)); err != nil {
 					return err
 				}
 			}

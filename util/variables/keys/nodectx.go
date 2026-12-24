@@ -16,10 +16,11 @@ var (
 	// pod.name is in scope for any pod-producing body, including an
 	// exit-handler template whose body is itself container/script/resource.
 	PodName = nodeCtx("pod.name", "Computed pod name for pod-producing templates", podKindsOnExit)
-	// node.taskName names one attempt of a pod-producing node: the name of the
-	// pod it runs in, from the same generator as pod.name. The default artifact
-	// repository key format uses it.
-	NodeTaskName = nodeCtx("node.taskName", "Name of this attempt of the node, the same as pod.name for pod-producing templates", podKindsOnExit)
+	// node.taskName names one attempt of a pod-producing or actor node: the
+	// name of the pod it runs in, from the same generator as pod.name, or that
+	// an actor step's pod would have had. The default artifact repository key format
+	// uses it.
+	NodeTaskName = nodeCtx("node.taskName", "Name of this attempt of the node, the same as pod.name for pod-producing templates, and the name its pod would have had for actor templates", podOrActorKindsOnExit)
 	NodeName     = nodeCtx("node.name", "Full node name", anyTmpl)
 	StepsName    = nodeCtx("steps.name", "Name of the current step (inside a Steps template body)", []v.TemplateKind{v.TmplSteps})
 	TasksName    = nodeCtx("tasks.name", "Name of the current task (inside a DAG template body)", []v.TemplateKind{v.TmplDAG})
