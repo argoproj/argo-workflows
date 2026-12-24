@@ -181,7 +181,11 @@ func (woc *wfOperationCtx) handleMemoization(ctx context.Context, nodeName strin
 		return false, node, nil
 	}
 
-	if node == nil || unlockedNode {
+	// A node that exists but carries no MemoizationStatus has not consulted the
+	// cache yet: a hook node recorded while back-pressure held it back is
+	// created before this point (#17511), so the cache must still be loaded
+	// here rather than treated as already checked.
+	if node == nil || unlockedNode || node.MemoizationStatus == nil {
 		if processedTmpl.Memoize.Cache == nil || processedTmpl.Memoize.Cache.ConfigMap == nil || processedTmpl.Memoize.Cache.ConfigMap.Name == "" {
 			err := fmt.Errorf("memoize.cache.configMap.name is required")
 			return true, woc.initializeNodeOrMarkError(ctx, node, nodeName, templateScope, orgTmpl, boundaryID, nodeFlag, err), err
