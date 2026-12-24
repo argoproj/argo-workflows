@@ -48,7 +48,7 @@ spec:
     container:
       image: alpine
       command: [echo]
-      args: ["retries={{retries}} status={{lastRetry.status}} exitCode={{lastRetry.exitCode}}"]
+      args: ["retries={{retries}} status={{lastRetry.status}} exitCode={{lastRetry.exitCode}} exitCodes={{lastRetry.exitCodes}}"]
 `
 
 // TestLastRetryOfReenteredPodAttempt checks that lastRetry describes
@@ -70,7 +70,7 @@ func TestLastRetryOfReenteredPodAttempt(t *testing.T) {
 
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
 	woc.operate(ctx)
-	assert.Equal(t, []string{"retries=0 status= exitCode=0"}, podArgs(ctx, t, woc))
+	assert.Equal(t, []string{"retries=0 status= exitCode=0 exitCodes="}, podArgs(ctx, t, woc))
 
 	// Attempt 0 fails; attempt 1's pod is refused, so attempt 1 stays Pending.
 	makePodsPhase(ctx, woc, apiv1.PodFailed, withExitCode(1))
@@ -87,8 +87,8 @@ func TestLastRetryOfReenteredPodAttempt(t *testing.T) {
 	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
 	woc.operate(ctx)
 	assert.ElementsMatch(t, []string{
-		"retries=0 status= exitCode=0",
-		"retries=1 status=Failed exitCode=1",
+		"retries=0 status= exitCode=0 exitCodes=",
+		"retries=1 status=Failed exitCode=1 exitCodes=1",
 	}, podArgs(ctx, t, woc))
 }
 
@@ -115,7 +115,7 @@ spec:
         arguments:
           parameters:
           - name: msg
-            value: "retries={{retries}} status={{lastRetry.status}} exitCode={{lastRetry.exitCode}}"
+            value: "retries={{retries}} status={{lastRetry.status}} exitCode={{lastRetry.exitCode}} exitCodes={{lastRetry.exitCodes}}"
   - name: echo
     inputs:
       parameters:
@@ -151,7 +151,7 @@ spec:
         arguments:
           parameters:
           - name: msg
-            value: "retries={{retries}} status={{lastRetry.status}} exitCode={{lastRetry.exitCode}}"
+            value: "retries={{retries}} status={{lastRetry.status}} exitCode={{lastRetry.exitCode}} exitCodes={{lastRetry.exitCodes}}"
   - name: echo
     inputs:
       parameters:
@@ -187,7 +187,7 @@ func TestLastRetryOfReenteredStepsAndDAGAttempt(t *testing.T) {
 			woc.operate(ctx)
 			assert.ElementsMatch(t, []string{
 				"first",
-				"retries=0 status= exitCode=0",
+				"retries=0 status= exitCode=0 exitCodes=",
 			}, podArgs(ctx, t, woc))
 		})
 	}
