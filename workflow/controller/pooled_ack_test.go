@@ -27,27 +27,7 @@ import (
 
 // pooledAckWf runs a pooled step and then waits, so the workflow is still
 // running once the pooled node has finished.
-const pooledAckWf = `
-metadata:
-  name: pooled-ack
-  namespace: default
-  uid: wf-uid
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: a
-        template: work
-    - - name: b
-        template: wait
-  - name: work
-    pool: {}
-    container:
-      image: my-image
-  - name: wait
-    suspend: {}
-`
+const pooledAckWf = "@testdata/pooled_ack/pooled-ack.yaml"
 
 const pooledAckStep = "pooled-ack[0].a"
 
@@ -262,25 +242,7 @@ func TestPooledTaskSetWithDroppedFieldsAcked(t *testing.T) {
 }
 
 // pooledPairWf runs two pooled steps side by side and is done once they are.
-const pooledPairWf = `
-metadata:
-  name: pooled-pair
-  namespace: default
-  uid: wf-uid
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: one
-        template: work
-      - name: two
-        template: work
-  - name: work
-    pool: {}
-    container:
-      image: my-image
-`
+const pooledPairWf = "@testdata/pooled_ack/pooled-pair.yaml"
 
 func workflowCompleted(woc *wfOperationCtx) bool {
 	return woc.wf.Labels[common.LabelKeyCompleted] == "true"
@@ -292,19 +254,7 @@ func workflowCompleted(woc *wfOperationCtx) bool {
 // only from the cache. A TaskSet of an earlier workflow of the same name is
 // left alone.
 func TestPooledCompletionDeletesTaskSets(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-metadata:
-  name: pooled-done
-  namespace: default
-  uid: wf-uid
-spec:
-  entrypoint: work
-  templates:
-  - name: work
-    pool: {}
-    container:
-      image: my-image
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/pooled_ack/completion-deletes-task-sets.yaml")
 	ctx, controller, fake := newPooledDispatchController(t, true, wf)
 	labels := map[string]string{common.LabelKeyWorkflow: wf.Name, common.LabelKeyPoolName: "work", common.LabelKeyPoolHash: "hash"}
 	owner := func(uid types.UID) []metav1.OwnerReference {
@@ -398,23 +348,7 @@ func TestPooledCompletionHeld(t *testing.T) {
 // TestCompletionWithoutPooledTasks checks that a workflow without pooled nodes
 // completes as before, with no dispatch calls.
 func TestCompletionWithoutPooledTasks(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-metadata:
-  name: plain
-  namespace: default
-  uid: wf-uid
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: skipped
-        template: plain
-        when: "false"
-  - name: plain
-    container:
-      image: my-image
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/pooled_ack/completion-without-pooled-tasks.yaml")
 	ctx, controller, fake := newPooledDispatchController(t, true, wf)
 	ops := countOps(fake)
 	woc := reconcilePooled(ctx, t, controller, wf)

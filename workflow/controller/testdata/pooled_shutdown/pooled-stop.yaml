@@ -1,0 +1,23 @@
+metadata:
+  name: pooled-stop
+  namespace: default
+  uid: wf-uid
+spec:
+  entrypoint: main
+  onExit: exit
+  templates:
+  - name: main
+    steps:
+    - - name: a
+        template: work
+  - name: work
+    pool: {}
+    synchronization:
+      mutexes:
+      - name: pooled
+    container:
+      image: my-image
+  - name: exit
+    pool: {}
+    container:
+      image: my-image

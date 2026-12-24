@@ -1,0 +1,17 @@
+metadata:
+  name: pooled-sql-memoized
+  namespace: default
+  uid: wf-uid
+spec:
+  entrypoint: work
+  templates:
+  - name: work
+    pool: {}
+    memoize:
+      key: my-key
+      maxAge: 1h
+      cache:
+        configMap:
+          name: pooled-cache
+    container:
+      image: my-image

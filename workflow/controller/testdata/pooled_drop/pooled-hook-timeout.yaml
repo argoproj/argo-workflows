@@ -1,0 +1,23 @@
+metadata:
+  name: pooled-hook-timeout
+  namespace: default
+  uid: wf-uid
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: a
+        template: work
+        hooks:
+          exit:
+            template: hook
+  - name: work
+    pool: {}
+    container:
+      image: my-image
+  - name: hook
+    pool: {}
+    pendingTimeout: 1h
+    container:
+      image: my-image

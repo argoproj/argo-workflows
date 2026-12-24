@@ -1,0 +1,27 @@
+metadata:
+  name: pooled
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: a
+        template: work
+  - name: main-parallelism
+    parallelism: 1
+    steps:
+    - - name: a
+        template: work
+  - name: main-fail-fast
+    failFast: true
+    steps:
+    - - name: a
+        template: work
+  - name: work
+    container:
+      image: alpine:3.23
+  - name: work-pending-timeout
+    pendingTimeout: 1m
+    container:
+      image: alpine:3.23

@@ -18,35 +18,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
-const pooledNodesWf = `
-metadata:
-  name: pooled
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: a
-        template: work
-  - name: main-parallelism
-    parallelism: 1
-    steps:
-    - - name: a
-        template: work
-  - name: main-fail-fast
-    failFast: true
-    steps:
-    - - name: a
-        template: work
-  - name: work
-    container:
-      image: alpine:3.23
-  - name: work-pending-timeout
-    pendingTimeout: 1m
-    container:
-      image: alpine:3.23
-`
+const pooledNodesWf = "@testdata/pooled_node/pooled-nodes.yaml"
 
 // pooledChild names the child of the Steps node the tests build.
 const pooledChild = "pooled[0].a"
