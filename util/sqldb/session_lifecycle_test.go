@@ -282,6 +282,26 @@ func TestSessionProxyReconnectIsPerStaleSession(t *testing.T) {
 	assert.Equal(t, 3*dialsPerReconnect, dials(), "each stale session needs its own reconnect")
 }
 
+// A reconnect that fails after its session was replaced must not limit
+// reconnects for the replacement.
+func TestSessionProxyStaleReconnectFailureDoesNotLimitReplacement(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cfg, dials := silentDatabase(t)
+	first := &liveSession{sess: &lifecycleSessionStub{}}
+	proxy := &SessionProxy{sess: first, dbConfig: &cfg, username: "argo", password: "argo", retryMultiple: 1}
+
+	reconnectErr := make(chan error, 1)
+	go func() { reconnectErr <- proxy.reconnectIfStale(ctx, first, io.EOF) }()
+	require.Eventually(t, func() bool { return dials() > 0 }, 5*time.Second, time.Millisecond)
+
+	proxy.mu.Lock()
+	proxy.sess = &liveSession{sess: &lifecycleSessionStub{}}
+	proxy.mu.Unlock()
+
+	require.Error(t, <-reconnectErr)
+	assert.True(t, proxy.shouldReconnect(&pq.Error{Code: pqerror.InvalidPassword}))
+}
+
 func TestSessionProxyFailedExplicitReconnectPreservesClose(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	sess := &lifecycleSessionStub{}

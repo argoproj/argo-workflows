@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
+	"github.com/lib/pq/pqerror"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/upper/db/v4"
@@ -102,6 +104,13 @@ func testCredentialRotation(ctx context.Context, t *testing.T, cfg config.DBConf
 			require.NoError(t, proxy.With(ctx, query))
 		})
 	}
+
+	// An explicit reconnect clears an earlier failure.
+	proxy.mu.Lock()
+	proxy.reconnectFailedAt = time.Now()
+	proxy.mu.Unlock()
+	require.NoError(t, proxy.Reconnect(ctx))
+	require.True(t, proxy.shouldReconnect(&pq.Error{Code: pqerror.InvalidPassword}))
 }
 
 // Regression for #7575: rotating the database credentials must not need a restart.

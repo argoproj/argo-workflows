@@ -474,10 +474,12 @@ func (sp *SessionProxy) replaceSession(ctx context.Context, staleSess *liveSessi
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	if err != nil {
-		sp.reconnectFailedAt = time.Now()
+		// Do not limit a newer session because of this one's failure.
+		if sp.sess == staleSess {
+			sp.reconnectFailedAt = time.Now()
+		}
 		return err
 	}
-	sp.reconnectFailedAt = time.Time{}
 	if sp.closed {
 		sess.Close()
 		return errSessionProxyClosed
@@ -487,6 +489,7 @@ func (sp *SessionProxy) replaceSession(ctx context.Context, staleSess *liveSessi
 		return nil
 	}
 	sp.sess = &liveSession{sess: sess}
+	sp.reconnectFailedAt = time.Time{}
 	if staleSess != nil {
 		_ = staleSess.retire()
 	}
@@ -508,6 +511,7 @@ func (sp *SessionProxy) Reconnect(ctx context.Context) error {
 		sp.closing = nil
 	}
 	sp.sess, sp.closed = &liveSession{sess: sess}, false
+	sp.reconnectFailedAt = time.Time{}
 	if old != nil {
 		_ = old.retire()
 	}
