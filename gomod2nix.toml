@@ -822,8 +822,8 @@ schema = 3
     hash = 'sha256-gRTfRfff/LRxC1SXXnQd2tV3UTcTx9qu90DJIVIaGn8='
 
   [mod.'github.com/nao1215/markdown']
-    version = 'v1.3.1'
-    hash = 'sha256-DSU1dD0l0VVWRX2kbHlXi2AlRiTYX1k7SNPkGwQqKts='
+    version = 'v1.3.2'
+    hash = 'sha256-Sh1kKS0xONzLv+qIpHojOrobUkA9v4l5cK4xqJ4hl24='
 
   [mod.'github.com/ncruces/go-strftime']
     version = 'v1.0.0'
