@@ -163,7 +163,7 @@ func recentlyDeleted(ctx context.Context, node *wfv1.NodeStatus) bool {
 }
 
 func recentlyCompleted(ctx context.Context, node *wfv1.NodeStatus) bool {
-	return time.Since(node.FinishedAt.Time) <= envutil.LookupEnvDurationOr(ctx, "TASK_RESULT_TIMEOUT_DURATION", 10*time.Minute)
+	return time.Since(node.FinishedAt.Time) <= common.TaskResultTimeout(ctx)
 }
 
 func (woc *wfOperationCtx) taskResultReconciliation(ctx context.Context) {

@@ -2,6 +2,7 @@ package pod
 
 import (
 	"context"
+	"time"
 
 	"k8s.io/client-go/tools/cache"
 )
@@ -20,6 +21,10 @@ func (c *Controller) TestingQueueNumRequeues(key string) int {
 	return c.workqueue.NumRequeues(key)
 }
 
+func (c *Controller) TestingSetRecheckPeriod(period time.Duration) {
+	c.recheckPeriod = period
+}
+
 // TestingNewController returns a controller that only serves pod lookups from
 // podInformer, with no cleanup queue or background goroutines.
 func TestingNewController(podInformer cache.SharedIndexInformer) *Controller {
@@ -27,7 +32,7 @@ func TestingNewController(podInformer cache.SharedIndexInformer) *Controller {
 }
 
 // TestingCleanupQueued reports whether a cleanup is queued, and not yet done,
-// for key: the pod's namespace/name/action, with /uid for deletePodByUID.
+// for key: the pod's namespace/name/action, with /uid for actions scoped to one pod.
 func (c *Controller) TestingCleanupQueued(key string) bool {
 	c.cleanupMu.Lock()
 	defer c.cleanupMu.Unlock()
