@@ -379,7 +379,7 @@ func (s *gatekeeper) authenticateClaims(
 	}
 
 	// important! write an audit entry (i.e. log entry) so we know which user performed an operation
-	logger.WithFields(addClaimsLogFields(claims, nil)).Info(ctx, "using the default service account for user")
+	logger.WithFields(addRequestLogFields(ctx, req, addClaimsLogFields(claims, nil))).Info(ctx, "using the default service account for user")
 	return s.clients, claims, nil
 }
 
@@ -486,7 +486,7 @@ func (s *gatekeeper) rbacAuthorization(ctx context.Context, src rbacSource, clai
 	if loginAccount != nil {
 		fields["loginServiceAccount"] = loginAccount.Name
 	}
-	logger.WithFields(fields).Info(ctx, fmt.Sprintf("selected %s RBAC service account for user", src.name))
+	logger.WithFields(addRequestLogFields(ctx, req, fields)).Info(ctx, fmt.Sprintf("selected %s RBAC service account for user", src.name))
 	return s.getClientsForServiceAccount(ctx, claims, delegatedAccount)
 }
 
@@ -506,6 +506,23 @@ func addClaimsLogFields(claims *authTypes.Claims, fields logging.Fields) logging
 	fields["subject"] = claims.Subject
 	if claims.Email != "" {
 		fields["email"] = claims.Email
+	}
+	return fields
+}
+
+func addRequestLogFields(ctx context.Context, req any, fields logging.Fields) logging.Fields {
+	if method, ok := grpc.Method(ctx); ok {
+		fields["grpcMethod"] = method
+	}
+	if namespace := getNamespace(req); namespace != "" {
+		fields["namespace"] = namespace
+	}
+	if r, ok := req.(servertypes.NamedRequest); ok && r.GetName() != "" {
+		fields["name"] = r.GetName()
+	}
+	if r, ok := req.(servertypes.ResourceRequest); ok && r.GetResourceName() != "" {
+		fields["resourceKind"] = r.GetResourceKind()
+		fields["resourceName"] = r.GetResourceName()
 	}
 	return fields
 }
