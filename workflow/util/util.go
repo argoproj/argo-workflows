@@ -21,7 +21,6 @@ import (
 
 	"github.com/spf13/cobra"
 	apiv1 "k8s.io/api/core/v1"
-	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
@@ -29,7 +28,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/selection"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/informers/internalinterfaces"
@@ -52,7 +50,6 @@ import (
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	waitutil "github.com/argoproj/argo-workflows/v4/util/wait"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 	"github.com/argoproj/argo-workflows/v4/workflow/packer"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
 	"github.com/argoproj/argo-workflows/v4/workflow/validate"
@@ -476,30 +473,6 @@ func ReadParametersFile(ctx context.Context, file string, opts *wfv1.SubmitOpts)
 	return nil
 }
 
-// SuspendWorkflow suspends a workflow by setting spec.suspend to true. Retries conflict errors
-func SuspendWorkflow(ctx context.Context, wfIf v1alpha1.WorkflowInterface, workflowName string) error {
-	err := waitutil.Backoff(retry.DefaultRetry(ctx), func() (bool, error) {
-		wf, err := wfIf.Get(ctx, workflowName, metav1.GetOptions{})
-		if err != nil {
-			return !errorsutil.IsTransientErr(ctx, err), err
-		}
-		if IsWorkflowCompleted(wf) {
-			return false, errSuspendedCompletedWorkflow
-		}
-		if wf.Spec.Suspend == nil || !*wf.Spec.Suspend {
-			wf.Spec.Suspend = new(true)
-			creator.LabelActor(ctx, wf, creator.ActionSuspend)
-			_, err := wfIf.Update(ctx, wf, metav1.UpdateOptions{})
-			if apierr.IsConflict(err) {
-				return false, nil
-			}
-			return !errorsutil.IsTransientErr(ctx, err), err
-		}
-		return true, nil
-	})
-	return err
-}
-
 func OverrideOutputParametersWithDefault(outputs *wfv1.Outputs) error {
 	if outputs == nil {
 		return nil
@@ -514,70 +487,6 @@ func OverrideOutputParametersWithDefault(outputs *wfv1.Outputs) error {
 		}
 	}
 	return nil
-}
-
-// ResumeWorkflow resumes a workflow by setting spec.suspend to nil and any suspended nodes to Successful.
-// Retries conflict errors
-func ResumeWorkflow(ctx context.Context, wfIf v1alpha1.WorkflowInterface, hydrator hydrator.Interface, workflowName string, nodeFieldSelector string) error {
-	uiMsg := ""
-	uim := creator.UserInfoMap(ctx)
-	if uim != nil {
-		uiMsg = fmt.Sprintf("Resumed by: %v", uim)
-	}
-	if len(nodeFieldSelector) > 0 {
-		return updateSuspendedNode(ctx, wfIf, hydrator, workflowName, nodeFieldSelector, SetOperationValues{Phase: wfv1.NodeSucceeded, Message: uiMsg}, creator.ActionResume)
-	}
-	err := waitutil.Backoff(retry.DefaultRetry(ctx), func() (bool, error) {
-		wf, err := wfIf.Get(ctx, workflowName, metav1.GetOptions{})
-		if err != nil {
-			return !errorsutil.IsTransientErr(ctx, err), err
-		}
-
-		err = hydrator.Hydrate(ctx, wf)
-		if err != nil {
-			return true, err
-		}
-
-		workflowUpdated := false
-		if wf.Spec.Suspend != nil && *wf.Spec.Suspend {
-			wf.Spec.Suspend = nil
-			workflowUpdated = true
-		}
-
-		// To resume a workflow with a suspended node we simply mark the node as Successful
-		for nodeID, node := range wf.Status.Nodes {
-			if node.IsActiveSuspendNode() {
-				if err := OverrideOutputParametersWithDefault(node.Outputs); err != nil {
-					return false, err
-				}
-				node.Phase = wfv1.NodeSucceeded
-				if node.Message != "" {
-					uiMsg = node.Message + "; " + uiMsg
-				}
-				node.Message = uiMsg
-				node.FinishedAt = metav1.Time{Time: time.Now().UTC()}
-				wf.Status.Nodes.Set(ctx, nodeID, node)
-				workflowUpdated = true
-			}
-		}
-
-		if workflowUpdated {
-			err := hydrator.Dehydrate(ctx, wf)
-			if err != nil {
-				return false, fmt.Errorf("unable to compress or offload workflow nodes: %w", err)
-			}
-			creator.LabelActor(ctx, wf, creator.ActionResume)
-			_, err = wfIf.Update(ctx, wf, metav1.UpdateOptions{})
-			if err != nil {
-				if apierr.IsConflict(err) {
-					return false, nil
-				}
-				return false, err
-			}
-		}
-		return true, nil
-	})
-	return err
 }
 
 func SelectorMatchesNode(selector fields.Selector, node wfv1.NodeStatus) bool {
@@ -605,6 +514,32 @@ type SetOperationValues struct {
 	Phase            wfv1.NodePhase
 	Message          string
 	OutputParameters map[string]string
+}
+
+// SetActionValues returns the node set operation a Set WorkflowAction requests.
+func SetActionValues(set *wfv1.SetAction) SetOperationValues {
+	return SetOperationValues{Phase: set.Phase, Message: set.Message, OutputParameters: set.OutputParameters}
+}
+
+// ValidateSetAction checks a Set WorkflowAction's parameters before they are applied: they must
+// select nodes, set something, and only set a phase that completes a suspend node.
+func ValidateSetAction(set *wfv1.SetAction) error {
+	nodeFieldSelector, values := set.NodeFieldSelector, SetActionValues(set)
+	if nodeFieldSelector == "" {
+		return fmt.Errorf("'set' currently only targets suspend nodes, use a node field selector to target them")
+	}
+	if _, err := fields.ParseSelector(nodeFieldSelector); err != nil {
+		return err
+	}
+	switch values.Phase {
+	case wfv1.NodeSucceeded, wfv1.NodeFailed, wfv1.NodeError, "":
+	default:
+		return fmt.Errorf("%s is an invalid phase to set to", values.Phase)
+	}
+	if values.Phase == "" && values.Message == "" && len(values.OutputParameters) == 0 {
+		return fmt.Errorf("set requires at least one of phase, message or outputParameters")
+	}
+	return nil
 }
 
 func AddParamToGlobalScope(ctx context.Context, wf *wfv1.Workflow, param wfv1.Parameter) bool {
@@ -641,92 +576,114 @@ func AddParamToGlobalScope(ctx context.Context, wf *wfv1.Workflow, param wfv1.Pa
 	return wfUpdated
 }
 
-func updateSuspendedNode(ctx context.Context, wfIf v1alpha1.WorkflowInterface, hydrator hydrator.Interface, workflowName string, nodeFieldSelector string, values SetOperationValues, action creator.ActionType) error {
-	selector, err := fields.ParseSelector(nodeFieldSelector)
-	if err != nil {
-		return err
+// ApplyResume clears spec.suspend and status.suspended and marks every active suspend node of a
+// hydrated, in-memory workflow as succeeded, defaulting any unset raw output parameters. uiMsg is
+// recorded as the resumed nodes' message. It is the resume logic behind the controller's
+// WorkflowAction handling, and reports whether the workflow was changed.
+func ApplyResume(ctx context.Context, wf *wfv1.Workflow, uiMsg string) (bool, error) {
+	workflowUpdated := false
+	if wf.Spec.Suspend != nil && *wf.Spec.Suspend {
+		wf.Spec.Suspend = nil
+		workflowUpdated = true
 	}
-	err = waitutil.Backoff(retry.DefaultRetry(ctx), func() (bool, error) {
-		wf, getErr := wfIf.Get(ctx, workflowName, metav1.GetOptions{})
-		if getErr != nil {
-			return !errorsutil.IsTransientErr(ctx, getErr), getErr
-		}
+	if wf.Status.Suspended {
+		wf.Status.Suspended = false
+		workflowUpdated = true
+	}
 
-		hydrateErr := hydrator.Hydrate(ctx, wf)
-		if hydrateErr != nil {
-			return false, hydrateErr
-		}
-
-		nodeUpdated := false
-		for nodeID, node := range wf.Status.Nodes {
-			if node.IsActiveSuspendNode() {
-				if SelectorMatchesNode(selector, node) {
-					// Update phase
-					if values.Phase != "" {
-						node.Phase = values.Phase
-						if values.Phase.Fulfilled(node.TaskResultSynced) {
-							node.FinishedAt = metav1.Time{Time: time.Now().UTC()}
-						}
-						nodeUpdated = true
-					}
-
-					// Update message
-					if values.Message != "" {
-						node.Message = values.Message
-						nodeUpdated = true
-					}
-
-					// Update output parameters
-					if len(values.OutputParameters) > 0 {
-						if node.Outputs == nil {
-							return true, fmt.Errorf("cannot set output parameters because node is not expecting any raw parameters")
-						}
-						for name, val := range values.OutputParameters {
-							hit := false
-							for i, param := range node.Outputs.Parameters {
-								if param.Name == name {
-									if param.ValueFrom == nil || param.ValueFrom.Supplied == nil {
-										return true, fmt.Errorf("cannot set output parameter '%s' because it does not use valueFrom.raw or it was already set", param.Name)
-									}
-									node.Outputs.Parameters[i].Value = wfv1.AnyStringPtr(val)
-									node.Outputs.Parameters[i].ValueFrom = nil
-									nodeUpdated = true
-									hit = true
-									AddParamToGlobalScope(ctx, wf, node.Outputs.Parameters[i])
-									break
-								}
-							}
-							if !hit {
-								return true, fmt.Errorf("node is not expecting output parameter '%s'", name)
-							}
-						}
-					}
-					wf.Status.Nodes.Set(ctx, nodeID, node)
+	// one time for every node: the controller exports their outputs in FinishedAt order, then by name,
+	// and the order of this loop is random
+	finishedAt := metav1.Time{Time: time.Now().UTC()}
+	// To resume a workflow with a suspended node we simply mark the node as Successful
+	for nodeID, node := range wf.Status.Nodes {
+		if node.IsActiveSuspendNode() {
+			if err := OverrideOutputParametersWithDefault(node.Outputs); err != nil {
+				return false, err
+			}
+			// The node is fulfilled here, not by the controller's node completion, so its
+			// globalName outputs are exported here, as ApplySuspendedNodeSetOperation does.
+			if node.Outputs != nil {
+				for _, param := range node.Outputs.Parameters {
+					AddParamToGlobalScope(ctx, wf, param)
 				}
 			}
-		}
-
-		if !nodeUpdated {
-			return true, fmt.Errorf("currently, set only targets suspend nodes: no suspend nodes matching nodeFieldSelector: %s", nodeFieldSelector)
-		}
-
-		err = hydrator.Dehydrate(ctx, wf)
-		if err != nil {
-			return true, fmt.Errorf("unable to compress or offload workflow nodes: %w", err)
-		}
-		creator.LabelActor(ctx, wf, action)
-		_, err = wfIf.Update(ctx, wf, metav1.UpdateOptions{})
-		if err != nil {
-			if apierr.IsConflict(err) {
-				// Try again if we have a conflict
-				return false, nil
+			node.Phase = wfv1.NodeSucceeded
+			msg := uiMsg
+			if node.Message != "" {
+				msg = node.Message + "; " + uiMsg
 			}
-			return true, err
+			node.Message = msg
+			node.FinishedAt = finishedAt
+			wf.Status.Nodes.Set(ctx, nodeID, node)
+			workflowUpdated = true
 		}
+	}
+	return workflowUpdated, nil
+}
 
-		return true, nil
-	})
-	return err
+// ApplySuspendedNodeSetOperation applies values to the active suspend nodes of a hydrated,
+// in-memory workflow that match nodeFieldSelector, and reports whether any node changed. The
+// controller uses it for Set WorkflowActions and for Resume and Stop with a nodeFieldSelector.
+func ApplySuspendedNodeSetOperation(ctx context.Context, wf *wfv1.Workflow, nodeFieldSelector string, values SetOperationValues) (bool, error) {
+	selector, err := fields.ParseSelector(nodeFieldSelector)
+	if err != nil {
+		return false, err
+	}
+	nodeUpdated := false
+	// one time for every node, as in ApplyResume
+	finishedAt := metav1.Time{Time: time.Now().UTC()}
+	for nodeID, node := range wf.Status.Nodes {
+		if node.IsActiveSuspendNode() {
+			if SelectorMatchesNode(selector, node) {
+				// Update phase
+				if values.Phase != "" {
+					node.Phase = values.Phase
+					if values.Phase.Fulfilled(node.TaskResultSynced) {
+						node.FinishedAt = finishedAt
+					}
+					nodeUpdated = true
+				}
+
+				// Update message
+				if values.Message != "" {
+					node.Message = values.Message
+					nodeUpdated = true
+				}
+
+				// Update output parameters
+				if len(values.OutputParameters) > 0 {
+					if node.Outputs == nil {
+						return false, fmt.Errorf("cannot set output parameters because node is not expecting any raw parameters")
+					}
+					for name, val := range values.OutputParameters {
+						hit := false
+						for i, param := range node.Outputs.Parameters {
+							if param.Name == name {
+								if param.ValueFrom == nil || param.ValueFrom.Supplied == nil {
+									return false, fmt.Errorf("cannot set output parameter '%s' because it does not use valueFrom.raw or it was already set", param.Name)
+								}
+								node.Outputs.Parameters[i].Value = wfv1.AnyStringPtr(val)
+								node.Outputs.Parameters[i].ValueFrom = nil
+								nodeUpdated = true
+								hit = true
+								AddParamToGlobalScope(ctx, wf, node.Outputs.Parameters[i])
+								break
+							}
+						}
+						if !hit {
+							return false, fmt.Errorf("node is not expecting output parameter '%s'", name)
+						}
+					}
+				}
+				wf.Status.Nodes.Set(ctx, nodeID, node)
+			}
+		}
+	}
+
+	if !nodeUpdated {
+		return false, fmt.Errorf("currently, set only targets suspend nodes: no suspend nodes matching nodeFieldSelector: %s", nodeFieldSelector)
+	}
+	return true, nil
 }
 
 const letters = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -878,6 +835,9 @@ func FormulateResubmitWorkflow(ctx context.Context, wf *wfv1.Workflow, memoized 
 			// continueOn or a later attempt that succeeded, so it keeps its
 			// failure and its message.
 			node.Type = wfv1.NodeTypeSkipped
+			// A pooled task's ledger, like a pod, belongs to the original
+			// workflow: the placeholder isn't pooled.
+			node.PooledTask = nil
 			if node.FailedOrError() {
 				node.Message = fmt.Sprintf("original pod: %s: %s", node.ID, node.Message)
 			} else {
@@ -973,7 +933,11 @@ func isDescendantNodeSucceeded(ctx context.Context, wf *wfv1.Workflow, node wfv1
 			logging.RequireLoggerFromContext(ctx).WithField("child", child).WithError(err).Error(ctx, "Coudn't obtain child, panicking")
 		}
 		_, present := nodeIDsToReset[child]
-		if (!present && childStatus.Phase == wfv1.NodeSucceeded) || isDescendantNodeSucceeded(ctx, wf, *childStatus, nodeIDsToReset) {
+		// A Container child's own Succeeded phase doesn't count: it is a
+		// sibling execution inside the same pod, not a downstream node whose
+		// success would make its ContainerSet pod node safe to leave alone.
+		// Its own children, if any, still count.
+		if (!present && childStatus.Type != wfv1.NodeTypeContainer && childStatus.Phase == wfv1.NodeSucceeded) || isDescendantNodeSucceeded(ctx, wf, *childStatus, nodeIDsToReset) {
 			return true
 		}
 	}
@@ -981,6 +945,11 @@ func isDescendantNodeSucceeded(ctx context.Context, wf *wfv1.Workflow, node wfv1
 }
 
 func deletePodNodeDuringRetryWorkflow(wf *wfv1.Workflow, node wfv1.NodeStatus, deletedPods map[string]bool, podsToDelete []string) (map[string]bool, []string) {
+	if node.PooledTask != nil {
+		// A pooled node has no pod of its own, and its task is already gone:
+		// the workflow completed only once its pooled TaskSets were deleted.
+		return deletedPods, podsToDelete
+	}
 	templateName := GetTemplateFromNode(node)
 	version := GetWorkflowPodNameVersion(wf)
 	podName := GeneratePodName(wf.Name, node.Name, templateName, node.ID, version)
@@ -1008,6 +977,27 @@ func createNewRetryWorkflow(ctx context.Context, wf *wfv1.Workflow, parameters [
 		newWF.Status.StoredWorkflowSpec.Shutdown = ""
 	}
 	newWF.Spec.Shutdown = ""
+	// startSuspended was honoured when the workflow first ran; the retry goes back to Unknown, so
+	// leaving it on would suspend the workflow again. It must be an explicit false even when it
+	// was never set, as an unset field would have a true from the controller's workflowDefaults
+	// merged in, including one added after the workflow first ran.
+	startSuspended := newWF.Spec.StartSuspendedRequested() || (newWF.Status.StoredWorkflowSpec != nil && newWF.Status.StoredWorkflowSpec.StartSuspendedRequested())
+	newWF.Spec.StartSuspended = new(false)
+	if newWF.Status.StoredWorkflowSpec != nil {
+		newWF.Status.StoredWorkflowSpec.StartSuspended = new(false)
+	}
+	if startSuspended {
+		// a workflow terminated while still start-suspended keeps the suspension startSuspended
+		// created, mirrored into spec.suspend, so clear it too or the retry waits for a Resume
+		newWF.Spec.Suspend = nil
+		if newWF.Status.StoredWorkflowSpec != nil {
+			newWF.Status.StoredWorkflowSpec.Suspend = nil
+		}
+		newWF.Status.Suspended = false
+	}
+	// a shutdown accepted from a WorkflowAction is recorded in status and supersedes spec, so it
+	// must be cleared too or the retried workflow will immediately shut itself down again
+	newWF.Status.Shutdown = ""
 	newWF.Status.PersistentVolumeClaims = []apiv1.Volume{}
 	if newWF.Spec.ActiveDeadlineSeconds != nil && *newWF.Spec.ActiveDeadlineSeconds == 0 {
 		// if it was terminated, unset the deadline
@@ -1185,11 +1175,12 @@ func resetBoundaries(n *dagNode, resetFunc resetFn) (*dagNode, error) {
 			resetFunc(curr.parent.n.ID)
 			curr = curr.parent
 		}
-		if curr.parent != nil && curr.parent.n.Type == wfv1.NodeTypeStepGroup {
-			resetFunc(curr.parent.n.ID)
-		}
-		if curr.parent != nil && curr.parent.n.Type == wfv1.NodeTypeTaskGroup {
-			resetFunc(curr.parent.n.ID)
+		// Reset every enclosing group node between here and the boundary. A
+		// group keeps a terminal phase of its own, so leaving one out would
+		// strand it (e.g. a Failed StepGroup above a re-run TaskGroup child of
+		// an expanded step): the re-run succeeds but the group stays Failed.
+		for p := curr.parent; p != nil && (p.n.Type == wfv1.NodeTypeStepGroup || p.n.Type == wfv1.NodeTypeTaskGroup); p = p.parent {
+			resetFunc(p.n.ID)
 		}
 		seekingBoundaryID := curr.n.BoundaryID
 		if seekingBoundaryID == "" {
@@ -1386,10 +1377,12 @@ func planReset(ctx context.Context, wf *wfv1.Workflow, restartSuccessful bool, n
 	for nodeID, node := range wf.Status.Nodes {
 		// A failure belongs to the node that actually failed, not to the group
 		// nodes above it, which only fail because a descendant did. That is an
-		// execution node, or a leaf of any other type: a template that could
-		// not be resolved or expanded is recorded as a Skipped node in Error,
-		// and a suspend node that outlived its deadline as Failed.
-		if node.FailedOrError() && (isExecutionNodeType(node.Type) || len(node.Children) == 0) {
+		// execution node, or a node with no child that ran: a template that
+		// could not be resolved or expanded is recorded as a Skipped node in
+		// Error, and a suspend node that outlived its deadline as Failed; a
+		// later group hung underneath either one, or a StepGroup/TaskGroup
+		// created on demand after such a failure, exists only as Omitted.
+		if node.FailedOrError() && (isExecutionNodeType(node.Type) || !slices.ContainsFunc(node.Children, func(id string) bool { return wf.Status.Nodes[id].Phase != wfv1.NodeOmitted })) {
 			// Check its parent if current node is retry node
 			if node.NodeFlag != nil && node.NodeFlag.Retried {
 				if parentNode := wf.Status.Nodes.FindRetryNodeByChild(nodeID); parentNode != nil {
@@ -1448,6 +1441,18 @@ func planReset(ctx context.Context, wf *wfv1.Workflow, restartSuccessful bool, n
 		}
 		toReset = setUnion(toReset, pathToReset)
 		toDelete = setUnion(toDelete, pathToDelete)
+	}
+
+	// A TaskGroup that a hook error completed before every item had started
+	// is reset, with its enclosing groups, so the retried template creates
+	// the rest.
+	for _, n := range nodes {
+		if n.n.Type == wfv1.NodeTypeTaskGroup && n.n.Fulfilled() && strings.HasPrefix(n.n.Message, common.TaskGroupHookStoppedMessage) {
+			toReset[n.n.ID] = true
+			if _, err := resetBoundaries(n, func(id string) { toReset[id] = true }); err != nil {
+				return resetPlan{}, err
+			}
+		}
 	}
 
 	// Delete children of TaskGroup/StepGroup nodes being reset when parameters are overridden,
@@ -1644,11 +1649,9 @@ func getNodeIDsToReset(restartSuccessful bool, nodeFieldSelector string, nodes w
 	return nodeIDsToReset, nil
 }
 
-var errSuspendedCompletedWorkflow = errors.Errorf(errors.CodeBadRequest, "cannot suspend completed workflows")
-
 // IsWorkflowSuspended returns whether or not a workflow is considered suspended
 func IsWorkflowSuspended(wf *wfv1.Workflow) bool {
-	if wf.Spec.Suspend != nil && *wf.Spec.Suspend {
+	if wf.Status.Suspended || wf.Spec.SuspendRequested() {
 		return true
 	}
 	for _, node := range wf.Status.Nodes {
@@ -1657,80 +1660,6 @@ func IsWorkflowSuspended(wf *wfv1.Workflow) bool {
 		}
 	}
 	return false
-}
-
-// TerminateWorkflow terminates a workflow by setting its spec.shutdown to ShutdownStrategyTerminate
-func TerminateWorkflow(ctx context.Context, wfClient v1alpha1.WorkflowInterface, name string) error {
-	return patchShutdownStrategy(ctx, wfClient, name, wfv1.ShutdownStrategyTerminate)
-}
-
-// StopWorkflow terminates a workflow by setting its spec.shutdown to ShutdownStrategyStop
-// Or terminates a single resume step referenced by nodeFieldSelector
-func StopWorkflow(ctx context.Context, wfClient v1alpha1.WorkflowInterface, hydrator hydrator.Interface, name string, nodeFieldSelector string, message string) error {
-	if len(nodeFieldSelector) > 0 {
-		return updateSuspendedNode(ctx, wfClient, hydrator, name, nodeFieldSelector, SetOperationValues{Phase: wfv1.NodeFailed, Message: message}, creator.ActionStop)
-	}
-	return patchShutdownStrategy(ctx, wfClient, name, wfv1.ShutdownStrategyStop)
-}
-
-type AlreadyShutdownError struct {
-	workflowName string
-	namespace    string
-}
-
-func (e AlreadyShutdownError) Error() string {
-	return fmt.Sprintf("cannot shutdown a completed workflow: workflow: %q, namespace: %q", e.workflowName, e.namespace)
-}
-
-// patchShutdownStrategy patches the shutdown strategy to a workflow.
-func patchShutdownStrategy(ctx context.Context, wfClient v1alpha1.WorkflowInterface, name string, strategy wfv1.ShutdownStrategy) error {
-	patchObj := map[string]any{
-		"spec": map[string]any{
-			"shutdown": strategy,
-		},
-	}
-	var action creator.ActionType
-	switch strategy {
-	case wfv1.ShutdownStrategyTerminate:
-		action = creator.ActionTerminate
-	case wfv1.ShutdownStrategyStop:
-		action = creator.ActionStop
-	default:
-		action = creator.ActionNone
-	}
-	userActionLabel := creator.UserActionLabel(ctx, action)
-	if userActionLabel != nil {
-		patchObj["metadata"] = map[string]any{
-			"labels": userActionLabel,
-		}
-	}
-	var err error
-	patch, err := json.Marshal(patchObj)
-	if err != nil {
-		return errors.InternalWrapError(err)
-	}
-	err = waitutil.Backoff(retry.DefaultRetry(ctx), func() (bool, error) {
-		wf, getErr := wfClient.Get(ctx, name, metav1.GetOptions{})
-		if getErr != nil {
-			return !errorsutil.IsTransientErr(ctx, getErr), getErr
-		}
-		if wf.Status.Fulfilled() {
-			return true, AlreadyShutdownError{wf.Name, wf.Namespace}
-		}
-		_, patchErr := wfClient.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
-		if apierr.IsConflict(patchErr) {
-			return false, nil
-		}
-		return !errorsutil.IsTransientErr(ctx, patchErr), patchErr
-	})
-	return err
-}
-
-func SetWorkflow(ctx context.Context, wfClient v1alpha1.WorkflowInterface, hydrator hydrator.Interface, name string, nodeFieldSelector string, values SetOperationValues) error {
-	if nodeFieldSelector != "" {
-		return updateSuspendedNode(ctx, wfClient, hydrator, name, nodeFieldSelector, values, creator.ActionNone)
-	}
-	return fmt.Errorf("'set' currently only targets suspend nodes, use a node field selector to target them")
 }
 
 // ReadFromStdin reads from stdin.

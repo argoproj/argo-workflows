@@ -1,6 +1,7 @@
 package common
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,45 +13,6 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/template"
-)
-
-const (
-	validWf = `apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: test-custom-enforcer
-spec:
-  entrypoint: test-custom-enforcer
-  templates:
-  - name: test-custom-enforcer
-    steps:
-    - - name: crawl-tables
-        template: echo
-  - name: echo
-    container:
-      image: docker/whalesay:latest
-      command: [cowsay]
-      args: ["hello world"]
-`
-	invalidWf = `apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: test-custom-enforcer
-spec:
-  entrypoint: test-custom-enforcer
-  templates:
-  - name: test-custom-enforcer
-    steps:
-    - - name: crawl-tables
-        doesNotExist: 10
-        template: echo
-  - name: echo
-    container:
-      image: docker/whalesay:latest
-      command: [cowsay]
-      args: ["hello world"]
-
-`
 )
 
 // TestFindOverlappingVolume tests logic of TestFindOverlappingVolume
@@ -122,18 +84,28 @@ func TestFindVolumeMountNestedUnderPath(t *testing.T) {
 
 func TestUnknownFieldEnforcerForWorkflowStep(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	_, err := SplitWorkflowYAMLFile(ctx, []byte(validWf), false)
+	validWf, err := os.ReadFile("testdata/util/valid-workflow.yaml")
+	require.NoError(t, err)
+	invalidWf, err := os.ReadFile("testdata/util/invalid-workflow.yaml")
 	require.NoError(t, err)
 
-	_, err = SplitWorkflowYAMLFile(ctx, []byte(invalidWf), false)
+	_, err = SplitWorkflowYAMLFile(ctx, validWf, false)
+	require.NoError(t, err)
+
+	_, err = SplitWorkflowYAMLFile(ctx, invalidWf, false)
 	require.EqualError(t, err, `json: unknown field "doesNotExist"`)
 }
 
 func TestParseObjects(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	assert.Len(t, ParseObjects(ctx, []byte(validWf), false), 1)
+	validWf, err := os.ReadFile("testdata/util/valid-workflow.yaml")
+	require.NoError(t, err)
+	invalidWf, err := os.ReadFile("testdata/util/invalid-workflow.yaml")
+	require.NoError(t, err)
 
-	res := ParseObjects(ctx, []byte(invalidWf), false)
+	assert.Len(t, ParseObjects(ctx, validWf, false), 1)
+
+	res := ParseObjects(ctx, invalidWf, false)
 	assert.Len(t, res, 1)
 	assert.NotNil(t, res[0].Object)
 	require.EqualError(t, res[0].Err, "json: unknown field \"doesNotExist\"")
@@ -155,6 +127,28 @@ func TestGetTemplateHolderString(t *testing.T) {
 		Template:     "bar",
 		ClusterScope: true,
 	}}))
+}
+
+// A node's hooks are its children flagged Hooked; they are fulfilled once
+// every one of them is, whatever its other children.
+func TestHookNodes(t *testing.T) {
+	nodes := wfv1.Nodes{
+		"exit":  {ID: "exit", Name: "n.onExit", Phase: wfv1.NodeSucceeded, NodeFlag: &wfv1.NodeFlag{Hooked: true}},
+		"hook":  {ID: "hook", Name: "n.hooks.running", Phase: wfv1.NodeRunning, NodeFlag: &wfv1.NodeFlag{Hooked: true}},
+		"retry": {ID: "retry", Name: "n(0)", Phase: wfv1.NodeRunning, NodeFlag: &wfv1.NodeFlag{Retried: true}},
+		"next":  {ID: "next", Name: "next", Phase: wfv1.NodeRunning},
+	}
+	node := &wfv1.NodeStatus{Children: []string{"exit", "retry", "missing", "hook", "next"}}
+
+	hooks := HookNodes(node, nodes)
+	require.Len(t, hooks, 2)
+	assert.Equal(t, "n.onExit", hooks[0].Name)
+	assert.Equal(t, "n.hooks.running", hooks[1].Name)
+	assert.False(t, CheckAllHooksFullfilled(node, nodes))
+
+	node.Children = []string{"exit", "retry", "next"}
+	assert.True(t, CheckAllHooksFullfilled(node, nodes))
+	assert.Empty(t, HookNodes(&wfv1.NodeStatus{}, nodes))
 }
 
 func TestIsDone(t *testing.T) {
@@ -449,4 +443,20 @@ func TestProcessArgsAbsentOptional(t *testing.T) {
 		// Must NOT match IsMissingVariableErr, which would requeue the node forever.
 		assert.False(t, template.IsMissingVariableErr(err))
 	})
+}
+
+// A failed container's message names it, then gives its reason and exit
+// code, and its own message if it has one.
+func TestContainerFailureMessage(t *testing.T) {
+	assert.Equal(t, "main: Error (exit code 2)", ContainerFailureMessage("main", "Error", 2, ""))
+	assert.Equal(t, "wait: OOMKilled (exit code 137): out of memory", ContainerFailureMessage("wait", "OOMKilled", 137, "out of memory"))
+}
+
+// A script's staged source follows its args; a container's args are its own.
+func TestMainArgs(t *testing.T) {
+	const source = "/argo/staging/script"
+	assert.Equal(t, []string{"-x"}, MainArgs(&wfv1.Template{Container: &corev1.Container{Args: []string{"-x"}}}, source))
+	assert.Equal(t, []string{"-x", source}, MainArgs(&wfv1.Template{Script: &wfv1.ScriptTemplate{Container: corev1.Container{Args: []string{"-x"}}, Source: "echo"}}, source))
+	assert.Nil(t, MainArgs(&wfv1.Template{Script: &wfv1.ScriptTemplate{}}, source), "no source, no path")
+	assert.Nil(t, MainArgs(&wfv1.Template{}, source))
 }

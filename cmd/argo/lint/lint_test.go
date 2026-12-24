@@ -20,53 +20,15 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
-var lintFileData = []byte(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: steps-
-spec:
-  entrypoint: hello
-  templates:
-  - name: hello
-    steps:
-    - - name: hello
-        template: whalesay
-        arguments:
-          parameters: [{name: message, value: "hello1"}]
-
-  - name: whalesay
-    inputs:
-      parameters:
-      - name: message
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["{{inputs.parameters.message}}"]
-
----
-apiVersion: argoproj.io/v1alpha1
-kind: WorkflowTemplate
-metadata:
-  name: foo
-spec:
-  entrypoint: whalesay-template
-  arguments:
-    parameters:
-      - name: message
-        value: hello world
-  templates:
-    - name: whalesay-template
-      inputs:
-        parameters:
-          - name: message
-      container:
-        image: docker/whalesay
-        command: [cowsay]
-        args: ["{{inputs.parameters.message}}"]
-`)
+func readLintFileData(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile("testdata/lint/workflow-and-template.yaml")
+	require.NoError(t, err)
+	return data
+}
 
 func TestLintFile(t *testing.T) {
+	lintFileData := readLintFileData(t)
 	file, err := os.CreateTemp(t.TempDir(), "*.yaml")
 	require.NoError(t, err)
 	file.Close()
@@ -97,6 +59,7 @@ func TestLintFile(t *testing.T) {
 }
 
 func TestLintMultipleKinds(t *testing.T) {
+	lintFileData := readLintFileData(t)
 	file, err := os.CreateTemp(t.TempDir(), "*.yaml")
 	require.NoError(t, err)
 	file.Close()
@@ -130,6 +93,7 @@ func TestLintMultipleKinds(t *testing.T) {
 }
 
 func TestLintWithOutput(t *testing.T) {
+	lintFileData := readLintFileData(t)
 	file, err := os.CreateTemp(t.TempDir(), "*.yaml")
 	require.NoError(t, err)
 	file.Close()
@@ -183,6 +147,7 @@ func TestLintWithOutput(t *testing.T) {
 }
 
 func TestLintStdin(t *testing.T) {
+	lintFileData := readLintFileData(t)
 	r, w, err := os.Pipe()
 	require.NoError(t, err)
 	_, err = w.Write(lintFileData)
@@ -223,6 +188,7 @@ func TestLintDeviceFile(t *testing.T) {
 		t.Skip("device files not accessible in windows")
 	}
 
+	lintFileData := readLintFileData(t)
 	file, err := os.CreateTemp(t.TempDir(), "*.yaml")
 	fd := file.Fd()
 	require.NoError(t, err)

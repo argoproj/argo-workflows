@@ -72,7 +72,7 @@ You will then need to set:
 
 	ARGO_NAMESPACE=argo
 
-And:
+And either log in with SSO ('argo auth login') or set:
 
 	ARGO_TOKEN='Bearer ******' ;# Should always start with "Bearer " or "Basic ".
 
@@ -177,13 +177,28 @@ If your server is behind an ingress with a path (running "argo server --base-hre
 	// workaround for handling required flags (https://github.com/spf13/viper/issues/397#issuecomment-544272457)
 	command.PersistentFlags().VisitAll(func(f *pflag.Flag) {
 		if !f.Changed && viper.IsSet(f.Name) {
-			val := viper.Get(f.Name)
-			if err := command.PersistentFlags().Set(f.Name, fmt.Sprintf("%v", val)); err != nil {
+			val := fmt.Sprintf("%v", viper.Get(f.Name))
+			client.RecordEnvFlag(f.Name, val)
+			if err := command.PersistentFlags().Set(f.Name, val); err != nil {
 				log.WithError(err).Error(cctx, "Failed to set flag")
 				os.Exit(1)
 			}
 		}
 	})
 
+	wrapSavedTokenHint(command)
+
 	return command
+}
+
+func wrapSavedTokenHint(cmd *cobra.Command) {
+	if cmd.RunE != nil {
+		orig := cmd.RunE
+		cmd.RunE = func(c *cobra.Command, args []string) error {
+			return client.WithSavedTokenHint(orig(c, args))
+		}
+	}
+	for _, sub := range cmd.Commands() {
+		wrapSavedTokenHint(sub)
+	}
 }

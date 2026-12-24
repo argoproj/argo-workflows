@@ -3,6 +3,7 @@ package common
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"testing"
 	"text/tabwriter"
 	"time"
@@ -135,6 +136,112 @@ func TestPrintNode(t *testing.T) {
 	testPrintNodeImpl(t, "", node, getArgs)
 }
 
+// TestPrintPooledNode checks that a pooled node shows its task name, marked
+// as queued, until a worker claims it, then its claimant worker pod, and once
+// it has ended with no claimant, its task name marked unclaimed or released.
+func TestPrintPooledNode(t *testing.T) {
+	tests := []struct {
+		name    string
+		phase   wfv1.NodePhase
+		steps   []string
+		podName string
+	}{
+		{name: "queued", phase: wfv1.NodeRunning, podName: "testWF-work-123 (queued)"},
+		{name: "released", phase: wfv1.NodeRunning, steps: []string{"claim", "release"}, podName: "testWF-work-123 (queued)"},
+		{name: "claimed", phase: wfv1.NodeRunning, steps: []string{"claim"}, podName: "work-0123456789-abcde"},
+		{name: "interrupted", phase: wfv1.NodeRunning, steps: []string{"claim", "interrupt"}, podName: "work-0123456789-abcde"},
+		{name: "ended unclaimed", phase: wfv1.NodeFailed, podName: "testWF-work-123 (unclaimed)"},
+		{name: "ended after a release", phase: wfv1.NodeFailed, steps: []string{"claim", "release"}, podName: "testWF-work-123 (released)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			node := wfv1.NodeStatus{
+				ID:           "testWF-123",
+				Name:         "testWF[0].a",
+				DisplayName:  "a",
+				Type:         wfv1.NodeTypePod,
+				TemplateName: "work",
+				Phase:        tt.phase,
+				PooledTask:   pooledTask("testWF-work-123", "work-0123456789-abcde", tt.steps...),
+			}
+			testPrintNodeImpl(t, fmt.Sprintf("%s a\twork\t%s\t0s\t\t\n", JobStatusIconMap[tt.phase], tt.podName), node, GetFlags{})
+		})
+	}
+}
+
+// TestConvertToRenderTrees_ExpandedItemsUnderStepGroup checks, on hand-built
+// status, how `argo get` renders an expanded step's items.
+//
+// In the Engine an expanded step's items hang off a TaskGroup node between
+// its StepGroup and the items. convertToRenderTrees only treats StepGroup
+// and Retry as non-boundary parents (isNonBoundaryParentNode), so a
+// TaskGroup's items were not recognized as belonging to their StepGroup and
+// fell back to the Steps boundary instead: they rendered outside their
+// group, after every later step.
+func TestConvertToRenderTrees_ExpandedItemsUnderStepGroup(t *testing.T) {
+	base := metav1.NewTime(time.Now())
+	sec := func(n int) metav1.Time { return metav1.NewTime(base.Add(time.Duration(n) * time.Second)) }
+	wf := &wfv1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "root"},
+		Status: wfv1.WorkflowStatus{
+			Nodes: wfv1.Nodes{
+				"root": {ID: "root", Name: "root", Type: wfv1.NodeTypeSteps, StartedAt: base, Children: []string{"sg0", "sg1", "sg2"}},
+				"sg0":  {ID: "sg0", Name: "root[0]", BoundaryID: "root", Type: wfv1.NodeTypeStepGroup, StartedAt: sec(0), Children: []string{"gen"}},
+				"gen":  {ID: "gen", Name: "root[0].gen", DisplayName: "gen", BoundaryID: "root", Type: wfv1.NodeTypePod, StartedAt: sec(0)},
+				"sg1":  {ID: "sg1", Name: "root[1]", BoundaryID: "root", Type: wfv1.NodeTypeStepGroup, StartedAt: sec(1), Children: []string{"tg"}},
+				"tg":   {ID: "tg", Name: "root[1].fan", BoundaryID: "root", Type: wfv1.NodeTypeTaskGroup, StartedAt: sec(1), Children: []string{"itemA", "itemB"}},
+				"itemA": {
+					ID: "itemA", Name: "root[1].fan(0:a)", DisplayName: "fan(0:a)", BoundaryID: "root", Type: wfv1.NodeTypePod, StartedAt: sec(1),
+				},
+				"itemB": {
+					ID: "itemB", Name: "root[1].fan(1:b)", DisplayName: "fan(1:b)", BoundaryID: "root", Type: wfv1.NodeTypePod, StartedAt: sec(1),
+				},
+				"sg2":  {ID: "sg2", Name: "root[2]", BoundaryID: "root", Type: wfv1.NodeTypeStepGroup, StartedAt: sec(2), Children: []string{"last"}},
+				"last": {ID: "last", Name: "root[2].last", DisplayName: "last", BoundaryID: "root", Type: wfv1.NodeTypePod, StartedAt: sec(2)},
+			},
+		},
+	}
+
+	roots := convertToRenderTrees(wf)
+	root, ok := roots["root"].(*boundaryNode)
+	require.True(t, ok, "root is a boundary node")
+	require.Len(t, root.boundaryContained, 3, "root's direct children are its 3 StepGroups, not the fan items")
+
+	sg1, ok := root.boundaryContained[1].(*nonBoundaryParentNode)
+	require.True(t, ok, "root.boundaryContained[1] is a StepGroup")
+	assert.Equal(t, "sg1", sg1.getID())
+	require.Len(t, sg1.children, 2, "the TaskGroup's items print under their StepGroup, in order")
+	assert.Equal(t, "itemA", sg1.children[0].getID())
+	assert.Equal(t, "itemB", sg1.children[1].getID())
+}
+
+func TestPrintWorkflowHelper_ContainerSet(t *testing.T) {
+	// Only the first container is a direct child of the pod. The last
+	// container depends on both branches and should appear just once.
+	wf := &wfv1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "graph"},
+		Status: wfv1.WorkflowStatus{
+			Nodes: wfv1.Nodes{
+				"graph": {ID: "graph", Name: "graph", DisplayName: "graph", Type: wfv1.NodeTypePod, Phase: wfv1.NodeRunning, Children: []string{"a"}},
+				"a":     {ID: "a", Name: "graph.a", DisplayName: "a", Type: wfv1.NodeTypeContainer, BoundaryID: "graph", Phase: wfv1.NodeSucceeded, Children: []string{"b", "c"}},
+				"b":     {ID: "b", Name: "graph.b", DisplayName: "b", Type: wfv1.NodeTypeContainer, BoundaryID: "graph", Phase: wfv1.NodeRunning, Children: []string{"d"}},
+				"c":     {ID: "c", Name: "graph.c", DisplayName: "c", Type: wfv1.NodeTypeContainer, BoundaryID: "graph", Phase: wfv1.NodeRunning, Children: []string{"d"}},
+				"d":     {ID: "d", Name: "graph.d", DisplayName: "d", Type: wfv1.NodeTypeContainer, BoundaryID: "graph", Phase: wfv1.NodePending},
+			},
+		},
+	}
+
+	output := PrintWorkflowHelper(wf, GetFlags{})
+	for _, id := range []string{"a", "b", "c", "d"} {
+		row := JobStatusIconMap[wf.Status.Nodes[id].Phase] + " " + id
+		assert.Equal(t, 1, strings.Count(output, row), "container %s in output:\n%s", id, output)
+	}
+
+	filtered := PrintWorkflowHelper(wf, GetFlags{NodeFieldSelectorString: "phase=Pending"})
+	assert.Contains(t, filtered, JobStatusIconMap[wfv1.NodePending]+" d")
+	assert.NotContains(t, filtered, JobStatusIconMap[wfv1.NodeSucceeded]+" a")
+}
+
 func TestStatusToNodeFieldSelector(t *testing.T) {
 	one := statusToNodeFieldSelector("Running")
 	assert.Equal(t, "phase=Running", one)
@@ -163,236 +270,7 @@ status:
 	})
 	t.Run("IndexOrdering", func(t *testing.T) {
 		var wf wfv1.Workflow
-		wfv1.MustUnmarshal(`apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  creationTimestamp: "2020-06-02T16:04:21Z"
-  generateName: many-items-
-  generation: 32
-  labels:
-    workflows.argoproj.io/completed: "true"
-    workflows.argoproj.io/phase: Succeeded
-  name: many-items-z26lj
-  namespace: argo
-  resourceVersion: "5102"
-  selfLink: /apis/argoproj.io/v1alpha1/namespaces/argo/workflows/many-items-z26lj
-  uid: d21f092a-f659-4300-bd69-983a9912a379
-spec:
-  entrypoint: parallel-sleep
-  templates:
-  - name: parallel-sleep
-    steps:
-    - - name: sleep
-        template: sleep
-        withItems:
-        - zero
-        - one
-        - two
-        - three
-        - four
-        - five
-        - six
-        - seven
-        - eight
-        - nine
-        - ten
-        - eleven
-        - twelve
-  - container:
-      command:
-      - sh
-      - -c
-      - sleep 10
-      image: alpine:3.23
-    name: sleep
-status:
-  conditions:
-  - status: "True"
-    type: Completed
-  finishedAt: "2020-06-02T16:05:01Z"
-  nodes:
-    many-items-z26lj:
-      children:
-      - many-items-z26lj-1414877240
-      displayName: many-items-z26lj
-      finishedAt: "2020-06-02T16:05:01Z"
-      id: many-items-z26lj
-      name: many-items-z26lj
-      outboundNodes:
-      - many-items-z26lj-1939921510
-      - many-items-z26lj-2156977535
-      - many-items-z26lj-3409403178
-      - many-items-z26lj-1774150289
-      - many-items-z26lj-3491220632
-      - many-items-z26lj-1942531647
-      - many-items-z26lj-3178865096
-      - many-items-z26lj-3031375822
-      - many-items-z26lj-753834747
-      - many-items-z26lj-2619926859
-      - many-items-z26lj-1052882686
-      - many-items-z26lj-3011405271
-      - many-items-z26lj-3126938806
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:21Z"
-      templateName: parallel-sleep
-      type: Steps
-    many-items-z26lj-753834747:
-      boundaryID: many-items-z26lj
-      displayName: sleep(8:eight)
-      finishedAt: "2020-06-02T16:04:42Z"
-      id: many-items-z26lj-753834747
-      name: many-items-z26lj[0].sleep(8:eight)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:21Z"
-      templateName: sleep
-      type: Pod
-    many-items-z26lj-1052882686:
-      boundaryID: many-items-z26lj
-      displayName: sleep(10:ten)
-      finishedAt: "2020-06-02T16:04:45Z"
-      id: many-items-z26lj-1052882686
-      name: many-items-z26lj[0].sleep(10:ten)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:22Z"
-      templateName: sleep
-      type: Pod
-    many-items-z26lj-1414877240:
-      boundaryID: many-items-z26lj
-      children:
-      - many-items-z26lj-1939921510
-      - many-items-z26lj-2156977535
-      - many-items-z26lj-3409403178
-      - many-items-z26lj-1774150289
-      - many-items-z26lj-3491220632
-      - many-items-z26lj-1942531647
-      - many-items-z26lj-3178865096
-      - many-items-z26lj-3031375822
-      - many-items-z26lj-753834747
-      - many-items-z26lj-2619926859
-      - many-items-z26lj-1052882686
-      - many-items-z26lj-3011405271
-      - many-items-z26lj-3126938806
-      displayName: '[0]'
-      finishedAt: "2020-06-02T16:05:01Z"
-      id: many-items-z26lj-1414877240
-      name: many-items-z26lj[0]
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:21Z"
-      templateName: parallel-sleep
-      type: StepGroup
-    many-items-z26lj-1774150289:
-      boundaryID: many-items-z26lj
-      displayName: sleep(3:three)
-      finishedAt: "2020-06-02T16:04:54Z"
-      id: many-items-z26lj-1774150289
-      name: many-items-z26lj[0].sleep(3:three)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:21Z"
-      templateName: sleep
-      type: Pod
-    many-items-z26lj-1939921510:
-      boundaryID: many-items-z26lj
-      displayName: sleep(0:zero)
-      finishedAt: "2020-06-02T16:04:48Z"
-      id: many-items-z26lj-1939921510
-      name: many-items-z26lj[0].sleep(0:zero)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:21Z"
-      templateName: sleep
-      type: Pod
-    many-items-z26lj-1942531647:
-      boundaryID: many-items-z26lj
-      displayName: sleep(5:five)
-      finishedAt: "2020-06-02T16:04:47Z"
-      id: many-items-z26lj-1942531647
-      name: many-items-z26lj[0].sleep(5:five)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:21Z"
-      templateName: sleep
-      type: Pod
-    many-items-z26lj-2156977535:
-      boundaryID: many-items-z26lj
-      displayName: sleep(1:one)
-      finishedAt: "2020-06-02T16:04:53Z"
-      id: many-items-z26lj-2156977535
-      name: many-items-z26lj[0].sleep(1:one)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:21Z"
-      templateName: sleep
-      type: Pod
-    many-items-z26lj-2619926859:
-      boundaryID: many-items-z26lj
-      displayName: sleep(9:nine)
-      finishedAt: "2020-06-02T16:04:40Z"
-      id: many-items-z26lj-2619926859
-      name: many-items-z26lj[0].sleep(9:nine)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:21Z"
-      templateName: sleep
-      type: Pod
-    many-items-z26lj-3011405271:
-      boundaryID: many-items-z26lj
-      displayName: sleep(11:eleven)
-      finishedAt: "2020-06-02T16:04:44Z"
-      id: many-items-z26lj-3011405271
-      name: many-items-z26lj[0].sleep(11:eleven)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:22Z"
-      templateName: sleep
-      type: Pod
-    many-items-z26lj-3031375822:
-      boundaryID: many-items-z26lj
-      displayName: sleep(7:seven)
-      finishedAt: "2020-06-02T16:04:57Z"
-      id: many-items-z26lj-3031375822
-      name: many-items-z26lj[0].sleep(7:seven)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:21Z"
-      templateName: sleep
-      type: Pod
-    many-items-z26lj-3126938806:
-      boundaryID: many-items-z26lj
-      displayName: sleep(12:twelve)
-      finishedAt: "2020-06-02T16:04:59Z"
-      id: many-items-z26lj-3126938806
-      name: many-items-z26lj[0].sleep(12:twelve)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:22Z"
-      templateName: sleep
-      type: Pod
-    many-items-z26lj-3178865096:
-      boundaryID: many-items-z26lj
-      displayName: sleep(6:six)
-      finishedAt: "2020-06-02T16:04:56Z"
-      id: many-items-z26lj-3178865096
-      name: many-items-z26lj[0].sleep(6:six)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:21Z"
-      templateName: sleep
-      type: Pod
-    many-items-z26lj-3409403178:
-      boundaryID: many-items-z26lj
-      displayName: sleep(2:two)
-      finishedAt: "2020-06-02T16:04:51Z"
-      id: many-items-z26lj-3409403178
-      name: many-items-z26lj[0].sleep(2:two)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:21Z"
-      templateName: sleep
-      type: Pod
-    many-items-z26lj-3491220632:
-      boundaryID: many-items-z26lj
-      displayName: sleep(4:four)
-      finishedAt: "2020-06-02T16:04:50Z"
-      id: many-items-z26lj-3491220632
-      name: many-items-z26lj[0].sleep(4:four)
-      phase: Succeeded
-      startedAt: "2020-06-02T16:04:21Z"
-      templateName: sleep
-      type: Pod
-  phase: Succeeded
-  startedAt: "2020-06-02T16:04:21Z"
-`, &wf)
+		wfv1.MustUnmarshal("@testdata/get/many-items.yaml", &wf)
 
 		output := PrintWorkflowHelper(&wf, GetFlags{})
 

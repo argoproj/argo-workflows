@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	gohttp "net/http"
+	"strings"
+	"time"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/workflow/artifacts/azure"
@@ -44,6 +46,7 @@ func newDriver(ctx context.Context, art *wfv1.Artifact, ri resource.Interface) (
 		var kmsEncryptionContext string
 		var enableEncryption bool
 		var caKey string
+		var tokenExpiration *time.Duration
 
 		if art.S3.AccessKeySecret != nil && art.S3.AccessKeySecret.Name != "" {
 			accessKeyBytes, err := ri.GetSecret(ctx, art.S3.AccessKeySecret.Name, art.S3.AccessKeySecret.Key)
@@ -92,6 +95,11 @@ func newDriver(ctx context.Context, art *wfv1.Artifact, ri resource.Interface) (
 			caKey = caBytes
 		}
 
+		if art.S3.TokenExpirationSeconds != nil {
+			d := *art.S3.TokenExpirationSeconds
+			tokenExpiration = new(time.Duration(d) * time.Second)
+		}
+
 		driver := s3.ArtifactDriver{
 			Endpoint:              art.S3.Endpoint,
 			AccessKey:             accessKey,
@@ -106,6 +114,7 @@ func newDriver(ctx context.Context, art *wfv1.Artifact, ri resource.Interface) (
 			KmsEncryptionContext:  kmsEncryptionContext,
 			EnableEncryption:      enableEncryption,
 			ServerSideCustomerKey: serverSideCustomerKey,
+			TokenExpiration:       tokenExpiration,
 			AddressingStyle:       art.S3.AddressingStyle,
 		}
 
@@ -127,6 +136,15 @@ func newDriver(ctx context.Context, art *wfv1.Artifact, ri resource.Interface) (
 				return nil, err
 			}
 			driver.Password = passwordBytes
+		}
+		if art.HTTP.Auth != nil && art.HTTP.Auth.Bearer.TokenSecret != nil {
+			token, err := ri.GetSecret(ctx, art.HTTP.Auth.Bearer.TokenSecret.Name, art.HTTP.Auth.Bearer.TokenSecret.Key)
+			if err != nil {
+				return nil, err
+			}
+			// Secrets created from files often end in a newline, which is not
+			// valid in a header value.
+			driver.BearerToken = strings.TrimSpace(token)
 		}
 		if art.HTTP.Auth != nil && art.HTTP.Auth.OAuth2.ClientIDSecret != nil && art.HTTP.Auth.OAuth2.ClientSecretSecret != nil && art.HTTP.Auth.OAuth2.TokenURLSecret != nil {
 			clientID, err := ri.GetSecret(ctx, art.HTTP.Auth.OAuth2.ClientIDSecret.Name, art.HTTP.Auth.OAuth2.ClientIDSecret.Key)
