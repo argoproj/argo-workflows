@@ -1,0 +1,25 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: inline-memo
+  namespace: default
+spec:
+  entrypoint: main
+  arguments:
+    parameters:
+    - name: cacheAge
+      value: 1h
+  templates:
+  - name: main
+    steps:
+    - - name: a
+        inline:
+          memoize:
+            key: k
+            maxAge: "{{workflow.parameters.cacheAge}}"
+            cache:
+              configMap:
+                name: inline-cache
+          container:
+            image: alpine
+            command: [echo, hello]

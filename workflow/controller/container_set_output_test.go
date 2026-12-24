@@ -11,48 +11,8 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
-var containerSetOutputWorkflow = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: outputs-result-
-  name: outputs-result-test
-spec:
-  entrypoint: main
-  templates:
-    - name: main
-      dag:
-        tasks:
-          - name: a
-            template: group
-          - name: b
-            template: verify
-            arguments:
-              parameters:
-                - name: x
-                  value: "{{tasks.a.outputs.result}}"
-            dependencies: [ "a" ]
-
-    - name: group
-      containerSet:
-        containers:
-          - name: main
-            image: python:alpine3.23
-            command: ["python", "-c", "print('hi')"]
-
-    - name: verify
-      inputs:
-        parameters:
-          - name: x
-      script:
-        image: python:alpine3.23
-        command: ["python"]
-        source: |
-          print("verified")
-`
-
 func TestContainerSetImplicitOutput(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(containerSetOutputWorkflow)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/container_set_output/implicit-output.yaml")
 	cancel, controller := newController(logging.TestContext(t.Context()), wf)
 	defer cancel()
 	ctx := logging.TestContext(t.Context())
