@@ -15,7 +15,7 @@
 
           openapi_generator_cli_5_2_1 = pkgs.openapi-generator-cli.overrideAttrs (oldAttrs: rec {
             pname = "openapi-generator-cli";
-            version = "5.2.1"; # update this when updating sdk Makefile
+            version = "5.2.1";
             jarfilename = "${pname}-${version}.jar";
             src = pkgs.fetchurl {
               url = "mirror://maven/org/openapitools/${pname}/${version}/${jarfilename}";

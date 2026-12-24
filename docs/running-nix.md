@@ -18,22 +18,24 @@ As an additional caveat, there are no LDFlags set in the build; as a result the 
 
 ## How do I upgrade a dependency?
 
-Most dependencies are in the Nix packages repository but if you want a specific version, you might have to build it yourself.
-This is fairly trivial in Nix, the idea is to just change the version string to whatever package you are concerned about.
+The `toolVersions` set in `dev/nix/flake.nix` holds the version of each development tool.
+It is the single source of these versions.
+The Makefile and `.readthedocs.yml` read the versions from it.
+The Go version comes from the `go` directive in `go.mod`.
 
-### Changing a python dependency version
+To change the version of a tool:
 
-If we look at the `properdocs` dependency, we see a call to `buildPythonPackage`, to change the version we need to just modify the version string.
-Doing this will display a failure because the hash from the `fetchPypi` command will now differ, it will also display the correct hash, copy this hash
-and replace the existing hash value.
+  1. Change its entry in `toolVersions`.
+  2. Run `nix shell nixpkgs#bash nixpkgs#gnused --command dev/nix/update-hashes.sh`.
+     The script needs bash 4 and GNU `sed`, which macOS does not have.
+     The script builds each fetch of the tools in `dev/nix`, and writes the correct hash into the `.nix` files.
+  3. Commit `dev/nix/flake.nix`.
 
-### Changing a go dependency version
+Renovate changes the entries in `toolVersions`.
+On Renovate branches, a workflow runs `dev/nix/update-hashes.sh` and commits the hashes.
 
-The almost exact same principles apply here, the only difference being you must change the `vendorHash` and the `sha256` fields.
-The `vendorHash` is a hash of the vendored dependencies while the `sha256` is for the sources fetched from the `fetchFromGithub` call.
-
-### Why am I getting a `vendorSha256` mismatch ?
-
-Unfortunately, dependabot is not capable of upgrading flakes automatically, when the go modules are automatically upgraded the
-hash of the vendor dependencies changes but this change isn't automatically reflected in the nix file. The `vendorSha256` field that needs to
-be upgraded can be found by searching for `${package.name} = pkgs.buildGoModule` in the nix file.
+The other tools, such as `tilt`, `cspell` and `kubectl`, come from nixpkgs.
+Their versions follow `dev/nix/flake.lock`.
+The `tilt` and `cspell` entries in `toolVersions` are only for the Makefile's install without Nix.
+To upgrade them, run `nix flake update nixpkgs --flake ./dev/nix` and commit `dev/nix/flake.lock`.
+Renovate updates `dev/nix/flake.lock` each week.

@@ -8,6 +8,8 @@ else
 VERSION               := $(patsubst v%,%,$(GIT_TAG))
 endif
 
+OPENAPI_GENERATOR_VERSION := $(shell sed -n 's/^ *version = "\([0-9.]*\)";$$/\1/p' flake.nix)
+
 # work dir
 WD                    := $(shell echo "`pwd`/client")
 
@@ -54,7 +56,7 @@ else
 		sed 's/io.k8s.api.core.v1.//' | \
 		sed 's/io.k8s.apimachinery.pkg.apis.meta.v1.//' \
 		> $(WD)/swagger.json
-	$(DOCKER) openapitools/openapi-generator-cli:v5.2.1 \
+	$(DOCKER) openapitools/openapi-generator-cli:v$(OPENAPI_GENERATOR_VERSION) \
 		generate \
 		-i /wd/swagger.json \
 		-g java \

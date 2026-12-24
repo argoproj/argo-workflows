@@ -27,18 +27,15 @@ in
     goreman
     stern
     buf
-    nodeDependencies
+    markdownlint-cli
+    markdown-link-check
+    devcontainer
     golangci-lint
     typos
     cspell
-  ] ++ [
-    # The dev stack now runs in-cluster via Tilt (replacing the old host-process
-    # flow). nixpkgs' tilt is 0.37.3 — the same version the Makefile pins — so
-    # `make tilt`/`make k3d` become no-ops. k3d also comes from nixpkgs here so
-    # the environment is self-contained.
-    pkgs.tilt
-    pkgs.k3d
-    pkgs.kubectl
+    tilt
+    k3d
+    kubectl
   ];
 
   # Set up environment

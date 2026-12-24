@@ -5,5 +5,5 @@ build:
   tools:
     python: "3.14"
   commands:
-    - pip install -r docs/requirements.txt
+    - pip install properdocs==$(grep -oP "properdocs = \"\K[0-9.]+" dev/nix/flake.nix) -r docs/requirements.txt
     - properdocs build -d $READTHEDOCS_OUTPUT/html
