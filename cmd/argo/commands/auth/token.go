@@ -12,6 +12,7 @@ func NewTokenCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "token",
 		Short: "Print the auth token",
+		Long:  "Print the auth token used to connect to the Argo Server, including any token saved by 'argo auth login'.",
 		Example: `
 # Print the auth token for the current Argo Server
   argo auth token

@@ -8,6 +8,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/dag"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
+	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
 
 func (woc *wfOperationCtx) executeDAG(ctx context.Context, nodeName string, tmplCtx *templateresolution.TemplateContext, templateScope string, tmpl *wfv1.Template, orgTmpl wfv1.TemplateReferenceHolder, opts *executeTemplateOpts) (*wfv1.NodeStatus, error) {
@@ -31,6 +32,29 @@ func (woc *wfOperationCtx) executeDAG(ctx context.Context, nodeName string, tmpl
 			woc.killDaemonedChildren(ctx, deferNode.ID)
 		}
 	}()
+
+	// A DAG task name can be built from a parameter, so validation only ever
+	// sees a placeholder for it. The depends parser splits a resolved name at
+	// its underscores, so a name such as "us_east_1" leaves every dependent
+	// task waiting for a task that never exists, and the DAG hangs instead of
+	// failing. Two names that resolve to the same string are just as bad: only
+	// one node is created for them and the other task silently never runs.
+	// Reject both here, where the names are final.
+	resolvedNames := make(map[string]struct{}, len(tmpl.DAG.Tasks))
+	for i := range tmpl.DAG.Tasks {
+		name := tmpl.DAG.Tasks[i].Name
+		if errs := validate.IsValidWorkflowFieldName(name); len(errs) > 0 {
+			woc.markNodeError(ctx, nodeName, fmt.Errorf("task name '%s' is invalid: %s", name, strings.Join(errs, "; ")))
+
+			return woc.wf.GetNodeByName(nodeName)
+		}
+		if _, seen := resolvedNames[name]; seen {
+			woc.markNodeError(ctx, nodeName, fmt.Errorf("task name '%s' is not unique", name))
+
+			return woc.wf.GetNodeByName(nodeName)
+		}
+		resolvedNames[name] = struct{}{}
+	}
 
 	engine := NewEngine(woc, nodeName, tmplCtx, tmpl, node.ID, opts.onExitTemplate)
 

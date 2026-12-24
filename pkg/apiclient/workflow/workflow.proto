@@ -60,6 +60,8 @@ message WorkflowResumeRequest {
   string name = 1;
   string namespace = 2;
   string nodeFieldSelector = 3;
+  // outputParameters sets supplied output parameters of the resumed nodes; requires nodeFieldSelector
+  map<string, string> outputParameters = 4;
 }
 
 message WorkflowTerminateRequest {

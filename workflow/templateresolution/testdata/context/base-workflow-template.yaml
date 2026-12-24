@@ -1,0 +1,9 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: base-workflow-template
+spec:
+  templates:
+  - name: whalesay
+    container:
+      image: docker/whalesay

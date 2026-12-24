@@ -26,156 +26,14 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/creator"
 )
 
-const unlabelled = `{
-    "apiVersion": "argoproj.io/v1alpha1",
-    "kind": "WorkflowTemplate",
-    "metadata": {
-      "name": "unlabelled",
-      "namespace": "default"
-    }
-}`
-
-const wftStr1 = `{
-  "namespace": "default",
-  "template": {
-    "apiVersion": "argoproj.io/v1alpha1",
-    "kind": "WorkflowTemplate",
-    "metadata": {
-      "name": "workflow-template-whalesay-template",
-      "labels": {
-		"workflows.argoproj.io/controller-instanceid": "my-instanceid"
-	  }
-    },
-    "spec": {
-      "arguments": {
-        "parameters": [
-          {
-            "name": "message",
-            "value": "Hello Argo"
-          }
-        ]
-      },
-      "templates": [
-        {
-          "name": "whalesay-template",
-          "inputs": {
-            "parameters": [
-              {
-                "name": "message"
-              }
-            ]
-          },
-          "container": {
-            "image": "docker/whalesay",
-            "command": [
-              "cowsay"
-            ],
-            "args": [
-              "{{inputs.parameters.message}}"
-            ]
-          }
-        }
-      ]
-    }
-  }
-}`
-
-const wftStr2 = `{
-  "apiVersion": "argoproj.io/v1alpha1",
-  "kind": "WorkflowTemplate",
-  "metadata": {
-    "name": "workflow-template-whalesay-template2",
-    "namespace": "default",
-	"labels": {
-		"workflows.argoproj.io/controller-instanceid": "my-instanceid"
-  	}
-  },
-  "spec": {
-	"arguments": {
-	  "parameters": [
-		{
-			"name": "message",
-			"value": "Hello Argo",
-			"description": "message description"
-		}
-	  ]
-	},
-    "templates": [
-      {
-        "name": "whalesay-template",
-        "inputs": {
-          "parameters": [
-            {
-              "name": "message",
-              "value": "Hello Argo"
-            }
-          ]
-        },
-        "container": {
-          "image": "docker/whalesay",
-          "command": [
-            "cowsay"
-          ],
-          "args": [
-            "{{inputs.parameters.message}}"
-          ]
-        }
-      }
-    ]
-  }
-}`
-
-const wftStr3 = `{
-  "apiVersion": "argoproj.io/v1alpha1",
-  "kind": "WorkflowTemplate",
-  "metadata": {
-    "name": "workflow-template-whalesay-template3",
-	"namespace": "default",
-	"labels": {
-		"workflows.argoproj.io/controller-instanceid": "my-instanceid"
-  	}
-  },
-  "spec": {
-	"arguments": {
-	  "parameters": [
-		{
-			"name": "message",
-			"value": "Hello Argo"
-		}
-	  ]
-	},
-    "templates": [
-      {
-        "name": "whalesay-template",
-        "inputs": {
-          "parameters": [
-            {
-              "name": "message"
-            }
-          ]
-        },
-        "container": {
-          "image": "docker/whalesay",
-          "command": [
-            "cowsay"
-          ],
-          "args": [
-            "{{inputs.parameters.message}}"
-          ]
-        }
-      }
-    ]
-  }
-}`
-
 const userEmailLabel = "my-sub.at.your.org"
 
 func getWorkflowTemplateServer(t *testing.T) (workflowtemplatepkg.WorkflowTemplateServiceServer, context.Context) {
 	t.Helper()
 	var unlabelledObj, wftObj1, wftObj2 v1alpha1.WorkflowTemplate
-	v1alpha1.MustUnmarshal(unlabelled, &unlabelledObj)
-	v1alpha1.MustUnmarshal(wftStr2, &wftObj1)
-	v1alpha1.MustUnmarshal(wftStr3, &wftObj2)
+	v1alpha1.MustUnmarshal("@testdata/workflow_template_server/unlabelled.json", &unlabelledObj)
+	v1alpha1.MustUnmarshal("@testdata/workflow_template_server/workflow-template-2.json", &wftObj1)
+	v1alpha1.MustUnmarshal("@testdata/workflow_template_server/workflow-template-3.json", &wftObj2)
 	kubeClientSet := fake.NewClientset()
 	kubeClientSet.PrependReactor("create", "selfsubjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		return true, &authorizationv1.SelfSubjectAccessReview{
@@ -193,7 +51,7 @@ func TestWorkflowTemplateServer_CreateWorkflowTemplate(t *testing.T) {
 	server, ctx := getWorkflowTemplateServer(t)
 	t.Run("Without parameter values", func(t *testing.T) {
 		var wftReq workflowtemplatepkg.WorkflowTemplateCreateRequest
-		v1alpha1.MustUnmarshal(wftStr1, &wftReq)
+		v1alpha1.MustUnmarshal("@testdata/workflow_template_server/create-request.json", &wftReq)
 		wftReq.Template.Name = "foo-without-param-values"
 		wftReq.Template.Spec.Arguments.Parameters[0].Value = nil
 		wftRsp, err := server.CreateWorkflowTemplate(ctx, &wftReq)
@@ -204,14 +62,14 @@ func TestWorkflowTemplateServer_CreateWorkflowTemplate(t *testing.T) {
 	})
 	t.Run("Labelled", func(t *testing.T) {
 		var wftReq workflowtemplatepkg.WorkflowTemplateCreateRequest
-		v1alpha1.MustUnmarshal(wftStr1, &wftReq)
+		v1alpha1.MustUnmarshal("@testdata/workflow_template_server/create-request.json", &wftReq)
 		wftRsp, err := server.CreateWorkflowTemplate(ctx, &wftReq)
 		require.NoError(t, err)
 		assert.NotNil(t, wftRsp)
 	})
 	t.Run("Unlabelled", func(t *testing.T) {
 		var wftReq workflowtemplatepkg.WorkflowTemplateCreateRequest
-		v1alpha1.MustUnmarshal(unlabelled, &wftReq.Template)
+		v1alpha1.MustUnmarshal("@testdata/workflow_template_server/unlabelled.json", &wftReq.Template)
 		wftReq.Namespace = "default"
 		wftReq.Template.Name = "foo"
 		wftRsp, err := server.CreateWorkflowTemplate(ctx, &wftReq)
@@ -245,7 +103,7 @@ func TestWorkflowTemplateServer_GetWorkflowTemplate(t *testing.T) {
 			}, nil
 		})
 		var wftObj1 v1alpha1.WorkflowTemplate
-		v1alpha1.MustUnmarshal(wftStr2, &wftObj1)
+		v1alpha1.MustUnmarshal("@testdata/workflow_template_server/workflow-template-2.json", &wftObj1)
 		wfClientset := wftFake.NewClientset(&wftObj1)
 		ctx := context.WithValue(context.WithValue(context.WithValue(logging.TestContext(t.Context()),
 			auth.WfKey, wfClientset),
@@ -298,7 +156,7 @@ func TestWorkflowTemplateServer_UpdateWorkflowTemplate(t *testing.T) {
 	server, ctx := getWorkflowTemplateServer(t)
 	t.Run("Labelled", func(t *testing.T) {
 		var wftObj1 v1alpha1.WorkflowTemplate
-		v1alpha1.MustUnmarshal(wftStr2, &wftObj1)
+		v1alpha1.MustUnmarshal("@testdata/workflow_template_server/workflow-template-2.json", &wftObj1)
 		wftObj1.Spec.Templates[0].Container.Image = "alpine:3.23"
 		wftRsp, err := server.UpdateWorkflowTemplate(ctx, &workflowtemplatepkg.WorkflowTemplateUpdateRequest{
 			Namespace: "default",

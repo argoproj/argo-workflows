@@ -53,13 +53,8 @@ func (c *Controller) getPodCleanupPatch(pod *apiv1.Pod, labelPodCompleted bool) 
 	return un.MarshalJSON()
 }
 
-// signalContainers signals all containers of a pod
-func (c *Controller) signalContainers(ctx context.Context, namespace string, podName string, sig syscall.Signal) (time.Duration, error) {
-	pod, err := c.GetPod(namespace, podName)
-	if pod == nil || err != nil {
-		return 0, err
-	}
-
+// signalContainers signals all containers of a pod, and returns its termination grace period
+func (c *Controller) signalContainers(ctx context.Context, pod *apiv1.Pod, sig syscall.Signal) time.Duration {
 	for _, container := range pod.Status.ContainerStatuses {
 		if container.State.Running == nil {
 			continue
@@ -68,9 +63,9 @@ func (c *Controller) signalContainers(ctx context.Context, namespace string, pod
 		_ = signal.Container(ctx, c.restConfig, pod, container.Name, sig)
 	}
 	if pod.Spec.TerminationGracePeriodSeconds == nil {
-		return 30 * time.Second, nil
+		return 30 * time.Second
 	}
-	return time.Duration(*pod.Spec.TerminationGracePeriodSeconds) * time.Second, nil
+	return time.Duration(*pod.Spec.TerminationGracePeriodSeconds) * time.Second
 }
 
 func (c *Controller) patchPodForCleanup(ctx context.Context, pods typedv1.PodInterface, namespace, podName string, labelPodCompleted bool, uid types.UID) error {
@@ -202,17 +197,22 @@ func (c *Controller) processNextPodCleanupItem(ctx context.Context) bool {
 		switch action {
 		case terminateContainers:
 			pod, err := c.GetPod(namespace, podName)
-			if err == nil && pod != nil && pod.Status.Phase == apiv1.PodPending {
-				c.queuePodForCleanup(ctx, namespace, podName, deletePod)
-			} else if terminationGracePeriod, err := c.signalContainers(ctx, namespace, podName, syscall.SIGTERM); err != nil {
+			if pod == nil || err != nil {
 				return err
-			} else if terminationGracePeriod > 0 {
-				c.queuePodForCleanupAfter(ctx, namespace, podName, killContainers, terminationGracePeriod)
+			}
+			if pod.Status.Phase == apiv1.PodPending {
+				c.queuePodForCleanupByUID(ctx, namespace, podName, string(pod.UID))
+			} else if terminationGracePeriod := c.signalContainers(ctx, pod, syscall.SIGTERM); terminationGracePeriod > 0 {
+				// by UID: a retried workflow's pod may have taken the name by the time this is due
+				c.queuePodForCleanupByUIDAfter(ctx, namespace, podName, killContainers, string(pod.UID), terminationGracePeriod)
 			}
 		case killContainers:
-			if _, err := c.signalContainers(ctx, namespace, podName, syscall.SIGKILL); err != nil {
+			pod, err := c.GetPod(namespace, podName)
+			if pod == nil || err != nil || string(pod.UID) != uid {
+				// gone, or replaced by a pod that is not to be killed
 				return err
 			}
+			c.signalContainers(ctx, pod, syscall.SIGKILL)
 		case labelPodCompleted:
 			pods := c.kubeclientset.CoreV1().Pods(namespace)
 			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, true, ""); err != nil {
@@ -256,7 +256,7 @@ func (c *Controller) processNextPodCleanupItem(ctx context.Context) bool {
 			}
 		case removeFinalizer:
 			pods := c.kubeclientset.CoreV1().Pods(namespace)
-			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false, ""); err != nil {
+			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false, types.UID(uid)); err != nil {
 				return err
 			}
 		}
@@ -275,22 +275,13 @@ func (c *Controller) queuePodForCleanup(ctx context.Context, namespace string, p
 	c.addPodCleanup(newPodCleanupKey(namespace, podName, action), 0)
 }
 
-func (c *Controller) queuePodForCleanupAfter(ctx context.Context, namespace string, podName string, action podCleanupAction, duration time.Duration) {
-	logCtx := c.log.WithFields(logging.Fields{"namespace": namespace, "podName": podName, "action": action, "after": duration})
-	if duration > 0 {
-		logCtx.Debug(ctx, "queueing pod for cleanup after")
-		c.addPodCleanup(newPodCleanupKey(namespace, podName, action), duration)
-	} else {
-		logCtx.Warn(ctx, "queueing pod for cleanup now, rather than delayed")
-		c.addPodCleanup(newPodCleanupKey(namespace, podName, action), 0)
-	}
-}
-
 func (c *Controller) queuePodForCleanupByUID(ctx context.Context, namespace string, podName string, uid string) {
-	c.queuePodForCleanupByUIDAfter(ctx, namespace, podName, uid, 0)
+	c.queuePodForCleanupByUIDAfter(ctx, namespace, podName, deletePodByUID, uid, 0)
 }
 
-func (c *Controller) queuePodForCleanupByUIDAfter(ctx context.Context, namespace string, podName string, uid string, delay time.Duration) {
-	c.log.WithFields(logging.Fields{"namespace": namespace, "podName": podName, "uid": uid, "action": deletePodByUID, "after": delay}).Info(ctx, "queueing pod for cleanup by UID")
-	c.addPodCleanup(newPodCleanupKeyWithUID(namespace, podName, deletePodByUID, uid), delay)
+// queuePodForCleanupByUIDAfter queues an action on one pod only, whichever pod has its name by then:
+// pod names are deterministic, so a retried step's pod has the name of the pod it replaces.
+func (c *Controller) queuePodForCleanupByUIDAfter(ctx context.Context, namespace string, podName string, action podCleanupAction, uid string, delay time.Duration) {
+	c.log.WithFields(logging.Fields{"namespace": namespace, "podName": podName, "uid": uid, "action": action, "after": delay}).Info(ctx, "queueing pod for cleanup by UID")
+	c.addPodCleanup(newPodCleanupKeyWithUID(namespace, podName, action, uid), delay)
 }

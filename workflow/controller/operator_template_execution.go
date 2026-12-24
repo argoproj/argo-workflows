@@ -349,13 +349,26 @@ func (woc *wfOperationCtx) handleRetries(ctx context.Context, node *wfv1.NodeSta
 	duration := "0"
 	message := ""
 
-	if lastChildNode != nil {
-		if lastChildNode.Outputs != nil && lastChildNode.Outputs.ExitCode != nil {
-			exitCode = *lastChildNode.Outputs.ExitCode
+	// lastRetry is the attempt before the one that runs now. An attempt that
+	// is re-entered, such as a pod not created yet or a Steps or DAG template
+	// still running, is the last child itself.
+	lastRetryNode := lastChildNode
+	if node != nil && lastChildNode != nil && node.ID == lastChildNode.ID {
+		lastRetryNode = nil
+		if len(childNodeIDs) > 1 {
+			lastRetryNode, err = woc.wf.Status.Nodes.Get(childNodeIDs[len(childNodeIDs)-2])
+			if err != nil {
+				return node, err
+			}
 		}
-		status = string(lastChildNode.Phase)
-		duration = fmt.Sprint(lastChildNode.GetDuration().Seconds())
-		message = lastChildNode.Message
+	}
+	if lastRetryNode != nil {
+		if lastRetryNode.Outputs != nil && lastRetryNode.Outputs.ExitCode != nil {
+			exitCode = *lastRetryNode.Outputs.ExitCode
+		}
+		status = string(lastRetryNode.Phase)
+		duration = fmt.Sprint(lastRetryNode.GetDuration().Seconds())
+		message = lastRetryNode.Message
 	}
 
 	localParams[varkeys.RetriesLastExitCode.Template()] = exitCode

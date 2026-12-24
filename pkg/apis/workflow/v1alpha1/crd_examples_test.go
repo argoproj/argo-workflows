@@ -17,10 +17,12 @@ import (
 	apiextensionsinternal "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
+	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	apischema "k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	apiservercel "k8s.io/apiserver/pkg/apis/cel"
 	"sigs.k8s.io/yaml"
 
 	fileutil "github.com/argoproj/argo-workflows/v4/util/file"
@@ -59,7 +61,6 @@ func TestCRDExamples(t *testing.T) {
 			pathLower := strings.ToLower(path)
 			if strings.Contains(pathLower, "/malformed/") ||
 				strings.Contains(pathLower, "/expectedfailures/") ||
-				strings.Contains(pathLower, "/lintfail/") ||
 				strings.Contains(pathLower, "/convert/") {
 				return nil
 			}
@@ -235,6 +236,10 @@ func validateResourceAgainstCRD(ctx context.Context, resource *unstructured.Unst
 	// Perform validation including CEL rules
 	// For CREATE operations, oldObj is nil
 	errs := validation.ValidateCustomResource(field.NewPath(""), obj, validator)
+	// ValidateCustomResource covers the OpenAPI schema only: evaluate the x-kubernetes-validations
+	// (CEL) rules too, as the API server does on create.
+	celErrs, _ := cel.NewValidator(structural, true, apiservercel.PerCallLimit).Validate(ctx, field.NewPath(""), structural, obj, nil, apiservercel.RuntimeCELCostBudget)
+	errs = append(errs, celErrs...)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("validation failed: %v", errs.ToAggregate())
