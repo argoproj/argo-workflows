@@ -92175,6 +92175,7 @@ spec:
                 - Stop
                 - Terminate
                 - Set
+                - Retry
                 type: string
               resume:
                 description: 'Resume parameters, only for action: Resume'
@@ -92194,6 +92195,34 @@ spec:
                 - message: outputParameters requires a nodeFieldSelector
                   rule: '!has(self.outputParameters) || (has(self.nodeFieldSelector)
                     && size(self.nodeFieldSelector) > 0)'
+              retry:
+                description: 'Retry parameters, only for action: Retry'
+                properties:
+                  archived:
+                    description: |-
+                      Archived retries a Workflow that is no longer in the cluster, by recreating it from the archive.
+                      It requires workflowRef.uid, the UID of the archived Workflow.
+                    type: boolean
+                  nodeFieldSelector:
+                    description: NodeFieldSelector selects the successful nodes to
+                      re-run. It requires restartSuccessful.
+                    type: string
+                  parameters:
+                    additionalProperties:
+                      type: string
+                    description: Parameters overrides the Workflow's arguments, by
+                      parameter name
+                    type: object
+                  restartSuccessful:
+                    description: RestartSuccessful also re-runs the successful nodes
+                      selected by nodeFieldSelector, which it requires
+                    type: boolean
+                type: object
+                x-kubernetes-validations:
+                - message: restartSuccessful and nodeFieldSelector must be set together
+                  rule: (has(self.restartSuccessful) && self.restartSuccessful) ==
+                    (has(self.nodeFieldSelector) && size(self.nodeFieldSelector) >
+                    0)
               set:
                 description: 'Set parameters, required for action: Set'
                 properties:
@@ -92272,6 +92301,11 @@ spec:
               rule: '!has(self.set) || self.action == ''Set'''
             - message: 'action: Set requires set parameters'
               rule: self.action != 'Set' || has(self.set)
+            - message: 'retry parameters require action: Retry'
+              rule: '!has(self.retry) || self.action == ''Retry'''
+            - message: retry.archived requires workflowRef.uid
+              rule: '!has(self.retry) || !has(self.retry.archived) || !self.retry.archived
+                || (has(self.workflowRef.uid) && size(self.workflowRef.uid) > 0)'
           status:
             description: WorkflowActionStatus is the observed outcome of the action
             properties:
@@ -92290,6 +92324,21 @@ spec:
               reason:
                 description: Reason is a machine-readable reason for a Failed phase
                 type: string
+              resultingWorkflow:
+                description: ResultingWorkflow is the Workflow a Retry recreated from
+                  the archive
+                properties:
+                  name:
+                    description: Name of the target Workflow in the same namespace
+                    type: string
+                  uid:
+                    description: |-
+                      UID optionally pins the target across name reuse: when set, the action fails if the named
+                      workflow's UID differs. Leave empty to target whichever workflow currently holds the name.
+                    type: string
+                required:
+                - name
+                type: object
             type: object
         required:
         - metadata
@@ -204908,7 +204957,6 @@ rules:
   - get
   - list
   - watch
-  - delete
 - apiGroups:
   - ""
   resources:

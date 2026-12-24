@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -38,6 +39,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/server/clusterworkflowtemplate"
 	sutils "github.com/argoproj/argo-workflows/v4/server/utils"
 	"github.com/argoproj/argo-workflows/v4/server/workflow/store"
+	"github.com/argoproj/argo-workflows/v4/server/workflowaction"
 	"github.com/argoproj/argo-workflows/v4/server/workflowtemplate"
 	"github.com/argoproj/argo-workflows/v4/util"
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
@@ -725,6 +727,12 @@ func startFakeActionController(ctx context.Context, t *testing.T, clientset *v1a
 				switch {
 				case err != nil:
 					a.Status = v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: v1alpha1.WorkflowActionReasonWorkflowNotFound, Message: "workflow not found"}
+				case wf.Status.Fulfilled() && a.Spec.Action == v1alpha1.ActionTypeRetry:
+					wf.Status.Phase = v1alpha1.WorkflowUnknown
+					wf.Labels[common.LabelKeyAction] = a.Labels[common.LabelKeyAction]
+					a.Status = v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionSucceeded}
+					//nolint:errcheck // best-effort in tests; assertions read the resulting state
+					wfIf.Update(ctx, wf, metav1.UpdateOptions{})
 				case wf.Status.Fulfilled():
 					a.Status = v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: v1alpha1.WorkflowActionReasonWorkflowCompleted, Message: "workflow is completed"}
 				default:
@@ -1115,6 +1123,42 @@ func TestRetryWorkflow(t *testing.T) {
 	})
 }
 
+// The response must not be another workflow that took the name once the action was applied.
+func TestActionOnWorkflowReplacedSince(t *testing.T) {
+	server, ctx := getWorkflowServer(t)
+	live, err := auth.GetWfClient(ctx).ArgoprojV1alpha1().Workflows("workflows").Get(ctx, "hello-world-9tql2-run", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotEmpty(t, live.UID)
+	server.(*workflowServer).wfArchive.(*mocks.WorkflowArchive).On("GetWorkflow", mock.Anything, string(live.UID), "workflows", "hello-world-9tql2-run").Return(nil, nil)
+	reads := 0
+	auth.GetWfClient(ctx).(*v1alpha.Clientset).PrependReactor("get", "workflows", func(ktesting.Action) (bool, runtime.Object, error) {
+		reads++
+		if reads < 3 { // the endpoint's own, and the fake controller's
+			return false, nil, nil
+		}
+		replacement := live.DeepCopy()
+		replacement.UID = "replacement"
+		return true, replacement, nil
+	})
+
+	wf, err := server.SuspendWorkflow(ctx, &workflowpkg.WorkflowSuspendRequest{Name: "hello-world-9tql2-run", Namespace: "workflows"})
+
+	assert.Nil(t, wf)
+	require.ErrorContains(t, err, string(live.UID))
+	assert.Equal(t, codes.NotFound, status.Code(err))
+}
+
+func TestRetryWorkflowInvalidParameter(t *testing.T) {
+	shortActionTimeout(t)
+	server, ctx := newWorkflowServer(t, false)
+
+	_, err := server.RetryWorkflow(ctx, &workflowpkg.WorkflowRetryRequest{Name: "failed", Namespace: "workflows", Parameters: []string{"novalue"}})
+
+	require.ErrorContains(t, err, "expected parameter of the form: NAME=VALUE")
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Empty(t, listTestActions(ctx, t))
+}
+
 func TestSuspendResumeWorkflow(t *testing.T) {
 	server, ctx := getWorkflowServer(t)
 	wf, err := server.SuspendWorkflow(ctx, &workflowpkg.WorkflowSuspendRequest{Name: "hello-world-9tql2-run", Namespace: "workflows"})
@@ -1174,22 +1218,6 @@ func TestActionOnLatestWorkflow(t *testing.T) {
 	require.Len(t, actions, 1)
 	assert.Equal(t, latest.Name, actions[0].Spec.WorkflowRef.Name)
 	assert.Equal(t, latest.UID, actions[0].Spec.WorkflowRef.UID)
-}
-
-func TestActionFailureError(t *testing.T) {
-	for reason, code := range map[string]codes.Code{
-		v1alpha1.WorkflowActionReasonWorkflowNotFound:  codes.NotFound,
-		v1alpha1.WorkflowActionReasonWorkflowCompleted: codes.FailedPrecondition,
-		v1alpha1.WorkflowActionReasonInvalidAction:     codes.InvalidArgument,
-		"AReasonFromANewerController":                  codes.InvalidArgument,
-	} {
-		err := actionFailureError(&v1alpha1.WorkflowAction{Status: v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: reason, Message: "the details"}})
-		assert.Equal(t, code, status.Code(err), reason)
-		assert.Contains(t, err.Error(), "the details", reason)
-	}
-	// the reason stands in for a missing message
-	err := actionFailureError(&v1alpha1.WorkflowAction{Status: v1alpha1.WorkflowActionStatus{Phase: v1alpha1.WorkflowActionFailed, Reason: v1alpha1.WorkflowActionReasonWorkflowCompleted}})
-	assert.Contains(t, err.Error(), v1alpha1.WorkflowActionReasonWorkflowCompleted)
 }
 
 func TestActionWatchOutcomes(t *testing.T) {
@@ -1260,7 +1288,7 @@ func TestActionCancelledByCaller(t *testing.T) {
 
 func TestActionCallerDeadline(t *testing.T) {
 	server, ctx := newWorkflowServer(t, false)
-	// the caller's own deadline is shorter than workflowActionTimeout
+	// the caller's own deadline is shorter than workflowaction.Timeout
 	ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
 
@@ -1934,9 +1962,9 @@ func getWorkflowServerWithArtifacts(t *testing.T, template runtime.Object, defau
 // shortActionTimeout makes the action endpoints give up quickly when no controller settles the action.
 func shortActionTimeout(t *testing.T) {
 	t.Helper()
-	previous := workflowActionTimeout
-	workflowActionTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { workflowActionTimeout = previous })
+	previous := workflowaction.Timeout
+	workflowaction.Timeout = 100 * time.Millisecond
+	t.Cleanup(func() { workflowaction.Timeout = previous })
 }
 
 func listTestActions(ctx context.Context, t *testing.T) []v1alpha1.WorkflowAction {
@@ -1952,6 +1980,7 @@ func TestActionCarriesRequestParameters(t *testing.T) {
 	const name, namespace, selector = "hello-world-9tql2-run", "workflows", "displayName=approve"
 	outputs := map[string]string{"approved": "true"}
 	for testName, tt := range map[string]struct {
+		workflow   string // name unless given
 		call       func(context.Context, workflowpkg.WorkflowServiceServer) error
 		want       v1alpha1.WorkflowActionSpec // its workflowRef is filled in below
 		wantAction creator.ActionType
@@ -1980,6 +2009,15 @@ func TestActionCarriesRequestParameters(t *testing.T) {
 			want:       v1alpha1.WorkflowActionSpec{Action: v1alpha1.ActionTypeResume, Resume: &v1alpha1.ResumeAction{NodeFieldSelector: selector, OutputParameters: outputs}},
 			wantAction: creator.ActionResume,
 		},
+		"Retry": {
+			workflow: "failed",
+			call: func(ctx context.Context, server workflowpkg.WorkflowServiceServer) error {
+				_, err := server.RetryWorkflow(ctx, &workflowpkg.WorkflowRetryRequest{Name: "failed", Namespace: namespace, RestartSuccessful: true, NodeFieldSelector: selector, Parameters: []string{"a=b=c"}})
+				return err
+			},
+			want:       v1alpha1.WorkflowActionSpec{Action: v1alpha1.ActionTypeRetry, Retry: &v1alpha1.RetryAction{RestartSuccessful: true, NodeFieldSelector: selector, Parameters: map[string]string{"a": "b=c"}}},
+			wantAction: creator.ActionRetry,
+		},
 		"Set": {
 			call: func(ctx context.Context, server workflowpkg.WorkflowServiceServer) error {
 				_, err := server.SetWorkflow(ctx, &workflowpkg.WorkflowSetRequest{Name: name, Namespace: namespace, NodeFieldSelector: selector, Phase: "Error", Message: "m", OutputParameters: `{"approved":"true"}`})
@@ -2000,9 +2038,9 @@ func TestActionCarriesRequestParameters(t *testing.T) {
 			actions := listTestActions(ctx, t)
 			require.Len(t, actions, 1)
 			a := actions[0]
-			wf, err := auth.GetWfClient(ctx).ArgoprojV1alpha1().Workflows(namespace).Get(ctx, name, metav1.GetOptions{})
+			wf, err := auth.GetWfClient(ctx).ArgoprojV1alpha1().Workflows(namespace).Get(ctx, cmp.Or(tt.workflow, name), metav1.GetOptions{})
 			require.NoError(t, err)
-			tt.want.WorkflowRef = v1alpha1.WorkflowActionRef{Name: name, UID: wf.UID}
+			tt.want.WorkflowRef = v1alpha1.WorkflowActionRef{Name: wf.Name, UID: wf.UID}
 			assert.Equal(t, tt.want, a.Spec)
 			assert.Equal(t, "my-sub", a.Labels[common.LabelKeyActor])
 			assert.Equal(t, string(tt.wantAction), a.Labels[common.LabelKeyAction])

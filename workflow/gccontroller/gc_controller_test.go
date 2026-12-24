@@ -2,13 +2,18 @@ package gccontroller
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 	testingclock "k8s.io/utils/clock/testing"
@@ -255,4 +260,73 @@ func TestGetTTLStrategy(t *testing.T) {
 		ttl = wf1.GetTTLStrategy()
 		assert.Nil(t, ttl)
 	})
+}
+
+// A Retry that waits leaves the workflow completed until it is applied.
+func TestDeleteWorkflowWithPendingRetry(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	controller := newTTLController(t)
+	wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: failed
+  namespace: argo
+  labels:
+    workflows.argoproj.io/completed: "true"
+status:
+  phase: Failed
+`)
+	_, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
+	require.NoError(t, err)
+	un, err := util.ToUnstructured(wf)
+	require.NoError(t, err)
+	require.NoError(t, controller.wfInformer.GetStore().Add(un))
+	key := wf.Namespace + "/" + wf.Name
+	retryPending := true
+	controller.retryPending = func(k string) bool { return k == key && retryPending }
+
+	require.NoError(t, controller.deleteWorkflow(ctx, key))
+	_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err, "kept for its retry")
+
+	// the retry failed, so the workflow is still completed
+	retryPending = false
+	require.NoError(t, controller.deleteWorkflow(ctx, key))
+	_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	assert.True(t, apierr.IsNotFound(err))
+}
+
+// The informer can still hold the completed copy of a workflow that a Retry has reset since.
+func TestDeleteWorkflowChangedSinceTheInformer(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	controller := newTTLController(t)
+	wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: failed
+  namespace: argo
+  uid: failed-uid
+  resourceVersion: "5"
+  labels:
+    workflows.argoproj.io/completed: "true"
+status:
+  phase: Failed
+`)
+	un, err := util.ToUnstructured(wf)
+	require.NoError(t, err)
+	require.NoError(t, controller.wfInformer.GetStore().Add(un))
+	var got *metav1.Preconditions
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("delete", "workflows", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		got = action.(k8stesting.DeleteAction).GetDeleteOptions().Preconditions
+		return true, nil, apierr.NewConflict(schema.GroupResource{Group: "argoproj.io", Resource: "workflows"}, wf.Name, errors.New("the ResourceVersion in the precondition does not match"))
+	})
+
+	require.NoError(t, controller.deleteWorkflow(ctx, wf.Namespace+"/"+wf.Name))
+
+	require.NotNil(t, got)
+	assert.Equal(t, wf.UID, *got.UID)
+	assert.Equal(t, "5", *got.ResourceVersion)
+	assert.Eventually(t, func() bool { return controller.workqueue.Len() == 1 }, 5*time.Second, 10*time.Millisecond, "looked at again")
 }
