@@ -34,9 +34,18 @@ Anyone who can use those credentials can reach anything the credentials allow.
 
 You should ensure that the credentials provided to your workflow limit access to the artifacts you wish users to be able to access.
 
+### Server read-only access
+
 In `client` [auth mode](argo-server-auth-mode.md), the Argo Server reads the artifact repository's Secret with the user's own bearer token.
 So a user who can download artifacts from a namespace can already read that namespace's artifact repository credentials.
 In `sso` mode, the Argo Server reads the Secret with its own service account, or with the user's mapped service account if [SSO RBAC](argo-server-sso.md#sso-rbac) is enabled.
+
+Use a separate credential or role for the Argo Server rather than sharing the executor's broad permissions.
+For artifact downloads, grant read access to the workflow artifact prefixes.
+For example, with S3 this requires `s3:GetObject` on those objects.
+Grant `s3:PutObject` on the `uploads/` prefix only if users submit input artifacts from the UI.
+Grant delete permissions only when Artifact Garbage Collection or another server-side cleanup path requires them.
+See [AWS S3 IAM access](#aws-s3-iam-access) for the workflow-side policy and [Isolating namespaces](#isolating-namespaces) for prefix-scoped resources.
 
 ### Isolating Namespaces
 
