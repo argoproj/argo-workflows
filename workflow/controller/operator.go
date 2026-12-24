@@ -2052,6 +2052,20 @@ func (woc *wfOperationCtx) inferFailedReason(ctx context.Context, pod *apiv1.Pod
 		// Pod has a nice error message. Use that.
 		return wfv1.NodeFailed, pod.Status.Message
 	}
+	// Kubernetes records a preemption or other disruption only in this condition.
+	// The containers get SIGTERM, then SIGKILL after the grace period, so main's
+	// own message shows just the signal's exit code. Name the disruption in the
+	// messages of the main-container failures that it explains, so a retry
+	// strategy can match it. The phase never changes.
+	disrupted := func(msg string) string { return msg }
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == apiv1.DisruptionTarget && condition.Status == apiv1.ConditionTrue {
+			disrupted = func(msg string) string {
+				return fmt.Sprintf("%s: %s (%s)", condition.Reason, condition.Message, msg)
+			}
+			break
+		}
+	}
 
 	// We only get one message to set for the overall node status.
 	// If multiple containers failed, in order of preference:
@@ -2132,6 +2146,9 @@ func (woc *wfOperationCtx) inferFailedReason(ctx context.Context, pod *apiv1.Pod
 		case ctr.Name == common.InitContainerName:
 			return wfv1.NodeError, msg
 		case tmpl.IsMainContainerName(ctr.Name):
+			if t.ExitCode == 137 || t.ExitCode == 143 {
+				return wfv1.NodeFailed, disrupted(msg)
+			}
 			return wfv1.NodeFailed, msg
 		case ctr.Name == common.WaitContainerName:
 			return wfv1.NodeError, msg
@@ -2173,9 +2190,9 @@ func (woc *wfOperationCtx) inferFailedReason(ctx context.Context, pod *apiv1.Pod
 		return wfv1.NodeFailed, "pod failed: wait container did not complete successfully"
 	}
 	if waitContainerSucceeded {
-		return wfv1.NodeFailed, "pod failed: main container did not complete successfully"
+		return wfv1.NodeFailed, disrupted("pod failed: main container did not complete successfully")
 	}
-	return wfv1.NodeFailed, "pod failed: neither main nor wait container completed successfully"
+	return wfv1.NodeFailed, disrupted("pod failed: neither main nor wait container completed successfully")
 }
 
 // shouldAutoRestartPod checks if a failed pod should be automatically restarted.
