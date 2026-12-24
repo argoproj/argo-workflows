@@ -20,6 +20,7 @@ Per-directory guidance lives in nested AGENTS.md files: `workflow/controller/AGE
 
 - Commits and PRs: follow the checklist in docs/pull-requests.md (DCO sign-off + Conventional Commits enforced by the commit-msg hook, `make pre-commit -B`, feature files for `feat:`, tests required, AI declaration). A bot checks PR descriptions against `.github/pull_request_template.md` and drafts non-conforming PRs.
 - Logging is the repo's own `util/logging`, not logrus: level methods take ctx (`logger.Info(ctx, "msg")`); get the logger with `logging.RequireLoggerFromContext(ctx)`; tests use `logging.TestContext(t.Context())`.
+- Test fixtures: put manifests used by Go tests (unit and e2e) in `testdata/` YAML files, not string variables in `_test.go`, and load them with the `wfv1.MustUnmarshal*` function for their type, e.g. `wfv1.MustUnmarshalWorkflow("@testdata/<test file name without _test.go>/<name>.yaml")` (e2e: the matching `Given()` method, e.g. `Workflow("@testdata/<name>.yaml")`). Many older tests still have inline YAML: don't copy them, as reviewers may block PRs that add more. Details and exceptions: docs/pull-requests.md.
 - Errors: `errors/` for coded, user-visible `ArgoError`s; `util/errors.IsTransientErr(ctx, err)` for retry decisions.
 - Every env var read via `os.Getenv`/`util/env` must be documented in docs/environment-variables.md — `make docs` fails on undocumented or stale entries.
 
