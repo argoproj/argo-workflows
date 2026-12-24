@@ -189,6 +189,7 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 		wfc.wfActionGCQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.throttler = wfc.newThrottler()
 		wfc.rateLimiter = wfc.newRateLimiter()
+		wfc.writeTracker = newWriteTracker(ctx, wfc)
 	}
 	wfc.tracing, _ = tracing.New(ctx, telemetry.TestScopeName)
 

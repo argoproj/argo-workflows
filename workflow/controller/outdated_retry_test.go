@@ -89,7 +89,9 @@ func processWhenReady(t *testing.T, controller *WorkflowController, want time.Du
 // runs again after the completion delay once the informer delivers the
 // controller's last write, whatever enqueued it, and that nothing else changes
 // timing.
-func TestOutdatedRetry(t *testing.T) {
+func TestOutdatedRetry(t *testing.T) { forEachWriteTracker(t, testOutdatedRetry) }
+
+func testOutdatedRetry(t *testing.T) {
 	t.Run("duty cycle", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx := logging.TestContext(t.Context())
@@ -204,7 +206,9 @@ func TestOutdatedRetry(t *testing.T) {
 // TestOutdatedRetryUnmarkedKey checks that an informer update for a key with no
 // skipped reconcile does not compare resource versions: with the last-written
 // versions locked, comparing them would block the handler.
-func TestOutdatedRetryUnmarkedKey(t *testing.T) {
+func TestOutdatedRetryUnmarkedKey(t *testing.T) { forEachWriteTracker(t, testOutdatedRetryUnmarkedKey) }
+
+func testOutdatedRetryUnmarkedKey(t *testing.T) {
 	controller, _ := newOutdatedRetryController(t, new(outdatedRetryFloor))
 	controller.lastWrittenVersions.mutex.Lock()
 	defer controller.lastWrittenVersions.mutex.Unlock()
@@ -232,7 +236,9 @@ func assertNoRecords(t *testing.T, controller *WorkflowController) {
 // TestOutdatedRetryNoLeak checks that a record lives only while its
 // key is still queued, so the next dequeue of a key that is not skipped again
 // drops it, even when the workflow is gone.
-func TestOutdatedRetryNoLeak(t *testing.T) {
+func TestOutdatedRetryNoLeak(t *testing.T) { forEachWriteTracker(t, testOutdatedRetryNoLeak) }
+
+func testOutdatedRetryNoLeak(t *testing.T) {
 	t.Run("informer stays behind until the workflow is deleted", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			controller, _ := newOutdatedRetryController(t, new(outdatedRetryFloor))
@@ -264,11 +270,16 @@ func TestOutdatedRetryNoLeak(t *testing.T) {
 // TestOutdatedRetryOneCaller checks that when two callers find the same skipped
 // key caught up at once (the informer handler and the worker re-checking after
 // its skip), only the one that clears the mark re-enqueues it.
-func TestOutdatedRetryOneCaller(t *testing.T) {
+func TestOutdatedRetryOneCaller(t *testing.T) { forEachWriteTracker(t, testOutdatedRetryOneCaller) }
+
+func testOutdatedRetryOneCaller(t *testing.T) {
 	controller, exporter := newOutdatedRetryController(t, new(outdatedRetryFloor))
 	ctx := logging.TestContext(t.Context())
 	controller.outdatedRetries.markSkipped(outdatedRetryKey)
 	caughtUp := outdatedRetryWorkflow(outdatedRetryWritten)
+	// ConsistencyStore asks the informer's store, not the copy, so the store must
+	// have caught up too.
+	require.NoError(t, controller.wfInformer.GetIndexer().Update(caughtUp))
 	// Both callers pass the mark check, then wait in isOutdated for this lock.
 	controller.lastWrittenVersions.mutex.Lock()
 	retried := make(chan bool, 2)
@@ -291,7 +302,9 @@ func TestOutdatedRetryOneCaller(t *testing.T) {
 // TestOutdatedRetryInformer runs the real workflow informer and its
 // handlers: the update that brings the informer up to the controller's last
 // write retries the skipped reconcile.
-func TestOutdatedRetryInformer(t *testing.T) {
+func TestOutdatedRetryInformer(t *testing.T) { forEachWriteTracker(t, testOutdatedRetryInformer) }
+
+func testOutdatedRetryInformer(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	// The routine delay is far longer than the test, so only the retry can enqueue in time.
 	controller, _ := newCompletionDelayController(t, time.Hour, new(10*time.Millisecond))

@@ -21,6 +21,56 @@ var InstrumentClientRateLimiterLatency = BuiltinInstrument{
 	},
 }
 
+var InstrumentConsistencyStoreDisagreementsTotal = BuiltinInstrument{
+	name:        "consistency_store_disagreements_total",
+	description: "A counter of the times client-go's ConsistencyStore and the controller's own check disagreed about whether the workflow informer had caught up",
+	unit:        "{disagreement}",
+	instType:    Int64Counter,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribConsistencyDisagreement,
+		},
+	},
+}
+
+var InstrumentConsistencyStoreNotReadyTotal = BuiltinInstrument{
+	name:        "consistency_store_not_ready_total",
+	description: "A counter of the times client-go's ConsistencyStore said an informer had not caught up with the controller's writes",
+	unit:        "{check}",
+	instType:    Int64Counter,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribGroupResource,
+		},
+	},
+}
+
+var InstrumentConsistencyStoreTimeToReady = BuiltinInstrument{
+	name:        "consistency_store_time_to_ready",
+	description: "A histogram of how long an informer took to catch up with the controller's writes, according to client-go's ConsistencyStore",
+	unit:        "s",
+	instType:    Float64Histogram,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribGroupResource,
+		},
+	},
+	defaultBuckets: []float64{
+		0.010000,
+		0.050000,
+		0.100000,
+		0.250000,
+		0.500000,
+		1.000000,
+		2.500000,
+		5.000000,
+		10.000000,
+		30.000000,
+		60.000000,
+		120.000000,
+	},
+}
+
 var InstrumentCronworkflowsConcurrencypolicyTriggered = BuiltinInstrument{
 	name:        "cronworkflows_concurrencypolicy_triggered",
 	description: "A counter of the number of times a CronWorkflow has triggered its `concurrencyPolicy` to limit the number of workflows running",

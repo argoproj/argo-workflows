@@ -234,6 +234,10 @@ type WorkflowController struct {
 	lastUnreconciledWorkflows map[string]*wfv1.Workflow
 
 	lastWrittenVersions lastWrittenVersions
+	// writeTracker says whether the workflow informer has caught up with the
+	// controller's own writes, using client-go's ConsistencyStore when the
+	// AtomicFIFO feature gate is on. See writeTracker.
+	writeTracker writeTracker
 	// Protected by lastWrittenVersions.mutex so completion/deletion cannot race
 	// with a finishing operation and resurrect its timing record.
 	reconcileTimings map[types.UID]workflowReconcileTiming
@@ -350,6 +354,7 @@ func NewWorkflowController(ctx context.Context, restConfig *rest.Config, kubecli
 	}
 
 	wfc.enableWorkflowLevelExecutorPlugins = workflowLevelExecutorPlugins
+	wfc.writeTracker = newWriteTracker(ctx, &wfc)
 
 	wfc.UpdateConfig(ctx)
 	wfc.maxStackDepth = wfc.getMaxStackDepth()
@@ -1105,6 +1110,9 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 	// This dequeue takes over any earlier skip; if it is skipped too, it marks the
 	// key again below.
 	wfc.outdatedRetries.clearSkipped(key)
+	// Start the outdated check before reading the workflow, so the copy read is
+	// at least as new as what the check saw (see writeTracker.beginRead).
+	behind := wfc.writeTracker.beginRead(ctx, key)
 	obj, ok := wfc.getWorkflowByKey(ctx, key)
 	if !ok {
 		// Deleting a completed workflow reaches none of the informer's handlers, so a Retry waiting
@@ -1125,7 +1133,7 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 		return true
 	}
 
-	if outdated, completed := wfc.isOutdated(ctx, un); outdated {
+	if outdated, completed := wfc.checkOutdated(ctx, un, behind); outdated {
 		if completed {
 			logger.WithField("key", key).Warn(ctx, "Rejecting stale copy of a completed workflow")
 			if len(wfc.pendingActionsForKey(key)) > 0 {
@@ -1271,6 +1279,8 @@ func (wfc *WorkflowController) processNextArchiveItem(ctx context.Context) bool 
 	wfc.workflowKeyLock.Lock(key)
 	defer wfc.workflowKeyLock.Unlock(key)
 
+	// As in processNextItem, start the outdated check before reading.
+	behind := wfc.writeTracker.beginRead(ctx, key)
 	obj, exists, err := wfc.wfInformer.GetIndexer().GetByKey(key)
 	if err != nil {
 		logger.WithField("key", key).WithError(err).Error(ctx, "Failed to get workflow from informer")
@@ -1298,7 +1308,7 @@ func (wfc *WorkflowController) processNextArchiveItem(ctx context.Context) bool 
 	// by uid, so archiving an older snapshot does not merely repeat work, it
 	// replaces a newer archived record with an older one. Requeue rather than
 	// drop, so the archive still happens once the informer catches up.
-	if outdated, _ := wfc.isOutdated(ctx, un); outdated {
+	if outdated, _ := wfc.checkOutdated(ctx, un, behind); outdated {
 		logger.WithField("key", key).Debug(ctx, "Waiting for a current copy of the workflow before archiving")
 		wfc.wfArchiveQueue.AddRateLimited(key)
 		return true
@@ -1492,6 +1502,7 @@ func (wfc *WorkflowController) expireCompletedVersions() {
 // recordWorkflowWrite records the resourceVersion of a workflow just written
 // by this controller, so that older copies of it can be recognized as stale.
 func (wfc *WorkflowController) recordWorkflowWrite(wf metav1.Object) {
+	wfc.writeTracker.recordWrite(wf)
 	wfc.lastWrittenVersions.mutex.Lock()
 	defer wfc.lastWrittenVersions.mutex.Unlock()
 	wfc.expireCompletedVersions()
@@ -1502,6 +1513,7 @@ func (wfc *WorkflowController) recordWorkflowWrite(wf metav1.Object) {
 // its latest known resourceVersion for completedVersionRetention so that
 // stale copies of it re-entering the informer can be rejected.
 func (wfc *WorkflowController) recordWorkflowCompleted(wf metav1.Object) {
+	wfc.writeTracker.forget(wf)
 	wfc.lastWrittenVersions.mutex.Lock()
 	defer wfc.lastWrittenVersions.mutex.Unlock()
 	wfc.expireCompletedVersions()
@@ -1981,7 +1993,9 @@ func (wfc *WorkflowController) IsLeader() bool {
 
 // isOutdated returns whether this copy of the workflow is older than the
 // version last written by this controller, and whether that version was the
-// completed or deleted state of the workflow.
+// completed or deleted state of the workflow. This is the controller's own
+// check; callers use checkOutdated, which asks the writeTracker for copies of
+// workflows that have not completed.
 func (wfc *WorkflowController) isOutdated(ctx context.Context, wf metav1.Object) (outdated bool, completedWorkflow bool) {
 	wfc.lastWrittenVersions.mutex.RLock()
 	defer wfc.lastWrittenVersions.mutex.RUnlock()
