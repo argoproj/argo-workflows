@@ -30,6 +30,9 @@ spec:
               value: 7s
             - name: ARGO_REMOVE_PVC_PROTECTION_FINALIZER
               value: "true"
+            # Below DEFAULT_REQUEUE_TIME, so e2e exercises the completion fast path.
+            - name: COMPLETED_REQUEUE_TIME_MS
+              value: "100"
             - name: DEFAULT_REQUEUE_TIME
               value: 1s
             - name: OFFLOAD_NODE_STATUS_TTL

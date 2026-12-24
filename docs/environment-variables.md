@@ -107,15 +107,21 @@ spec:
 
 This opt-in prototype sets the minimum delay before reconciling a workflow after a node completes, and before retrying a reconcile skipped as outdated.
 The completion delay applies to pod nodes, and to HTTP and executor-plugin nodes whose results arrive through a [WorkflowTaskSet](http-template.md#argo-agent-rbac).
-A pod node completes when its pod reaches `Failed`, or when its pod reaches `Succeeded` and its WorkflowTaskResult reports its outputs as complete.
+A pod node completes when its pod reaches `Succeeded` or `Failed` and its WorkflowTaskResult reports its outputs as complete.
 For a `Succeeded` pod these arrive as separate events, so usually only the second one uses the completion delay.
+A `Failed` pod uses the completion delay straight away, and its WorkflowTaskResult uses it again if it arrives later.
+The `Failed` pod's node waits only while the controller has seen its WorkflowTaskResult incomplete.
+It completes at once if the controller has not yet seen the placeholder WorkflowTaskResult the pod writes before its main container runs, for example because the pod failed before it started, or has already seen the completed WorkflowTaskResult.
 The controller only uses the completion delay for a change it sees happen.
 If it first sees the pod and its WorkflowTaskResult already finished, for example after the controller restarts, both events keep the normal delay.
 If the WorkflowTaskResult has not reached the controller yet, the `Succeeded` event keeps the normal delay, so the controller doesn't complete the node without its outputs.
 If the pod disappears before finishing, for example because someone deleted it, the event keeps the normal delay.
 Use it for short nodes that spend longer waiting for reconciliation than running.
+Some nodes still wait up to `DEFAULT_REQUEUE_TIME`: a pod whose sidecars keep it running after its main container exits until the controller stops them, and a daemon node becoming ready.
 Specify a positive integer number of milliseconds: for example, `250` for 250 milliseconds or `1000` for one second.
-`DEFAULT_REQUEUE_TIME` caps the completion delay and remains the delay for all other updates, such as pods starting or progress reported before outputs are complete.
+`DEFAULT_REQUEUE_TIME` caps the completion delay, including the [duty-cycle gap](#completed_requeue_duty_cycle_percent).
+If you raised `DEFAULT_REQUEUE_TIME` to reduce controller load, a completion can still reconcile after only `COMPLETED_REQUEUE_TIME_MS` when the duty-cycle gap allows it, unless `COMPLETED_REQUEUE_TIME_MS` is higher than `DEFAULT_REQUEUE_TIME`.
+`DEFAULT_REQUEUE_TIME` remains the delay for all other updates, such as pods starting or progress reported before outputs are complete.
 The exception is a reconcile retried after it was skipped as outdated.
 Leave the setting unset or empty to keep normal rate limiting.
 The controller fails to start if the value is zero, negative, not an integer, or too large to represent as an internal duration.
