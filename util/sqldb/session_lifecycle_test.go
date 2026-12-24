@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
+	"github.com/lib/pq/pqerror"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/upper/db/v4"
@@ -55,7 +57,7 @@ func TestSessionProxyCloseRejectsAutomaticReconnect(t *testing.T) {
 	require.ErrorIs(t, err, errSessionProxyClosed)
 
 	// An operation that failed before Close must not reopen the proxy later.
-	err = proxy.reconnectIfStale(ctx, proxy.sess)
+	err = proxy.reconnectIfStale(ctx, proxy.sess, io.EOF)
 	require.ErrorIs(t, err, errSessionProxyClosed)
 	assert.Equal(t, 1, sess.closeCalls)
 }
@@ -182,6 +184,37 @@ func TestSessionProxyReconnectDoesNotBlockOtherCallers(t *testing.T) {
 	assert.Zero(t, sess.closeCalls, "a failed reconnect must not close the old session")
 }
 
+// Until the secret has the new credentials every operation fails to log in, and
+// those failures must not each add a reconnect.
+func TestSessionProxyLoginErrorsLimitReconnects(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cfg, dials := droppingDatabase(t)
+	sess := &lifecycleSessionStub{}
+	proxy := &SessionProxy{sess: &liveSession{sess: sess}, dbConfig: &cfg, username: "argo", password: "argo", retryMultiple: 1}
+	loginErr := &pq.Error{Code: pqerror.InvalidPassword}
+	rejected := func(db.Session) error { return loginErr }
+
+	require.ErrorContains(t, proxy.With(ctx, rejected), "reconnection failed")
+	dialsPerReconnect := dials.Load()
+	require.Positive(t, dialsPerReconnect)
+
+	require.ErrorIs(t, proxy.With(ctx, rejected), loginErr)
+	assert.Equal(t, dialsPerReconnect, dials.Load(), "a rejected login must not reconnect again right away")
+
+	require.ErrorIs(t, proxy.reconnectIfStale(ctx, proxy.sess, loginErr), loginErr)
+	assert.Equal(t, dialsPerReconnect, dials.Load(), "nor when the reconnect failed after the caller checked")
+
+	require.ErrorContains(t, proxy.With(ctx, func(db.Session) error { return io.ErrUnexpectedEOF }), "reconnection failed")
+	assert.Equal(t, 2*dialsPerReconnect, dials.Load(), "network errors are not limited")
+
+	proxy.mu.Lock()
+	proxy.reconnectFailedAt = time.Now().Add(-loginReconnectInterval)
+	proxy.mu.Unlock()
+	require.ErrorContains(t, proxy.With(ctx, rejected), "reconnection failed")
+	assert.Equal(t, 3*dialsPerReconnect, dials.Load(), "a rejected login reconnects again after the interval")
+	assert.Zero(t, sess.closeCalls, "a failed reconnect must not close the old session")
+}
+
 func silentDatabase(t *testing.T) (config.DBConfig, func() int) {
 	t.Helper()
 	sl := newSilentListener(t)
@@ -236,17 +269,37 @@ func TestSessionProxyReconnectIsPerStaleSession(t *testing.T) {
 	dialsPerReconnect := dials()
 
 	errs := make(chan error, 2)
-	go func() { errs <- proxy.reconnectIfStale(ctx, first) }()
+	go func() { errs <- proxy.reconnectIfStale(ctx, first, io.EOF) }()
 	require.Eventually(t, func() bool { return dials() > dialsPerReconnect }, 5*time.Second, time.Millisecond)
 
 	proxy.mu.Lock()
 	proxy.sess = second
 	proxy.mu.Unlock()
-	go func() { errs <- proxy.reconnectIfStale(ctx, second) }()
+	go func() { errs <- proxy.reconnectIfStale(ctx, second, io.EOF) }()
 
 	require.Error(t, <-errs)
 	require.Error(t, <-errs)
 	assert.Equal(t, 3*dialsPerReconnect, dials(), "each stale session needs its own reconnect")
+}
+
+// A reconnect that fails after its session was replaced must not limit
+// reconnects for the replacement.
+func TestSessionProxyStaleReconnectFailureDoesNotLimitReplacement(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cfg, dials := silentDatabase(t)
+	first := &liveSession{sess: &lifecycleSessionStub{}}
+	proxy := &SessionProxy{sess: first, dbConfig: &cfg, username: "argo", password: "argo", retryMultiple: 1}
+
+	reconnectErr := make(chan error, 1)
+	go func() { reconnectErr <- proxy.reconnectIfStale(ctx, first, io.EOF) }()
+	require.Eventually(t, func() bool { return dials() > 0 }, 5*time.Second, time.Millisecond)
+
+	proxy.mu.Lock()
+	proxy.sess = &liveSession{sess: &lifecycleSessionStub{}}
+	proxy.mu.Unlock()
+
+	require.Error(t, <-reconnectErr)
+	assert.True(t, proxy.shouldReconnect(&pq.Error{Code: pqerror.InvalidPassword}))
 }
 
 func TestSessionProxyFailedExplicitReconnectPreservesClose(t *testing.T) {
@@ -271,7 +324,7 @@ func TestSessionProxyStaleReconnectPreservesReplacement(t *testing.T) {
 	replacement := &lifecycleSessionStub{}
 	proxy := &SessionProxy{sess: &liveSession{sess: replacement}}
 
-	require.NoError(t, proxy.reconnectIfStale(ctx, &liveSession{sess: stale}))
+	require.NoError(t, proxy.reconnectIfStale(ctx, &liveSession{sess: stale}, io.EOF))
 	calls := 0
 	require.NoError(t, proxy.With(ctx, func(sess db.Session) error {
 		calls++
@@ -291,6 +344,7 @@ func TestSessionProxyWithDoesNotReplayNonRetryableOperation(t *testing.T) {
 	}{
 		{name: "non-network error", operationErr: errors.New("constraint violation")},
 		{name: "network error inside transaction", operationErr: io.EOF, insideTransaction: true},
+		{name: "login error inside transaction", operationErr: &pq.Error{Code: pqerror.InvalidPassword}, insideTransaction: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := logging.TestContext(t.Context())
