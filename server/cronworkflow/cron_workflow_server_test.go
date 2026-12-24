@@ -103,3 +103,28 @@ func Test_cronWorkflowServiceServer(t *testing.T) {
 		})
 	})
 }
+
+// argo cron update sends the CronWorkflow from the user's file, which does not
+// carry the instance ID label that CreateCronWorkflow added on the server side.
+// The update must keep the label, or the server and the controller stop seeing
+// the CronWorkflow.
+func TestUpdateCronWorkflowKeepsInstanceIDLabel(t *testing.T) {
+	var cronWf wfv1.CronWorkflow
+	wfv1.MustUnmarshal("@testdata/cron_workflow_server/cron-workflow.yaml", &cronWf)
+	server := NewCronWorkflowServer(instanceid.NewService("my-instanceid"), workflowtemplate.NewClientStore(), clusterworkflowtemplate.NewClientStore(), nil)
+	ctx := context.WithValue(logging.TestContext(t.Context()), auth.WfKey, wftFake.NewClientset())
+
+	created, err := server.CreateCronWorkflow(ctx, &cronworkflowpkg.CreateCronWorkflowRequest{Namespace: "my-ns", CronWorkflow: cronWf.DeepCopy()})
+	require.NoError(t, err)
+	require.Equal(t, "my-instanceid", created.Labels[common.LabelKeyControllerInstanceID])
+
+	fromFile := cronWf.DeepCopy()
+	delete(fromFile.Labels, common.LabelKeyControllerInstanceID)
+	fromFile.ResourceVersion = created.ResourceVersion
+	updated, err := server.UpdateCronWorkflow(ctx, &cronworkflowpkg.UpdateCronWorkflowRequest{Namespace: "my-ns", CronWorkflow: fromFile})
+	require.NoError(t, err)
+	assert.Equal(t, "my-instanceid", updated.Labels[common.LabelKeyControllerInstanceID])
+
+	_, err = server.GetCronWorkflow(ctx, &cronworkflowpkg.GetCronWorkflowRequest{Namespace: "my-ns", Name: created.Name})
+	require.NoError(t, err)
+}
