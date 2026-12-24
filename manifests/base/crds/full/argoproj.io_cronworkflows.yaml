@@ -6170,6 +6170,13 @@ spec:
                           Limit is the maximum number of retry attempts when retrying a container. It does not include the original
                           container; the maximum number of total attempts will be `limit + 1`.
                         x-kubernetes-int-or-string: true
+                      maxExecutionDuration:
+                        description: |-
+                          MaxExecutionDuration limits cumulative main-container execution time across failed or errored Pod attempts.
+                          Argo checks this positive duration before retrying. It excludes scheduling, init containers and backoff
+                          and never stops a running attempt. A number without a unit means seconds.
+                          In init-less Pods, time the main container spends waiting for setup counts.
+                        type: string
                       retryPolicy:
                         description: RetryPolicy is a policy of NodePhase statuses
                           that will be retried
@@ -14383,6 +14390,8 @@ spec:
                             - type: integer
                             - type: string
                             x-kubernetes-int-or-string: true
+                          maxExecutionDuration:
+                            type: string
                           retryPolicy:
                             enum:
                             - Always
@@ -34628,6 +34637,13 @@ spec:
                                 Limit is the maximum number of retry attempts when retrying a container. It does not include the original
                                 container; the maximum number of total attempts will be `limit + 1`.
                               x-kubernetes-int-or-string: true
+                            maxExecutionDuration:
+                              description: |-
+                                MaxExecutionDuration limits cumulative main-container execution time across failed or errored Pod attempts.
+                                Argo checks this positive duration before retrying. It excludes scheduling, init containers and backoff
+                                and never stops a running attempt. A number without a unit means seconds.
+                                In init-less Pods, time the main container spends waiting for setup counts.
+                              type: string
                             retryPolicy:
                               description: RetryPolicy is a policy of NodePhase statuses
                                 that will be retried

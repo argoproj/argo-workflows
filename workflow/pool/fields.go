@@ -117,11 +117,12 @@ var scriptFields = fieldTable{
 }
 
 var retryStrategyFields = fieldTable{
-	"Limit":       controllerOnly,
-	"RetryPolicy": controllerOnly,
-	"Backoff":     controllerOnly,
-	"Affinity":    rejected("it changes the pod spec, and so the pool, every attempt"),
-	"Expression":  controllerOnly,
+	"MaxExecutionDuration": controllerOnly,
+	"Limit":                controllerOnly,
+	"RetryPolicy":          controllerOnly,
+	"Backoff":              controllerOnly,
+	"Affinity":             rejected("it changes the pod spec, and so the pool, every attempt"),
+	"Expression":           controllerOnly,
 }
 
 // artifactsWhy is why inputs and outputs are per task although their secrets

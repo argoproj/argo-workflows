@@ -2448,6 +2448,12 @@ type RetryStrategy struct {
 	// Expression is a condition expression for when a node will be retried. If it evaluates to false, the node will not
 	// be retried and the retry strategy will be ignored
 	Expression string `json:"expression,omitempty" protobuf:"bytes,5,opt,name=expression"`
+
+	// MaxExecutionDuration limits cumulative main-container execution time across failed or errored Pod attempts.
+	// Argo checks this positive duration before retrying. It excludes scheduling, init containers and backoff
+	// and never stops a running attempt. A number without a unit means seconds.
+	// In init-less Pods, time the main container spends waiting for setup counts.
+	MaxExecutionDuration *string `json:"maxExecutionDuration,omitempty" protobuf:"bytes,6,opt,name=maxExecutionDuration"`
 }
 
 // RetryPolicyActual gets the active retry policy for a strategy.
@@ -2713,6 +2719,19 @@ type NodeStatus struct {
 	// runs on a pool's worker pod instead of its own pod. Nil for other nodes.
 	// +optional
 	PooledTask *PooledTaskStatus `json:"pooledTask,omitempty" protobuf:"bytes,31,opt,name=pooledTask"`
+
+	// ExecutionStartedAt records the earliest observed main-container start while measuring a retry attempt.
+	ExecutionStartedAt *metav1.Time `json:"executionStartedAt,omitempty" protobuf:"bytes,32,opt,name=executionStartedAt"`
+
+	// ExecutionDuration is the elapsed time from the first main-container start to the last main-container finish.
+	ExecutionDuration string `json:"executionDuration,omitempty" protobuf:"bytes,33,opt,name=executionDuration"`
+
+	// ExecutionContainerNames identifies the main containers while measuring a retry attempt.
+	// +listType=atomic
+	ExecutionContainerNames []string `json:"executionContainerNames,omitempty" protobuf:"bytes,34,rep,name=executionContainerNames"`
+
+	// RetryMaxExecutionDuration is the execution budget resolved when this retry sequence began.
+	RetryMaxExecutionDuration string `json:"retryMaxExecutionDuration,omitempty" protobuf:"bytes,35,opt,name=retryMaxExecutionDuration"`
 }
 
 // Completed is used to determine if this node can proceed

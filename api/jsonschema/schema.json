@@ -6223,6 +6223,22 @@
           "description": "EstimatedDuration in seconds.",
           "type": "integer"
         },
+        "executionContainerNames": {
+          "description": "ExecutionContainerNames identifies the main containers while measuring a retry attempt.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-kubernetes-list-type": "atomic"
+        },
+        "executionDuration": {
+          "description": "ExecutionDuration is the elapsed time from the first main-container start to the last main-container finish.",
+          "type": "string"
+        },
+        "executionStartedAt": {
+          "$ref": "#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.Time",
+          "description": "ExecutionStartedAt records the earliest observed main-container start while measuring a retry attempt."
+        },
         "failedPodRestarts": {
           "description": "FailedPodRestarts tracks the number of times the pod for this node was restarted due to infrastructure failures before the main container started.",
           "type": "integer"
@@ -6296,6 +6312,10 @@
         },
         "restartingPodUID": {
           "description": "RestartingPodUID tracks the UID of the pod that is currently being restarted. This prevents duplicate restart attempts when the controller processes the same failed pod multiple times. Cleared when the replacement pod starts running.",
+          "type": "string"
+        },
+        "retryMaxExecutionDuration": {
+          "description": "RetryMaxExecutionDuration is the execution budget resolved when this retry sequence began.",
           "type": "string"
         },
         "startedAt": {
@@ -6933,6 +6953,10 @@
         "limit": {
           "$ref": "#/definitions/io.k8s.apimachinery.pkg.util.intstr.IntOrString",
           "description": "Limit is the maximum number of retry attempts when retrying a container. It does not include the original container; the maximum number of total attempts will be `limit + 1`."
+        },
+        "maxExecutionDuration": {
+          "description": "MaxExecutionDuration limits cumulative main-container execution time across failed or errored Pod attempts. Argo checks this positive duration before retrying. It excludes scheduling, init containers and backoff and never stops a running attempt. A number without a unit means seconds. In init-less Pods, time the main container spends waiting for setup counts.",
+          "type": "string"
         },
         "retryPolicy": {
           "description": "RetryPolicy is a policy of NodePhase statuses that will be retried",

@@ -275,7 +275,8 @@ type executeTemplateFunc func(ctx context.Context, nodeName string, tmpl *wfv1.T
 
 // handleRetries handles retry logic.
 func (woc *wfOperationCtx) handleRetries(ctx context.Context, node *wfv1.NodeStatus, nodeName string, processedTmpl *wfv1.Template, templateScope string, orgTmpl wfv1.TemplateReferenceHolder, opts *executeTemplateOpts, next executeTemplateFunc) (*wfv1.NodeStatus, error) {
-	if woc.retryStrategy(processedTmpl) == nil {
+	strategy := woc.retryStrategy(processedTmpl)
+	if strategy == nil {
 		return next(ctx, nodeName, processedTmpl, orgTmpl, opts)
 	}
 
@@ -285,6 +286,11 @@ func (woc *wfOperationCtx) handleRetries(ctx context.Context, node *wfv1.NodeSta
 		woc.log.WithField("nodeName", retryNodeName).Debug(ctx, "Inject a retry node")
 		_, retryParentNode = woc.initializeExecutableNode(ctx, retryNodeName, wfv1.NodeTypeRetry, templateScope, processedTmpl, orgTmpl, opts.boundaryID, wfv1.NodeRunning, opts.nodeFlag, true)
 	}
+	if strategy.MaxExecutionDuration != nil && retryParentNode.RetryMaxExecutionDuration == "" {
+		retryParentNode.RetryMaxExecutionDuration = *strategy.MaxExecutionDuration
+		woc.wf.Status.Nodes.Set(ctx, retryParentNode.ID, *retryParentNode)
+		woc.updated = true
+	}
 	// The attempts get their own flag: sharing it would also flag the Retry
 	// node, which would then count as an attempt of its parent.
 	attemptFlag := opts.nodeFlag.DeepCopy()
@@ -293,7 +299,7 @@ func (woc *wfOperationCtx) handleRetries(ctx context.Context, node *wfv1.NodeSta
 	}
 	attemptFlag.Retried = true
 	opts.nodeFlag = attemptFlag
-	processedRetryParentNode, continueExecution, err := woc.processNodeRetries(ctx, retryParentNode, *woc.retryStrategy(processedTmpl), opts)
+	processedRetryParentNode, continueExecution, err := woc.processNodeRetries(ctx, retryParentNode, *strategy, opts)
 	if err != nil {
 		return woc.markNodeError(ctx, retryNodeName, err), err
 	} else if !continueExecution {
