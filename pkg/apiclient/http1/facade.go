@@ -137,6 +137,9 @@ func (h Facade) PostFile(ctx context.Context, path, fieldName, filename string, 
 	if err != nil {
 		return err
 	}
+	// A followed redirect can resend the Authorization header over plain HTTP, and never resends the file.
+	noRedirect := *client
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -147,7 +150,7 @@ func (h Facade) PostFile(ctx context.Context, path, fieldName, filename string, 
 		_ = pr.Close()
 		<-done
 	}()
-	resp, err := client.Do(req)
+	resp, err := noRedirect.Do(req)
 	if err != nil {
 		return err
 	}

@@ -309,6 +309,30 @@ func TestFacade_PostFile(t *testing.T) {
 		require.ErrorContains(t, err, "Artifact 'my-artifact' not found in WorkflowTemplate argo/my-wftmpl arguments.artifacts")
 	})
 
+	t.Run("reports a redirect instead of sending the authorization to its target", func(t *testing.T) {
+		for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
+			for _, customClient := range []*http.Client{nil, {}} {
+				redirected := make(chan string, 1)
+				target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					redirected <- r.Header.Get("Authorization")
+					_, _ = w.Write([]byte(`{}`))
+				}))
+				defer target.Close()
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					http.Redirect(w, r, target.URL, status)
+				}))
+				defer srv.Close()
+				f := Facade{baseURL: srv.URL, authorization: "Bearer my-token", httpClient: customClient}
+
+				err := f.PostFile(logging.TestContext(t.Context()), "/", "file", "data.csv", strings.NewReader("x"), nil)
+
+				require.ErrorContains(t, err, http.StatusText(status))
+				assert.Empty(t, redirected)
+			}
+		}
+	})
+
 	t.Run("caps the error response body it reports", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.Copy(io.Discard, r.Body)
