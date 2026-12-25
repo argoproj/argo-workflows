@@ -355,17 +355,22 @@ func (we *WorkflowExecutor) processTask(ctx context.Context, tmpl wfv1.Template)
 	return result, requeue, nil
 }
 
+// defaultHTTPTimeout is the request timeout of an HTTP template that does
+// not set timeoutSeconds. The API documents it (wfv1.HTTP).
+const defaultHTTPTimeout = 30 * time.Second
+
 func (we *WorkflowExecutor) executeHTTPTemplate(ctx context.Context, tmpl wfv1.Template, result *wfv1.NodeResult) (time.Duration, error) {
 	if tmpl.HTTP == nil {
 		return 0, nil
 	}
+	timeout := defaultHTTPTimeout
+	if tmpl.HTTP.TimeoutSeconds != nil {
+		timeout = time.Duration(*tmpl.HTTP.TimeoutSeconds) * time.Second
+	}
 	// Read response.Body after cancel(), sometimes it return a context canceled error
 	// For more detail  https://groups.google.com/g/golang-nuts/c/2FKwG6oEvos
-	var cancel context.CancelFunc
-	if tmpl.HTTP.TimeoutSeconds != nil {
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(*tmpl.HTTP.TimeoutSeconds)*time.Second)
-		defer cancel()
-	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	response, err := we.executeHTTPTemplateRequest(ctx, tmpl.HTTP)
 	if err != nil {
 		return 0, err
