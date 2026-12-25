@@ -19,11 +19,11 @@ export function CronWorkflowStatusViewer({spec, status}: {spec: CronWorkflowSpec
                     {title: 'Active', value: status.active ? getCronWorkflowActiveWorkflowList(status.active) : <i>No Workflows Active</i>},
                     {
                         title: 'Schedules',
-                        value: spec.schedules.map(schedule => (
-                            <>
+                        value: spec.schedules.map((schedule, i) => (
+                            <React.Fragment key={`${schedule}-${i}`}>
                                 <code>{schedule}</code> <PrettySchedule schedule={schedule} />
                                 <br />
-                            </>
+                            </React.Fragment>
                         ))
                     },
                     {title: 'Last Scheduled Time', value: <Timestamp date={status.lastScheduledTime} timestampKey={TIMESTAMP_KEYS.CRON_WORKFLOW_STATUS_LAST_SCHEDULED} />},
