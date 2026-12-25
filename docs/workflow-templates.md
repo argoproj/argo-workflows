@@ -262,6 +262,8 @@ argo submit --from workflowtemplate/my-wftmpl --input-artifact my-artifact=./dat
 
 The Argo Server writes the file to the artifact's storage location under `uploads/{namespace}/`, and the workflow reads it from there.
 Repeat `--input-artifact` for each artifact.
+The artifact needs a storage location that can hold the file, such as `s3`, `gcs`, `azure`, or `oss`, or no location to use the default artifact repository.
+A `raw` or `git` artifact can't receive an upload.
 `--input-artifact` needs the Argo Server, works only with `--from` and a `WorkflowTemplate`, and can't be combined with `--dry-run` or `--server-dry-run`.
 
 ### `kubectl`

@@ -85,6 +85,8 @@ If the workflow is never submitted (the user navigates away, the browser tab is 
 
 Operators should configure a lifecycle/TTL rule on the `uploads/` prefix of their artifact bucket to
 reclaim these abandoned uploads.
+The rule also deletes the inputs of submitted workflows, because they are stored under the same prefix.
+Set the retention period longer than the longest time between uploading a file and the last step that loads it, including the time a workflow waits to start and any later retry.
 
 **S3**:
 
