@@ -41,6 +41,7 @@ import (
 	fakewfv1 "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
 	authmocks "github.com/argoproj/argo-workflows/v4/server/auth/mocks"
+	sutils "github.com/argoproj/argo-workflows/v4/server/utils"
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	armocks "github.com/argoproj/argo-workflows/v4/workflow/artifactrepositories/mocks"
@@ -1017,9 +1018,14 @@ func newServerForUploadWithAuth(t *testing.T, saveStreamError error, authorized 
 // createMultipartRequest creates a multipart form request with a file
 func createMultipartRequest(t *testing.T, path string, fileContent []byte) *http.Request {
 	t.Helper()
+	return createMultipartRequestWithFilename(t, path, "test-file.zip", fileContent)
+}
+
+func createMultipartRequestWithFilename(t *testing.T, path, filename string, fileContent []byte) *http.Request {
+	t.Helper()
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
-	part, err := writer.CreateFormFile("file", "test-file.zip")
+	part, err := writer.CreateFormFile("file", filename)
 	require.NoError(t, err)
 	_, err = part.Write(fileContent)
 	require.NoError(t, err)
@@ -1182,6 +1188,33 @@ func TestArtifactServer_UploadInputArtifact(t *testing.T) {
 		assert.True(t, strings.HasSuffix(key, "/passwd"), "expected key to end with /passwd, got %q", key)
 		assert.NotContains(t, key, `\`)
 		assert.NotContains(t, key, "..")
+	})
+
+	t.Run("Success - consecutive dots in filename are collapsed", func(t *testing.T) {
+		for filename, want := range map[string]string{
+			"data..csv":     "/data.csv",
+			"v1...v2.patch": "/v1.v2.patch",
+		} {
+			s := newServerForUpload(t, nil)
+			recorder := httptest.NewRecorder()
+
+			s.UploadInputArtifact(recorder, createMultipartRequestWithFilename(t, "/upload-artifacts/my-ns/my-wft/input-artifact", filename, []byte("test content")))
+
+			require.Equal(t, http.StatusOK, recorder.Result().StatusCode, recorder.Body.String())
+			var response map[string]string
+			require.NoError(t, json.NewDecoder(recorder.Body).Decode(&response))
+			assert.True(t, strings.HasSuffix(response["key"], want), "expected key to end with %s, got %q", want, response["key"])
+			assert.NoError(t, sutils.ValidateUploadedArtifactKey("my-ns", response["key"]))
+		}
+	})
+
+	t.Run("Error - filename of only dots returns 400", func(t *testing.T) {
+		s := newServerForUpload(t, nil)
+		recorder := httptest.NewRecorder()
+
+		s.UploadInputArtifact(recorder, createMultipartRequestWithFilename(t, "/upload-artifacts/my-ns/my-wft/input-artifact", "...", []byte("test content")))
+
+		assert.Equal(t, http.StatusBadRequest, recorder.Result().StatusCode)
 	})
 
 	t.Run("Error - missing file in form", func(t *testing.T) {

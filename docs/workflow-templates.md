@@ -254,6 +254,18 @@ argo submit --from workflowtemplate/workflow-template-submittable -p message=val
 The parameters you pass this way do not have to be declared by the `WorkflowTemplate`.
 A template can reference `{{workflow.parameters.<name>}}` for a parameter it never declares, which is useful when the parameter has no sensible default and you always want to supply the value at submission time.
 
+If a `WorkflowTemplate` named `my-wftmpl` declares an artifact named `my-artifact` in `spec.arguments.artifacts`, you can upload a local file as that artifact through the Argo Server:
+
+```bash
+argo submit --from workflowtemplate/my-wftmpl --input-artifact my-artifact=./data.csv
+```
+
+The Argo Server writes the file to the artifact's storage location under `uploads/{namespace}/`, and the workflow reads it from there.
+Repeat `--input-artifact` for each artifact.
+The artifact needs a storage location that can hold the file, such as `s3`, `gcs`, `azure`, or `oss`, or no location to use the default artifact repository.
+A `raw` or `git` artifact can't receive an upload.
+`--input-artifact` needs the Argo Server, works only with `--from` and a `WorkflowTemplate`, and can't be combined with `--dry-run` or `--server-dry-run`.
+
 ### `kubectl`
 
 Using `kubectl apply -f` and `kubectl get wftmpl`

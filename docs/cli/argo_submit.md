@@ -29,6 +29,10 @@ argo submit [FILE... | --from `kind/name] [flags]
 
   argo submit --from cronwf/my-cron-wf
 
+# Submit from a WorkflowTemplate, uploading a local file as its input artifact through the Argo Server:
+
+  argo submit --from wftmpl/my-wftmpl --input-artifact my-artifact=./data.csv
+
 # Submit multiple workflows from stdin:
 
   cat my-wf.yaml | argo submit -
@@ -43,6 +47,7 @@ argo submit [FILE... | --from `kind/name] [flags]
       --from kind/name                Submit from an existing kind/name E.g., --from=cronwf/hello-world-cwf
       --generate-name string          override metadata.generateName
   -h, --help[=true|false]             help for submit
+      --input-artifact NAME=PATH      upload a local file as an input artifact of the WorkflowTemplate, as NAME=PATH. Only with --from wftmpl/NAME, and requires the Argo Server
   -l, --labels string                 Comma separated labels to apply to the workflow. Will override previous values.
       --log[=true|false]              log the workflow until it completes
       --name string                   override metadata.name
