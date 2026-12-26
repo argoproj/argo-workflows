@@ -7823,7 +7823,7 @@ schema-utils@^4.2.0, schema-utils@^4.8.2, schema-utils@^4.8.5, schema-utils@^4.8
     ajv-formats "^3.0.1"
     ajv-keywords "^5.1.0"
 
-semver@^6.3.0, semver@^6.3.1, semver@^7.5.0, semver@^7.5.2, semver@^7.5.3, semver@^7.5.4, semver@^7.8.5:
+semver@^6.3.0, semver@^6.3.1, semver@^7.5.0, semver@^7.5.2, semver@^7.5.3, semver@^7.5.4, semver@^7.8.6:
   version "7.8.6"
   resolved "https://registry.yarnpkg.com/semver/-/semver-7.8.6.tgz#67c0cda133a3ceb6f70b803e67625bf969000424"
   integrity sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==
@@ -8404,9 +8404,9 @@ ts-api-utils@^1.0.1:
   integrity sha512-i3eMG77UTMD0hZhgRS562pv83RC6ukSAC2GMNWc+9dieh/+jDM5u5YG+NHX6VNDRHQcHwmsTHctP9LhbC3WxVw==
 
 ts-jest@^29.4.15:
-  version "29.4.15"
-  resolved "https://registry.yarnpkg.com/ts-jest/-/ts-jest-29.4.15.tgz#238f2d495066a33ca973a54a36a5ef228262a9ad"
-  integrity sha512-s2qmEUYFRqbjz1wv0EmccNPVOb45HOFpFuhzQJLKShYVisuTbCFPIIAIV2EuK5rIxb4BejLDbH7dnBZfYjybUQ==
+  version "29.4.16"
+  resolved "https://registry.yarnpkg.com/ts-jest/-/ts-jest-29.4.16.tgz#c0d7c500e7fa510c3ab63fb818f366ad371144da"
+  integrity sha512-OM82MasLcfCN4M01q/rD2FbkWsRcgtJ3k+02XMCggAaSN6Mdv4Fz17T/ti3J8XMljoZBlxWQ8bUVNrDZDoCsWQ==
   dependencies:
     bs-logger "^0.2.6"
     fast-json-stable-stringify "^2.1.0"
@@ -8414,7 +8414,7 @@ ts-jest@^29.4.15:
     json5 "^2.2.3"
     lodash.memoize "^4.1.2"
     make-error "^1.3.6"
-    semver "^7.8.5"
+    semver "^7.8.6"
     type-fest "^4.41.0"
     yargs-parser "^21.1.1"
 
