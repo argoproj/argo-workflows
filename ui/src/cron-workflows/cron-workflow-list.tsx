@@ -52,9 +52,23 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
             setSidePanel(p.get('sidePanel') === 'true');
             setLabels(cronWorkflowLabelsFromQueryParams(p));
             setStates(cronWorkflowStatesFromQueryParams(p));
+            // Managed-namespace URLs carry the namespace as a query param.
+            const namespaceParam = p.get('namespace');
+            if (namespaceParam) {
+                setNamespace(namespaceParam);
+            }
         }),
         [history]
     );
+
+    // Back/Forward across namespaces keeps this component mounted, so follow
+    // the route param instead of keeping the namespace from first render.
+    useEffect(() => {
+        const routeNamespace = nsUtils.getNamespace(match.params.namespace);
+        if (routeNamespace) {
+            setNamespace(routeNamespace);
+        }
+    }, [match.params.namespace]);
 
     // save history
     useEffect(() => {
