@@ -22,7 +22,7 @@ import {useQueryParams} from '../shared/use-query-params';
 import useTimestamp, {TIMESTAMP_KEYS} from '../shared/use-timestamp';
 import {CronWorkflowCreator} from './cron-workflow-creator';
 import {CronWorkflowFilters} from './cron-workflow-filters';
-import {cronWorkflowFilterSearchParams, cronWorkflowLabelsFromQueryParams, cronWorkflowNamespaceFromPath, cronWorkflowStatesFromQueryParams} from './cron-workflow-list-filters';
+import {cronWorkflowFilterSearchParams, cronWorkflowLabelsFromQueryParams, cronWorkflowStatesFromQueryParams} from './cron-workflow-list-filters';
 import {CronWorkflowRow} from './cron-workflow-row';
 
 import './cron-workflow-list.scss';
@@ -61,7 +61,7 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
             // so a namespace named 'cron-workflows' and a base href ending
             // in 'cron-workflows' both restore correctly, and deeper
             // routes such as details pages are ignored.
-            const pathNamespace = cronWorkflowNamespaceFromPath(history.location.pathname, uiUrl('cron-workflows'));
+            const pathNamespace = nsUtils.namespaceFromListPath(history.location.pathname, uiUrl('cron-workflows'));
             if (pathNamespace !== null) {
                 // A managed namespace always wins over a conflicting query
                 // value, exactly as on initial load (getNamespace favours it).
@@ -102,14 +102,14 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
         if (nsUtils.getManagedNamespace() && namespace) {
             expectedParams.set('namespace', namespace);
         }
-        const namespacePath = namespace ? `/cron-workflows/${namespace}` : '/cron-workflows';
+        // Compare the full path under the configured base href: a suffix
+        // match would mistake the all-namespace route for a namespaced one
+        // when the base href ends in 'cron-workflows' and that namespace is
+        // selected, swallowing the selection without updating the URL.
         // Only a managed namespace keeps the path at the root; otherwise
-        // accepting the root would swallow a namespace selection made there
-        // (filters unchanged, so the guard below would skip the push).
-        // historyUrl emits a trailing slash for the all-namespace list, so
-        // normalise it away before comparing.
-        const pathname = location.pathname.replace(/\/+$/, '');
-        const onListPage = nsUtils.getManagedNamespace() ? pathname.endsWith('/cron-workflows') : pathname.endsWith(namespacePath);
+        // the path namespace must equal the selected namespace.
+        const pathNamespace = nsUtils.namespaceFromListPath(location.pathname, uiUrl('cron-workflows'));
+        const onListPage = pathNamespace !== null && (nsUtils.getManagedNamespace() ? pathNamespace === '' : pathNamespace === namespace);
         if (!isFirstRender.current && onListPage && canonical(expectedParams) === canonical(new URLSearchParams(location.search))) {
             return;
         }

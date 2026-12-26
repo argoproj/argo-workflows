@@ -60,11 +60,42 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
         limit: parseLimit(queryParams.get('limit')) || savedOptions.paginationLimit || 500
     });
 
+    // Latest filter values, so the history listener below can tell whether
+    // a Back/Forward restore actually changes the query.
+    const namespaceRef = useRef(namespace);
+    namespaceRef.current = namespace;
+    const namePatternRef = useRef(namePattern);
+    namePatternRef.current = namePattern;
+    const labelsRef = useRef(labels);
+    labelsRef.current = labels;
+
     useEffect(
         useQueryParams(history, p => {
+            const restoredNamePattern = p.get('namePattern') || '';
+            const restoredLabels = p.getAll('label');
             setSidePanel(p.get('sidePanel') === 'true');
-            setNamePattern(p.get('namePattern') || '');
-            setLabels(p.getAll('label'));
+            setNamePattern(restoredNamePattern);
+            setLabels(restoredLabels);
+            // Restore the namespace in the same update as the filters, so
+            // the save effect below never combines the destination filters
+            // with the namespace just left and pushes a URL that truncates
+            // Forward history. Match against the known list root (including
+            // any base href) so deeper routes are ignored; a managed
+            // namespace always wins over a conflicting query value, exactly
+            // as on initial load.
+            const pathNamespace = nsUtils.namespaceFromListPath(history.location.pathname, uiUrl('workflow-templates'));
+            let restoredNamespace = namespaceRef.current;
+            if (pathNamespace !== null) {
+                restoredNamespace = nsUtils.getManagedNamespace() ? nsUtils.getNamespace(p.get('namespace') || '') : pathNamespace;
+                setNamespace(restoredNamespace);
+                nsUtils.setCurrentNamespace(restoredNamespace);
+            }
+            // A page cursor belongs to the exact query that produced it:
+            // carrying it into a restored namespace/name/label filter can
+            // silently omit matches, so restart paging when they change.
+            if (restoredNamespace !== namespaceRef.current || restoredNamePattern !== namePatternRef.current || restoredLabels.toString() !== labelsRef.current.toString()) {
+                setPagination(prev => ({...prev, offset: '', nextOffset: undefined}));
+            }
         }),
         [history]
     );
@@ -90,9 +121,15 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
         if (nsUtils.getManagedNamespace() && namespace) {
             expectedParams.set('namespace', namespace);
         }
-        const namespacePath = namespace ? `/workflow-templates/${namespace}` : '/workflow-templates';
-        const pathname = location.pathname.replace(/\/+$/, '');
-        const onListPage = nsUtils.getManagedNamespace() ? pathname.endsWith('/workflow-templates') : pathname.endsWith(namespacePath);
+        // Compare the full path under the configured base href: a suffix
+        // match would mistake the all-namespace route for a namespaced one
+        // when the base href ends in 'workflow-templates' and that
+        // namespace is selected, swallowing the selection without
+        // updating the URL. Only a managed namespace keeps the path at
+        // the root; otherwise the path namespace must equal the selected
+        // namespace.
+        const pathNamespace = nsUtils.namespaceFromListPath(location.pathname, uiUrl('workflow-templates'));
+        const onListPage = pathNamespace !== null && (nsUtils.getManagedNamespace() ? pathNamespace === '' : pathNamespace === namespace);
         if (!isFirstRender.current && onListPage && canonical(expectedParams) === canonical(new URLSearchParams(location.search))) {
             return;
         }
