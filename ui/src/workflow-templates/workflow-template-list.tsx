@@ -242,7 +242,9 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                 <div className='columns small-12 xlarge-10'>
                     <ErrorNotice error={currentError} />
                     {!currentTemplates ? (
-                        currentError ? null : <Loading />
+                        currentError ? null : (
+                            <Loading />
+                        )
                     ) : currentTemplates.length === 0 ? (
                         <ZeroState title='No workflow templates'>
                             <p>You can create new templates here or using the CLI.</p>

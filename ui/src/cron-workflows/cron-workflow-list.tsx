@@ -208,7 +208,9 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
                 <div className='columns small-12 xlarge-10'>
                     <ErrorNotice error={currentError} />
                     {!currentCronWorkflows ? (
-                        currentError ? null : <Loading />
+                        currentError ? null : (
+                            <Loading />
+                        )
                     ) : currentCronWorkflows.length === 0 ? (
                         <ZeroState title='No cron workflows'>
                             <p>You can create new cron workflows here or using the CLI.</p>
