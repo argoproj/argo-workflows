@@ -44,12 +44,19 @@ test('suspends and resumes a cron workflow from the details page', async ({api, 
 test('syncs list label and state filters with the URL, reload and history', async ({api, cronWorkflowPage, page}) => {
     // A private label scopes the list to just these two workflows.
     const filterValue = `e2e-${Date.now()}`;
-    const running = await api.createCronWorkflow(withLabels(cronWorkflow(), {'e2e-filter': filterValue}));
+    const running = await api.createCronWorkflow(withLabels(cronWorkflow(), {'e2e-filter': filterValue, 'e2e-kind': filterValue}));
     const suspendedResource = withLabels(cronWorkflow(), {'e2e-filter': filterValue});
     (suspendedResource.spec as {suspend?: boolean}).suspend = true;
     const suspended = await api.createCronWorkflow(suspendedResource);
 
+    // Repeated label params both apply: only the workflow carrying both
+    // labels is listed, even though the other matches the first label.
     const label = encodeURIComponent(`e2e-filter=${filterValue}`);
+    const secondLabel = encodeURIComponent(`e2e-kind=${filterValue}`);
+    await page.goto(`cron-workflows/${NAMESPACE}?label=${label}&label=${secondLabel}`);
+    await expect(cronWorkflowPage.row(running)).toBeVisible();
+    await expect(cronWorkflowPage.row(suspended)).toBeHidden();
+
     await page.goto(`cron-workflows/${NAMESPACE}?label=${label}&state=Running`);
     await expect(cronWorkflowPage.row(running)).toBeVisible();
     await expect(cronWorkflowPage.row(suspended)).toBeHidden();

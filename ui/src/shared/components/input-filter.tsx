@@ -15,6 +15,13 @@ interface InputProps {
 
 export function InputFilter(props: InputProps) {
     const [value, setValue] = useState(props.value);
+    // Follow external value changes (e.g. Back/Forward restoring a
+    // namespace) without discarding edits while the prop is unchanged.
+    const [previousPropValue, setPreviousPropValue] = useState(props.value);
+    if (props.value !== previousPropValue) {
+        setPreviousPropValue(props.value);
+        setValue(props.value);
+    }
     const [localCache, setLocalCache] = useState((localStorage.getItem(props.name + '_inputs') || '').split(',').filter(item => item !== ''));
     const items = useMemo(() => Array.from(new Set([...(props.extraSuggestions ?? []), ...localCache])), [localCache, props.extraSuggestions]);
 

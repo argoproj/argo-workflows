@@ -52,10 +52,20 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
             setSidePanel(p.get('sidePanel') === 'true');
             setLabels(cronWorkflowLabelsFromQueryParams(p));
             setStates(cronWorkflowStatesFromQueryParams(p));
-            // Managed-namespace URLs carry the namespace as a query param.
-            const namespaceParam = p.get('namespace');
-            if (namespaceParam) {
-                setNamespace(namespaceParam);
+            // Restore the namespace in the same update as the filters, so the
+            // save effect below never sees restored filters with a stale
+            // namespace and pushes a URL that truncates Forward history.
+            // Managed-namespace URLs carry it as a query param; otherwise it
+            // is the path segment after 'cron-workflows'.
+            const segments = history.location.pathname.split('/').filter(Boolean);
+            const listIndex = segments.lastIndexOf('cron-workflows');
+            if (listIndex >= 0) {
+                const restoredNamespace = nsUtils.getManagedNamespace() ? p.get('namespace') || nsUtils.getManagedNamespace() : segments[listIndex + 1] || '';
+                setNamespace(restoredNamespace);
+                // Keep the shared namespace (navigation links) in step too;
+                // the matching-URL guard skips historyUrl, which normally
+                // updates it.
+                nsUtils.setCurrentNamespace(restoredNamespace);
             }
         }),
         [history]
@@ -67,6 +77,7 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
         const routeNamespace = nsUtils.getNamespace(match.params.namespace);
         if (routeNamespace) {
             setNamespace(routeNamespace);
+            nsUtils.setCurrentNamespace(routeNamespace);
         }
     }, [match.params.namespace]);
 
@@ -87,7 +98,10 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
             expectedParams.set('namespace', namespace);
         }
         const namespacePath = namespace ? `/cron-workflows/${namespace}` : '/cron-workflows';
-        const onListPage = location.pathname.endsWith(namespacePath) || location.pathname.endsWith('/cron-workflows');
+        // Only a managed namespace keeps the path at the root; otherwise
+        // accepting the root would swallow a namespace selection made there
+        // (filters unchanged, so the guard below would skip the push).
+        const onListPage = nsUtils.getManagedNamespace() ? location.pathname.endsWith('/cron-workflows') : location.pathname.endsWith(namespacePath);
         if (!isFirstRender.current && onListPage && canonical(expectedParams) === canonical(new URLSearchParams(location.search))) {
             return;
         }
