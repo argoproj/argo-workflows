@@ -1,0 +1,41 @@
+import {cronWorkflowFilterSearchParams, cronWorkflowLabelsFromQueryParams, cronWorkflowStatesFromQueryParams} from './cron-workflow-list-filters';
+
+describe('cron workflow list filters', () => {
+    describe('labels from query params', () => {
+        it('reads repeated label params', () => {
+            expect(cronWorkflowLabelsFromQueryParams(new URLSearchParams('label=app%3Dweb&label=team%3Dcore'))).toEqual(['app=web', 'team=core']);
+        });
+
+        it('defaults to no labels', () => {
+            expect(cronWorkflowLabelsFromQueryParams(new URLSearchParams())).toEqual([]);
+        });
+    });
+
+    describe('states from query params', () => {
+        it('reads a single state param', () => {
+            expect(cronWorkflowStatesFromQueryParams(new URLSearchParams('state=Suspended'))).toEqual(['Suspended']);
+        });
+
+        it('reads repeated state params', () => {
+            expect(cronWorkflowStatesFromQueryParams(new URLSearchParams('state=Running&state=Suspended'))).toEqual(['Running', 'Suspended']);
+        });
+
+        it('ignores unknown states and defaults to both', () => {
+            expect(cronWorkflowStatesFromQueryParams(new URLSearchParams('state=Deleted'))).toEqual(['Running', 'Suspended']);
+            expect(cronWorkflowStatesFromQueryParams(new URLSearchParams())).toEqual(['Running', 'Suspended']);
+        });
+    });
+
+    describe('filter search params', () => {
+        it('serialises labels, a single state and the side panel', () => {
+            expect(cronWorkflowFilterSearchParams(['app=web', 'team=core'], ['Running'], true).toString()).toBe(
+                'label=app%3Dweb&label=team%3Dcore&state=Running&sidePanel=true'
+            );
+        });
+
+        it('omits the state when both or neither are selected', () => {
+            expect(cronWorkflowFilterSearchParams([], ['Running', 'Suspended'], false).toString()).toBe('');
+            expect(cronWorkflowFilterSearchParams(['app=web'], [], false).toString()).toBe('label=app%3Dweb');
+        });
+    });
+});

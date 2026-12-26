@@ -22,6 +22,7 @@ import {useQueryParams} from '../shared/use-query-params';
 import useTimestamp, {TIMESTAMP_KEYS} from '../shared/use-timestamp';
 import {CronWorkflowCreator} from './cron-workflow-creator';
 import {CronWorkflowFilters} from './cron-workflow-filters';
+import {cronWorkflowFilterSearchParams, cronWorkflowLabelsFromQueryParams, cronWorkflowStatesFromQueryParams} from './cron-workflow-list-filters';
 import {CronWorkflowRow} from './cron-workflow-row';
 
 import './cron-workflow-list.scss';
@@ -40,11 +41,8 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
     const isFirstRender = useRef(true);
     const [namespace, setNamespace] = useState<string>(nsUtils.getNamespace(match.params.namespace) || '');
     const [sidePanel, setSidePanel] = useState(queryParams.get('sidePanel') === 'true');
-    const [labels, setLabels] = useState<string[]>(queryParams.getAll('label'));
-    const [states, setStates] = useState<string[]>(() => {
-        const stateQueryParams = queryParams.getAll('state').filter(state => state === 'Running' || state === 'Suspended');
-        return stateQueryParams.length > 0 ? stateQueryParams : ['Running', 'Suspended']; // check all by default
-    });
+    const [labels, setLabels] = useState<string[]>(cronWorkflowLabelsFromQueryParams(queryParams));
+    const [states, setStates] = useState<string[]>(cronWorkflowStatesFromQueryParams(queryParams));
 
     const [storedDisplayISOFormatCreation, setStoredDisplayISOFormatCreation] = useTimestamp(TIMESTAMP_KEYS.CRON_WORKFLOW_LIST_CREATION);
     const [storedDisplayISOFormatNextScheduled, setStoredDisplayISOFormatNextScheduled] = useTimestamp(TIMESTAMP_KEYS.CRON_WORKFLOW_LIST_NEXT_SCHEDULED);
@@ -58,15 +56,7 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
 
     // save history
     useEffect(() => {
-        const params = new URLSearchParams();
-        labels.forEach(label => params.append('label', label));
-        // Only a single selected state narrows the list; both (or neither) shows everything.
-        if (states.length === 1) {
-            params.append('state', states[0]);
-        }
-        if (sidePanel) {
-            params.append('sidePanel', 'true');
-        }
+        const params = cronWorkflowFilterSearchParams(labels, states, sidePanel);
         (isFirstRender.current ? history.replace : history.push)(
             historyUrl('cron-workflows' + (nsUtils.getManagedNamespace() ? '' : '/{namespace}'), {
                 namespace,
