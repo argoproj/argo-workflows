@@ -40,8 +40,11 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
     const isFirstRender = useRef(true);
     const [namespace, setNamespace] = useState<string>(nsUtils.getNamespace(match.params.namespace) || '');
     const [sidePanel, setSidePanel] = useState(queryParams.get('sidePanel') === 'true');
-    const [labels, setLabels] = useState<string[]>([]);
-    const [states, setStates] = useState(['Running', 'Suspended']); // check all by default
+    const [labels, setLabels] = useState<string[]>(queryParams.getAll('label'));
+    const [states, setStates] = useState<string[]>(() => {
+        const stateQueryParams = queryParams.getAll('state').filter(state => state === 'Running' || state === 'Suspended');
+        return stateQueryParams.length > 0 ? stateQueryParams : ['Running', 'Suspended']; // check all by default
+    });
 
     const [storedDisplayISOFormatCreation, setStoredDisplayISOFormatCreation] = useTimestamp(TIMESTAMP_KEYS.CRON_WORKFLOW_LIST_CREATION);
     const [storedDisplayISOFormatNextScheduled, setStoredDisplayISOFormatNextScheduled] = useTimestamp(TIMESTAMP_KEYS.CRON_WORKFLOW_LIST_NEXT_SCHEDULED);
@@ -55,14 +58,23 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
 
     // save history
     useEffect(() => {
+        const params = new URLSearchParams();
+        labels.forEach(label => params.append('label', label));
+        // Only a single selected state narrows the list; both (or neither) shows everything.
+        if (states.length === 1) {
+            params.append('state', states[0]);
+        }
+        if (sidePanel) {
+            params.append('sidePanel', 'true');
+        }
         (isFirstRender.current ? history.replace : history.push)(
             historyUrl('cron-workflows' + (nsUtils.getManagedNamespace() ? '' : '/{namespace}'), {
                 namespace,
-                sidePanel
+                extraSearchParams: params
             })
         );
         isFirstRender.current = false;
-    }, [namespace, sidePanel]);
+    }, [namespace, sidePanel, labels.toString(), states.toString()]); // referential equality, so use values, not refs
 
     // internal state
     const [error, setError] = useState<Error>();
