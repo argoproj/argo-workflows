@@ -47,7 +47,7 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
     // state for URL and query parameters
     const [namespace, setNamespace] = useState(nsUtils.getNamespace(match.params.namespace) || '');
     const [sidePanel, setSidePanel] = useState(queryParams.get('sidePanel') === 'true');
-    const [namePattern, setNamePattern] = useState('');
+    const [namePattern, setNamePattern] = useState(queryParams.get('namePattern') || '');
     const [labels, setLabels] = useState<string[]>(() => {
         const savedOptions = storage.getItem('options', {});
         const savedLabels = savedOptions.labels || [];
@@ -63,6 +63,8 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
     useEffect(
         useQueryParams(history, p => {
             setSidePanel(p.get('sidePanel') === 'true');
+            setNamePattern(p.get('namePattern') || '');
+            setLabels(p.getAll('label'));
         }),
         [history]
     );
@@ -71,8 +73,28 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
         storage.setItem('options', {labels}, {});
         const params = new URLSearchParams();
         labels?.forEach(label => params.append('label', label));
+        if (namePattern) {
+            params.append('namePattern', namePattern);
+        }
         if (sidePanel) {
             params.append('sidePanel', 'true');
+        }
+        // Restoring filters from a Back/Forward entry already matches the
+        // URL; pushing again would truncate the forward history.
+        const canonical = (search: URLSearchParams) =>
+            [...search.entries()]
+                .sort()
+                .map(([key, value]) => `${key}=${value}`)
+                .join('&');
+        const expectedParams = new URLSearchParams(params);
+        if (nsUtils.getManagedNamespace() && namespace) {
+            expectedParams.set('namespace', namespace);
+        }
+        const namespacePath = namespace ? `/workflow-templates/${namespace}` : '/workflow-templates';
+        const pathname = location.pathname.replace(/\/+$/, '');
+        const onListPage = nsUtils.getManagedNamespace() ? pathname.endsWith('/workflow-templates') : pathname.endsWith(namespacePath);
+        if (!isFirstRender.current && onListPage && canonical(expectedParams) === canonical(new URLSearchParams(location.search))) {
+            return;
         }
         (isFirstRender.current ? history.replace : history.push)(
             historyUrl('workflow-templates' + (nsUtils.getManagedNamespace() ? '' : '/{namespace}'), {
@@ -81,19 +103,32 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
             })
         );
         isFirstRender.current = false;
-    }, [namespace, sidePanel, labels.toString()]);
+    }, [namespace, sidePanel, namePattern, labels.toString()]);
     // internal state
     const [error, setError] = useState<Error>();
     const [templates, setTemplates] = useState<WorkflowTemplate[]>();
     useEffect(() => {
+        // Ignore completions from superseded requests (e.g. an earlier
+        // history entry) so they cannot overwrite the current view.
+        let cancelled = false;
         services.workflowTemplate
             .list(namespace, labels, namePattern, pagination)
             .then(list => {
-                setPagination({...pagination, nextOffset: list.metadata.continue});
+                if (cancelled) {
+                    return;
+                }
+                setPagination(prev => ({...prev, nextOffset: list.metadata.continue}));
                 setTemplates(list.items || []);
+                setError(null);
             })
-            .then(() => setError(null))
-            .catch(setError);
+            .catch(newError => {
+                if (!cancelled) {
+                    setError(newError);
+                }
+            });
+        return () => {
+            cancelled = true;
+        };
     }, [namespace, namePattern, labels.toString(), pagination.offset, pagination.limit]); // referential equality, so use values, not refs
     useEffect(() => {
         storage.setItem('paginationLimit', pagination.limit, 0);

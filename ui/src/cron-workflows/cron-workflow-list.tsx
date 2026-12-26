@@ -63,7 +63,9 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
             // routes such as details pages are ignored.
             const pathNamespace = cronWorkflowNamespaceFromPath(history.location.pathname, uiUrl('cron-workflows'));
             if (pathNamespace !== null) {
-                const restoredNamespace = nsUtils.getManagedNamespace() ? p.get('namespace') || nsUtils.getManagedNamespace() : pathNamespace;
+                // A managed namespace always wins over a conflicting query
+                // value, exactly as on initial load (getNamespace favours it).
+                const restoredNamespace = nsUtils.getManagedNamespace() ? nsUtils.getNamespace(p.get('namespace') || '') : pathNamespace;
                 setNamespace(restoredNamespace);
                 // Keep the shared namespace (navigation links) in step too;
                 // the matching-URL guard skips historyUrl, which normally
@@ -125,9 +127,15 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
     const [cronWorkflows, setCronWorkflows] = useState<CronWorkflow[]>();
 
     useEffect(() => {
+        // Ignore completions from superseded requests (e.g. an earlier
+        // history entry) so they cannot overwrite the current view.
+        let cancelled = false;
         (async () => {
             try {
                 const list = await services.cronWorkflows.list(namespace, labels);
+                if (cancelled) {
+                    return;
+                }
                 if (states.length === 1) {
                     if (states.includes('Suspended')) {
                         setCronWorkflows(list.filter(el => el.spec.suspend === true));
@@ -139,9 +147,14 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
                 }
                 setError(null);
             } catch (newError) {
-                setError(newError);
+                if (!cancelled) {
+                    setError(newError);
+                }
             }
         })();
+        return () => {
+            cancelled = true;
+        };
     }, [namespace, labels.toString(), states.toString()]); // referential equality, so use values, not refs
 
     useCollectEvent('openedCronWorkflowList');

@@ -17,37 +17,37 @@ export function queryParams(filter: {
     const queryParams: string[] = [];
     const fieldSelector = fieldSelectorParams(filter.namespace, filter.name);
     if (fieldSelector.length > 0) {
-        queryParams.push(`listOptions.fieldSelector=${fieldSelector}`);
+        queryParams.push(`listOptions.fieldSelector=${encodeURIComponent(fieldSelector)}`);
     }
     const labelSelector = labelSelectorParams(filter.phases, filter.labels);
     if (labelSelector.length > 0) {
-        queryParams.push(`listOptions.labelSelector=${labelSelector}`);
+        queryParams.push(`listOptions.labelSelector=${encodeURIComponent(labelSelector)}`);
     }
     if (filter.pagination) {
         if (filter.pagination.offset) {
-            queryParams.push(`listOptions.continue=${filter.pagination.offset}`);
+            queryParams.push(`listOptions.continue=${encodeURIComponent(filter.pagination.offset)}`);
         }
         if (filter.pagination.limit) {
-            queryParams.push(`listOptions.limit=${filter.pagination.limit}`);
+            queryParams.push(`listOptions.limit=${encodeURIComponent(filter.pagination.limit)}`);
         }
     }
     if (filter.namePrefix) {
-        queryParams.push(`namePrefix=${filter.namePrefix}`);
+        queryParams.push(`namePrefix=${encodeURIComponent(filter.namePrefix)}`);
     }
     if (filter.namePattern) {
-        queryParams.push(`namePattern=${filter.namePattern}`);
+        queryParams.push(`namePattern=${encodeURIComponent(filter.namePattern)}`);
     }
     if (filter.nameFilter) {
-        queryParams.push(`nameFilter=${filter.nameFilter}`);
+        queryParams.push(`nameFilter=${encodeURIComponent(filter.nameFilter)}`);
     }
     if (filter.resourceVersion) {
-        queryParams.push(`listOptions.resourceVersion=${filter.resourceVersion}`);
+        queryParams.push(`listOptions.resourceVersion=${encodeURIComponent(filter.resourceVersion)}`);
     }
     if (filter.createdAfter) {
-        queryParams.push(`createdAfter=${filter.createdAfter.toISOString()}`);
+        queryParams.push(`createdAfter=${encodeURIComponent(filter.createdAfter.toISOString())}`);
     }
     if (filter.finishedBefore) {
-        queryParams.push(`finishedBefore=${filter.finishedBefore.toISOString()}`);
+        queryParams.push(`finishedBefore=${encodeURIComponent(filter.finishedBefore.toISOString())}`);
     }
     return queryParams;
 }

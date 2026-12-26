@@ -1,4 +1,4 @@
-import {ENV_FACTOR} from '../fixtures/auth';
+import {ENV_FACTOR, NAMESPACE} from '../fixtures/auth';
 import {expect, test} from '../fixtures/test';
 import {echoWorkflowTemplate, TEMPLATE_MESSAGE} from '../fixtures/workflows';
 
@@ -44,3 +44,30 @@ for (const {kind, clusterScoped, label} of KINDS) {
         });
     });
 }
+
+test('syncs the workflow template name pattern with the URL, reload and history', async ({api, page, workflowTemplatePage}) => {
+    const suffix = Date.now().toString(36);
+    const matching = await api.createWorkflowTemplate(echoWorkflowTemplate(false, `e2e-match-${suffix}-`));
+    const other = await api.createWorkflowTemplate(echoWorkflowTemplate(false, `e2e-other-${suffix}-`));
+
+    await page.goto(`workflow-templates/${NAMESPACE}?namePattern=${encodeURIComponent(matching)}`);
+    await expect(workflowTemplatePage.row(matching)).toBeVisible();
+    await expect(workflowTemplatePage.row(other)).toBeHidden();
+
+    await page.reload();
+    await expect(workflowTemplatePage.row(matching)).toBeVisible();
+    await expect(workflowTemplatePage.row(other)).toBeHidden();
+
+    // Clearing the filter in-page pushes a history entry without the pattern.
+    await page.locator('.wf-filters-container__title', {hasText: 'Name Contains'}).locator('..').locator('a').click();
+    await expect(page).not.toHaveURL(/namePattern=/);
+    await expect(workflowTemplatePage.row(other)).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(/namePattern=/);
+    await expect(workflowTemplatePage.row(matching)).toBeVisible();
+    await expect(workflowTemplatePage.row(other)).toBeHidden();
+
+    await page.goForward();
+    await expect(workflowTemplatePage.row(other)).toBeVisible();
+});
