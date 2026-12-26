@@ -1,9 +1,9 @@
 export function cronWorkflowLabelsFromQueryParams(queryParams: URLSearchParams): string[] {
-    return queryParams.getAll('label');
+    return [...new Set(queryParams.getAll('label'))];
 }
 
 export function cronWorkflowStatesFromQueryParams(queryParams: URLSearchParams): string[] {
-    const states = queryParams.getAll('state').filter(state => state === 'Running' || state === 'Suspended');
+    const states = [...new Set(queryParams.getAll('state').filter(state => state === 'Running' || state === 'Suspended'))];
     return states.length > 0 ? states : ['Running', 'Suspended']; // check all by default
 }
 

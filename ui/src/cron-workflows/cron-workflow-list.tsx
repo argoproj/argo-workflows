@@ -50,6 +50,8 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
     useEffect(
         useQueryParams(history, p => {
             setSidePanel(p.get('sidePanel') === 'true');
+            setLabels(cronWorkflowLabelsFromQueryParams(p));
+            setStates(cronWorkflowStatesFromQueryParams(p));
         }),
         [history]
     );
@@ -57,6 +59,17 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
     // save history
     useEffect(() => {
         const params = cronWorkflowFilterSearchParams(labels, states, sidePanel);
+        // Restoring filters from a Back/Forward entry already matches the URL;
+        // pushing again would truncate the forward history.
+        const canonical = (search: URLSearchParams) =>
+            [...search.entries()]
+                .sort()
+                .map(([key, value]) => `${key}=${value}`)
+                .join('&');
+        const namespacePath = namespace ? `/cron-workflows/${namespace}` : '/cron-workflows';
+        if (!isFirstRender.current && location.pathname.endsWith(namespacePath) && canonical(params) === canonical(new URLSearchParams(location.search))) {
+            return;
+        }
         (isFirstRender.current ? history.replace : history.push)(
             historyUrl('cron-workflows' + (nsUtils.getManagedNamespace() ? '' : '/{namespace}'), {
                 namespace,

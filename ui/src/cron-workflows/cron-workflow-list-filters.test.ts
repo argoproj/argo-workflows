@@ -6,6 +6,10 @@ describe('cron workflow list filters', () => {
             expect(cronWorkflowLabelsFromQueryParams(new URLSearchParams('label=app%3Dweb&label=team%3Dcore'))).toEqual(['app=web', 'team=core']);
         });
 
+        it('deduplicates repeated label params', () => {
+            expect(cronWorkflowLabelsFromQueryParams(new URLSearchParams('label=app%3Dweb&label=app%3Dweb'))).toEqual(['app=web']);
+        });
+
         it('defaults to no labels', () => {
             expect(cronWorkflowLabelsFromQueryParams(new URLSearchParams())).toEqual([]);
         });
@@ -18,6 +22,10 @@ describe('cron workflow list filters', () => {
 
         it('reads repeated state params', () => {
             expect(cronWorkflowStatesFromQueryParams(new URLSearchParams('state=Running&state=Suspended'))).toEqual(['Running', 'Suspended']);
+        });
+
+        it('deduplicates repeated state params', () => {
+            expect(cronWorkflowStatesFromQueryParams(new URLSearchParams('state=Suspended&state=Suspended'))).toEqual(['Suspended']);
         });
 
         it('ignores unknown states and defaults to both', () => {
