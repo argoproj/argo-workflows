@@ -84,4 +84,11 @@ test('syncs the workflow template name pattern with the URL, reload and history'
     await page.getByRole('button', {name: 'First page'}).click();
     await expect(page).not.toHaveURL(/offset=/);
     await expect(page).toHaveURL(/limit=1/);
+
+    // A bookmarked limit of 0 ("all") is not honoured from the URL: it
+    // falls back to a positive page size instead of selecting everything
+    // for whoever opens the link.
+    await page.goto(`workflow-templates/${NAMESPACE}?namePattern=${encodeURIComponent(suffix)}&limit=0`);
+    await expect(page).not.toHaveURL(/limit=0(?:&|$)/);
+    await expect(page.getByRole('button', {name: /Next page/})).toBeEnabled();
 });

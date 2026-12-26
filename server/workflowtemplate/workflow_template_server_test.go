@@ -137,6 +137,35 @@ func TestWorkflowTemplateServer_ListWorkflowTemplates(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "limit must not be negative")
+	// A name-pattern page holding every match sets no continuation, even
+	// when the page is exactly full; a partial page still does.
+	wftRsp, err = server.ListWorkflowTemplates(ctx, &workflowtemplatepkg.WorkflowTemplateListRequest{
+		Namespace:   "default",
+		NamePattern: "workflow-template",
+		ListOptions: &k8sproto.ListOptions{Limit: 2},
+	})
+	require.NoError(t, err)
+	assert.Len(t, wftRsp.Items, 2)
+	assert.Empty(t, wftRsp.Continue)
+}
+
+func TestCursorPaginationByResourceVersion(t *testing.T) {
+	items := []v1alpha1.WorkflowTemplate{
+		{ObjectMeta: metav1.ObjectMeta{Name: "a", ResourceVersion: "3"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "b", ResourceVersion: "2"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "c", ResourceVersion: "1"}},
+	}
+	// Matches remain beyond the page: continuation is the last item's RV.
+	var page v1alpha1.WorkflowTemplateList
+	cursorPaginationByResourceVersion(items, "", 2, &page)
+	assert.Len(t, page.Items, 2)
+	assert.Equal(t, "2", page.Continue)
+	// A page holding every match sets no continuation, even when exactly
+	// full, so the client is not sent to an empty next page.
+	page = v1alpha1.WorkflowTemplateList{}
+	cursorPaginationByResourceVersion(items, "", 3, &page)
+	assert.Len(t, page.Items, 3)
+	assert.Empty(t, page.Continue)
 }
 
 func TestWorkflowTemplateServer_DeleteWorkflowTemplate(t *testing.T) {

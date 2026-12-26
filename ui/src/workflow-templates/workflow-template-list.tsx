@@ -58,13 +58,22 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
     const urlLimit = parseLimit(queryParams.get('limit'));
     const [pagination, setPagination] = useState<Pagination>({
         offset: queryParams.get('offset'),
-        limit: urlLimit !== null && urlLimit >= 0 ? urlLimit : savedPaginationLimit > 0 ? savedPaginationLimit : 500
+        // A bookmarked limit of 0 would select every result for whoever
+        // opens the link, so only a positive URL limit is honoured (as
+        // before this change); "all" remains available in the panel.
+        limit: urlLimit !== null && urlLimit > 0 ? urlLimit : savedPaginationLimit > 0 ? savedPaginationLimit : 500
     });
 
     // Latest filter values, so the history listener below can tell whether
     // a Back/Forward restore actually changes the query.
     const namespaceRef = useRef(namespace);
     namespaceRef.current = namespace;
+    const namePatternRef = useRef(namePattern);
+    namePatternRef.current = namePattern;
+    const labelsRef = useRef(labels);
+    labelsRef.current = labels;
+    const paginationRef = useRef(pagination);
+    paginationRef.current = pagination;
     const paginationTouchedRef = useRef(false);
 
     useEffect(
@@ -91,13 +100,36 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
             // Adopt the restored entry's page as well as its filters, so
             // the URL and the view describe the same page after Back or
             // Forward. An entry without a cursor is the first page; an
-            // entry without a (valid) limit falls back to the saved size.
-            const restoredLimit = parseLimit(p.get('limit'));
-            setPagination({
-                offset: p.get('offset') || undefined,
-                limit: restoredLimit !== null && restoredLimit >= 0 ? restoredLimit : savedPaginationLimit > 0 ? savedPaginationLimit : 500,
-                nextOffset: undefined
-            });
+            // entry without a (valid) limit falls back to the currently
+            // saved size, read fresh rather than captured at mount. A
+            // zero limit is only kept when it is this list's own "all"
+            // selection being written back, never adopted from a link.
+            const restoredOffset = p.get('offset') || undefined;
+            const restoredLimitParam = parseLimit(p.get('limit'));
+            const currentSavedLimit = storage.getItem('paginationLimit', 0);
+            let restoredLimit = currentSavedLimit > 0 ? currentSavedLimit : 500;
+            if (restoredLimitParam !== null && restoredLimitParam > 0) {
+                restoredLimit = restoredLimitParam;
+            } else if (restoredLimitParam === 0 && paginationRef.current.limit === 0) {
+                restoredLimit = 0;
+            }
+            // URL writes that leave the query unchanged (opening or
+            // closing the side panel, this list's own pagination replace)
+            // must not reset the page or drop the continuation: the
+            // fetch effect would not run again to restore nextOffset.
+            const queryUnchanged =
+                restoredNamespace === namespaceRef.current &&
+                restoredNamePattern === namePatternRef.current &&
+                JSON.stringify(restoredLabels) === JSON.stringify(labelsRef.current) &&
+                restoredOffset === (paginationRef.current.offset || undefined) &&
+                restoredLimit === paginationRef.current.limit;
+            if (!queryUnchanged) {
+                setPagination({
+                    offset: restoredOffset,
+                    limit: restoredLimit,
+                    nextOffset: undefined
+                });
+            }
         }),
         [history]
     );
@@ -112,18 +144,18 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
         if (sidePanel) {
             params.append('sidePanel', 'true');
         }
-        // Keep a bookmarked page cursor in the URL on the first render:
-        // the list fetches from `offset`, so dropping it here would make
-        // the URL disagree with the view and a reload would lose the page.
-        // Later page changes still stay out of history (see canonical).
-        if (isFirstRender.current) {
-            const initialParams = new URLSearchParams(location.search);
-            ['offset', 'limit'].forEach(key => {
-                const value = initialParams.get(key);
-                if (value) {
-                    params.append(key, value);
-                }
-            });
+        // Carry the current page in every URL this effect writes: a
+        // bookmarked cursor survives the first-render rewrite, a
+        // side-panel toggle keeps the page it was opened from, and a
+        // filter change (which clears the cursor in onChange) keeps the
+        // current page size instead of reverting to an older one. Page
+        // changes themselves still replace rather than push (canonical
+        // below ignores pagination when matching a restored entry).
+        if (pagination.offset) {
+            params.append('offset', pagination.offset);
+        }
+        if (pagination.limit !== undefined && pagination.limit !== null) {
+            params.append('limit', pagination.limit.toString());
         }
         // Restoring filters from a Back/Forward entry already matches the
         // URL; pushing again would truncate the forward history.
@@ -159,7 +191,7 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
             })
         );
         isFirstRender.current = false;
-    }, [namespace, sidePanel, namePattern, labels.toString()]);
+    }, [namespace, sidePanel, namePattern, JSON.stringify(labels)]); // structural: [''] and [] must differ
     // Page changes replace the current URL instead of pushing history:
     // a bookmarked cursor is preserved until the user actually changes
     // page, then the URL tracks the in-memory pagination (including
@@ -265,7 +297,7 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                                 setNamespace(namespaceValue);
                                 setNamePattern(namePatternValue);
                                 setLabels(labelsValue);
-                                setPagination({...pagination, offset: ''});
+                                setPagination({limit: pagination.limit, offset: undefined}); // new query: drop cursor and stale continuation
                             }}
                         />
                     </div>

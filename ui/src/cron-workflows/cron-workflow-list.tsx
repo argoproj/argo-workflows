@@ -120,7 +120,7 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
             })
         );
         isFirstRender.current = false;
-    }, [namespace, sidePanel, labels.toString(), states.toString()]); // referential equality, so use values, not refs
+    }, [namespace, sidePanel, JSON.stringify(labels), JSON.stringify(states)]); // structural values, not refs: [''] and [] must differ
 
     // internal state
     const [error, setError] = useState<Error>();

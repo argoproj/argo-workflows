@@ -122,7 +122,9 @@ func cursorPaginationByResourceVersion(items []v1alpha1.WorkflowTemplate, resour
 
 	// Calculate new offset for next page
 	// For the next pagination, the resourceVersion of the last item is set in the Continue field.
-	if limit > 0 && len(wfList.Items) == int(limit) {
+	// Only set it when matches remain beyond this page: a full final page
+	// (matches == limit) would otherwise send the client to an empty page.
+	if limit > 0 && len(wfList.Items) < len(items) {
 		lastIndex := len(wfList.Items) - 1
 		wfList.Continue = wfList.Items[lastIndex].ResourceVersion
 	}
