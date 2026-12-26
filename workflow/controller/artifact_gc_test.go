@@ -858,14 +858,8 @@ func TestArtifactGCPodWithPlugins(t *testing.T) {
 			Image: "alpine",
 		},
 	}
-	controller.Config.Images = map[string]config.Image{
-		"busybox": {
-			Entrypoint: []string{"/plugin-server"},
-		},
-		"alpine": {
-			Entrypoint: []string{"/plugin-server"},
-		},
-	}
+	controller.Config.Images["busybox"] = config.Image{Entrypoint: []string{"/plugin-server"}}
+	controller.Config.Images["alpine"] = config.Image{Entrypoint: []string{"/plugin-server"}}
 
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
 	woc.wf.Status.ArtifactGCStatus = &wfv1.ArtGCStatus{}
@@ -913,9 +907,11 @@ func TestArtifactGCPodWithPlugins(t *testing.T) {
 	// Verify both plugin sidecars exist with correct images
 	require.NotNil(t, testPluginSidecar, "test-plugin sidecar not found")
 	assert.Equal(t, "busybox", testPluginSidecar.Image)
+	assert.Contains(t, testPluginSidecar.Command, "/plugin-server")
 
 	require.NotNil(t, anotherPluginSidecar, "another-plugin sidecar not found")
 	assert.Equal(t, "alpine", anotherPluginSidecar.Image)
+	assert.Contains(t, anotherPluginSidecar.Command, "/plugin-server")
 
 	require.NotNil(t, mainContainer, "main container not found")
 
