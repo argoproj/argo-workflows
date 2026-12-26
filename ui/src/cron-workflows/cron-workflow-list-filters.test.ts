@@ -28,9 +28,7 @@ describe('cron workflow list filters', () => {
 
     describe('filter search params', () => {
         it('serialises labels, a single state and the side panel', () => {
-            expect(cronWorkflowFilterSearchParams(['app=web', 'team=core'], ['Running'], true).toString()).toBe(
-                'label=app%3Dweb&label=team%3Dcore&state=Running&sidePanel=true'
-            );
+            expect(cronWorkflowFilterSearchParams(['app=web', 'team=core'], ['Running'], true).toString()).toBe('label=app%3Dweb&label=team%3Dcore&state=Running&sidePanel=true');
         });
 
         it('omits the state when both or neither are selected', () => {
