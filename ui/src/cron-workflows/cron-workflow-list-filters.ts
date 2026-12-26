@@ -1,3 +1,22 @@
+// Namespace from a list pathname, given the list root path including any
+// base href (e.g. '/cron-workflows' or '/base/cron-workflows'). Returns ''
+// for the all-namespace list, the namespace for a namespaced list, and
+// null for any other route. Matching against the known root keeps both a
+// namespace named 'cron-workflows' and a base href ending in
+// 'cron-workflows' unambiguous.
+export function cronWorkflowNamespaceFromPath(pathname: string, listRoot: string): string | null {
+    const path = pathname.replace(/\/+$/, '');
+    const root = listRoot.replace(/\/+$/, '');
+    if (path === root) {
+        return '';
+    }
+    if (path.startsWith(root + '/')) {
+        const namespace = path.slice(root.length + 1);
+        return namespace && !namespace.includes('/') ? namespace : null;
+    }
+    return null;
+}
+
 export function cronWorkflowLabelsFromQueryParams(queryParams: URLSearchParams): string[] {
     return [...new Set(queryParams.getAll('label'))];
 }

@@ -22,7 +22,7 @@ import {useQueryParams} from '../shared/use-query-params';
 import useTimestamp, {TIMESTAMP_KEYS} from '../shared/use-timestamp';
 import {CronWorkflowCreator} from './cron-workflow-creator';
 import {CronWorkflowFilters} from './cron-workflow-filters';
-import {cronWorkflowFilterSearchParams, cronWorkflowLabelsFromQueryParams, cronWorkflowStatesFromQueryParams} from './cron-workflow-list-filters';
+import {cronWorkflowFilterSearchParams, cronWorkflowLabelsFromQueryParams, cronWorkflowNamespaceFromPath, cronWorkflowStatesFromQueryParams} from './cron-workflow-list-filters';
 import {CronWorkflowRow} from './cron-workflow-row';
 
 import './cron-workflow-list.scss';
@@ -57,14 +57,12 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
             // namespace and pushes a URL that truncates Forward history.
             // Managed-namespace URLs carry it as a query param; otherwise it
             // is the path segment after 'cron-workflows'.
-            const segments = history.location.pathname.split('/').filter(Boolean);
-            // The list route ends in 'cron-workflows' or
-            // 'cron-workflows/<namespace>'; matching the tail keeps a
-            // namespace literally named 'cron-workflows' intact and ignores
-            // deeper routes such as details pages.
-            const onListRoute = segments[segments.length - 1] === 'cron-workflows' || segments[segments.length - 2] === 'cron-workflows';
-            if (onListRoute) {
-                const pathNamespace = segments[segments.length - 2] === 'cron-workflows' ? segments[segments.length - 1] : '';
+            // Match against the known list root (including any base href)
+            // so a namespace named 'cron-workflows' and a base href ending
+            // in 'cron-workflows' both restore correctly, and deeper
+            // routes such as details pages are ignored.
+            const pathNamespace = cronWorkflowNamespaceFromPath(history.location.pathname, uiUrl('cron-workflows'));
+            if (pathNamespace !== null) {
                 const restoredNamespace = nsUtils.getManagedNamespace() ? p.get('namespace') || nsUtils.getManagedNamespace() : pathNamespace;
                 setNamespace(restoredNamespace);
                 // Keep the shared namespace (navigation links) in step too;
