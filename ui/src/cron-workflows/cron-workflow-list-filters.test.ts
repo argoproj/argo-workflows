@@ -28,6 +28,10 @@ describe('cron workflow list filters', () => {
             expect(cronWorkflowStatesFromQueryParams(new URLSearchParams('state=Suspended&state=Suspended'))).toEqual(['Suspended']);
         });
 
+        it('reads the explicit none marker as an empty selection', () => {
+            expect(cronWorkflowStatesFromQueryParams(new URLSearchParams('state=none'))).toEqual([]);
+        });
+
         it('ignores unknown states and defaults to both', () => {
             expect(cronWorkflowStatesFromQueryParams(new URLSearchParams('state=Deleted'))).toEqual(['Running', 'Suspended']);
             expect(cronWorkflowStatesFromQueryParams(new URLSearchParams())).toEqual(['Running', 'Suspended']);
@@ -39,9 +43,9 @@ describe('cron workflow list filters', () => {
             expect(cronWorkflowFilterSearchParams(['app=web', 'team=core'], ['Running'], true).toString()).toBe('label=app%3Dweb&label=team%3Dcore&state=Running&sidePanel=true');
         });
 
-        it('omits the state when both or neither are selected', () => {
+        it('omits the state when both are selected and marks neither explicitly', () => {
             expect(cronWorkflowFilterSearchParams([], ['Running', 'Suspended'], false).toString()).toBe('');
-            expect(cronWorkflowFilterSearchParams(['app=web'], [], false).toString()).toBe('label=app%3Dweb');
+            expect(cronWorkflowFilterSearchParams(['app=web'], [], false).toString()).toBe('label=app%3Dweb&state=none');
         });
     });
 });

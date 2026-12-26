@@ -58,9 +58,14 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
             // Managed-namespace URLs carry it as a query param; otherwise it
             // is the path segment after 'cron-workflows'.
             const segments = history.location.pathname.split('/').filter(Boolean);
-            const listIndex = segments.lastIndexOf('cron-workflows');
-            if (listIndex >= 0) {
-                const restoredNamespace = nsUtils.getManagedNamespace() ? p.get('namespace') || nsUtils.getManagedNamespace() : segments[listIndex + 1] || '';
+            // The list route ends in 'cron-workflows' or
+            // 'cron-workflows/<namespace>'; matching the tail keeps a
+            // namespace literally named 'cron-workflows' intact and ignores
+            // deeper routes such as details pages.
+            const onListRoute = segments[segments.length - 1] === 'cron-workflows' || segments[segments.length - 2] === 'cron-workflows';
+            if (onListRoute) {
+                const pathNamespace = segments[segments.length - 2] === 'cron-workflows' ? segments[segments.length - 1] : '';
+                const restoredNamespace = nsUtils.getManagedNamespace() ? p.get('namespace') || nsUtils.getManagedNamespace() : pathNamespace;
                 setNamespace(restoredNamespace);
                 // Keep the shared namespace (navigation links) in step too;
                 // the matching-URL guard skips historyUrl, which normally
@@ -101,7 +106,10 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
         // Only a managed namespace keeps the path at the root; otherwise
         // accepting the root would swallow a namespace selection made there
         // (filters unchanged, so the guard below would skip the push).
-        const onListPage = nsUtils.getManagedNamespace() ? location.pathname.endsWith('/cron-workflows') : location.pathname.endsWith(namespacePath);
+        // historyUrl emits a trailing slash for the all-namespace list, so
+        // normalise it away before comparing.
+        const pathname = location.pathname.replace(/\/+$/, '');
+        const onListPage = nsUtils.getManagedNamespace() ? pathname.endsWith('/cron-workflows') : pathname.endsWith(namespacePath);
         if (!isFirstRender.current && onListPage && canonical(expectedParams) === canonical(new URLSearchParams(location.search))) {
             return;
         }
