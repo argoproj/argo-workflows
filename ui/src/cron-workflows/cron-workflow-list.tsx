@@ -66,8 +66,15 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
                 .sort()
                 .map(([key, value]) => `${key}=${value}`)
                 .join('&');
+        // With a managed namespace the namespace travels as a query param
+        // instead of in the path, so include it when comparing with the URL.
+        const expectedParams = new URLSearchParams(params);
+        if (nsUtils.getManagedNamespace() && namespace) {
+            expectedParams.set('namespace', namespace);
+        }
         const namespacePath = namespace ? `/cron-workflows/${namespace}` : '/cron-workflows';
-        if (!isFirstRender.current && location.pathname.endsWith(namespacePath) && canonical(params) === canonical(new URLSearchParams(location.search))) {
+        const onListPage = location.pathname.endsWith(namespacePath) || location.pathname.endsWith('/cron-workflows');
+        if (!isFirstRender.current && onListPage && canonical(expectedParams) === canonical(new URLSearchParams(location.search))) {
             return;
         }
         (isFirstRender.current ? history.replace : history.push)(
