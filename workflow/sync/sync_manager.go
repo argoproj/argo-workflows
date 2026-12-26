@@ -555,8 +555,8 @@ func (sm *Manager) TryAcquire(ctx context.Context, wf *wfv1.Workflow, nodeName s
 			// workflow failed on this error would leave them blocking the queue.
 			// A later attempt adds them back at the same position.
 			for _, lockKey := range requeued {
-				if err := sm.syncLockMap[lockKey].removeFromQueue(ctx, holderKey); err != nil {
-					sm.log.WithField("holderKey", holderKey).WithError(err).Warn(ctx, "Error removing from queue")
+				if removeErr := sm.syncLockMap[lockKey].removeFromQueue(ctx, holderKey); removeErr != nil {
+					sm.log.WithField("holderKey", holderKey).WithError(removeErr).Warn(ctx, "Error removing from queue")
 				}
 			}
 			return false, false, "", failedLockName, err
