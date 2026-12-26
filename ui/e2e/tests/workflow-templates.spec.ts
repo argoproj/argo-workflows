@@ -50,11 +50,14 @@ test('syncs the workflow template name pattern with the URL, reload and history'
     const matching = await api.createWorkflowTemplate(echoWorkflowTemplate(false, `e2e-match-${suffix}-`));
     const other = await api.createWorkflowTemplate(echoWorkflowTemplate(false, `e2e-other-${suffix}-`));
 
-    await page.goto(`workflow-templates/${NAMESPACE}?namePattern=${encodeURIComponent(matching)}`);
+    await page.goto(`workflow-templates/${NAMESPACE}?namePattern=${encodeURIComponent(matching)}&limit=500`);
     await expect(workflowTemplatePage.row(matching)).toBeVisible();
     await expect(workflowTemplatePage.row(other)).toBeHidden();
+    // A bookmarked page cursor survives the first-render URL rewrite.
+    await expect(page).toHaveURL(/limit=500/);
 
     await page.reload();
+    await expect(page).toHaveURL(/limit=500/);
     await expect(workflowTemplatePage.row(matching)).toBeVisible();
     await expect(workflowTemplatePage.row(other)).toBeHidden();
 

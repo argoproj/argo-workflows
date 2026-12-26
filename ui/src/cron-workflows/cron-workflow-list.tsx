@@ -125,6 +125,15 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
     // internal state
     const [error, setError] = useState<Error>();
     const [cronWorkflows, setCronWorkflows] = useState<CronWorkflow[]>();
+    // Tie displayed rows (and errors) to the query that produced them:
+    // Back/Forward can change namespace/filters on the mounted list, and
+    // rows from the previous scope must not stay clickable while the new
+    // request is pending or after it fails.
+    const queryKey = JSON.stringify([namespace, labels, states]);
+    const [cronWorkflowsQueryKey, setCronWorkflowsQueryKey] = useState<string>();
+    const [errorQueryKey, setErrorQueryKey] = useState<string>();
+    const currentCronWorkflows = cronWorkflowsQueryKey === queryKey ? cronWorkflows : undefined;
+    const currentError = errorQueryKey === queryKey ? error : undefined;
 
     useEffect(() => {
         // Ignore completions from superseded requests (e.g. an earlier
@@ -145,10 +154,13 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
                 } else {
                     setCronWorkflows(list);
                 }
+                setCronWorkflowsQueryKey(queryKey);
                 setError(null);
+                setErrorQueryKey(queryKey);
             } catch (newError) {
                 if (!cancelled) {
                     setError(newError);
+                    setErrorQueryKey(queryKey);
                 }
             }
         })();
@@ -181,7 +193,7 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
                 <div className='columns small-12 xlarge-2'>
                     <div>
                         <CronWorkflowFilters
-                            cronWorkflows={cronWorkflows || []}
+                            cronWorkflows={currentCronWorkflows || []}
                             namespace={namespace}
                             labels={labels}
                             states={states}
@@ -194,10 +206,10 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
                     </div>
                 </div>
                 <div className='columns small-12 xlarge-10'>
-                    <ErrorNotice error={error} />
-                    {!cronWorkflows ? (
-                        <Loading />
-                    ) : cronWorkflows.length === 0 ? (
+                    <ErrorNotice error={currentError} />
+                    {!currentCronWorkflows ? (
+                        currentError ? null : <Loading />
+                    ) : currentCronWorkflows.length === 0 ? (
                         <ZeroState title='No cron workflows'>
                             <p>You can create new cron workflows here or using the CLI.</p>
                             <p>
@@ -226,7 +238,7 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
                                         />
                                     </div>
                                 </div>
-                                {cronWorkflows.map(w => {
+                                {currentCronWorkflows.map(w => {
                                     return (
                                         <CronWorkflowRow
                                             workflow={w}

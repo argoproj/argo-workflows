@@ -110,10 +110,27 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
         if (sidePanel) {
             params.append('sidePanel', 'true');
         }
+        // Keep a bookmarked page cursor in the URL on the first render:
+        // the list fetches from `offset`, so dropping it here would make
+        // the URL disagree with the view and a reload would lose the page.
+        // Later page changes still stay out of history (see canonical).
+        if (isFirstRender.current) {
+            const initialParams = new URLSearchParams(location.search);
+            ['offset', 'limit'].forEach(key => {
+                const value = initialParams.get(key);
+                if (value) {
+                    params.append(key, value);
+                }
+            });
+        }
         // Restoring filters from a Back/Forward entry already matches the
         // URL; pushing again would truncate the forward history.
         const canonical = (search: URLSearchParams) =>
             [...search.entries()]
+                // Pagination is not part of the filter identity: page
+                // changes must not push history, and a restored entry
+                // carrying a cursor still matches its filters.
+                .filter(([key]) => key !== 'offset' && key !== 'limit')
                 .sort()
                 .map(([key, value]) => `${key}=${value}`)
                 .join('&');
@@ -144,6 +161,15 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
     // internal state
     const [error, setError] = useState<Error>();
     const [templates, setTemplates] = useState<WorkflowTemplate[]>();
+    // Tie displayed rows (and errors) to the query that produced them:
+    // Back/Forward can change namespace/filters on the mounted list, and
+    // rows from the previous scope must not stay clickable while the new
+    // request is pending or after it fails.
+    const queryKey = JSON.stringify([namespace, labels, namePattern, pagination.offset, pagination.limit]);
+    const [templatesQueryKey, setTemplatesQueryKey] = useState<string>();
+    const [errorQueryKey, setErrorQueryKey] = useState<string>();
+    const currentTemplates = templatesQueryKey === queryKey ? templates : undefined;
+    const currentError = errorQueryKey === queryKey ? error : undefined;
     useEffect(() => {
         // Ignore completions from superseded requests (e.g. an earlier
         // history entry) so they cannot overwrite the current view.
@@ -156,11 +182,14 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                 }
                 setPagination(prev => ({...prev, nextOffset: list.metadata.continue}));
                 setTemplates(list.items || []);
+                setTemplatesQueryKey(queryKey);
                 setError(null);
+                setErrorQueryKey(queryKey);
             })
             .catch(newError => {
                 if (!cancelled) {
                     setError(newError);
+                    setErrorQueryKey(queryKey);
                 }
             });
         return () => {
@@ -197,7 +226,7 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                 <div className='columns small-12 xlarge-2'>
                     <div>
                         <WorkflowTemplateFilters
-                            templates={templates || []}
+                            templates={currentTemplates || []}
                             namespace={namespace}
                             namePattern={namePattern}
                             labels={labels}
@@ -211,10 +240,10 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                     </div>
                 </div>
                 <div className='columns small-12 xlarge-10'>
-                    <ErrorNotice error={error} />
-                    {!templates ? (
-                        <Loading />
-                    ) : templates.length === 0 ? (
+                    <ErrorNotice error={currentError} />
+                    {!currentTemplates ? (
+                        currentError ? null : <Loading />
+                    ) : currentTemplates.length === 0 ? (
                         <ZeroState title='No workflow templates'>
                             <p>You can create new templates here or using the CLI.</p>
                             <p>
@@ -232,7 +261,7 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                                         CREATED <TimestampSwitch storedDisplayISOFormat={storedDisplayISOFormat} setStoredDisplayISOFormat={setStoredDisplayISOFormat} />
                                     </div>
                                 </div>
-                                {templates.map(t => {
+                                {currentTemplates.map(t => {
                                     return <WorkflowTemplateRow workflow={t} displayISOFormat={storedDisplayISOFormat} key={`{t.metadata.namespace}/${t.metadata.name}`} />;
                                 })}
                             </div>
