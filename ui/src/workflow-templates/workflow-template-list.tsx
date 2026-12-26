@@ -42,7 +42,7 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
     const {navigation} = useContext(Context);
 
     const storage = new ScopedLocalStorage('WorkflowTemplateListOptions');
-    const savedOptions = storage.getItem('paginationLimit', 0);
+    const savedPaginationLimit = storage.getItem('paginationLimit', 0);
 
     // state for URL and query parameters
     const [namespace, setNamespace] = useState(nsUtils.getNamespace(match.params.namespace) || '');
@@ -55,19 +55,17 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
         return labelQueryParam.length > 0 ? labelQueryParam : savedLabels;
     });
 
+    const urlLimit = parseLimit(queryParams.get('limit'));
     const [pagination, setPagination] = useState<Pagination>({
         offset: queryParams.get('offset'),
-        limit: parseLimit(queryParams.get('limit')) || savedOptions.paginationLimit || 500
+        limit: urlLimit !== null && urlLimit >= 0 ? urlLimit : savedPaginationLimit > 0 ? savedPaginationLimit : 500
     });
 
     // Latest filter values, so the history listener below can tell whether
     // a Back/Forward restore actually changes the query.
     const namespaceRef = useRef(namespace);
     namespaceRef.current = namespace;
-    const namePatternRef = useRef(namePattern);
-    namePatternRef.current = namePattern;
-    const labelsRef = useRef(labels);
-    labelsRef.current = labels;
+    const paginationTouchedRef = useRef(false);
 
     useEffect(
         useQueryParams(history, p => {
@@ -90,12 +88,16 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                 setNamespace(restoredNamespace);
                 nsUtils.setCurrentNamespace(restoredNamespace);
             }
-            // A page cursor belongs to the exact query that produced it:
-            // carrying it into a restored namespace/name/label filter can
-            // silently omit matches, so restart paging when they change.
-            if (restoredNamespace !== namespaceRef.current || restoredNamePattern !== namePatternRef.current || restoredLabels.toString() !== labelsRef.current.toString()) {
-                setPagination(prev => ({...prev, offset: '', nextOffset: undefined}));
-            }
+            // Adopt the restored entry's page as well as its filters, so
+            // the URL and the view describe the same page after Back or
+            // Forward. An entry without a cursor is the first page; an
+            // entry without a (valid) limit falls back to the saved size.
+            const restoredLimit = parseLimit(p.get('limit'));
+            setPagination({
+                offset: p.get('offset') || undefined,
+                limit: restoredLimit !== null && restoredLimit >= 0 ? restoredLimit : savedPaginationLimit > 0 ? savedPaginationLimit : 500,
+                nextOffset: undefined
+            });
         }),
         [history]
     );
@@ -158,6 +160,35 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
         );
         isFirstRender.current = false;
     }, [namespace, sidePanel, namePattern, labels.toString()]);
+    // Page changes replace the current URL instead of pushing history:
+    // a bookmarked cursor is preserved until the user actually changes
+    // page, then the URL tracks the in-memory pagination (including
+    // First page clearing the cursor).
+    useEffect(() => {
+        if (!paginationTouchedRef.current) {
+            return;
+        }
+        const params = new URLSearchParams();
+        labels?.forEach(label => params.append('label', label));
+        if (namePattern) {
+            params.append('namePattern', namePattern);
+        }
+        if (sidePanel) {
+            params.append('sidePanel', 'true');
+        }
+        if (pagination.offset) {
+            params.append('offset', pagination.offset);
+        }
+        if (pagination.limit !== undefined && pagination.limit !== null) {
+            params.append('limit', pagination.limit.toString());
+        }
+        history.replace(
+            historyUrl('workflow-templates' + (nsUtils.getManagedNamespace() ? '' : '/{namespace}'), {
+                namespace,
+                extraSearchParams: params
+            })
+        );
+    }, [pagination.offset, pagination.limit]);
     // internal state
     const [error, setError] = useState<Error>();
     const [templates, setTemplates] = useState<WorkflowTemplate[]>();
@@ -195,7 +226,7 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
         return () => {
             cancelled = true;
         };
-    }, [namespace, namePattern, labels.toString(), pagination.offset, pagination.limit]); // referential equality, so use values, not refs
+    }, [queryKey]); // same identity as the displayed-result key above
     useEffect(() => {
         storage.setItem('paginationLimit', pagination.limit, 0);
     }, [pagination.limit]);
@@ -270,7 +301,14 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                             <Footnote>
                                 <InfoIcon /> Workflow templates are reusable templates you can create new workflows from. <ExampleManifests />. {learnMore}.
                             </Footnote>
-                            <PaginationPanel onChange={setPagination} pagination={pagination} numRecords={null} />
+                            <PaginationPanel
+                                onChange={value => {
+                                    paginationTouchedRef.current = true;
+                                    setPagination(value);
+                                }}
+                                pagination={pagination}
+                                numRecords={null}
+                            />
                         </>
                     )}
                 </div>

@@ -73,4 +73,15 @@ test('syncs the workflow template name pattern with the URL, reload and history'
 
     await page.goForward();
     await expect(workflowTemplatePage.row(other)).toBeVisible();
+
+    // Pagination replaces the URL: Next page records the cursor, First
+    // page clears it again, without pushing history entries.
+    await page.goto(`workflow-templates/${NAMESPACE}?namePattern=${encodeURIComponent(suffix)}&limit=1`);
+    await expect(page.getByRole('button', {name: /Next page/})).toBeEnabled();
+    await page.getByRole('button', {name: /Next page/}).click();
+    await expect(page).toHaveURL(/offset=/);
+    await expect(page).toHaveURL(/limit=1/);
+    await page.getByRole('button', {name: 'First page'}).click();
+    await expect(page).not.toHaveURL(/offset=/);
+    await expect(page).toHaveURL(/limit=1/);
 });

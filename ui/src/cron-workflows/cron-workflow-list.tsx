@@ -167,7 +167,7 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
         return () => {
             cancelled = true;
         };
-    }, [namespace, labels.toString(), states.toString()]); // referential equality, so use values, not refs
+    }, [queryKey]); // same identity as the displayed-result key above
 
     useCollectEvent('openedCronWorkflowList');
 

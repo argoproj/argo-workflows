@@ -15,6 +15,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
+	"github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto"
 	workflowtemplatepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflowtemplate"
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	wftFake "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
@@ -129,6 +130,13 @@ func TestWorkflowTemplateServer_ListWorkflowTemplates(t *testing.T) {
 	wftRsp, err = server.ListWorkflowTemplates(ctx, &workflowtemplatepkg.WorkflowTemplateListRequest{Namespace: "test"})
 	require.NoError(t, err)
 	assert.Empty(t, wftRsp.Items)
+	_, err = server.ListWorkflowTemplates(ctx, &workflowtemplatepkg.WorkflowTemplateListRequest{
+		Namespace:   "default",
+		NamePattern: "workflow-template",
+		ListOptions: &k8sproto.ListOptions{Limit: -1},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "limit must not be negative")
 }
 
 func TestWorkflowTemplateServer_DeleteWorkflowTemplate(t *testing.T) {
