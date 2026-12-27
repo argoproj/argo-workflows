@@ -23,38 +23,9 @@ import (
 
 func Test_cronWorkflowServiceServer(t *testing.T) {
 	var unlabelled, cronWf wfv1.CronWorkflow
-	wfv1.MustUnmarshal(`apiVersion: argoproj.io/v1alpha1
-kind: CronWorkflow
-metadata:
-  name: my-name
-  namespace: my-ns
-  labels:
-    workflows.argoproj.io/controller-instanceid: my-instanceid
-spec:
-  schedules:
-    - "* * * * *"
-  concurrencyPolicy: "Allow"
-  startingDeadlineSeconds: 0
-  successfulJobsHistoryLimit: 4
-  failedJobsHistoryLimit: 2
-  workflowSpec:
-    podGC:
-      strategy: OnPodCompletion
-    entrypoint: whalesay
-    templates:
-      - name: whalesay
-        container:
-          image: python:alpine3.23
-          imagePullPolicy: IfNotPresent
-          command: ["sh", -c]
-          args: ["echo hello"]`, &cronWf)
+	wfv1.MustUnmarshal("@testdata/cron_workflow_server/cron-workflow.yaml", &cronWf)
 
-	wfv1.MustUnmarshal(`apiVersion: argoproj.io/v1alpha1
-kind: CronWorkflow
-metadata:
-  name: unlabelled
-  namespace: my-ns
-`, &unlabelled)
+	wfv1.MustUnmarshal("@testdata/cron_workflow_server/unlabelled.yaml", &unlabelled)
 
 	wfClientset := wftFake.NewClientset(&unlabelled)
 	wftmplStore := workflowtemplate.NewClientStore()

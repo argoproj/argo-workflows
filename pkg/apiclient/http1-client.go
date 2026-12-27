@@ -47,8 +47,9 @@ func (h httpClient) NewSyncServiceClient(_ context.Context) (syncpkg.SyncService
 	return http1.SyncServiceClient(h), nil
 }
 
-func newHTTP1Client(ctx context.Context, opts ArgoServerOpts, auth string, proxy func(*http.Request) (*url.URL, error)) (context.Context, Client, error) {
-	facade, err := http1.NewFacade(http1.FacadeConfig{
+// NewFacadeConfig maps ArgoServerOpts to a http1.FacadeConfig.
+func NewFacadeConfig(opts ArgoServerOpts, auth string, proxy func(*http.Request) (*url.URL, error)) http1.FacadeConfig {
+	return http1.FacadeConfig{
 		BaseURL:            opts.GetURL(),
 		Authorization:      auth,
 		InsecureSkipVerify: opts.InsecureSkipVerify,
@@ -58,7 +59,11 @@ func newHTTP1Client(ctx context.Context, opts ArgoServerOpts, auth string, proxy
 		ClientCert:         opts.ClientCert,
 		ClientKey:          opts.ClientKey,
 		CACert:             opts.CACert,
-	})
+	}
+}
+
+func newHTTP1Client(ctx context.Context, opts ArgoServerOpts, auth string, proxy func(*http.Request) (*url.URL, error)) (context.Context, Client, error) {
+	facade, err := http1.NewFacade(NewFacadeConfig(opts, auth, proxy))
 	if err != nil {
 		return nil, nil, err
 	}

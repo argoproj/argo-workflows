@@ -33,9 +33,15 @@ const (
 	WorkflowTaskSetShortName         string = "wfts"
 	WorkflowTaskSetFullName          string = WorkflowTaskSetPlural + "." + Group
 	WorkflowTaskResultKind           string = "WorkflowTaskResult"
+	WorkflowTaskResultPlural         string = "workflowtaskresults"
 	WorkflowArtifactGCTaskKind       string = "WorkflowArtifactGCTask"
 	WorkflowArtifactGCTaskSingular   string = "workflowartifactgctask"
 	WorkflowArtifactGCTaskPlural     string = "workflowartifactgctasks"
 	WorkflowArtifactGCTaskShortName  string = "wfat"
 	WorkflowArtifactGCTaskFullName   string = WorkflowArtifactGCTaskPlural + "." + Group
+	WorkflowActionKind               string = "WorkflowAction"
+	WorkflowActionSingular           string = "workflowaction"
+	WorkflowActionPlural             string = "workflowactions"
+	WorkflowActionShortName          string = "wfa"
+	WorkflowActionFullName           string = WorkflowActionPlural + "." + Group
 )

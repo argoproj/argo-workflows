@@ -65,6 +65,13 @@ type templateValidationCtx struct {
 	// wf is the Workflow resource which is used to validate templates.
 	// It will be omitted in WorkflowTemplate validation.
 	wf *wfv1.Workflow
+	// workflowSpecLayers are the workflow specs whose workflow-level fields
+	// reach every template the workflow runs, highest priority first: its own,
+	// its workflowTemplateRef's, and the workflow defaults. Pooled templates are
+	// checked against mergedWorkflowSpec, the layers merged into one, made when
+	// first needed.
+	workflowSpecLayers []*wfv1.WorkflowSpec
+	mergedWorkflowSpec *wfv1.WorkflowSpec
 }
 
 func newTemplateValidationCtx(wf *wfv1.Workflow, opts Opts) *templateValidationCtx {
@@ -184,6 +191,13 @@ func Workflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTempl
 			entrypoint = wfSpecHolder.GetWorkflowSpec().Entrypoint
 		}
 		wfTmplRef = wf.Spec.WorkflowTemplateRef.ToTemplateRef(entrypoint)
+	}
+	tctx.workflowSpecLayers = []*wfv1.WorkflowSpec{&wf.Spec}
+	if hasWorkflowTemplateRef {
+		tctx.workflowSpecLayers = append(tctx.workflowSpecLayers, wfSpecHolder.GetWorkflowSpec())
+	}
+	if wfDefaults != nil {
+		tctx.workflowSpecLayers = append(tctx.workflowSpecLayers, &wfDefaults.Spec)
 	}
 	err = validateWorkflowFieldNames(wf.Spec.Templates)
 
@@ -585,6 +599,11 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 		return nil
 	}
 	tctx.results[templateScope+tmplID] = true
+
+	// The template as written: substitution resolves {{pod.name}}.
+	if err = tctx.validatePooled(tmpl); err != nil {
+		return err
+	}
 
 	for globalVar, val := range tctx.globalParams {
 		scope[globalVar] = val
@@ -1088,7 +1107,7 @@ func (tctx *templateValidationCtx) validateSteps(ctx context.Context, scope map[
 			if ok {
 				return errors.Errorf(errors.CodeBadRequest, "templates.%s.steps[%d].name '%s' is not unique", tmpl.Name, i, step.Name)
 			}
-			if errs := isValidStepName(step.Name); len(errs) != 0 {
+			if errs := isValidNameWithPlaceholders(step.Name); len(errs) != 0 {
 				return errors.Errorf(errors.CodeBadRequest, "templates.%s.steps[%d].name '%s' is invalid: %s", tmpl.Name, i, step.Name, strings.Join(errs, ";"))
 			}
 			stepNames[step.Name] = true
@@ -1390,10 +1409,13 @@ func validateWorkflowFieldNames(slice any) error {
 			return errors.Errorf(errors.CodeBadRequest, "[%d].name is required", i)
 		}
 		var errs []string
-		t := reflect.TypeOf(item)
-		if t == reflect.TypeFor[wfv1.Parameter]() || t == reflect.TypeFor[wfv1.Artifact]() {
+		switch item.(type) {
+		case wfv1.Parameter, wfv1.Artifact:
 			errs = isValidParamOrArtifactName(name)
-		} else {
+		case wfv1.DAGTask:
+			// DAG task names may contain internal placeholder tokens from ProcessArgs substitution
+			errs = isValidNameWithPlaceholders(name)
+		default:
 			errs = isValidWorkflowFieldName(name)
 		}
 		if len(errs) != 0 {
@@ -1437,10 +1459,6 @@ func (d *dagValidationContext) GetTaskDependenciesWithDependencyTypes(ctx contex
 	dependencies := common.GetTaskDependencies(ctx, task, d)
 	d.dependencies[taskName] = dependencies
 	return d.dependencies[taskName]
-}
-
-func (d *dagValidationContext) GetTaskFinishedAtTime(ctx context.Context, taskName string) time.Time {
-	return time.Now()
 }
 
 func (tctx *templateValidationCtx) validateDAG(ctx context.Context, scope map[string]any, tmplCtx *templateresolution.TemplateContext, tmpl *wfv1.Template, workflowTemplateValidation bool) error {
@@ -1703,9 +1721,6 @@ var (
 	paramRegex               = regexp.MustCompile(`{{[-a-zA-Z0-9]+(\.[-a-zA-Z0-9_]+)*}}`)
 	paramOrArtifactNameRegex = regexp.MustCompile(`^[-a-zA-Z0-9_]+$`)
 	workflowFieldNameRegex   = regexp.MustCompile("^" + workflowFieldNameFmt + "$")
-	// placeholderFragmentRegex matches internal placeholder tokens injected by
-	// ProcessArgs during validation (e.g. "__argo__internal__placeholder-42").
-	placeholderFragmentRegex = regexp.MustCompile(regexp.QuoteMeta(template.PlaceholderPrefix) + `\d+`)
 )
 
 func isParameter(p string) bool {
@@ -1739,15 +1754,25 @@ func isValidWorkflowFieldName(name string) []string {
 	return errs
 }
 
-// isValidStepName validates a step name that may contain internal placeholder
-// tokens from ProcessArgs substitution (e.g. "run-__argo__internal__placeholder-12").
+// IsValidWorkflowFieldName reports the problems with name used as a workflow
+// field name (a DAG task or step, a parameter). The controller calls it on task
+// names that are only resolved at runtime.
+func IsValidWorkflowFieldName(name string) []string {
+	return isValidWorkflowFieldName(name)
+}
+
+// isValidNameWithPlaceholders validates a step or DAG task name that may contain
+// internal placeholder tokens from ProcessArgs substitution (e.g.
+// "run-__argo__internal__placeholder-12"). Steps got this in #15896. DAG tasks
+// were left out on purpose in #15991, and are covered here for #17704.
 // It replaces every placeholder fragment with a short valid sentinel ("x") and
 // then runs the normal field-name check on the sanitized result. This ensures
 // the literal parts of the name (the "skeleton") are still validated while
 // tolerating the placeholder tokens that will be resolved at runtime.
 // See https://github.com/argoproj/argo-workflows/issues/15896
-func isValidStepName(name string) []string {
-	sanitized := placeholderFragmentRegex.ReplaceAllString(name, "x")
+// and https://github.com/argoproj/argo-workflows/issues/17704
+func isValidNameWithPlaceholders(name string) []string {
+	sanitized := template.PlaceholderFragmentRegex.ReplaceAllString(name, "x")
 	return isValidWorkflowFieldName(sanitized)
 }
 

@@ -13,14 +13,7 @@ import (
 )
 
 func TestPriorityQueue(t *testing.T) {
-	wf := testutil.MustUnmarshalUnstructured(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: bad-baseline
-  labels:
-    workflows.argoproj.io/phase: Failed
-`)
+	wf := testutil.MustUnmarshalUnstructured("@testdata/heap/bad-baseline.yaml")
 	now := time.Now()
 	wf.SetCreationTimestamp(v1.Time{Time: now})
 	queue := &gcHeap{
@@ -29,24 +22,10 @@ metadata:
 	}
 	heap.Init(queue)
 	assert.Equal(t, 1, queue.Len())
-	wf = testutil.MustUnmarshalUnstructured(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: bad-baseline
-  labels:
-    workflows.argoproj.io/phase: Failed
-`)
+	wf = testutil.MustUnmarshalUnstructured("@testdata/heap/bad-baseline.yaml")
 	wf.SetCreationTimestamp(v1.Time{Time: now.Add(time.Second)})
 	heap.Push(queue, wf)
-	wf = testutil.MustUnmarshalUnstructured(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: bad-baseline-oldest
-  labels:
-    workflows.argoproj.io/phase: Failed
-`)
+	wf = testutil.MustUnmarshalUnstructured("@testdata/heap/bad-baseline-oldest.yaml")
 	wf.SetCreationTimestamp(v1.Time{Time: now.Add(-time.Second)})
 	heap.Push(queue, wf)
 	assert.Equal(t, 3, queue.Len())
@@ -59,14 +38,7 @@ metadata:
 }
 
 func TestDeduplicationOfPriorityQueue(t *testing.T) {
-	wf := testutil.MustUnmarshalUnstructured(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: bad-baseline
-  labels:
-    workflows.argoproj.io/phase: Failed
-`)
+	wf := testutil.MustUnmarshalUnstructured("@testdata/heap/bad-baseline.yaml")
 	now := time.Now()
 	wf.SetCreationTimestamp(v1.Time{Time: now})
 	queue := &gcHeap{
@@ -75,14 +47,7 @@ metadata:
 	}
 	heap.Push(queue, wf)
 	assert.Equal(t, 1, queue.Len())
-	wf = testutil.MustUnmarshalUnstructured(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: bad-baseline
-  labels:
-    workflows.argoproj.io/phase: Failed
-`)
+	wf = testutil.MustUnmarshalUnstructured("@testdata/heap/bad-baseline.yaml")
 	wf.SetCreationTimestamp(v1.Time{Time: now.Add(-time.Second)})
 	heap.Push(queue, wf)
 	assert.Equal(t, 1, queue.Len())

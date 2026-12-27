@@ -79,6 +79,11 @@ func (s *Controller) ReceiveEvent(ctx context.Context, req *eventpkg.EventReques
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
+	if len(list.Items) == 0 {
+		logger := logging.RequireLoggerFromContext(ctx)
+		logger.WithFields(logging.Fields{"namespace": req.Namespace, "discriminator": req.Discriminator}).Debug(ctx, "no workflow event bindings in namespace, nothing to dispatch")
+		return &eventpkg.EventResponse{}, nil
+	}
 
 	operation, err := dispatch.NewOperation(ctx, s.instanceIDService, s.eventRecorderManager.Get(ctx, req.Namespace), s.excludedHeaders, list.Items, req.Namespace, req.Discriminator, req.Payload)
 	if err != nil {
@@ -101,10 +106,7 @@ func (s *Controller) ReceiveEvent(ctx context.Context, req *eventpkg.EventReques
 }
 
 func (s *Controller) ListWorkflowEventBindings(ctx context.Context, in *eventpkg.ListWorkflowEventBindingsRequest) (*wfv1.WorkflowEventBindingList, error) {
-	listOptions := metav1.ListOptions{}
-	if in.ListOptions != nil {
-		listOptions = *in.ListOptions
-	}
+	listOptions := *in.ListOptions.K8sOrZero()
 	eventBindings, err := auth.GetWfClient(ctx).ArgoprojV1alpha1().WorkflowEventBindings(in.Namespace).List(ctx, listOptions)
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)

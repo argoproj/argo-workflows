@@ -28,8 +28,7 @@ func NewWaitCommand() *cobra.Command {
 			}
 			serviceClient := apiClient.NewWorkflowServiceClient(ctx)
 			namespace := client.Namespace(ctx)
-			common.WaitWorkflows(ctx, serviceClient, namespace, args, ignoreNotFound, false)
-			return nil
+			return common.WaitWorkflows(ctx, serviceClient, namespace, args, ignoreNotFound, false)
 		},
 	}
 	command.Flags().BoolVar(&ignoreNotFound, "ignore-not-found", false, "Ignore the wait if the workflow is not found")

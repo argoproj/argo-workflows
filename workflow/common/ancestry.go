@@ -6,15 +6,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/util/template"
 )
 
 type DagContext interface {
 	GetTask(ctx context.Context, taskName string) *wfv1.DAGTask
 	GetTaskDependencies(ctx context.Context, taskName string) []string
-	GetTaskFinishedAtTime(ctx context.Context, taskName string) time.Time
 }
 
 type TaskResult string
@@ -31,8 +30,16 @@ const (
 )
 
 var (
+	// namePlaceholder matches the internal placeholder token that validation
+	// substitutes for {{...}} in a task name (e.g. "__argo__internal__placeholder-42").
+	// It contains underscores, so without this a dynamic task name is split apart
+	// when a depends expression is parsed. These tokens only exist during
+	// validation, so runtime parsing is unchanged.
+	namePlaceholder = template.PlaceholderFragmentRegex.String()
+	nameStart       = `(?:[a-zA-Z0-9]|` + namePlaceholder + `)`
+	nameChar        = `(?:[-a-zA-Z0-9]|` + namePlaceholder + `)`
 	// TODO: This should use validate.workflowFieldNameFmt, but we can't import it here because an import cycle would be created
-	taskNameRegex = regexp.MustCompile(`([a-zA-Z0-9][-a-zA-Z0-9]*?\.[A-Z][a-zA-Z]+)|([a-zA-Z0-9][-a-zA-Z0-9]*)`)
+	taskNameRegex = regexp.MustCompile(`(` + nameStart + nameChar + `*?\.[A-Z][a-zA-Z]+)|(` + nameStart + nameChar + `*)`)
 )
 
 type DependencyType int
@@ -166,47 +173,25 @@ func ExpandDependency(depName string, continueOn *wfv1.ContinueOn, ident func(st
 }
 
 // GetTaskAncestry returns a list of taskNames which are ancestors of this task.
-// The list is ordered by the tasks finished time.
+// Each task in the list comes after its own ancestors.
 func GetTaskAncestry(ctx context.Context, dctx DagContext, taskName string) []string {
-	visited := make(map[string]time.Time)
+	visited := make(map[string]bool)
+	ancestry := []string{}
 
 	var getAncestry func(currTask string)
 	getAncestry = func(currTask string) {
-		if _, seen := visited[currTask]; seen {
+		if visited[currTask] {
 			return
 		}
 		for _, depTask := range dctx.GetTaskDependencies(ctx, currTask) {
 			getAncestry(depTask)
 		}
-		if currTask != taskName {
-			if _, ok := visited[currTask]; !ok {
-				visited[currTask] = dctx.GetTaskFinishedAtTime(ctx, currTask)
-			}
+		if currTask != taskName && !visited[currTask] {
+			visited[currTask] = true
+			ancestry = append(ancestry, currTask)
 		}
 	}
 
 	getAncestry(taskName)
-
-	ancestry := make([]string, len(visited))
-	for newTask, newFinishedAt := range visited {
-		insertTask(visited, ancestry, newTask, newFinishedAt)
-	}
-
 	return ancestry
-}
-
-// insertTask inserts the newTaskName at the right position ordered by time into the ancestry list.
-func insertTask(visited map[string]time.Time, ancestry []string, newTaskName string, finishedAt time.Time) {
-	for i, taskName := range ancestry {
-		if taskName == "" {
-			ancestry[i] = newTaskName
-			return
-		}
-		if finishedAt.Before(visited[taskName]) {
-			// insert at position i and shift others
-			copy(ancestry[i+1:], ancestry[i:])
-			ancestry[i] = newTaskName
-			return
-		}
-	}
 }

@@ -7,18 +7,22 @@ package v1alpha1
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apiextensionsinternal "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
+	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	apischema "k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	apiservercel "k8s.io/apiserver/pkg/apis/cel"
 	"sigs.k8s.io/yaml"
 
 	fileutil "github.com/argoproj/argo-workflows/v4/util/file"
@@ -57,7 +61,6 @@ func TestCRDExamples(t *testing.T) {
 			pathLower := strings.ToLower(path)
 			if strings.Contains(pathLower, "/malformed/") ||
 				strings.Contains(pathLower, "/expectedfailures/") ||
-				strings.Contains(pathLower, "/lintfail/") ||
 				strings.Contains(pathLower, "/convert/") {
 				return nil
 			}
@@ -233,6 +236,10 @@ func validateResourceAgainstCRD(ctx context.Context, resource *unstructured.Unst
 	// Perform validation including CEL rules
 	// For CREATE operations, oldObj is nil
 	errs := validation.ValidateCustomResource(field.NewPath(""), obj, validator)
+	// ValidateCustomResource covers the OpenAPI schema only: evaluate the x-kubernetes-validations
+	// (CEL) rules too, as the API server does on create.
+	celErrs, _ := cel.NewValidator(structural, true, apiservercel.PerCallLimit).Validate(ctx, field.NewPath(""), structural, obj, nil, apiservercel.RuntimeCELCostBudget)
+	errs = append(errs, celErrs...)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("validation failed: %v", errs.ToAggregate())
@@ -304,4 +311,13 @@ func enableStrictValidationHelper(schema *apiextensionsinternal.JSONSchemaProps,
 	if schema.Not != nil {
 		enableStrictValidationHelper(schema.Not, false)
 	}
+}
+
+// TestTaskSetCRDNotMinimized checks the full WorkflowTaskSet CRD stays under
+// the size at which hack/manifests minimizes a CRD and drops its schema.
+func TestTaskSetCRDNotMinimized(t *testing.T) {
+	const minimizeAbove = 1024 * 1024 // hack/manifests/crds.go minimizeCRD
+	info, err := os.Stat(filepath.Join(repoRoot, "manifests", "base", "crds", "full", "argoproj.io_workflowtasksets.yaml"))
+	require.NoError(t, err)
+	assert.Less(t, info.Size(), int64(minimizeAbove))
 }

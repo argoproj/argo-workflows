@@ -39,7 +39,9 @@ export function reducer<T>(state: State<T>, action: Action<T>) {
         case 'setLang':
             newState.lang = action.payload;
             storage.setItem('lang', newState.lang, defaultLang);
-            newState.serialization = stringify(newState.object, newState.lang);
+            if (newState.serialization?.trim()) {
+                newState.serialization = stringify(newState.object, newState.lang);
+            }
             if (!newState.edited) {
                 newState.initialSerialization = newState.serialization;
             }

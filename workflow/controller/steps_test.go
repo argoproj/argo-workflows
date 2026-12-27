@@ -48,16 +48,7 @@ func TestArtifactResolutionWhenSkipped(t *testing.T) {
 
 func TestStepsWithParamAndGlobalParam(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx)
-	defer cancel()
-	wfcset := controller.wfclientset.ArgoprojV1alpha1().Workflows("")
-
-	wf := wfv1.MustUnmarshalWorkflow("@testdata/steps/steps-with-param-and-global-param.yaml")
-	wf, err := wfcset.Create(ctx, wf, metav1.CreateOptions{})
-	require.NoError(t, err)
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-
-	woc.operate(ctx)
+	_, woc := createAndOperateWorkflow(ctx, t, wfv1.MustUnmarshalWorkflow("@testdata/steps/steps-with-param-and-global-param.yaml"))
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 }
 
@@ -127,6 +118,21 @@ func TestExpandStepGroupWithItems(t *testing.T) {
 	assert.Equal(t, "Hello\"Argo", expanded[0].Arguments.Parameters[0].Value.String())
 }
 
+func TestStepExpandItemsCarryNoDependencies(t *testing.T) {
+	// The Engine reads a step's dependencies from the step, never from its
+	// expanded items, so the items must not each copy the list.
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/steps/steps-with-items.yaml")
+	woc := newWoc(ctx, *wf)
+	step := wf.Spec.Templates[0].Steps[0].Steps[0]
+	task := &StepAdapter{step: &step, dependencies: []string{"[0].a", "[0].b"}, groupIndex: 1}
+
+	expanded, err := task.Expand(ctx, map[string]string{}, woc)
+	require.NoError(t, err)
+	require.Len(t, expanded, 1)
+	assert.Empty(t, expanded[0].GetDependencies())
+}
+
 func TestResourceDurationMetric(t *testing.T) {
 	woc := wfOperationCtx{wf: &wfv1.Workflow{}, scope: variables.NewScope()}
 	var node wfv1.NodeStatus
@@ -171,31 +177,13 @@ func TestRealTimeWorkflowDurationBeforeStartedAt(t *testing.T) {
 
 func TestOptionalArgumentAndParameter(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx)
-	defer cancel()
-	wfcset := controller.wfclientset.ArgoprojV1alpha1().Workflows("")
-
-	wf := wfv1.MustUnmarshalWorkflow("@testdata/steps/optional-argument-and-parameter.yaml")
-	wf, err := wfcset.Create(ctx, wf, metav1.CreateOptions{})
-	require.NoError(t, err)
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-
-	woc.operate(ctx)
+	_, woc := createAndOperateWorkflow(ctx, t, wfv1.MustUnmarshalWorkflow("@testdata/steps/optional-argument-and-parameter.yaml"))
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 }
 
 func TestOptionalArgumentUseSubPathInLoop(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx)
-	defer cancel()
-	wfcset := controller.wfclientset.ArgoprojV1alpha1().Workflows("")
-
-	wf := wfv1.MustUnmarshalWorkflow("@testdata/steps/artifact-resolution-when-optional-and-subpath.yaml")
-	wf, err := wfcset.Create(ctx, wf, metav1.CreateOptions{})
-	require.NoError(t, err)
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-
-	woc.operate(ctx)
+	_, woc := createAndOperateWorkflow(ctx, t, wfv1.MustUnmarshalWorkflow("@testdata/steps/artifact-resolution-when-optional-and-subpath.yaml"))
 	assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 }
 
@@ -205,16 +193,7 @@ func TestOptionalArgumentUseSubPathInLoop(t *testing.T) {
 // and caused a requeue.
 func TestStepsStepGroupIDReference(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx)
-	defer cancel()
-	wfcset := controller.wfclientset.ArgoprojV1alpha1().Workflows("")
-
-	wf := wfv1.MustUnmarshalWorkflow("@testdata/steps/steps-step-group-id-ref.yaml")
-	wf, err := wfcset.Create(ctx, wf, metav1.CreateOptions{})
-	require.NoError(t, err)
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-
-	woc.operate(ctx)
+	_, woc := createAndOperateWorkflow(ctx, t, wfv1.MustUnmarshalWorkflow("@testdata/steps/steps-step-group-id-ref.yaml"))
 
 	// Verify the use-id step was created (not stuck in requeue due to missing variable)
 	useIDNode := woc.wf.Status.Nodes.FindByDisplayName("use-id")
@@ -237,16 +216,7 @@ func TestStepsStepGroupIDReference(t *testing.T) {
 // With the fix, the when clause is resolved first, evaluates to false, and B is skipped early.
 func TestStepsWhenSkipNoRequeue(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx)
-	defer cancel()
-	wfcset := controller.wfclientset.ArgoprojV1alpha1().Workflows("")
-
-	wf := wfv1.MustUnmarshalWorkflow("@testdata/steps/steps-when-skip-no-requeue.yaml")
-	wf, err := wfcset.Create(ctx, wf, metav1.CreateOptions{})
-	require.NoError(t, err)
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-
-	woc.operate(ctx)
+	_, woc := createAndOperateWorkflow(ctx, t, wfv1.MustUnmarshalWorkflow("@testdata/steps/steps-when-skip-no-requeue.yaml"))
 
 	// Workflow should succeed: A was skipped, B's when evaluated false so B was also skipped
 	assert.Equal(t, wfv1.WorkflowSucceeded, woc.wf.Status.Phase)
@@ -263,16 +233,7 @@ func TestStepsWhenSkipNoRequeue(t *testing.T) {
 // withParam items execute.
 func TestStepsWhenExprWithParamFilter(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx)
-	defer cancel()
-	wfcset := controller.wfclientset.ArgoprojV1alpha1().Workflows("")
-
-	wf := wfv1.MustUnmarshalWorkflow("@testdata/steps/steps-when-expr-with-param-filter.yaml")
-	wf, err := wfcset.Create(ctx, wf, metav1.CreateOptions{})
-	require.NoError(t, err)
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-
-	woc.operate(ctx)
+	_, woc := createAndOperateWorkflow(ctx, t, wfv1.MustUnmarshalWorkflow("@testdata/steps/steps-when-expr-with-param-filter.yaml"))
 
 	// Workflow is Running because pods haven't completed, but we can verify:
 	// 1. No error occurred during expression evaluation
@@ -499,8 +460,7 @@ func TestStepsGroupsChainedNotSiblings(t *testing.T) {
 	// gets scheduled under [1]; the full chain root → [0] → step-a → [1] →
 	// step-b must be coherent.
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	root, err = woc.wf.Status.Nodes.Get(rootID)
 	require.NoError(t, err)
