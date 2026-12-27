@@ -29,80 +29,9 @@ func unmarshalWftmpl(yamlStr string) *wfv1.WorkflowTemplate {
 	return wfv1.MustUnmarshalWorkflowTemplate(yamlStr)
 }
 
-var someWorkflowTemplateYaml = `
-apiVersion: argoproj.io/v1alpha1
-kind: WorkflowTemplate
-metadata:
-  name: some-workflow-template
-spec:
-  templates:
-  - name: local-whalesay
-    steps:
-      - - name: step
-          template: whalesay
-  - name: another-whalesay
-    steps:
-      - - name: step
-          templateRef:
-            name: another-workflow-template
-            template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-  - name: nested-whalesay-with-arguments
-    steps:
-      - - name: step
-  - name: whalesay-with-arguments
-    steps:
-      - - name: step
-          template: whalesay-with-arguments-inner
-  - name: whalesay-with-arguments-inner
-    inputs:
-      parameters:
-      - name: message
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["{{inputs.parameters.message}}"]
-  - name: infinite-local-loop-whalesay
-    steps:
-      - - name: step
-          template: infinite-local-loop-whalesay
-  - name: infinite-loop-whalesay
-    steps:
-      - - name: step
-          templateRef:
-            name: some-workflow-template
-            template: infinite-loop-whalesay
-`
-
-var anotherWorkflowTemplateYaml = `
-apiVersion: argoproj.io/v1alpha1
-kind: WorkflowTemplate
-metadata:
-  name: another-workflow-template
-spec:
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay
-`
-
-var baseWorkflowTemplateYaml = `
-apiVersion: argoproj.io/v1alpha1
-kind: WorkflowTemplate
-metadata:
-  name: base-workflow-template
-spec:
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay
-`
-
 func TestGetTemplateByName(t *testing.T) {
 	wfClientset := fakewfclientset.NewClientset()
-	wftmpl := unmarshalWftmpl(baseWorkflowTemplateYaml)
+	wftmpl := unmarshalWftmpl("@testdata/context/base-workflow-template.yaml")
 	ctx := logging.TestContext(t.Context())
 	log := logging.RequireLoggerFromContext(ctx)
 	tplCtx := NewContextFromClientSet(wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault), wfClientset.ArgoprojV1alpha1().ClusterWorkflowTemplates(), wftmpl, nil, log)
@@ -119,15 +48,15 @@ func TestGetTemplateByName(t *testing.T) {
 func TestGetTemplateFromRef(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wfClientset := fakewfclientset.NewClientset()
-	err := createWorkflowTemplate(ctx, wfClientset, anotherWorkflowTemplateYaml)
+	err := createWorkflowTemplate(ctx, wfClientset, "@testdata/context/another-workflow-template.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = createWorkflowTemplate(ctx, wfClientset, someWorkflowTemplateYaml)
+	err = createWorkflowTemplate(ctx, wfClientset, "@testdata/context/some-workflow-template.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wftmpl := unmarshalWftmpl(baseWorkflowTemplateYaml)
+	wftmpl := unmarshalWftmpl("@testdata/context/base-workflow-template.yaml")
 	log := logging.RequireLoggerFromContext(ctx)
 	tplCtx := NewContextFromClientSet(wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault), wfClientset.ArgoprojV1alpha1().ClusterWorkflowTemplates(), wftmpl, nil, log)
 
@@ -152,15 +81,15 @@ func TestGetTemplateFromRef(t *testing.T) {
 func TestGetTemplate(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wfClientset := fakewfclientset.NewClientset()
-	err := createWorkflowTemplate(ctx, wfClientset, anotherWorkflowTemplateYaml)
+	err := createWorkflowTemplate(ctx, wfClientset, "@testdata/context/another-workflow-template.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = createWorkflowTemplate(ctx, wfClientset, someWorkflowTemplateYaml)
+	err = createWorkflowTemplate(ctx, wfClientset, "@testdata/context/some-workflow-template.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wftmpl := unmarshalWftmpl(baseWorkflowTemplateYaml)
+	wftmpl := unmarshalWftmpl("@testdata/context/base-workflow-template.yaml")
 	log := logging.RequireLoggerFromContext(ctx)
 	tplCtx := NewContextFromClientSet(wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault), wfClientset.ArgoprojV1alpha1().ClusterWorkflowTemplates(), wftmpl, nil, log)
 
@@ -192,7 +121,7 @@ func TestGetTemplate(t *testing.T) {
 func TestGetCurrentTemplateBase(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wfClientset := fakewfclientset.NewClientset()
-	wftmpl := unmarshalWftmpl(baseWorkflowTemplateYaml)
+	wftmpl := unmarshalWftmpl("@testdata/context/base-workflow-template.yaml")
 	log := logging.RequireLoggerFromContext(ctx)
 	tplCtx := NewContextFromClientSet(wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault), wfClientset.ArgoprojV1alpha1().ClusterWorkflowTemplates(), wftmpl, nil, log)
 
@@ -206,15 +135,15 @@ func TestGetCurrentTemplateBase(t *testing.T) {
 func TestWithTemplateHolder(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wfClientset := fakewfclientset.NewClientset()
-	err := createWorkflowTemplate(ctx, wfClientset, anotherWorkflowTemplateYaml)
+	err := createWorkflowTemplate(ctx, wfClientset, "@testdata/context/another-workflow-template.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = createWorkflowTemplate(ctx, wfClientset, someWorkflowTemplateYaml)
+	err = createWorkflowTemplate(ctx, wfClientset, "@testdata/context/some-workflow-template.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wftmpl := unmarshalWftmpl(baseWorkflowTemplateYaml)
+	wftmpl := unmarshalWftmpl("@testdata/context/base-workflow-template.yaml")
 	log := logging.RequireLoggerFromContext(ctx)
 	tplCtx := NewContextFromClientSet(wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault), wfClientset.ArgoprojV1alpha1().ClusterWorkflowTemplates(), wftmpl, nil, log)
 
@@ -252,13 +181,13 @@ func TestWithTemplateHolder(t *testing.T) {
 func TestResolveTemplate(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wfClientset := fakewfclientset.NewClientset()
-	err := createWorkflowTemplate(ctx, wfClientset, anotherWorkflowTemplateYaml)
+	err := createWorkflowTemplate(ctx, wfClientset, "@testdata/context/another-workflow-template.yaml")
 	require.NoError(t, err)
 
-	err = createWorkflowTemplate(ctx, wfClientset, someWorkflowTemplateYaml)
+	err = createWorkflowTemplate(ctx, wfClientset, "@testdata/context/some-workflow-template.yaml")
 	require.NoError(t, err)
 
-	wftmpl := unmarshalWftmpl(baseWorkflowTemplateYaml)
+	wftmpl := unmarshalWftmpl("@testdata/context/base-workflow-template.yaml")
 	log := logging.RequireLoggerFromContext(ctx)
 	tplCtx := NewContextFromClientSet(wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault), wfClientset.ArgoprojV1alpha1().ClusterWorkflowTemplates(), wftmpl, nil, log)
 
@@ -333,11 +262,11 @@ func TestResolveTemplate(t *testing.T) {
 func TestWithTemplateBase(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wfClientset := fakewfclientset.NewClientset()
-	wftmpl := unmarshalWftmpl(baseWorkflowTemplateYaml)
+	wftmpl := unmarshalWftmpl("@testdata/context/base-workflow-template.yaml")
 	log := logging.RequireLoggerFromContext(ctx)
 	tplCtx := NewContextFromClientSet(wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault), wfClientset.ArgoprojV1alpha1().ClusterWorkflowTemplates(), wftmpl, nil, log)
 
-	anotherWftmpl := unmarshalWftmpl(anotherWorkflowTemplateYaml)
+	anotherWftmpl := unmarshalWftmpl("@testdata/context/another-workflow-template.yaml")
 
 	// Get the template base of existing template name.
 	newCtx := tplCtx.WithTemplateBase(anotherWftmpl)
@@ -348,12 +277,12 @@ func TestWithTemplateBase(t *testing.T) {
 
 func TestOnWorkflowTemplate(t *testing.T) {
 	wfClientset := fakewfclientset.NewClientset()
-	wftmpl := unmarshalWftmpl(baseWorkflowTemplateYaml)
+	wftmpl := unmarshalWftmpl("@testdata/context/base-workflow-template.yaml")
 	ctx := logging.TestContext(t.Context())
 	log := logging.RequireLoggerFromContext(ctx)
 	tplCtx := NewContextFromClientSet(wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault), wfClientset.ArgoprojV1alpha1().ClusterWorkflowTemplates(), wftmpl, nil, log)
 
-	err := createWorkflowTemplate(ctx, wfClientset, anotherWorkflowTemplateYaml)
+	err := createWorkflowTemplate(ctx, wfClientset, "@testdata/context/another-workflow-template.yaml")
 	require.NoError(t, err)
 
 	// Get the template base of existing template name.
@@ -372,29 +301,11 @@ func TestGetTemplateFromRefWithPodMetadataAndMissingTemplate(t *testing.T) {
 	wfClientset := fakewfclientset.NewClientset()
 
 	// Create a WorkflowTemplate with podMetadata but without the template "nonexistent"
-	workflowTemplateWithPodMetadata := `
-apiVersion: argoproj.io/v1alpha1
-kind: WorkflowTemplate
-metadata:
-  name: template-with-podmetadata
-spec:
-  podMetadata:
-    labels:
-      example-label: example-value
-    annotations:
-      example-annotation: example-value
-  templates:
-  - name: existing-template
-    container:
-      image: alpine:3.23
-      command: [echo, hello]
-`
-
-	err := createWorkflowTemplate(ctx, wfClientset, workflowTemplateWithPodMetadata)
+	err := createWorkflowTemplate(ctx, wfClientset, "@testdata/context/pod-metadata.yaml")
 	require.NoError(t, err)
 
 	// Create a base workflow template to use as context
-	baseWftmpl := unmarshalWftmpl(baseWorkflowTemplateYaml)
+	baseWftmpl := unmarshalWftmpl("@testdata/context/base-workflow-template.yaml")
 	log := logging.RequireLoggerFromContext(ctx)
 	tplCtx := NewContextFromClientSet(
 		wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault),
@@ -420,35 +331,10 @@ func TestGetTemplateFromRefWithTemplateMetadataAndPodMetadata(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wfClientset := fakewfclientset.NewClientset()
 
-	workflowTemplateWithPodMetadata := `
-apiVersion: argoproj.io/v1alpha1
-kind: WorkflowTemplate
-metadata:
-  name: template-with-podmetadata
-spec:
-  podMetadata:
-    labels:
-      workflow-level-pod-label: foo
-    annotations:
-      workflow-level-pod-annotation: foo
-  templates:
-  - name: existing-template
-    metadata:
-      labels:
-        workflow-level-pod-label: bar
-        template-level-pod-label: world
-      annotations:
-        workflow-level-pod-annotation: baz
-        template-level-pod-annotation: hello
-    container:
-      image: alpine:3.23
-      command: [echo, hello]
-`
-
-	err := createWorkflowTemplate(ctx, wfClientset, workflowTemplateWithPodMetadata)
+	err := createWorkflowTemplate(ctx, wfClientset, "@testdata/context/template-and-pod-metadata.yaml")
 	require.NoError(t, err)
 
-	baseWftmpl := unmarshalWftmpl(baseWorkflowTemplateYaml)
+	baseWftmpl := unmarshalWftmpl("@testdata/context/base-workflow-template.yaml")
 	log := logging.RequireLoggerFromContext(ctx)
 	tplCtx := NewContextFromClientSet(
 		wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault),

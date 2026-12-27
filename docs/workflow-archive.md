@@ -45,6 +45,12 @@ The following tables will be created in the database when you start the workflow
 * `argo_archived_workflows_labels`
 * `schema_history`
 
+## Retrying an Archived Workflow
+
+`argo archive retry`, and the UI's retry button, recreate an archived Workflow that is no longer in the cluster and run its failed nodes again.
+The workflow controller does this, so it must be running, with archiving enabled.
+You can also request it with `kubectl` by creating a [WorkflowAction](workflow-actions.md#retry).
+
 ## IAM-based Authentication
 
 > v4.1 and after

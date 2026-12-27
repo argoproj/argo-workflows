@@ -214,7 +214,7 @@ func getAndStoreArtifactData(ctx context.Context, namespace string, workflowName
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("request failed %s", resp.Status)
+		return &client.HTTPStatusError{StatusCode: resp.StatusCode, Status: resp.Status}
 	}
 	artifactFilePath := filepath.Join(customPath, fileName)
 	fileWriter, err := root.Create(artifactFilePath)

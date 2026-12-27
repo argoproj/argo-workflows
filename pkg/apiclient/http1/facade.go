@@ -62,6 +62,35 @@ func NewFacade(config FacadeConfig) (Facade, error) {
 	}, nil
 }
 
+// NewHTTPClient builds an *http.Client using the same TLS, proxy, and custom
+// HTTPClient settings as Facade.
+func NewHTTPClient(config FacadeConfig, checkRedirect func(*http.Request, []*http.Request) error) (*http.Client, error) {
+	f, err := NewFacade(config)
+	if err != nil {
+		return nil, err
+	}
+	return newHTTPClient(f.httpClient, f.tlsConfig, f.proxyFunc(), true, checkRedirect), nil
+}
+
+func newHTTPClient(httpClient *http.Client, tlsConfig *cryptotls.Config, proxy func(*http.Request) (*url.URL, error), disableKeepAlives bool, checkRedirect func(*http.Request, []*http.Request) error) *http.Client {
+	if httpClient != nil {
+		if checkRedirect == nil {
+			return httpClient
+		}
+		c := *httpClient
+		c.CheckRedirect = checkRedirect
+		return &c
+	}
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:             proxy,
+			TLSClientConfig:   tlsConfig,
+			DisableKeepAlives: disableKeepAlives,
+		},
+		CheckRedirect: checkRedirect,
+	}
+}
+
 func (h Facade) proxyFunc() func(*http.Request) (*url.URL, error) {
 	if h.proxy != nil {
 		return h.proxy
@@ -96,7 +125,7 @@ func (h Facade) EventStreamReader(ctx context.Context, in any, path string) (*bu
 	if err != nil {
 		return nil, err
 	}
-	headers, err := parseHeaders(h.headers)
+	headers, err := ParseHeaders(h.headers)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +167,7 @@ func (h Facade) do(ctx context.Context, in any, out any, method string, path str
 	if err != nil {
 		return err
 	}
-	headers, err := parseHeaders(h.headers)
+	headers, err := ParseHeaders(h.headers)
 	if err != nil {
 		return err
 	}
@@ -169,16 +198,7 @@ func (h Facade) client(req *http.Request, disableKeepAlives bool) (*http.Client,
 	if err != nil {
 		return nil, err
 	}
-	if h.httpClient != nil {
-		return h.httpClient, nil
-	}
-	return &http.Client{
-		Transport: &http.Transport{
-			Proxy:             http.ProxyURL(proxyURL),
-			TLSClientConfig:   h.tlsConfig,
-			DisableKeepAlives: disableKeepAlives,
-		},
-	}, nil
+	return newHTTPClient(h.httpClient, h.tlsConfig, http.ProxyURL(proxyURL), disableKeepAlives, nil), nil
 }
 
 func (h Facade) url(method, path string, in any) (*url.URL, error) {
@@ -210,7 +230,8 @@ func errFromResponse(r *http.Response) error {
 	return status.Error(codes.Internal, fmt.Sprintf(": %v", r))
 }
 
-func parseHeaders(headerStrings []string) (http.Header, error) {
+// ParseHeaders parses colon-separated "Key: Value" header strings.
+func ParseHeaders(headerStrings []string) (http.Header, error) {
 	headers := http.Header{}
 	for _, kv := range headerStrings {
 		key, value, found := strings.Cut(kv, ":")

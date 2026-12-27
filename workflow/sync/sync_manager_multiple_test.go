@@ -21,26 +21,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/sqldb"
 )
 
-const wfWithDatabaseSemaphore = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: test-db-semaphore
-  namespace: default
-spec:
-  entrypoint: whalesay
-  synchronization:
-    semaphores:
-      - database:
-          key: my-db-semaphore
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-      command: [cowsay]
-      args: ["hello world"]
-`
-
 func checkCanAcquire(ctx context.Context, t *testing.T, syncMgr *Manager, wf *wfv1.Workflow) {
 	status, _, _, _, err := syncMgr.TryAcquire(ctx, wf, wf.Name, wf.Spec.Synchronization)
 	require.NoError(t, err)
@@ -56,7 +36,7 @@ func checkCannotAcquire(ctx context.Context, t *testing.T, syncMgr *Manager, wf 
 
 // dbSemaphoreWorkflow returns a workflow using the database semaphore, created age ago.
 func dbSemaphoreWorkflow(name string, age time.Duration) *wfv1.Workflow {
-	wf := wfv1.MustUnmarshalWorkflow(wfWithDatabaseSemaphore)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/sync_manager_multiple/wf-with-database-semaphore.yaml")
 	wf.CreationTimestamp = metav1.Time{Time: time.Now().Add(-age)}
 	wf.Name = name
 	return wf
@@ -177,7 +157,7 @@ func testSyncManagersContendingForSemaphore(t *testing.T, dbType sqldb.DBType) {
 	defer deferfn()
 
 	// Create 4 workflows
-	wfbase := wfv1.MustUnmarshalWorkflow(wfWithDatabaseSemaphore)
+	wfbase := wfv1.MustUnmarshalWorkflow("@testdata/sync_manager_multiple/wf-with-database-semaphore.yaml")
 	var wg sync.WaitGroup
 	lockCount := 0
 	maxLockCount := 0
