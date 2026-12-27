@@ -139,6 +139,10 @@ func TestLookupEnvFloatOr(t *testing.T) {
 	assert.InEpsilon(t, 2., LookupEnvFloatOr(ctx, "FOO", 1.), 0.001, "env var value")
 	t.Setenv("FOO", "")
 	assert.InEpsilon(t, 1., LookupEnvFloatOr(ctx, "FOO", 1.), 0.001, "empty var value; default value")
+	for _, v := range []string{"NaN", "Inf", "+Inf", "-Inf", "Infinity", "-Infinity"} {
+		t.Setenv("FOO", v)
+		assert.Panics(t, func() { LookupEnvFloatOr(ctx, "FOO", 1.) }, "non-finite value %q", v)
+	}
 }
 
 func TestLookupEnvStringOr(t *testing.T) {
