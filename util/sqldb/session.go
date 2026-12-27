@@ -179,6 +179,12 @@ func newSessionProxy(config SessionProxyConfig) (*SessionProxy, error) {
 		return nil, err
 	}
 
+	// A tiny explicit value would round every reconnect wait down to zero.
+	// Other values between 0 and 1 are (almost) always non-sensical, but we allow them.
+	if proxy.retryMultiple <= 0.000000001 {
+		proxy.retryMultiple = 1.0
+	}
+
 	if proxy.maxRetries == 0 {
 		proxy.maxRetries = 5
 	}

@@ -375,6 +375,15 @@ func TestNewSessionProxyRetryDefaults(t *testing.T) {
 		assert.InDelta(t, 1.5, proxy.retryMultiple, 0)
 	})
 
+	t.Run("tiny explicit retryMultiple does not remove the waits", func(t *testing.T) {
+		proxy, err := newSessionProxy(SessionProxyConfig{DBConfig: config.DBConfig{
+			PostgreSQL:        postgres,
+			DBReconnectConfig: &config.DBReconnectConfig{RetryMultiple: 1e-10},
+		}})
+		require.NoError(t, err)
+		assert.InDelta(t, 1.0, proxy.retryMultiple, 0)
+	})
+
 	t.Run("negative retryMultiple is rejected", func(t *testing.T) {
 		_, err := newSessionProxy(SessionProxyConfig{DBConfig: config.DBConfig{
 			PostgreSQL:        postgres,
