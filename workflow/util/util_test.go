@@ -2,6 +2,7 @@ package util
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -2965,4 +2966,86 @@ func TestValidateSetAction(t *testing.T) {
 			}
 		})
 	}
+}
+
+// graphWorkflow is a failed workflow whose entrypoint node is its name, with the given children and
+// boundaries by node ID. Every node but the root has failed.
+func graphWorkflow(children map[string][]string, boundaries map[string]string) *wfv1.Workflow {
+	wf := &wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{Name: "graph", Namespace: "argo"}, Status: wfv1.WorkflowStatus{Phase: wfv1.WorkflowFailed, Nodes: wfv1.Nodes{}}}
+	for id, ids := range children {
+		node := wfv1.NodeStatus{ID: id, Name: "graph." + id, Type: wfv1.NodeTypePod, Phase: wfv1.NodeFailed, Children: ids, BoundaryID: boundaries[id]}
+		if id == "graph" {
+			node.Name, node.Type = "graph", wfv1.NodeTypeDAG
+		}
+		wf.Status.Nodes[id] = node
+	}
+	return wf
+}
+
+func TestFormulateRetryWorkflowInvalidNodeGraph(t *testing.T) {
+	for name, tt := range map[string]struct {
+		wf      *wfv1.Workflow
+		wantErr string
+	}{
+		"MissingChild":       {wf: graphWorkflow(map[string][]string{"graph": {"a"}, "a": {"gone"}}, nil), wantErr: "node a has a child gone that does not exist"},
+		"OwnChild":           {wf: graphWorkflow(map[string][]string{"graph": {"a"}, "a": {"a"}}, nil), wantErr: "cycle"},
+		"Cycle":              {wf: graphWorkflow(map[string][]string{"graph": {"a"}, "a": {"b"}, "b": {"c"}, "c": {"a"}}, nil), wantErr: "cycle"},
+		"UnreachableCycle":   {wf: graphWorkflow(map[string][]string{"graph": {"a"}, "a": nil, "b": {"c"}, "c": {"b"}}, nil), wantErr: "cycle"},
+		"OwnBoundary":        {wf: graphWorkflow(map[string][]string{"graph": {"a"}, "a": nil}, map[string]string{"graph": "graph"}), wantErr: "node graph is its own boundary"},
+		"ParentlessSelected": {wf: graphWorkflow(map[string][]string{"graph": nil, "a": nil}, nil), wantErr: "couldn't find parent node for a"},
+		"IDIsNotItsKey": {wf: func() *wfv1.Workflow {
+			// by key there is no cycle, but by ID b is its own child
+			wf := graphWorkflow(map[string][]string{"graph": {"b"}, "b": nil}, nil)
+			wf.Status.Nodes["z"] = wfv1.NodeStatus{ID: "b", Name: "graph.z", Type: wfv1.NodeTypePod, Phase: wfv1.NodeFailed, Children: []string{"b"}}
+			return wf
+		}(), wantErr: `node z has the ID "b"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := FormulateRetryWorkflow(logging.TestContext(t.Context()), tt.wf, false, "", nil)
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+// Each task of a layer depends on every task of the layer before, so the number of paths through
+// the graph grows with the power of its depth: a walk has to visit each node once, not each path.
+// One that doesn't hangs until the test binary times out.
+func TestFormulateRetryWorkflowManyPaths(t *testing.T) {
+	const layers, width = 30, 4
+	// addLayers adds them below parent, with IDs that start with prefix
+	addLayers := func(children map[string][]string, parent, prefix string) {
+		id := func(layer, i int) string { return fmt.Sprintf("%s%d-%d", prefix, layer, i) }
+		for i := range width {
+			children[parent] = append(children[parent], id(0, i))
+			for layer := range layers {
+				children[id(layer, i)] = nil
+				for next := range width {
+					if layer < layers-1 {
+						children[id(layer, i)] = append(children[id(layer, i)], id(layer+1, next))
+					}
+				}
+			}
+		}
+	}
+	children := map[string][]string{"graph": {}, "exit": {}}
+	addLayers(children, "graph", "n")
+	addLayers(children, "exit", "x")
+	wf := graphWorkflow(children, nil)
+	exit := wf.Status.Nodes["exit"]
+	exit.Name = "graph.onExit"
+	wf.Status.Nodes["exit"] = exit
+
+	_, pods, err := FormulateRetryWorkflow(logging.TestContext(t.Context()), wf, false, "", nil)
+
+	require.NoError(t, err)
+	assert.Len(t, pods, 2*layers*width+1, "those of every failed node, and of the exit handler")
+}
+
+func TestParseParameter(t *testing.T) {
+	name, value, err := ParseParameter("a=b=c")
+	require.NoError(t, err)
+	assert.Equal(t, "a", name)
+	assert.Equal(t, "b=c", value)
+	_, _, err = ParseParameter("novalue")
+	require.EqualError(t, err, "expected parameter of the form: NAME=VALUE. Received: novalue")
 }

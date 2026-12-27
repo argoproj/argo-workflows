@@ -364,7 +364,7 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 		return namespacedefaults.Merged(ctx, namespaceDefaults, config.WorkflowDefaults, namespace)
 	}
 
-	wfArchiveServer := workflowarchive.NewWorkflowArchiveServer(wfArchive, offloadRepo, wfDefaults)
+	wfArchiveServer := workflowarchive.NewWorkflowArchiveServer(wfArchive, wfDefaults, instanceIDService)
 
 	syncServer := serversync.NewSyncServer(ctx, as.clients.Kubernetes, as.namespace, config.Synchronization)
 	wfStore, err := store.NewSQLiteStore(instanceIDService)

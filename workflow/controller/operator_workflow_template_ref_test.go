@@ -8,6 +8,7 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
@@ -146,6 +147,125 @@ func TestWorkflowTemplateRefValueParamOverwrite(t *testing.T) {
 		assert.Equal(t, wf.Spec.Arguments.Parameters, woc.execWf.Spec.Arguments.Parameters)
 		assert.Equal(t, "config-properties", woc.execWf.Spec.Arguments.Parameters[0].ValueFrom.ConfigMapKeyRef.Name)
 		assert.Equal(t, "message", woc.execWf.Spec.Arguments.Parameters[0].ValueFrom.ConfigMapKeyRef.Key)
+	})
+}
+
+// Under Strict or Secure a submitter must not read a ConfigMap the
+// WorkflowTemplate does not give the parameter.
+func TestWorkflowTemplateRefConfigMapParamUnderStrict(t *testing.T) {
+	for _, mode := range []config.TemplateReferencing{config.TemplateReferencingStrict, config.TemplateReferencingSecure} {
+		t.Run(string(mode), func(t *testing.T) { testWorkflowTemplateRefConfigMapParam(t, mode) })
+	}
+}
+
+func testWorkflowTemplateRefConfigMapParam(t *testing.T, mode config.TemplateReferencing) {
+	var cm apiv1.ConfigMap
+	wfv1.MustUnmarshal("@testdata/operator_workflow_template_ref/config-map-message.yaml", &cm)
+	run := func(t *testing.T, wf *wfv1.Workflow, wftmpl *wfv1.WorkflowTemplate, setup ...func(*WorkflowController)) *wfOperationCtx {
+		t.Helper()
+		ctx := logging.TestContext(t.Context())
+		cancel, controller := newController(ctx, wf, wftmpl)
+		t.Cleanup(cancel)
+		require.NoError(t, controller.typedConfigMapInformer.GetIndexer().Add(cm.DeepCopy()))
+		controller.Config.WorkflowRestrictions = &config.WorkflowRestrictions{TemplateReferencing: mode}
+		for _, f := range setup {
+			f(controller)
+		}
+		woc := newWorkflowOperationCtx(ctx, wf, controller)
+		woc.operate(ctx)
+		return woc
+	}
+	cmTmpl := func() *wfv1.WorkflowTemplate {
+		wftmpl := wfv1.MustUnmarshalWorkflowTemplate("@testdata/operator_workflow_template_ref/wft-with-value-from-param.yaml")
+		wftmpl.Namespace = cm.Namespace
+		return wftmpl
+	}
+	valueWf := func() *wfv1.Workflow {
+		wf := wfv1.MustUnmarshalWorkflow("@testdata/operator_workflow_template_ref/wf-with-value-param-override.yaml")
+		wf.Namespace = cm.Namespace
+		return wf
+	}
+
+	t.Run("rejects submitter configMapKeyRef", func(t *testing.T) {
+		woc := run(t, wfv1.MustUnmarshalWorkflow("@testdata/operator_workflow_template_ref/wf-with-value-from-param-override.yaml"),
+			wfv1.MustUnmarshalWorkflowTemplate("@testdata/operator_workflow_template_ref/wft-with-value-parameter.yaml"))
+		assert.Equal(t, wfv1.WorkflowError, woc.wf.Status.Phase)
+		assert.Contains(t, woc.wf.Status.Message, "arguments.parameters [message]")
+		assert.Nil(t, woc.wf.Status.StoredWorkflowSpec)
+	})
+
+	t.Run("allows template configMapKeyRef", func(t *testing.T) {
+		wf := valueWf()
+		wf.Spec.Arguments = wfv1.Arguments{}
+		woc := run(t, wf, cmTmpl())
+		assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+		assert.Equal(t, "message from configmap", woc.globalParams()["workflow.parameters.message"])
+	})
+
+	t.Run("allows value override of template configMapKeyRef", func(t *testing.T) {
+		woc := run(t, valueWf(), cmTmpl())
+		assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+		assert.Equal(t, "configmap argument overwrite with argument", woc.globalParams()["workflow.parameters.message"])
+	})
+
+	t.Run("allows restating a defaults configMapKeyRef", func(t *testing.T) {
+		wf := valueWf()
+		wf.Spec.Arguments = wfv1.Arguments{Parameters: []wfv1.Parameter{{
+			Name: "fromdefault",
+			ValueFrom: &wfv1.ValueFrom{ConfigMapKeyRef: &apiv1.ConfigMapKeySelector{
+				LocalObjectReference: apiv1.LocalObjectReference{Name: cm.Name}, Key: "message",
+			}},
+		}}}
+		woc := run(t, wf, cmTmpl(), func(controller *WorkflowController) {
+			addNamespaceDefaults(t, controller, cm.Namespace, "my-defaults",
+				"spec:\n  arguments:\n    parameters:\n      - name: fromdefault\n        valueFrom:\n          configMapKeyRef:\n            name: "+cm.Name+"\n            key: message\n")
+		})
+		assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase, woc.wf.Status.Message)
+		assert.Equal(t, "message from configmap", woc.globalParams()["workflow.parameters.fromdefault"])
+	})
+
+	// A later merge, after a suspend change, uses the stored spec as the baseline.
+	t.Run("rejects adding configMapKeyRef when suspending a running Workflow", func(t *testing.T) {
+		wf := valueWf()
+		wf.Spec.Arguments = wfv1.Arguments{}
+		woc := run(t, wf, cmTmpl())
+		require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+		wf1 := woc.wf.DeepCopy()
+		wf1.Spec.Suspend = new(true)
+		wf1.Spec.Arguments = wfv1.Arguments{Parameters: []wfv1.Parameter{{
+			Name: "other",
+			ValueFrom: &wfv1.ValueFrom{ConfigMapKeyRef: &apiv1.ConfigMapKeySelector{
+				LocalObjectReference: apiv1.LocalObjectReference{Name: cm.Name}, Key: "message",
+			}},
+		}}}
+		ctx := logging.TestContext(t.Context())
+		woc1 := newWorkflowOperationCtx(ctx, wf1, woc.controller)
+		woc1.operate(ctx)
+		assert.Equal(t, wfv1.WorkflowError, woc1.wf.Status.Phase)
+		assert.Contains(t, woc1.wf.Status.Message, "arguments.parameters [other]")
+	})
+
+	t.Run("keeps template configMapKeyRef across suspend and resume", func(t *testing.T) {
+		wf := valueWf()
+		wf.Spec.Arguments = wfv1.Arguments{}
+		woc := run(t, wf, cmTmpl())
+		require.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
+		ctx := logging.TestContext(t.Context())
+		wf1 := woc.wf.DeepCopy()
+		wf1.Spec.Suspend = new(true)
+		woc1 := newWorkflowOperationCtx(ctx, wf1, woc.controller)
+		woc1.operate(ctx)
+		require.NotEqual(t, wfv1.WorkflowError, woc1.wf.Status.Phase, woc1.wf.Status.Message)
+		require.True(t, *woc1.wf.Status.StoredWorkflowSpec.Suspend)
+		wf2 := woc1.wf.DeepCopy()
+		wf2.Spec.Suspend = nil
+		woc2 := newWorkflowOperationCtx(ctx, wf2, woc.controller)
+		woc2.operate(ctx)
+		assert.NotEqual(t, wfv1.WorkflowError, woc2.wf.Status.Phase, woc2.wf.Status.Message)
+		assert.Nil(t, woc2.wf.Status.StoredWorkflowSpec.Suspend)
+		ref := woc2.wf.Status.StoredWorkflowSpec.Arguments.Parameters[0].ValueFrom.ConfigMapKeyRef
+		assert.Equal(t, "config-properties", ref.Name)
+		assert.Equal(t, "message", ref.Key)
 	})
 }
 

@@ -187,8 +187,21 @@ export const WorkflowsService = {
         return requests.put(`api/v1/workflows/${namespace}/${name}/terminate`).then(res => res.body as Workflow);
     },
 
-    delete(name: string, namespace: string): Promise<WorkflowDeleteResponse> {
-        return requests.delete(`api/v1/workflows/${namespace}/${name}`).then(res => res.body as WorkflowDeleteResponse);
+    delete(name: string, namespace: string, uid?: string): Promise<WorkflowDeleteResponse> {
+        const query = uid ? `?deleteOptions.preconditions.uid=${encodeURIComponent(uid)}` : '';
+        return requests.delete(`api/v1/workflows/${namespace}/${name}${query}`).then(res => res.body as WorkflowDeleteResponse);
+    },
+
+    async deleteLive(workflow: Workflow): Promise<void> {
+        const {name, namespace, uid} = workflow.metadata;
+        try {
+            await WorkflowsService.delete(name, namespace, uid);
+        } catch (reason) {
+            // The selected live workflow is already gone (404) or its name was reused (409).
+            if (reason?.status !== 404 && reason?.status !== 409) {
+                throw reason;
+            }
+        }
     },
 
     deleteArchived(uid: string, namespace: string): Promise<WorkflowDeleteResponse> {
