@@ -117,7 +117,9 @@ If it first sees the pod and its WorkflowTaskResult already finished, for exampl
 If the WorkflowTaskResult has not reached the controller yet, the `Succeeded` event keeps the normal delay, so the controller doesn't complete the node without its outputs.
 If the pod disappears before finishing, for example because someone deleted it, the event keeps the normal delay.
 Use it for short nodes that spend longer waiting for reconciliation than running.
-Some nodes still wait up to `DEFAULT_REQUEUE_TIME`: a pod whose sidecars keep it running after its main container exits until the controller stops them, and a daemon node becoming ready.
+Two cases don't get faster and can still wait up to `DEFAULT_REQUEUE_TIME`.
+One is a pod with sidecars that keep running after the main container exits, because the controller has to stop them before the pod can finish.
+The other is a daemon node becoming ready.
 Specify a positive integer number of milliseconds: for example, `250` for 250 milliseconds or `1000` for one second.
 `DEFAULT_REQUEUE_TIME` caps the completion delay, including the [duty-cycle gap](#completed_requeue_duty_cycle_percent).
 If you raised `DEFAULT_REQUEUE_TIME` to reduce controller load, a completion can still reconcile after only `COMPLETED_REQUEUE_TIME_MS` when the duty-cycle gap allows it, unless `COMPLETED_REQUEUE_TIME_MS` is higher than `DEFAULT_REQUEUE_TIME`.
