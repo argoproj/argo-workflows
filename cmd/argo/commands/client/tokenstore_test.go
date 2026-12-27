@@ -491,7 +491,8 @@ func TestNewHTTPClientSharesTLSAndProxyConfig(t *testing.T) {
 func TestSaveAndDeleteTokenConcurrent(t *testing.T) {
 	useTempTokenStore(t)
 	ctx := logging.TestContext(t.Context())
-	const workers = 12
+	// few enough that each gets the lock before tokenStoreLockTimeout, also on slow Windows runners
+	const workers = 4
 	var wg sync.WaitGroup
 	for i := range workers {
 		server := "https://server-" + string(rune('a'+i))

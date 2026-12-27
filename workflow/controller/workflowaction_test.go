@@ -56,7 +56,12 @@ func newTestAction(name, wfName string, action wfv1.WorkflowActionType, opts ...
 
 func getTestAction(t *testing.T, wfc *WorkflowController, name string) *wfv1.WorkflowAction {
 	t.Helper()
-	ctx := logging.TestContext(t.Context())
+	return storedAction(logging.TestContext(t.Context()), t, wfc, name)
+}
+
+// storedAction is getTestAction for where there is a context to pass.
+func storedAction(ctx context.Context, t *testing.T, wfc *WorkflowController, name string) *wfv1.WorkflowAction {
+	t.Helper()
 	a, err := wfc.wfclientset.ArgoprojV1alpha1().WorkflowActions("argo").Get(ctx, name, metav1.GetOptions{})
 	require.NoError(t, err)
 	return a
@@ -1721,7 +1726,7 @@ func TestRecordActionOutcomeSkipsReplacement(t *testing.T) {
 	defer cancel()
 
 	evaluated := newTestAction("same-name", "suspend", wfv1.ActionTypeSuspend)
-	wfc.recordActionOutcome(ctx, evaluated, wfv1.WorkflowActionSucceeded, "", "")
+	wfc.recordActionOutcome(ctx, evaluated, wfv1.WorkflowActionSucceeded, "", "", nil)
 
 	a := getTestAction(t, wfc, "same-name")
 	assert.Equal(t, types.UID("uid-replacement"), a.UID)
@@ -2052,4 +2057,40 @@ func TestActionReconciliationSetInvalid(t *testing.T) {
 			assert.Contains(t, a.Status.Message, tt.wantMsg)
 		})
 	}
+}
+
+// An action recorded in a workflow's appliedActions took effect on that workflow, whatever UID it
+// names, so it is neither failed for the mismatch nor applied again.
+func TestAppliedActionSucceedsDespiteUIDMismatch(t *testing.T) {
+	setup := func(t *testing.T) (context.Context, *WorkflowController, *wfv1.Workflow) {
+		t.Helper()
+		ctx := logging.TestContext(t.Context())
+		wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+		wf.UID = "new-uid"
+		wf.Status.AppliedActions = []string{"uid-x"}
+		cancel, wfc := newController(ctx, wf, newTestAction("x", "suspend", wfv1.ActionTypeTerminate, func(a *wfv1.WorkflowAction) {
+			a.Spec.WorkflowRef.UID = "old-uid"
+		}))
+		t.Cleanup(cancel)
+		return ctx, wfc, wf
+	}
+	t.Run("Binder", func(t *testing.T) {
+		ctx, wfc, _ := setup(t)
+		require.True(t, wfc.processNextActionItem(ctx))
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, wfc, "x").Status.Phase)
+	})
+	t.Run("Drain", func(t *testing.T) {
+		ctx, wfc, wf := setup(t)
+		woc := newWorkflowOperationCtx(ctx, wf, wfc)
+		woc.operate(ctx)
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, wfc, "x").Status.Phase)
+		assert.Empty(t, woc.wf.Status.Shutdown, "the action is not applied again")
+	})
+	t.Run("Settle", func(t *testing.T) {
+		ctx, wfc, wf := setup(t)
+		un, err := util.ToUnstructured(wf)
+		require.NoError(t, err)
+		wfc.settlePendingActions(ctx, un, wfv1.WorkflowActionReasonWorkflowNotFound)
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, wfc, "x").Status.Phase)
+	})
 }
