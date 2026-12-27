@@ -42,12 +42,22 @@ func TestIgnoredConfigWarnings(t *testing.T) {
 }
 
 func TestUpdateConfigWithIgnoredTelemetryConfig(t *testing.T) {
-	ctx := logging.TestContext(t.Context())
+	hook := logging.NewTestHook()
+	ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.Text, hook))
 	cancel, controller := newController(ctx)
 	defer cancel()
 
 	controller.Config.TelemetryConfig = config.MetricsConfig{Path: "/telemetry"} //nolint:staticcheck // sets the deprecated field on purpose
+	hook.Reset()
 	require.NoError(t, controller.updateConfig(ctx))
+
+	var warnings []string
+	for _, entry := range hook.AllEntries() {
+		if entry.Level == logging.Warn {
+			warnings = append(warnings, entry.Msg)
+		}
+	}
+	assert.Equal(t, []string{"telemetryConfig is set but ignored: the separate telemetry endpoint was removed in v3.6, use metricsConfig instead"}, warnings)
 }
 
 func TestUpdateConfigRejectsInvalidHotWorkers(t *testing.T) {
