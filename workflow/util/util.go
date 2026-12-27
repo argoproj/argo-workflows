@@ -46,6 +46,7 @@ import (
 	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/retry"
+	"github.com/argoproj/argo-workflows/v4/util/sorting"
 	unstructutil "github.com/argoproj/argo-workflows/v4/util/unstructured"
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	waitutil "github.com/argoproj/argo-workflows/v4/util/wait"
@@ -306,16 +307,25 @@ func ApplySubmitOpts(wf *wfv1.Workflow, opts *wfv1.SubmitOpts) error {
 	return nil
 }
 
+// ParseParameter parses a parameter of the form NAME=VALUE.
+func ParseParameter(parameter string) (name, value string, err error) {
+	name, value, ok := strings.Cut(parameter, "=")
+	if !ok {
+		return "", "", fmt.Errorf("expected parameter of the form: NAME=VALUE. Received: %s", parameter)
+	}
+	return name, value, nil
+}
+
 func overrideParameters(wf *wfv1.Workflow, parameters []string) error {
 	if len(parameters) > 0 {
 		newParams := make([]wfv1.Parameter, 0)
 		passedParams := make(map[string]bool)
 		for _, paramStr := range parameters {
-			parts := strings.SplitN(paramStr, "=", 2)
-			if len(parts) != 2 {
-				return fmt.Errorf("expected parameter of the form: NAME=VALUE. Received: %s", paramStr)
+			name, value, err := ParseParameter(paramStr)
+			if err != nil {
+				return err
 			}
-			param := wfv1.Parameter{Name: parts[0], Value: wfv1.AnyStringPtr(parts[1])}
+			param := wfv1.Parameter{Name: name, Value: wfv1.AnyStringPtr(value)}
 			newParams = append(newParams, param)
 			passedParams[param.Name] = true
 		}
@@ -796,7 +806,7 @@ func FormulateResubmitWorkflow(ctx context.Context, wf *wfv1.Workflow, memoized 
 	// workflow would. Doing so gives memoized resubmit the same handling of
 	// fan-out TaskGroups, retry nodes and parameter overrides as retry, instead
 	// of a parallel implementation that has to be fixed separately.
-	plan, err := planReset(ctx, wf, false, "", len(parameters) > 0)
+	plan, err := planReset(wf, false, "", len(parameters) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -926,18 +936,53 @@ func newNodeIDs(wf, newWf *wfv1.Workflow, rename func(name string) string) (map[
 	return newIDs, nil
 }
 
-func isDescendantNodeSucceeded(ctx context.Context, wf *wfv1.Workflow, node wfv1.NodeStatus, nodeIDsToReset map[string]bool) bool {
-	for _, child := range node.Children {
-		childStatus, err := wf.Status.Nodes.Get(child)
-		if err != nil {
-			logging.RequireLoggerFromContext(ctx).WithField("child", child).WithError(err).Error(ctx, "Coudn't obtain child, panicking")
+// validateNodeGraph checks that the nodes can be walked: that each is stored under its own ID and
+// is not its own boundary, that every child exists, and that no node is its own descendant. A
+// workflow's status is whatever was last written to it, and planReset follows children and
+// boundaries until they end.
+func validateNodeGraph(nodes wfv1.Nodes) error {
+	graph := make([]*sorting.TopologicalSortingNode, 0, len(nodes))
+	for _, id := range slices.Sorted(maps.Keys(nodes)) {
+		node := nodes[id]
+		if node.ID != id {
+			// planReset finds nodes by either, so what holds for the one must hold for the other
+			return fmt.Errorf("node %s has the ID %q", id, node.ID)
 		}
+		if node.BoundaryID == id {
+			return fmt.Errorf("node %s is its own boundary", id)
+		}
+		for _, child := range node.Children {
+			if _, ok := nodes[child]; !ok {
+				return fmt.Errorf("node %s has a child %s that does not exist", id, child)
+			}
+		}
+		// which way round the edges go makes no difference to whether there is a cycle
+		graph = append(graph, &sorting.TopologicalSortingNode{NodeName: id, Dependencies: node.Children})
+	}
+	if _, err := sorting.TopologicalSorting(graph); err != nil {
+		return fmt.Errorf("the nodes' children don't form a graph that ends: %w", err)
+	}
+	return nil
+}
+
+// isDescendantNodeSucceeded reports whether a node below node succeeded. visited holds the nodes
+// whose descendants were already looked at, without finding one.
+func isDescendantNodeSucceeded(wf *wfv1.Workflow, node wfv1.NodeStatus, nodeIDsToReset map[string]bool, visited map[string]bool) bool {
+	for _, child := range node.Children {
+		childStatus := wf.Status.Nodes[child] // which validateNodeGraph checked exists
 		_, present := nodeIDsToReset[child]
 		// A Container child's own Succeeded phase doesn't count: it is a
 		// sibling execution inside the same pod, not a downstream node whose
 		// success would make its ContainerSet pod node safe to leave alone.
 		// Its own children, if any, still count.
-		if (!present && childStatus.Type != wfv1.NodeTypeContainer && childStatus.Phase == wfv1.NodeSucceeded) || isDescendantNodeSucceeded(ctx, wf, *childStatus, nodeIDsToReset) {
+		if !present && childStatus.Type != wfv1.NodeTypeContainer && childStatus.Phase == wfv1.NodeSucceeded {
+			return true
+		}
+		if visited[child] {
+			continue
+		}
+		visited[child] = true
+		if isDescendantNodeSucceeded(wf, childStatus, nodeIDsToReset, visited) {
 			return true
 		}
 	}
@@ -1126,6 +1171,9 @@ func getChildren(n *dagNode) map[string]bool {
 
 		curr := currNode.Value.(*dagNode)
 		for i := range curr.children {
+			if children[curr.children[i].n.ID] {
+				continue
+			}
 			children[curr.children[i].n.ID] = true
 			queue.PushBack(curr.children[i])
 		}
@@ -1211,6 +1259,9 @@ func resetPod(n *dagNode, resetFunc resetFn, addToDelete deleteFn) (*dagNode, er
 
 func resetPath(allNodes []*dagNode, startNode string) (map[string]bool, map[string]bool, error) {
 	nodes, err := singularPath(allNodes, startNode)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	curr := nodes[len(nodes)-1]
 	if len(nodes) > 0 {
@@ -1223,9 +1274,6 @@ func resetPath(allNodes []*dagNode, startNode string) (map[string]bool, map[stri
 
 	nodesToReset := make(map[string]bool)
 
-	if err != nil {
-		return nil, nil, err
-	}
 	l := len(nodes)
 	if l <= 0 {
 		return nodesToReset, nodesToDelete, nil
@@ -1263,19 +1311,6 @@ func resetPath(allNodes []*dagNode, startNode string) (map[string]bool, map[stri
 		curr = curr.parent
 	}
 	return nodesToReset, nodesToDelete, nil
-}
-
-func setUnion[T comparable](m1 map[T]bool, m2 map[T]bool) map[T]bool {
-	res := make(map[T]bool)
-
-	maps.Copy(res, m1)
-
-	for k, v := range m2 {
-		if _, ok := m1[k]; !ok {
-			res[k] = v
-		}
-	}
-	return res
 }
 
 func isGroupNodeType(nodeType wfv1.NodeType) bool {
@@ -1355,7 +1390,7 @@ type resetPlan struct {
 //
 // A status with nodes must contain the root node, named after the workflow,
 // and every child reference must resolve; otherwise an error is returned.
-func planReset(ctx context.Context, wf *wfv1.Workflow, restartSuccessful bool, nodeFieldSelector string, parametersOverridden bool) (resetPlan, error) {
+func planReset(wf *wfv1.Workflow, restartSuccessful bool, nodeFieldSelector string, parametersOverridden bool) (resetPlan, error) {
 	if len(wf.Status.Nodes) > 0 {
 		hasRoot := false
 		for _, node := range wf.Status.Nodes {
@@ -1367,6 +1402,9 @@ func planReset(ctx context.Context, wf *wfv1.Workflow, restartSuccessful bool, n
 		if !hasRoot {
 			return resetPlan{}, errors.Errorf(errors.CodeBadRequest, "workflow %s has nodes but no root node, cannot work out what to reset", wf.Name)
 		}
+	}
+	if err := validateNodeGraph(wf.Status.Nodes); err != nil {
+		return resetPlan{}, errors.Errorf(errors.CodeBadRequest, "workflow %s has invalid nodes, cannot work out what to reset: %s", wf.Name, err.Error())
 	}
 	deleteNodesMap, err := getNodeIDsToReset(restartSuccessful, nodeFieldSelector, wf.Status.Nodes)
 	if err != nil {
@@ -1389,7 +1427,7 @@ func planReset(ctx context.Context, wf *wfv1.Workflow, restartSuccessful bool, n
 					node = *parentNode
 				}
 			}
-			if !isDescendantNodeSucceeded(ctx, wf, node, deleteNodesMap) {
+			if !isDescendantNodeSucceeded(wf, node, deleteNodesMap, map[string]bool{}) {
 				failed[nodeID] = true
 			}
 		}
@@ -1439,8 +1477,8 @@ func planReset(ctx context.Context, wf *wfv1.Workflow, restartSuccessful bool, n
 		if err != nil {
 			return resetPlan{}, err
 		}
-		toReset = setUnion(toReset, pathToReset)
-		toDelete = setUnion(toDelete, pathToDelete)
+		maps.Copy(toReset, pathToReset)
+		maps.Copy(toDelete, pathToDelete)
 	}
 
 	// A TaskGroup that a hook error completed before every item had started
@@ -1504,7 +1542,7 @@ func FormulateRetryWorkflow(ctx context.Context, wf *wfv1.Workflow, restartSucce
 		return nil, nil, err
 	}
 
-	plan, err := planReset(ctx, wf, restartSuccessful, nodeFieldSelector, len(parameters) > 0)
+	plan, err := planReset(wf, restartSuccessful, nodeFieldSelector, len(parameters) > 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1526,6 +1564,7 @@ func FormulateRetryWorkflow(ctx context.Context, wf *wfv1.Workflow, restartSucce
 		}
 		queue := list.New()
 		queue.PushBack(&n)
+		queued := map[string]bool{n.ID: true}
 		for {
 			currNode := queue.Front()
 			if currNode == nil {
@@ -1534,6 +1573,10 @@ func FormulateRetryWorkflow(ctx context.Context, wf *wfv1.Workflow, restartSucce
 			curr := currNode.Value.(*wfv1.NodeStatus)
 			deletedPods, podsToDelete = deletePodNodeDuringRetryWorkflow(wf, *curr, deletedPods, podsToDelete)
 			for i := range curr.Children {
+				if queued[curr.Children[i]] {
+					continue
+				}
+				queued[curr.Children[i]] = true
 				child, err := wf.Status.Nodes.Get(curr.Children[i])
 				if err != nil {
 					return nil, nil, err

@@ -1,0 +1,22 @@
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata:
+  name: hello-world
+  labels:
+    workflows.argoproj.io/controller-instanceid: test-controller
+spec:
+  schedules:
+    - "* * * * *"
+  workflowMetadata:
+    labels:
+      label1: value1
+    annotations:
+      annotation2: value2
+  workflowSpec:
+    entrypoint: whalesay
+    templateRef:
+      - name: whalesay
+        container:
+          image: docker/whalesay:latest
+          command: [cowsay]
+          args: ["hello world"]

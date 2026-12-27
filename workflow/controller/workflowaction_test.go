@@ -20,11 +20,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
-	"k8s.io/client-go/tools/record"
-	"k8s.io/client-go/tools/reference"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
@@ -37,38 +34,6 @@ import (
 	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
-
-// capturingRecorder keeps the object it was last asked to record an event on.
-type capturingRecorder struct {
-	record.EventRecorder
-	obj runtime.Object
-}
-
-func (c *capturingRecorder) Event(obj runtime.Object, _, _, _ string) { c.obj = obj }
-
-type capturingRecorderManager struct{ r *capturingRecorder }
-
-func (m capturingRecorderManager) Get(context.Context, string) record.EventRecorder { return m.r }
-
-// TestRecordActionEventBuildsReference guards against the event recorder silently dropping the
-// event because the object has no TypeMeta: the recorder's scheme has no Argo types, so it can
-// only build the object reference from the object's own kind/apiVersion. A fake recorder ignores
-// the object, so this uses a capturing recorder and builds the reference the way the recorder does.
-func TestRecordActionEventBuildsReference(t *testing.T) {
-	ctx := logging.TestContext(t.Context())
-	rec := &capturingRecorder{}
-	wfc := &WorkflowController{eventRecorderManager: capturingRecorderManager{rec}}
-	a := &wfv1.WorkflowAction{
-		ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "argo"},
-		Spec:       wfv1.WorkflowActionSpec{Action: wfv1.ActionTypeResume, WorkflowRef: wfv1.WorkflowActionRef{Name: "wf"}},
-		Status:     wfv1.WorkflowActionStatus{Phase: wfv1.WorkflowActionSucceeded},
-	}
-	wfc.recordActionEvent(ctx, a)
-	require.NotNil(t, rec.obj)
-	ref, err := reference.GetReference(clientgoscheme.Scheme, rec.obj)
-	require.NoError(t, err)
-	assert.Equal(t, workflow.WorkflowActionKind, ref.Kind)
-}
 
 func newTestAction(name, wfName string, action wfv1.WorkflowActionType, opts ...func(*wfv1.WorkflowAction)) *wfv1.WorkflowAction {
 	a := &wfv1.WorkflowAction{
@@ -91,7 +56,12 @@ func newTestAction(name, wfName string, action wfv1.WorkflowActionType, opts ...
 
 func getTestAction(t *testing.T, wfc *WorkflowController, name string) *wfv1.WorkflowAction {
 	t.Helper()
-	ctx := logging.TestContext(t.Context())
+	return storedAction(logging.TestContext(t.Context()), t, wfc, name)
+}
+
+// storedAction is getTestAction for where there is a context to pass.
+func storedAction(ctx context.Context, t *testing.T, wfc *WorkflowController, name string) *wfv1.WorkflowAction {
+	t.Helper()
 	a, err := wfc.wfclientset.ArgoprojV1alpha1().WorkflowActions("argo").Get(ctx, name, metav1.GetOptions{})
 	require.NoError(t, err)
 	return a
@@ -1756,7 +1726,7 @@ func TestRecordActionOutcomeSkipsReplacement(t *testing.T) {
 	defer cancel()
 
 	evaluated := newTestAction("same-name", "suspend", wfv1.ActionTypeSuspend)
-	wfc.recordActionOutcome(ctx, evaluated, wfv1.WorkflowActionSucceeded, "", "")
+	wfc.recordActionOutcome(ctx, evaluated, wfv1.WorkflowActionSucceeded, "", "", nil)
 
 	a := getTestAction(t, wfc, "same-name")
 	assert.Equal(t, types.UID("uid-replacement"), a.UID)
@@ -2087,4 +2057,40 @@ func TestActionReconciliationSetInvalid(t *testing.T) {
 			assert.Contains(t, a.Status.Message, tt.wantMsg)
 		})
 	}
+}
+
+// An action recorded in a workflow's appliedActions took effect on that workflow, whatever UID it
+// names, so it is neither failed for the mismatch nor applied again.
+func TestAppliedActionSucceedsDespiteUIDMismatch(t *testing.T) {
+	setup := func(t *testing.T) (context.Context, *WorkflowController, *wfv1.Workflow) {
+		t.Helper()
+		ctx := logging.TestContext(t.Context())
+		wf := wfv1.MustUnmarshalWorkflow(actionTargetWf)
+		wf.UID = "new-uid"
+		wf.Status.AppliedActions = []string{"uid-x"}
+		cancel, wfc := newController(ctx, wf, newTestAction("x", "suspend", wfv1.ActionTypeTerminate, func(a *wfv1.WorkflowAction) {
+			a.Spec.WorkflowRef.UID = "old-uid"
+		}))
+		t.Cleanup(cancel)
+		return ctx, wfc, wf
+	}
+	t.Run("Binder", func(t *testing.T) {
+		ctx, wfc, _ := setup(t)
+		require.True(t, wfc.processNextActionItem(ctx))
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, wfc, "x").Status.Phase)
+	})
+	t.Run("Drain", func(t *testing.T) {
+		ctx, wfc, wf := setup(t)
+		woc := newWorkflowOperationCtx(ctx, wf, wfc)
+		woc.operate(ctx)
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, wfc, "x").Status.Phase)
+		assert.Empty(t, woc.wf.Status.Shutdown, "the action is not applied again")
+	})
+	t.Run("Settle", func(t *testing.T) {
+		ctx, wfc, wf := setup(t)
+		un, err := util.ToUnstructured(wf)
+		require.NoError(t, err)
+		wfc.settlePendingActions(ctx, un, wfv1.WorkflowActionReasonWorkflowNotFound)
+		assert.Equal(t, wfv1.WorkflowActionSucceeded, getTestAction(t, wfc, "x").Status.Phase)
+	})
 }

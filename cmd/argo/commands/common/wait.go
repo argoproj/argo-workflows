@@ -21,22 +21,36 @@ import (
 )
 
 // WaitWorkflows waits for the given workflowNames.
-func WaitWorkflows(ctx context.Context, serviceClient workflowpkg.WorkflowServiceClient, namespace string, workflowNames []string, ignoreNotFound, quiet bool) {
+func WaitWorkflows(ctx context.Context, serviceClient workflowpkg.WorkflowServiceClient, namespace string, workflowNames []string, ignoreNotFound, quiet bool) error {
 	var wg sync.WaitGroup
 	var anyFailed atomic.Bool
+	var errMu sync.Mutex
+	var firstErr error
 
 	for _, name := range workflowNames {
 		wg.Go(func() {
-			if ok, _ := waitOnOne(ctx, serviceClient, name, namespace, ignoreNotFound, quiet); !ok {
+			ok, err := waitOnOne(ctx, serviceClient, name, namespace, ignoreNotFound, quiet)
+			if err != nil {
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				errMu.Unlock()
+			}
+			if !ok {
 				anyFailed.Store(true)
 			}
 		})
 	}
 	wg.Wait()
 
+	if firstErr != nil {
+		return firstErr
+	}
 	if anyFailed.Load() {
 		os.Exit(1)
 	}
+	return nil
 }
 
 func waitOnOne(ctx context.Context, serviceClient workflowpkg.WorkflowServiceClient, wfName, namespace string, ignoreNotFound, quiet bool) (bool, error) {
@@ -52,7 +66,7 @@ func waitOnOne(ctx context.Context, serviceClient workflowpkg.WorkflowServiceCli
 		if status.Code(err) == codes.NotFound && ignoreNotFound {
 			return true, nil
 		}
-		return false, nil
+		return false, err
 	}
 	for {
 		event, err := stream.Recv()

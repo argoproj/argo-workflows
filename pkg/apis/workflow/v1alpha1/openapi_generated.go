@@ -38,6 +38,7 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.AzureBlobContainer":            schema_pkg_apis_workflow_v1alpha1_AzureBlobContainer(ref),
 		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.Backoff":                       schema_pkg_apis_workflow_v1alpha1_Backoff(ref),
 		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.BasicAuth":                     schema_pkg_apis_workflow_v1alpha1_BasicAuth(ref),
+		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.BearerAuth":                    schema_pkg_apis_workflow_v1alpha1_BearerAuth(ref),
 		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.Cache":                         schema_pkg_apis_workflow_v1alpha1_Cache(ref),
 		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ClientCertAuth":                schema_pkg_apis_workflow_v1alpha1_ClientCertAuth(ref),
 		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ClusterWorkflowTemplate":       schema_pkg_apis_workflow_v1alpha1_ClusterWorkflowTemplate(ref),
@@ -124,6 +125,7 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.RawArtifact":                   schema_pkg_apis_workflow_v1alpha1_RawArtifact(ref),
 		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ResourceTemplate":              schema_pkg_apis_workflow_v1alpha1_ResourceTemplate(ref),
 		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ResumeAction":                  schema_pkg_apis_workflow_v1alpha1_ResumeAction(ref),
+		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.RetryAction":                   schema_pkg_apis_workflow_v1alpha1_RetryAction(ref),
 		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.RetryAffinity":                 schema_pkg_apis_workflow_v1alpha1_RetryAffinity(ref),
 		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.RetryNodeAntiAffinity":         schema_pkg_apis_workflow_v1alpha1_RetryNodeAntiAffinity(ref),
 		"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.RetryStrategy":                 schema_pkg_apis_workflow_v1alpha1_RetryStrategy(ref),
@@ -1483,6 +1485,26 @@ func schema_pkg_apis_workflow_v1alpha1_BasicAuth(ref common.ReferenceCallback) c
 						SchemaProps: spec.SchemaProps{
 							Description: "PasswordSecret is the secret selector to the repository password",
 							Ref:         ref("k8s.io/api/core/v1.SecretKeySelector"),
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			"k8s.io/api/core/v1.SecretKeySelector"},
+	}
+}
+
+func schema_pkg_apis_workflow_v1alpha1_BearerAuth(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "BearerAuth holds the bearer token for HTTP authentication",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"tokenSecret": {
+						SchemaProps: spec.SchemaProps{
+							Ref: ref("k8s.io/api/core/v1.SecretKeySelector"),
 						},
 					},
 				},
@@ -3499,7 +3521,8 @@ func schema_pkg_apis_workflow_v1alpha1_HTTPAuth(ref common.ReferenceCallback) co
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Type: []string{"object"},
+				Description: "HTTPAuth describes how to authenticate to an HTTP artifact server. When more than one method is set, the Authorization header comes from OAuth2 if set, otherwise from Bearer, otherwise from BasicAuth. ClientCert replaces the HTTP client, so setting it disables OAuth2; it combines with a Bearer or BasicAuth header.",
+				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"clientCert": {
 						SchemaProps: spec.SchemaProps{
@@ -3519,11 +3542,17 @@ func schema_pkg_apis_workflow_v1alpha1_HTTPAuth(ref common.ReferenceCallback) co
 							Ref:     ref("github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.BasicAuth"),
 						},
 					},
+					"bearer": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref("github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.BearerAuth"),
+						},
+					},
 				},
 			},
 		},
 		Dependencies: []string{
-			"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.BasicAuth", "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ClientCertAuth", "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.OAuth2Auth"},
+			"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.BasicAuth", "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.BearerAuth", "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ClientCertAuth", "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.OAuth2Auth"},
 	}
 }
 
@@ -5819,6 +5848,55 @@ func schema_pkg_apis_workflow_v1alpha1_ResumeAction(ref common.ReferenceCallback
 									},
 								},
 							},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+func schema_pkg_apis_workflow_v1alpha1_RetryAction(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "RetryAction parameterizes a Retry action, which re-runs the failed nodes of a completed Workflow",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"restartSuccessful": {
+						SchemaProps: spec.SchemaProps{
+							Description: "RestartSuccessful also re-runs the successful nodes selected by nodeFieldSelector, which it requires",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"nodeFieldSelector": {
+						SchemaProps: spec.SchemaProps{
+							Description: "NodeFieldSelector selects the successful nodes to re-run. It requires restartSuccessful.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"parameters": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Parameters overrides the Workflow's arguments, by parameter name",
+							Type:        []string{"object"},
+							AdditionalProperties: &spec.SchemaOrBool{
+								Allows: true,
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"archived": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Archived retries a Workflow that is no longer in the cluster, by recreating it from the archive. It requires workflowRef.uid, the UID of the archived Workflow.",
+							Type:        []string{"boolean"},
+							Format:      "",
 						},
 					},
 				},
@@ -8443,12 +8521,18 @@ func schema_pkg_apis_workflow_v1alpha1_WorkflowActionSpec(ref common.ReferenceCa
 							Ref:         ref("github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.SetAction"),
 						},
 					},
+					"retry": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Retry parameters, only for action: Retry",
+							Ref:         ref("github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.RetryAction"),
+						},
+					},
 				},
 				Required: []string{"workflowRef", "action"},
 			},
 		},
 		Dependencies: []string{
-			"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ResumeAction", "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.SetAction", "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.StopAction", "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.WorkflowActionRef"},
+			"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.ResumeAction", "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.RetryAction", "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.SetAction", "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.StopAction", "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.WorkflowActionRef"},
 	}
 }
 
@@ -8486,11 +8570,17 @@ func schema_pkg_apis_workflow_v1alpha1_WorkflowActionStatus(ref common.Reference
 							Ref:         ref("k8s.io/apimachinery/pkg/apis/meta/v1.Time"),
 						},
 					},
+					"resultingWorkflow": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ResultingWorkflow is the Workflow a Retry recreated from the archive",
+							Ref:         ref("github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.WorkflowActionRef"),
+						},
+					},
 				},
 			},
 		},
 		Dependencies: []string{
-			"k8s.io/apimachinery/pkg/apis/meta/v1.Time"},
+			"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.WorkflowActionRef", "k8s.io/apimachinery/pkg/apis/meta/v1.Time"},
 	}
 }
 
