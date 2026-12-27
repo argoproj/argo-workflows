@@ -43,44 +43,45 @@ func LookupEnvIntInRange(key string, def, lo, hi int) (int, error) {
 	return n, nil
 }
 
+func panicOnEnvParseError(ctx context.Context, key, value string, err error, msg string) {
+	if logger := logging.GetLoggerFromContextOrNil(ctx); logger != nil {
+		logger.WithField(key, value).WithError(err).WithPanic().Error(ctx, msg)
+	}
+	panic(fmt.Sprintf("%s: %s=%q: %v", msg, key, value, err))
+}
+
 func LookupEnvDurationOr(ctx context.Context, key string, o time.Duration) time.Duration {
-	logger := logging.RequireLoggerFromContext(ctx)
 	v, found := os.LookupEnv(key)
 	if found && v != "" {
 		d, err := time.ParseDuration(v)
 		if err == nil {
 			return d
 		}
-		logger = logger.WithField(key, v).WithError(err)
-		logger.WithPanic().Error(ctx, "failed to parse")
+		panicOnEnvParseError(ctx, key, v, err, "failed to parse")
 	}
 	return o
 }
 
 func LookupEnvIntOr(ctx context.Context, key string, o int) int {
-	logger := logging.RequireLoggerFromContext(ctx)
 	v, found := os.LookupEnv(key)
 	if found && v != "" {
 		d, err := strconv.Atoi(v)
 		if err == nil {
 			return d
 		}
-		logger = logger.WithField(key, v).WithError(err)
-		logger.WithPanic().Error(ctx, "failed to convert to int")
+		panicOnEnvParseError(ctx, key, v, err, "failed to convert to int")
 	}
 	return o
 }
 
 func LookupEnvFloatOr(ctx context.Context, key string, o float64) float64 {
-	logger := logging.RequireLoggerFromContext(ctx)
 	v, found := os.LookupEnv(key)
 	if found && v != "" {
 		d, err := strconv.ParseFloat(v, 64)
 		if err == nil {
 			return d
 		}
-		logger = logger.WithField(key, v).WithError(err)
-		logger.WithPanic().Error(ctx, "failed to convert to float")
+		panicOnEnvParseError(ctx, key, v, err, "failed to convert to float")
 	}
 	return o
 }
