@@ -284,6 +284,14 @@ func fakeKubectl(calls *[][]string) kubectlRunner {
 	}
 }
 
+// stubKubectl replaces the kubectl runner for the test.
+func stubKubectl(t *testing.T, fn kubectlRunner) {
+	t.Helper()
+	original := kubectlRunnerFn
+	kubectlRunnerFn = fn
+	t.Cleanup(func() { kubectlRunnerFn = original })
+}
+
 func Test_jsonPathFilter(t *testing.T) {
 	obj := &unstructured.Unstructured{}
 	require.NoError(t, json.Unmarshal([]byte(resourceJSON), obj))
@@ -536,9 +544,7 @@ func TestSaveResourceParameters(t *testing.T) {
 			ValueFrom: &wfv1.ValueFrom{JSONPath: "{.metadata.name}"},
 		})
 		var calls [][]string
-		original := kubectlRunnerFn
-		kubectlRunnerFn = fakeKubectl(&calls)
-		t.Cleanup(func() { kubectlRunnerFn = original })
+		stubKubectl(t, fakeKubectl(&calls))
 
 		ctx := logging.TestContext(t.Context())
 		require.NoError(t, we.SaveResourceParameters(ctx, "my-ns", "pod./my-pod", true))
@@ -558,9 +564,7 @@ func TestSaveResourceParameters(t *testing.T) {
 			ValueFrom: &wfv1.ValueFrom{JSONPath: "{.metadata.name}"},
 		})
 		var calls [][]string
-		original := kubectlRunnerFn
-		kubectlRunnerFn = fakeKubectl(&calls)
-		t.Cleanup(func() { kubectlRunnerFn = original })
+		stubKubectl(t, fakeKubectl(&calls))
 
 		ctx := logging.TestContext(t.Context())
 		require.NoError(t, we.SaveResourceParameters(ctx, "my-ns", "pod./my-pod", false))
@@ -576,9 +580,7 @@ func TestSaveResourceParameters(t *testing.T) {
 			Name:      "name",
 			ValueFrom: &wfv1.ValueFrom{JSONPath: "{.metadata.name}"},
 		})
-		original := kubectlRunnerFn
-		kubectlRunnerFn = func(context.Context, ...string) ([]byte, error) { return nil, errors.New("boom") }
-		t.Cleanup(func() { kubectlRunnerFn = original })
+		stubKubectl(t, func(context.Context, ...string) ([]byte, error) { return nil, errors.New("boom") })
 
 		ctx := logging.TestContext(t.Context())
 		err := we.SaveResourceParameters(ctx, "my-ns", "pod./my-pod", true)

@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 // allowedUserOverrideFields lists WorkflowSpec fields that users may set when
@@ -22,6 +23,7 @@ var allowedUserOverrideFields = map[string]bool{
 	"Arguments":             true,
 	"Entrypoint":            true,
 	"Shutdown":              true,
+	"StartSuspended":        true,
 	"Suspend":               true,
 	"ActiveDeadlineSeconds": true,
 	"Priority":              true,
@@ -127,6 +129,41 @@ func ValidateUserOverrides(userSpec *wfv1.WorkflowSpec) error {
 	return nil
 }
 
+// ValidateUserParameterOverrides checks, for templateReferencing Strict/Secure, each
+// argument parameter of mergedSpec, the result of JoinWorkflowSpec with the user's spec.
+// A parameter that reads a ConfigMap must read the ConfigMap name and key the
+// baseline gives it. wftSpec is the baseline: on the first merge the WorkflowTemplate spec,
+// and on a later merge, such as after a suspend or shutdown change, the stored workflow spec
+// that setStoredWfSpec passes in its place. wfDefaultSpec is layered under it. Otherwise the user could have the
+// controller read any parameter ConfigMap in the namespace into their workflow.
+func ValidateUserParameterOverrides(mergedSpec, wftSpec, wfDefaultSpec *wfv1.WorkflowSpec) error {
+	if mergedSpec == nil || len(mergedSpec.Arguments.Parameters) == 0 {
+		return nil
+	}
+	base, err := JoinWorkflowSpec(&wfv1.WorkflowSpec{}, wftSpec, wfDefaultSpec)
+	if err != nil {
+		return err
+	}
+	baseParams := parametersToMapByName(&base.Spec)
+	var violations []string
+	for _, p := range mergedSpec.Arguments.Parameters {
+		if p.ValueFrom == nil || p.ValueFrom.ConfigMapKeyRef == nil {
+			continue
+		}
+		ref := p.ValueFrom.ConfigMapKeyRef
+		if b, ok := baseParams[p.Name]; ok && b.ValueFrom != nil && b.ValueFrom.ConfigMapKeyRef != nil &&
+			b.ValueFrom.ConfigMapKeyRef.Name == ref.Name && b.ValueFrom.ConfigMapKeyRef.Key == ref.Key {
+			continue
+		}
+		violations = append(violations, p.Name)
+	}
+	if len(violations) > 0 {
+		sort.Strings(violations)
+		return fmt.Errorf("arguments.parameters %v may not set or change valueFrom.configMapKeyRef when using workflowTemplateRef with templateReferencing restriction", violations)
+	}
+	return nil
+}
+
 // SanitizeUserWorkflowSpec returns a copy of userSpec with only allow-listed
 // fields preserved. This provides defense-in-depth after validation.
 func SanitizeUserWorkflowSpec(userSpec *wfv1.WorkflowSpec) *wfv1.WorkflowSpec {
@@ -187,71 +224,6 @@ func sanitizeArtifactGC(agc *wfv1.WorkflowLevelArtifactGC) *wfv1.WorkflowLevelAr
 	return clean
 }
 
-// MergeTo will merge one workflow (the "patch" workflow) into another (the "target" workflow.
-// If the target workflow defines a field, this take precedence over the patch.
-func MergeTo(patch, target *wfv1.Workflow) error {
-	if target == nil || patch == nil {
-		return nil
-	}
-
-	// Temporarily remove hooks and labelsFrom as they don't merge
-	patchHooks := patch.Spec.Hooks
-	patch.Spec.Hooks = nil
-	var patchLabelsFrom map[string]wfv1.LabelValueFrom
-	if patch.Spec.WorkflowMetadata != nil {
-		patchLabelsFrom = patch.Spec.WorkflowMetadata.LabelsFrom
-		patch.Spec.WorkflowMetadata.LabelsFrom = nil
-	}
-
-	patchWfBytes, err := json.Marshal(patch)
-	patch.Spec.Hooks = patchHooks
-	if len(patchLabelsFrom) != 0 {
-		patch.Spec.WorkflowMetadata.LabelsFrom = patchLabelsFrom
-	}
-	if err != nil {
-		return err
-	}
-
-	targetWfByte, err := json.Marshal(target)
-	if err != nil {
-		return err
-	}
-	var mergedWfByte []byte
-
-	mergedWfByte, err = strategicpatch.StrategicMergePatch(patchWfBytes, targetWfByte, wfv1.Workflow{})
-
-	if err != nil {
-		return err
-	}
-
-	target.Spec = wfv1.WorkflowSpec{}
-	err = json.Unmarshal(mergedWfByte, target)
-	if err != nil {
-		return err
-	}
-
-	if len(patchHooks) != 0 && target.Spec.Hooks == nil {
-		target.Spec.Hooks = make(wfv1.LifecycleHooks)
-	}
-	for name, hook := range patchHooks {
-		// If the patch hook doesn't exist in target
-		if _, ok := target.Spec.Hooks[name]; !ok {
-			target.Spec.Hooks[name] = hook
-		}
-	}
-
-	if len(patchLabelsFrom) != 0 && target.Spec.WorkflowMetadata.LabelsFrom == nil {
-		target.Spec.WorkflowMetadata.LabelsFrom = make(map[string]wfv1.LabelValueFrom)
-	}
-	for key, val := range patchLabelsFrom {
-		// If the patch labelFrom doesn't exist in target
-		if _, ok := target.Spec.WorkflowMetadata.LabelsFrom[key]; !ok {
-			target.Spec.WorkflowMetadata.LabelsFrom[key] = val
-		}
-	}
-	return nil
-}
-
 // mergeMap will merge all element from right map to left map if it is not present in left.
 func mergeMap(from, to map[string]string) {
 	for key, val := range from {
@@ -275,19 +247,11 @@ func JoinWorkflowSpec(wfSpec, wftSpec, wfDefaultSpec *wfv1.WorkflowSpec) (*wfv1.
 	if wfSpec == nil {
 		return nil, nil
 	}
-	targetWf := wfv1.Workflow{Spec: *wfSpec.DeepCopy()}
-	if wftSpec != nil {
-		err := MergeTo(&wfv1.Workflow{Spec: *wftSpec.DeepCopy()}, &targetWf)
-		if err != nil {
-			return nil, err
-		}
+	mergedSpec, err := common.MergeWorkflowSpecs(wfSpec, wftSpec, wfDefaultSpec)
+	if err != nil {
+		return nil, err
 	}
-	if wfDefaultSpec != nil {
-		err := MergeTo(&wfv1.Workflow{Spec: *wfDefaultSpec.DeepCopy()}, &targetWf)
-		if err != nil {
-			return nil, err
-		}
-	}
+	targetWf := wfv1.Workflow{Spec: *mergedSpec}
 
 	// This condition will update the workflow Spec suspend value if merged value is different.
 	// This scenario will happen when Workflow with WorkflowTemplateRef has suspend template

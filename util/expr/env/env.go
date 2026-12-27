@@ -12,9 +12,12 @@ import (
 
 var sprigFuncMap = sprig.GenericFuncMap() // a singleton for better performance
 
+// These sprig functions read the environment or the network of whichever process evaluates the expression
+// (the controller, argo-server or argoexec), so a user who can write an expression must not be able to call them.
 func init() {
 	delete(sprigFuncMap, "env")
 	delete(sprigFuncMap, "expandenv")
+	delete(sprigFuncMap, "getHostByName")
 }
 
 func GetFuncMap(m map[string]any) map[string]any {

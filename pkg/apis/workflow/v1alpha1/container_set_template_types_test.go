@@ -23,7 +23,7 @@ func validateContainerSetTemplate(yamlStr string) error {
 
 func TestContainerSetGetRetryStrategy(t *testing.T) {
 	t.Run("RetriesOnly", func(t *testing.T) {
-		retries := intstr.FromInt(100)
+		retries := intstr.FromInt32(100)
 		set := ContainerSetTemplate{
 			RetryStrategy: &ContainerSetRetryStrategy{
 				Retries: &retries,
@@ -35,7 +35,7 @@ func TestContainerSetGetRetryStrategy(t *testing.T) {
 	})
 
 	t.Run("DurationSet", func(t *testing.T) {
-		retries := intstr.FromInt(100)
+		retries := intstr.FromInt32(100)
 		duration := "20s"
 		set := &ContainerSetTemplate{
 			RetryStrategy: &ContainerSetRetryStrategy{

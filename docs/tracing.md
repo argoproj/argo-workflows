@@ -22,6 +22,13 @@ See [Telemetry Configuration](telemetry-configuration.md#tracing) for setup deta
 
 <!-- Generated documentation BEGIN -->
 
+### Trace: `RunAgentTask`
+
+```mermaid
+flowchart TD
+    RunAgentTask[<a href='#run_agent_task'>run_agent_task</a>]
+```
+
 ### Trace: `RunWorkerTask`
 
 ```mermaid
@@ -78,6 +85,7 @@ flowchart TD
     ReconcileTaskResults[<a href='#reconcile_task_results'>reconcile_task_results</a>]
     RunInitContainer[<a href='#run_init_container'>run_init_container</a>]
     RunMainContainer[<a href='#run_main_container'>run_main_container</a>]
+    RunResourceContainer[<a href='#run_resource_container'>run_resource_container</a>]
     RunSupervisorContainer[<a href='#run_supervisor_container'>run_supervisor_container</a>]
     RunWaitContainer[<a href='#run_wait_container'>run_wait_container</a>]
     RunWorkload[<a href='#run_workload'>run_workload</a>]
@@ -107,6 +115,7 @@ flowchart TD
     ReconcileWorkflow --> ReconcileTaskResults
     CreateWorkflowPod --> RunInitContainer
     CreateWorkflowPod --> RunMainContainer
+    CreateWorkflowPod --> RunResourceContainer
     CreateWorkflowPod --> RunSupervisorContainer
     CreateWorkflowPod --> RunWaitContainer
     RunMainContainer --> RunWorkload
@@ -115,6 +124,7 @@ flowchart TD
     RunWaitContainer --> SaveLogs
     RunSupervisorContainer --> SaveLogs
     RunInitContainer --> StageFiles
+    RunResourceContainer --> StageFiles
     RunSupervisorContainer --> StageFiles
     RunWaitContainer --> WaitWorkload
     RunSupervisorContainer --> WaitWorkload
@@ -122,11 +132,13 @@ flowchart TD
     RunSupervisorContainer --> CaptureScriptResult
     RunWaitContainer --> CreateTaskResult
     RunMainContainer --> CreateTaskResult
+    RunResourceContainer --> CreateTaskResult
     RunSupervisorContainer --> CreateTaskResult
     RunInitContainer --> LoadArtifacts
     RunSupervisorContainer --> LoadArtifacts
     RunWaitContainer --> PatchTaskResult
     RunMainContainer --> PatchTaskResult
+    RunResourceContainer --> PatchTaskResult
     RunSupervisorContainer --> PatchTaskResult
     RunMainContainer --> ProcessDataTemplate
     ReconcileTaskResults --> ReconcileTaskResult
@@ -249,6 +261,16 @@ Reconciliation between actual and desired state for a single workflow.
 
 This span has no attributes.
 
+#### `run_agent_task`
+
+Run one HTTP or plugin task in the agent.
+The agent pod doesn't use the `executor` configuration, so set `OTEL_EXPORTER_OTLP_ENDPOINT` on its `main` container with `podSpecPatch` to get this span.
+
+|  attribute  |              explanation              |
+|-------------|---------------------------------------|
+| `name`      | The name of the workflow              |
+| `namespace` | The namespace that the Workflow is in |
+
 #### `run_init_container`
 
 Run the init container of a workload.
@@ -261,6 +283,15 @@ Run the init container of a workload.
 #### `run_main_container`
 
 Run the main container of a workload.
+
+|  attribute  |              explanation              |
+|-------------|---------------------------------------|
+| `name`      | The name of the workflow              |
+| `namespace` | The namespace that the Workflow is in |
+
+#### `run_resource_container`
+
+Run the main container of a resource template's pod (`argoexec resource`).
 
 |  attribute  |              explanation              |
 |-------------|---------------------------------------|

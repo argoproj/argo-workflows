@@ -1,13 +1,9 @@
 import {fireEvent, render} from '@testing-library/react';
-import React, {forwardRef} from 'react';
+import React from 'react';
 
 import {ObjectEditor} from './object-editor';
 
-// Mock the heavy Monaco editor
-jest.mock('./suspense-monaco-editor', () => ({
-    // eslint-disable-next-line react/display-name, @typescript-eslint/no-unused-vars
-    SuspenseMonacoEditor: forwardRef((props: any, _) => <textarea data-testid='editor' onChange={e => props.onChange(e.target.value)} />)
-}));
+jest.mock('./suspense-monaco-editor');
 
 describe('ObjectEditor', () => {
     const value = {foo: 'bar', baz: 123};
@@ -40,9 +36,9 @@ describe('ObjectEditor', () => {
         const onLangChange = jest.fn();
         const onChange = jest.fn();
 
-        const {getByTestId} = render(<ObjectEditor value={value} text={text} lang='json' onLangChange={onLangChange} onChange={onChange} />);
+        const {getByRole} = render(<ObjectEditor value={value} text={text} lang='json' onLangChange={onLangChange} onChange={onChange} />);
 
-        const editor = getByTestId('editor') as HTMLTextAreaElement;
+        const editor = getByRole('textbox', {name: 'Manifest'});
         const updated = JSON.stringify({...value, foo: 'baz'}, null, 2);
 
         fireEvent.change(editor, {target: {value: updated}});

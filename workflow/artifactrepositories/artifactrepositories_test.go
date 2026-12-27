@@ -145,3 +145,11 @@ s3:
 		assert.Equal(t, defaultArtifactRepositoryRefStatus, ref)
 	})
 }
+
+func TestGetNilRef(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	i := New(kubefake.NewClientset(), "my-ctrl-ns", nil)
+	ar, err := i.Get(ctx, nil)
+	require.Error(t, err)
+	assert.Nil(t, ar)
+}
