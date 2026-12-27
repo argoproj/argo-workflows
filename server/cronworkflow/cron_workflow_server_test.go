@@ -128,3 +128,24 @@ func TestUpdateCronWorkflowKeepsInstanceIDLabel(t *testing.T) {
 	_, err = server.GetCronWorkflow(ctx, &cronworkflowpkg.GetCronWorkflowRequest{Namespace: "my-ns", Name: created.Name})
 	require.NoError(t, err)
 }
+func TestUpdateCronWorkflowRemovesOtherInstanceIDLabel(t *testing.T) {
+	var cronWf wfv1.CronWorkflow
+	wfv1.MustUnmarshal("@testdata/cron_workflow_server/cron-workflow.yaml", &cronWf)
+	server := NewCronWorkflowServer(instanceid.NewService(""), workflowtemplate.NewClientStore(), clusterworkflowtemplate.NewClientStore(), nil)
+	ctx := context.WithValue(logging.TestContext(t.Context()), auth.WfKey, wftFake.NewClientset())
+
+	created, err := server.CreateCronWorkflow(ctx, &cronworkflowpkg.CreateCronWorkflowRequest{Namespace: "my-ns", CronWorkflow: cronWf.DeepCopy()})
+	require.NoError(t, err)
+	require.NotContains(t, created.Labels, common.LabelKeyControllerInstanceID)
+
+	fromFile := cronWf.DeepCopy()
+	fromFile.Labels[common.LabelKeyControllerInstanceID] = "other"
+	fromFile.ResourceVersion = created.ResourceVersion
+
+	updated, err := server.UpdateCronWorkflow(ctx, &cronworkflowpkg.UpdateCronWorkflowRequest{Namespace: "my-ns", CronWorkflow: fromFile})
+	require.NoError(t, err)
+	assert.NotContains(t, updated.Labels, common.LabelKeyControllerInstanceID)
+
+	_, err = server.GetCronWorkflow(ctx, &cronworkflowpkg.GetCronWorkflowRequest{Namespace: "my-ns", Name: created.Name})
+	require.NoError(t, err)
+}
