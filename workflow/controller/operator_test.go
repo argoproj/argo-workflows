@@ -1868,15 +1868,7 @@ spec:
 			assert.False(t, node.Fulfilled(), "the Failed node waits for its TaskResult")
 			assert.Equal(t, wfv1.WorkflowRunning, woc.wf.Status.Phase)
 
-			taskResults := controller.wfclientset.ArgoprojV1alpha1().WorkflowTaskResults(woc.wf.Namespace)
-			result, err := taskResults.Get(ctx, node.ID, metav1.GetOptions{})
-			require.NoError(t, err)
-			result.Labels[common.LabelKeyReportOutputsCompleted] = "true"
-			result, err = taskResults.Update(ctx, result, metav1.UpdateOptions{})
-			require.NoError(t, err)
-			waitForInformer(ctx, controller.taskResultInformer, result, func(obj any) bool {
-				return obj.(*wfv1.WorkflowTaskResult).Labels[common.LabelKeyReportOutputsCompleted] == "true"
-			})
+			r4CompleteTaskResult(ctx, t, woc, node.Name)
 			woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
 			woc.operate(ctx)
 			node = woc.wf.Status.Nodes.FindByDisplayName("failing")
