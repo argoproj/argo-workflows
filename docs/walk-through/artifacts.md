@@ -206,8 +206,13 @@ Here are two examples:
 
 - (A) When changing the default archive option to none, it is important that it ends with a "/".
   Otherwise, the directory will be created in the bucket but the GC pod won't be able to remove it.
+  Deleting a directory also needs permission to list the bucket: `s3:ListBucket` for S3 or `oss:ListObjects` for OSS.
 - (B) When keeping the default archive option to `.tgz`, in this case, it is important that it does NOT end with "/".
   Otherwise, Argo will fail to create the archive file.
+
+When a key ends with "/", garbage collection deletes everything stored under it.
+This includes any other artifact saved under that key, even if its own strategy is `Never`.
+Store artifacts you want to keep under a different key.
 
 Example (A) without packaging as `.tgz`
 
