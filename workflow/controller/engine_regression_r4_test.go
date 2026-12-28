@@ -962,10 +962,7 @@ func r4DeletePods(ctx context.Context, t *testing.T, controller *WorkflowControl
 		if !apierr.IsNotFound(err) {
 			require.NoError(t, err)
 		}
-		require.NoError(t, kwait.PollUntilContextTimeout(ctx, time.Millisecond, 10*time.Second, true, func(context.Context) (bool, error) {
-			_, exists, err := controller.PodController.TestingPodInformer().GetStore().GetByKey(namespace + "/" + name)
-			return !exists, err
-		}))
+		waitForPodInInformer(t, controller, namespace, name, false)
 	}
 }
 
@@ -1177,12 +1174,8 @@ func TestRegressionR4_C1_RetryWorkflowWithOmittedRetryTask(t *testing.T) {
 	require.Equal(t, wfv1.NodeOmitted, b.Phase)
 
 	// argo retry
-	retried, podsToDelete, err := wfutil.FormulateRetryWorkflow(ctx, woc.wf.DeepCopy(), false, "", nil)
-	require.NoError(t, err)
+	retried := r4RetryStored(t, ctx, controller, woc.wf)
 	require.Empty(t, r4Cycle(retried), "node graph after argo retry has a cycle")
-	r4DeletePods(ctx, t, controller, wf.Namespace, podsToDelete...)
-	_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Update(ctx, retried, metav1.UpdateOptions{})
-	require.NoError(t, err)
 
 	woc.wf = retried
 	for i := range 4 {
@@ -1717,11 +1710,7 @@ func TestRegressionR4_P3_RetryParameterEmptiesFanOut(t *testing.T) {
 	}
 	require.Equal(t, wfv1.WorkflowFailed, woc.wf.Status.Phase)
 
-	retried, podsToDelete, err := wfutil.FormulateRetryWorkflow(ctx, woc.wf.DeepCopy(), false, "", []string{"list=[]"})
-	require.NoError(t, err)
-	r4DeletePods(ctx, t, controller, wf.Namespace, podsToDelete...)
-	_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Update(ctx, retried, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	r4RetryStored(t, ctx, controller, woc.wf, "list=[]")
 
 	for range 2 {
 		woc = r4Operate(t, ctx, controller, woc.wf)
@@ -1977,11 +1966,7 @@ func TestRegressionR4_C54_ChainedOmittedReverseOrderRetry(t *testing.T) {
 	woc = r4Operate(t, ctx, controller, woc.wf)
 	require.Equal(t, wfv1.WorkflowFailed, woc.wf.Status.Phase)
 
-	retried, podsToDelete, err := wfutil.FormulateRetryWorkflow(ctx, woc.wf.DeepCopy(), false, "", nil)
-	require.NoError(t, err, "argo retry")
-	r4DeletePods(ctx, t, controller, wf.Namespace, podsToDelete...)
-	_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Update(ctx, retried, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	r4RetryStored(t, ctx, controller, woc.wf)
 
 	woc = r4Operate(t, ctx, controller, woc.wf)
 	r4SetPodsPhase(t, ctx, woc, apiv1.PodSucceeded, r4PodForNode("r4-c54-chain.A"))
@@ -4549,9 +4534,9 @@ func TestRegressionR4_C30_FailedFirstStepDoesNotRunLater(t *testing.T) {
 // server does.
 //
 //nolint:revive // matches the r4 harness convention (t before ctx)
-func r4RetryStored(t *testing.T, ctx context.Context, controller *WorkflowController, wf *wfv1.Workflow) *wfv1.Workflow {
+func r4RetryStored(t *testing.T, ctx context.Context, controller *WorkflowController, wf *wfv1.Workflow, parameters ...string) *wfv1.Workflow {
 	t.Helper()
-	retried, podsToDelete, err := wfutil.FormulateRetryWorkflow(ctx, wf.DeepCopy(), false, "", nil)
+	retried, podsToDelete, err := wfutil.FormulateRetryWorkflow(ctx, wf.DeepCopy(), false, "", parameters)
 	require.NoError(t, err, "argo retry")
 	r4DeletePods(ctx, t, controller, wf.Namespace, podsToDelete...)
 	retried, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Update(ctx, retried, metav1.UpdateOptions{})
