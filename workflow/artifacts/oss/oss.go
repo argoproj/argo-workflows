@@ -507,7 +507,8 @@ func putDirectory(ctx context.Context, bucket *oss.Bucket, objectName, dir strin
 		if err != nil {
 			return argoerrors.InternalWrapError(err)
 		}
-		fObjectName := filepath.Join(objectName, nameInDir)
+		// OSS object names always use "/", but filepath.Join uses "\\" on Windows
+		fObjectName := filepath.ToSlash(filepath.Join(objectName, nameInDir))
 		// create an OSS dir explicitly for every local dir, , including empty dirs.
 		if info.Mode().IsDir() {
 			// create OSS dir
