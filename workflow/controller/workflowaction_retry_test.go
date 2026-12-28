@@ -112,7 +112,7 @@ func waitForPodInInformer(t *testing.T, controller *WorkflowController, namespac
 	require.Eventually(t, func() bool {
 		pod, err := controller.PodController.GetPod(namespace, name)
 		return err == nil && (pod != nil) == want
-	}, 10*time.Second, 5*time.Millisecond)
+	}, 5*time.Second, 5*time.Millisecond)
 }
 
 // observeStored has the workflow informer see what the controller wrote, its handlers included: the

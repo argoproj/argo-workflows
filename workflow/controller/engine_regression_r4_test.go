@@ -962,7 +962,12 @@ func r4DeletePods(ctx context.Context, t *testing.T, controller *WorkflowControl
 		if !apierr.IsNotFound(err) {
 			require.NoError(t, err)
 		}
-		waitForPodInInformer(t, controller, namespace, name, false)
+		// Not waitForPodInInformer: the pre-refactor controller this file must
+		// also compile against does not have it.
+		require.NoError(t, kwait.PollUntilContextTimeout(ctx, time.Millisecond, 10*time.Second, true, func(context.Context) (bool, error) {
+			_, exists, err := controller.PodController.TestingPodInformer().GetStore().GetByKey(namespace + "/" + name)
+			return !exists, err
+		}))
 	}
 }
 
