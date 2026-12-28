@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"sync"
 	"testing"
 	"time"
 
@@ -21,15 +20,15 @@ import (
 )
 
 const (
-	testDBName     = `sync`
-	testDBUser     = `user`
+	testDBName = `sync`
+	// root can create databases on both servers
+	testDBUser     = `root`
 	testDBPassword = `pass`
 )
 
 // testDBServer is a database server shared by every test in this binary. Tests
 // must not stop, overload or reconfigure it.
 type testDBServer struct {
-	mu        sync.Mutex
 	setup     func(ctx context.Context, t *testing.T) (config.SyncConfig, func() error, error)
 	terminate func() error
 	cfg       config.SyncConfig
@@ -60,12 +59,9 @@ func TestMain(m *testing.M) {
 // first call starts the server; if that fails, the next call tries again.
 func (s *testDBServer) newDatabase(ctx context.Context, t *testing.T) (config.SyncConfig, error) {
 	t.Helper()
-	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	if s.terminate == nil {
-		// The server outlives the test that starts it
-		cfg, terminate, err := s.setup(context.WithoutCancel(ctx), t)
+		cfg, terminate, err := s.setup(ctx, t)
 		if err != nil {
 			return config.SyncConfig{}, err
 		}
@@ -75,35 +71,29 @@ func (s *testDBServer) newDatabase(ctx context.Context, t *testing.T) (config.Sy
 	s.databases++
 	name := fmt.Sprintf("%s%d", testDBName, s.databases)
 	cfg := s.cfg
-	adminUser := testDBUser
-	statements := []string{"CREATE DATABASE " + name}
 	if s.cfg.MySQL != nil {
 		mysqlCfg := *s.cfg.MySQL
 		mysqlCfg.Database = name
 		cfg.MySQL = &mysqlCfg
-		// The test user only has rights on the database the container started with
-		adminUser = "root"
-		statements = append(statements, fmt.Sprintf("GRANT ALL ON %s.* TO '%s'@'%%'", name, testDBUser))
 	} else {
 		postgresCfg := *s.cfg.PostgreSQL
 		postgresCfg.Database = name
 		cfg.PostgreSQL = &postgresCfg
 	}
 
-	admin, _, err := sqldb.CreateDBSessionWithCreds(s.cfg.DBConfig, adminUser, testDBPassword)
+	admin, _, err := sqldb.CreateDBSessionWithCreds(s.cfg.DBConfig, testDBUser, testDBPassword)
 	if err != nil {
 		return config.SyncConfig{}, err
 	}
 	defer admin.Close()
-	for _, statement := range statements {
-		if _, err := admin.WithContext(ctx).SQL().Exec(statement); err != nil {
-			return config.SyncConfig{}, fmt.Errorf("%s: %w", statement, err)
-		}
+	if _, err := admin.WithContext(ctx).SQL().Exec("CREATE DATABASE " + name); err != nil {
+		return config.SyncConfig{}, err
 	}
 	return cfg, nil
 }
 
-// createTestDBSession creates a session to a new, empty database in the shared server of the given type
+// createTestDBSession creates a new database in the shared server of the given type, migrates it,
+// marks the controller as alive in it, and returns a session to it
 func createTestDBSession(ctx context.Context, t *testing.T, dbType sqldb.DBType) (syncdb.Info, func(), config.SyncConfig, error) {
 	t.Helper()
 
