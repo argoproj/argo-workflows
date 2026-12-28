@@ -206,6 +206,27 @@ func TestPodCompletionDelay(t *testing.T) {
 	}
 }
 
+// TestPodCompletionWithOverwrittenLabel checks that a pod whose template metadata
+// overwrote the workflow label, so that its key names another workflow, is not taken
+// as a request for its owner: the owner's next completion still enqueues the owner.
+func TestPodCompletionWithOverwrittenLabel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := logging.TestContext(t.Context())
+		floor := time.Millisecond
+		controller, _ := newPodCompletionController(t, &floor)
+		relabelled := podCompletionPod(apiv1.PodFailed)
+		relabelled.Labels[common.LabelKeyWorkflow] = "other"
+		require.NoError(t, controller.enqueueWfFromPodLabel(ctx, podCompletionPod(apiv1.PodRunning), relabelled))
+		require.NoError(t, controller.enqueueWfFromPodLabel(ctx, podCompletionPod(apiv1.PodRunning), podCompletionPod(apiv1.PodFailed)))
+		assertReadyAfter(t, controller.wfQueue, floor)
+		key, _ := controller.wfQueue.Get()
+		assert.Equal(t, "default/other", key, "not paced by the owner's timing")
+		assertReadyAfter(t, controller.wfQueue, podCompletionDelay-floor)
+		key, _ = controller.wfQueue.Get()
+		assert.Equal(t, "default/workflow", key)
+	})
+}
+
 // TestEnqueueWfFromPodLabelRejectsUnrelatedPods checks that pods without the
 // workflow label return an error and enqueue nothing.
 func TestEnqueueWfFromPodLabelRejectsUnrelatedPods(t *testing.T) {

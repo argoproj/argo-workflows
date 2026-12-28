@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -127,12 +128,15 @@ func (wfc *WorkflowController) completionRequeueDelay(last workflowReconcileTimi
 	return time.Duration(delay)
 }
 
-// workflowOwnerUID returns the UID of the owning Workflow. Argo always sets this
-// owner reference; objects without one (tests, or created outside Argo) return "",
-// which has no reconcile timing, so enqueueAfterCompletionDelay uses the floor.
-func workflowOwnerUID(refs []metav1.OwnerReference) types.UID {
+// workflowOwnerUID returns the UID of the owning Workflow if key ("namespace/name")
+// names it. Argo always sets this owner reference; objects without one (tests, or
+// created outside Argo) return "", which has no reconcile timing, so
+// enqueueAfterCompletionDelay uses the floor. So does an owner with another name:
+// key comes from the workflow label, which template metadata can overwrite, and a
+// request recorded for a workflow whose key is not enqueued would never be served.
+func workflowOwnerUID(key string, refs []metav1.OwnerReference) types.UID {
 	for _, owner := range refs {
-		if owner.Kind == workflow.WorkflowKind {
+		if owner.Kind == workflow.WorkflowKind && strings.HasSuffix(key, "/"+owner.Name) {
 			return owner.UID
 		}
 	}
@@ -152,7 +156,7 @@ func (wfc *WorkflowController) enqueueNodeCompletion(ctx context.Context, key st
 		wfc.wfQueue.AddRateLimited(key)
 		return
 	}
-	wfc.enqueueAfterCompletionDelay(ctx, key, workflowOwnerUID(owners), requeueTriggerCompletion)
+	wfc.enqueueAfterCompletionDelay(ctx, key, workflowOwnerUID(key, owners), requeueTriggerCompletion)
 }
 
 // requeueTrigger is what requested a paced requeue, and the value of the trigger

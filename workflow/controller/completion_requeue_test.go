@@ -429,7 +429,7 @@ func TestTaskSetCompletionDutyCycle(t *testing.T) {
 					"uid": {duration: time.Second, lastEnd: time.Now().Add(-time.Second)},
 				}
 				current := completionDelayTaskSet(tt.phase)
-				current.OwnerReferences = []metav1.OwnerReference{{APIVersion: tt.apiVersion, Kind: tt.kind, UID: tt.owner}}
+				current.OwnerReferences = []metav1.OwnerReference{{APIVersion: tt.apiVersion, Kind: tt.kind, Name: current.Name, UID: tt.owner}}
 				controller.onWorkflowTaskSetUpdate(ctx, completionDelayTaskSet(), current)
 				assertEnqueuedAfter(t, controller, exporter, tt.want, tt.floor != nil && tt.phase == wfv1.NodeSucceeded)
 			})
@@ -535,7 +535,7 @@ spec:
 				var during workflowReconcileTiming
 				controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
 					during = controller.reconcileTimingFor(wf.UID)
-					controller.enqueueNodeCompletion(ctx, "default/marks", []metav1.OwnerReference{{Kind: workflow.WorkflowKind, UID: wf.UID}})
+					controller.enqueueNodeCompletion(ctx, "default/marks", []metav1.OwnerReference{{Kind: workflow.WorkflowKind, Name: wf.Name, UID: wf.UID}})
 					time.Sleep(2 * time.Second)
 					return false, nil, nil
 				})
@@ -590,7 +590,7 @@ spec:
 		var completed bool
 		controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("update", "workflows", func(action k8stesting.Action) (bool, runtime.Object, error) {
 			completed = !reconciliationNeeded(action.(k8stesting.UpdateAction).GetObject().(*wfv1.Workflow))
-			controller.enqueueNodeCompletion(ctx, "default/final", []metav1.OwnerReference{{Kind: workflow.WorkflowKind, UID: wf.UID}})
+			controller.enqueueNodeCompletion(ctx, "default/final", []metav1.OwnerReference{{Kind: workflow.WorkflowKind, Name: wf.Name, UID: wf.UID}})
 			return true, nil, errors.New("connection reset")
 		})
 		require.True(t, controller.processNextItem(ctx))
