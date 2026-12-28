@@ -2,7 +2,10 @@ package sync
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,22 +26,90 @@ const (
 	testDBPassword = `pass`
 )
 
-// createTestDBSession creates a test database session
+// testDBServer is a database server shared by every test in this binary. Tests
+// must not stop, overload or reconfigure it.
+type testDBServer struct {
+	mu        sync.Mutex
+	setup     func(ctx context.Context, t *testing.T) (config.SyncConfig, func() error, error)
+	terminate func() error
+	cfg       config.SyncConfig
+	databases int
+}
+
+var testDBServers = map[sqldb.DBType]*testDBServer{
+	sqldb.Postgres: {setup: setupPostgresContainer},
+	sqldb.MySQL:    {setup: setupMySQLContainer},
+}
+
+// TestMain removes the shared database containers once all tests have run. If
+// the binary dies before that, the testcontainers reaper removes them.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	for dbType, server := range testDBServers {
+		if server.terminate == nil {
+			continue
+		}
+		if err := server.terminate(); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to terminate %s container: %s\n", dbType, err)
+		}
+	}
+	os.Exit(code)
+}
+
+// newDatabase creates an empty database and returns the config to reach it. The
+// first call starts the server; if that fails, the next call tries again.
+func (s *testDBServer) newDatabase(ctx context.Context, t *testing.T) (config.SyncConfig, error) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.terminate == nil {
+		// The server outlives the test that starts it
+		cfg, terminate, err := s.setup(context.WithoutCancel(ctx), t)
+		if err != nil {
+			return config.SyncConfig{}, err
+		}
+		s.cfg, s.terminate = cfg, terminate
+	}
+
+	s.databases++
+	name := fmt.Sprintf("%s%d", testDBName, s.databases)
+	cfg := s.cfg
+	adminUser := testDBUser
+	statements := []string{"CREATE DATABASE " + name}
+	if s.cfg.MySQL != nil {
+		mysqlCfg := *s.cfg.MySQL
+		mysqlCfg.Database = name
+		cfg.MySQL = &mysqlCfg
+		// The test user only has rights on the database the container started with
+		adminUser = "root"
+		statements = append(statements, fmt.Sprintf("GRANT ALL ON %s.* TO '%s'@'%%'", name, testDBUser))
+	} else {
+		postgresCfg := *s.cfg.PostgreSQL
+		postgresCfg.Database = name
+		cfg.PostgreSQL = &postgresCfg
+	}
+
+	admin, _, err := sqldb.CreateDBSessionWithCreds(s.cfg.DBConfig, adminUser, testDBPassword)
+	if err != nil {
+		return config.SyncConfig{}, err
+	}
+	defer admin.Close()
+	for _, statement := range statements {
+		if _, err := admin.WithContext(ctx).SQL().Exec(statement); err != nil {
+			return config.SyncConfig{}, fmt.Errorf("%s: %w", statement, err)
+		}
+	}
+	return cfg, nil
+}
+
+// createTestDBSession creates a session to a new, empty database in the shared server of the given type
 func createTestDBSession(ctx context.Context, t *testing.T, dbType sqldb.DBType) (syncdb.Info, func(), config.SyncConfig, error) {
 	t.Helper()
 
-	var cfg config.SyncConfig
-	var termContainerFn func()
-	var err error
-
-	switch dbType {
-	case sqldb.Postgres:
-		cfg, termContainerFn, err = setupPostgresContainer(ctx, t)
-	case sqldb.MySQL:
-		cfg, termContainerFn, err = setupMySQLContainer(ctx, t)
-	}
+	cfg, err := testDBServers[dbType].newDatabase(ctx, t)
 	if err != nil {
-		t.Fatalf("failed to start container: %s", err)
+		t.Fatalf("failed to create database: %s", err)
 	}
 
 	// Create SessionProxy instead of raw Session
@@ -51,7 +122,6 @@ func createTestDBSession(ctx context.Context, t *testing.T, dbType sqldb.DBType)
 		MaxDelay:   30 * time.Second,
 	})
 	if err != nil {
-		termContainerFn()
 		return syncdb.Info{}, func() {}, cfg, err
 	}
 
@@ -62,7 +132,6 @@ func createTestDBSession(ctx context.Context, t *testing.T, dbType sqldb.DBType)
 	require.NotNil(t, info.SessionProxy, "failed to create database session proxy")
 	deferfn := func() {
 		info.SessionProxy.Close()
-		termContainerFn()
 	}
 
 	info.Migrate(ctx)
@@ -82,8 +151,8 @@ func createTestDBSession(ctx context.Context, t *testing.T, dbType sqldb.DBType)
 	return info, deferfn, cfg, nil
 }
 
-// setupPostgresContainer sets up a Postgres test container and returns the config and cleanup function
-func setupPostgresContainer(ctx context.Context, t *testing.T) (config.SyncConfig, func(), error) {
+// setupPostgresContainer sets up a Postgres test container and returns the config and the function that removes it
+func setupPostgresContainer(ctx context.Context, t *testing.T) (config.SyncConfig, func() error, error) {
 	postgresContainer, err := testpostgres.Run(ctx,
 		"postgres:17.4-alpine",
 		testpostgres.WithDatabase(testDBName),
@@ -118,17 +187,11 @@ func setupPostgresContainer(ctx context.Context, t *testing.T) (config.SyncConfi
 		},
 	}
 
-	termContainerFn := func() {
-		if err := testcontainers.TerminateContainer(postgresContainer); err != nil {
-			t.Logf("failed to terminate container: %s", err)
-		}
-	}
-
-	return cfg, termContainerFn, nil
+	return cfg, func() error { return testcontainers.TerminateContainer(postgresContainer) }, nil
 }
 
-// setupMySQLContainer sets up a MySQL test container and returns the config and cleanup function
-func setupMySQLContainer(ctx context.Context, t *testing.T) (config.SyncConfig, func(), error) {
+// setupMySQLContainer sets up a MySQL test container and returns the config and the function that removes it
+func setupMySQLContainer(ctx context.Context, t *testing.T) (config.SyncConfig, func() error, error) {
 	mysqlContainer, err := testmysql.Run(ctx,
 		"mysql:8.4.5",
 		testmysql.WithDatabase(testDBName),
@@ -159,11 +222,5 @@ func setupMySQLContainer(ctx context.Context, t *testing.T) (config.SyncConfig, 
 		},
 	}
 
-	termContainerFn := func() {
-		if err := testcontainers.TerminateContainer(mysqlContainer); err != nil {
-			t.Logf("failed to terminate container: %s", err)
-		}
-	}
-
-	return cfg, termContainerFn, nil
+	return cfg, func() error { return testcontainers.TerminateContainer(mysqlContainer) }, nil
 }
