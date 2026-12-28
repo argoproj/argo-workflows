@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/argoproj/argo-workflows/v4/util/logging"
@@ -754,15 +755,12 @@ func TestSemaphoreSizeCache(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	kube := fake.NewClientset()
 
-	mockedNow := time.Now()
-	nowFn = func() time.Time {
-		return mockedNow
+	// runWithFakeClock runs f as a subtest in which time.Sleep advances a fake clock
+	runWithFakeClock := func(name string, f func(t *testing.T)) {
+		t.Run(name, func(t *testing.T) { synctest.Test(t, f) })
 	}
-	defer func() {
-		nowFn = time.Now
-	}()
 
-	t.Run("WfLevelAcquireAndRelease", func(t *testing.T) {
+	runWithFakeClock("WfLevelAcquireAndRelease", func(t *testing.T) {
 		mock := mockGetSyncLimit{}
 		mock.outputSize = 10
 		config := config.SyncConfig{
@@ -798,7 +796,7 @@ func TestSemaphoreSizeCache(t *testing.T) {
 		sem = syncManager.syncLockMap["default/ConfigMap/my-config/workflow"]
 		assert.Equal(t, 10, sem.getLimit(ctx))
 
-		mockedNow = mockedNow.Add(1 * time.Second)
+		time.Sleep(1 * time.Second)
 
 		status, wfUpdate, msg, failedLockName, err = syncManager.TryAcquire(ctx, wf, "", wf.Spec.Synchronization)
 		require.NoError(t, err)
@@ -823,7 +821,7 @@ func TestSemaphoreSizeCache(t *testing.T) {
 		sem = syncManager.syncLockMap["default/ConfigMap/my-config/workflow"]
 		assert.Equal(t, 10, sem.getLimit(ctx))
 
-		mockedNow = mockedNow.Add(1 * time.Second)
+		time.Sleep(1 * time.Second)
 		mock.outputSize = 20
 
 		status, wfUpdate, msg, failedLockName, err = syncManager.TryAcquire(ctx, wf, "", wf.Spec.Synchronization)
@@ -850,7 +848,7 @@ func TestSemaphoreSizeCache(t *testing.T) {
 		assert.Equal(t, 20, sem.getLimit(ctx))
 	})
 
-	t.Run("TemplateLevelAcquireAndRelease", func(t *testing.T) {
+	runWithFakeClock("TemplateLevelAcquireAndRelease", func(t *testing.T) {
 		mock := mockGetSyncLimit{}
 		mock.outputSize = 10
 
@@ -887,7 +885,7 @@ func TestSemaphoreSizeCache(t *testing.T) {
 		sem = syncManager.syncLockMap["default/ConfigMap/my-config/template"]
 		assert.Equal(t, 10, sem.getLimit(ctx))
 
-		mockedNow = mockedNow.Add(1 * time.Second)
+		time.Sleep(1 * time.Second)
 
 		status, wfUpdate, msg, failedLockName, err = syncManager.TryAcquire(ctx, wf, "semaphore-tmpl-level-xjvln-3448864205", tmpl.Synchronization)
 		require.NoError(t, err)
@@ -912,7 +910,7 @@ func TestSemaphoreSizeCache(t *testing.T) {
 		sem = syncManager.syncLockMap["default/ConfigMap/my-config/template"]
 		assert.Equal(t, 10, sem.getLimit(ctx))
 
-		mockedNow = mockedNow.Add(1 * time.Second)
+		time.Sleep(1 * time.Second)
 		mock.outputSize = 20
 
 		status, wfUpdate, msg, failedLockName, err = syncManager.TryAcquire(ctx, wf, "semaphore-tmpl-level-xjvln-3448864205", tmpl.Synchronization)
