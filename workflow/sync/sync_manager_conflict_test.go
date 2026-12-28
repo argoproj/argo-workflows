@@ -102,6 +102,7 @@ func TestTryAcquireSurfacesSerializationConflict(t *testing.T) {
 				require.Error(t, err, "an exhausted conflict must surface to the caller")
 				assert.True(t, sqldb.IsSerializationConflict(err), "the driver error must reach the caller still classifiable")
 				assert.False(t, acquired)
+				require.Greater(t, dbRetryBackoff.Steps, 1, "a conflict must be retried in place")
 				assert.Equal(t, dbRetryBackoff.Steps, semB.tryAcquireN, "the typed classifier must drive the retry loop: the injected message matches no substring fallback")
 				assert.Equal(t, dbRetryBackoff.Steps, semA.tryAcquireN, "each attempt must run the whole lock set")
 				assert.Empty(t, *requeued, "the sync manager must not requeue; that decision belongs to the caller")
