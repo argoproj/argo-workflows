@@ -373,10 +373,14 @@ func Workflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTempl
 			return err
 		}
 	}
-	for _, spec := range submittedSpecs {
-		if err = tctx.validateHookActors(ctx, hookCtx, spec.Hooks, nil); err != nil {
-			return err
-		}
+	// The workflow's hook overrides one of its name from its workflowTemplateRef,
+	// which overrides one from the workflow defaults.
+	hooks := wfv1.LifecycleHooks{}
+	for _, spec := range slices.Backward(tctx.workflowSpecLayers) {
+		maps.Copy(hooks, spec.Hooks)
+	}
+	if err = tctx.validateHookActors(ctx, hookCtx, hooks, nil); err != nil {
+		return err
 	}
 
 	if !wf.Spec.PodGC.GetStrategy().IsValid() {

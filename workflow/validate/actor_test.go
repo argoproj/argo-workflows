@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -668,6 +669,66 @@ spec:
 	}
 	require.NoError(t, validateActor(t, wf(), nil, Opts{Lint: true}))
 	require.ErrorContains(t, validateActor(t, wf(), nil, Opts{RefuseActors: true}), "hooks.running "+errNoActorRuntime)
+}
+
+// TestActorTemplatesOfOverriddenHooks checks that only the workflow-level hooks
+// that run are checked: the workflow's hook overrides one of the same name from
+// its workflowTemplateRef, which overrides one from the workflow defaults.
+func TestActorTemplatesOfOverriddenHooks(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	const pod, actor = `{running: {expression: "true", templateRef: {name: hook-templates, template: pod}}}`,
+		`{running: {expression: "true", templateRef: {name: hook-templates, template: actor}}}`
+	spec := func(hooks string) string {
+		return `
+spec:
+  entrypoint: main
+  hooks: ` + hooks + `
+  templates: [{name: main, container: {image: alpine}}]
+`
+	}
+	for _, wftmpl := range []*wfv1.WorkflowTemplate{
+		wfv1.MustUnmarshalWorkflowTemplate(`
+metadata: {name: hook-templates}
+spec:
+  templates:
+  - name: pod
+    container: {image: alpine}
+  - name: actor
+    actor: {image: "` + actorImage + `", command: ["true"]}
+`),
+		wfv1.MustUnmarshalWorkflowTemplate("metadata: {name: hooked-pod}" + spec(pod)),
+		wfv1.MustUnmarshalWorkflowTemplate("metadata: {name: hooked-actor}" + spec(actor)),
+	} {
+		require.NoError(t, createWorkflowTemplate(ctx, wftmpl))
+		t.Cleanup(func() { _ = deleteWorkflowTemplate(ctx, wftmpl.Name) })
+	}
+	ref := func(name, hooks string) string {
+		return `spec: {workflowTemplateRef: {name: ` + name + `}, hooks: ` + hooks + `}`
+	}
+	defaults := wfv1.MustUnmarshalWorkflow(`spec: {hooks: ` + actor + `}`)
+
+	for name, tc := range map[string]struct {
+		wf       string
+		defaults *wfv1.Workflow
+		refused  bool
+	}{
+		"workflowTemplateRef":                        {ref("hooked-actor", "{}"), nil, true},
+		"workflow over workflowTemplateRef":          {ref("hooked-actor", pod), nil, false},
+		"actor over workflowTemplateRef":             {ref("hooked-pod", actor), nil, true},
+		"defaults":                                   {spec("{}"), defaults, true},
+		"workflow over defaults":                     {spec(pod), defaults, false},
+		"workflowTemplateRef over defaults":          {ref("hooked-pod", "{}"), defaults, false},
+		"another name than the hook of the defaults": {strings.Replace(spec(pod), "running", "other", 1), defaults, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := validateActor(t, wfv1.MustUnmarshalWorkflow(tc.wf), tc.defaults, Opts{RefuseActors: true})
+			if tc.refused {
+				require.ErrorContains(t, err, "hooks.running "+errNoActorRuntime)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
 }
 
 // TestActorTemplatesOfOnExit checks that the actor template of a step's or DAG
