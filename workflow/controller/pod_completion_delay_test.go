@@ -93,13 +93,13 @@ func assertEnqueuedAfter(t *testing.T, controller *WorkflowController, exporter 
 
 // completionDelayAttributes returns the attributes the completion-delay metric
 // records for trigger.
-func completionDelayAttributes(trigger string) attribute.Set {
-	return attribute.NewSet(attribute.String(telemetry.AttribRequeueTrigger, trigger))
+func completionDelayAttributes(trigger requeueTrigger) attribute.Set {
+	return attribute.NewSet(attribute.String(telemetry.AttribRequeueTrigger, string(trigger)))
 }
 
 // assertCompletionDelayRecorded checks that the completion-delay metric recorded
 // exactly one delay, of want, for trigger, with no other attribute.
-func assertCompletionDelayRecorded(t *testing.T, exporter *telemetry.TestMetricsExporter, trigger string, want time.Duration) {
+func assertCompletionDelayRecorded(t *testing.T, exporter *telemetry.TestMetricsExporter, trigger requeueTrigger, want time.Duration) {
 	t.Helper()
 	assert.InDelta(t, want.Seconds(), assertCompletionDelaysRecorded(t, exporter, trigger, 1), 0.000001)
 }
@@ -107,7 +107,7 @@ func assertCompletionDelayRecorded(t *testing.T, exporter *telemetry.TestMetrics
 // assertCompletionDelaysRecorded checks that the completion-delay metric recorded
 // count delays for trigger, with no other attribute, and returns their sum in
 // seconds.
-func assertCompletionDelaysRecorded(t *testing.T, exporter *telemetry.TestMetricsExporter, trigger string, count uint64) float64 {
+func assertCompletionDelaysRecorded(t *testing.T, exporter *telemetry.TestMetricsExporter, trigger requeueTrigger, count uint64) float64 {
 	t.Helper()
 	ctx := logging.TestContext(t.Context())
 	attrs := completionDelayAttributes(trigger)
@@ -120,7 +120,7 @@ func assertCompletionDelaysRecorded(t *testing.T, exporter *telemetry.TestMetric
 
 // assertNoCompletionDelayRecorded checks that the completion-delay metric recorded
 // nothing for trigger.
-func assertNoCompletionDelayRecorded(t *testing.T, exporter *telemetry.TestMetricsExporter, trigger string) {
+func assertNoCompletionDelayRecorded(t *testing.T, exporter *telemetry.TestMetricsExporter, trigger requeueTrigger) {
 	t.Helper()
 	ctx := logging.TestContext(t.Context())
 	attrs := completionDelayAttributes(trigger)

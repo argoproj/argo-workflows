@@ -519,7 +519,7 @@ spec:
 				cancel, controller := newController(ctx, wf, func(controller *WorkflowController) {
 					controller.minCompletionRequeueDelay = new(time.Millisecond)
 					controller.reconcileTimings = map[types.UID]workflowReconcileTiming{
-						wf.UID: {duration: time.Second, lastEnd: time.Now().Add(-time.Minute), requeue: requeueTriggerCompletion},
+						wf.UID: {duration: time.Second, lastEnd: time.Now().Add(-time.Minute), requeueTrigger: requeueTriggerCompletion},
 					}
 				})
 				defer cancel()
@@ -541,7 +541,7 @@ spec:
 				})
 				require.True(t, controller.processNextItem(ctx))
 				assert.True(t, during.running, "the reconcile runs with the workflow marked running")
-				assert.Empty(t, during.requeue, "the dequeue served the requested requeue")
+				assert.Empty(t, during.requeueTrigger, "the dequeue served the requested requeue")
 				assert.False(t, controller.reconcileTimingFor(wf.UID).running, "not marked running after the reconcile")
 				want := 4800 * time.Millisecond // four times the smoothed duration, 1s + (2s-1s)/5
 				if postponed {

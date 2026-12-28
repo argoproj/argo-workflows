@@ -20,10 +20,10 @@ type workflowReconcileTiming struct {
 	lastEnd  time.Time     // End of the most recent reconciliation; zero if there is no measurement.
 	// running is set from beginWorkflowReconcile until endWorkflowReconcile.
 	running bool
-	// requeue is the trigger of the first completion or outdated retry since
-	// beginWorkflowReconcile, or empty. Its paced requeue has been handed to the
-	// workqueue, or, if it arrived while running, waits for endWorkflowReconcile.
-	requeue string
+	// requeueTrigger is what first requested a requeue since beginWorkflowReconcile,
+	// or empty if nothing has. The paced requeue has been handed to the workqueue,
+	// or, if requested while running, waits for endWorkflowReconcile.
+	requeueTrigger requeueTrigger
 }
 
 // beginWorkflowReconcile marks a workflow as running, once processNextItem holds
@@ -41,7 +41,7 @@ func (wfc *WorkflowController) beginWorkflowReconcile(uid types.UID) {
 		wfc.reconcileTimings = make(map[types.UID]workflowReconcileTiming)
 	}
 	timing := wfc.reconcileTimings[uid]
-	timing.running, timing.requeue = true, ""
+	timing.running, timing.requeueTrigger = true, ""
 	wfc.reconcileTimings[uid] = timing
 }
 
@@ -63,8 +63,8 @@ func (wfc *WorkflowController) endWorkflowReconcile(ctx context.Context, key str
 		wfc.reconcileTimings[uid] = timing
 	}
 	wfc.lastWrittenVersions.mutex.Unlock()
-	if timing.requeue != "" {
-		wfc.addAfterCompletionDelay(ctx, key, timing, timing.requeue)
+	if timing.requeueTrigger != "" {
+		wfc.addAfterCompletionDelay(ctx, key, timing, timing.requeueTrigger)
 	}
 }
 
@@ -155,10 +155,13 @@ func (wfc *WorkflowController) enqueueNodeCompletion(ctx context.Context, key st
 	wfc.enqueueAfterCompletionDelay(ctx, key, workflowOwnerUID(owners), requeueTriggerCompletion)
 }
 
-// Values of the trigger attribute of workflow_completion_requeue_delay.
+// requeueTrigger is what requested a paced requeue, and the value of the trigger
+// attribute of workflow_completion_requeue_delay.
+type requeueTrigger string
+
 const (
-	requeueTriggerCompletion    = "completion"
-	requeueTriggerOutdatedRetry = "outdated_retry"
+	requeueTriggerCompletion    requeueTrigger = "completion"
+	requeueTriggerOutdatedRetry requeueTrigger = "outdated_retry"
 )
 
 // enqueueAfterCompletionDelay requests a reconcile of a workflow after its
@@ -170,12 +173,12 @@ const (
 // workqueue would keep it over a later one paced from the end of that reconcile. A
 // workflow with no measurement that is not running has no record to join, so each
 // request enqueues the key after the floor.
-func (wfc *WorkflowController) enqueueAfterCompletionDelay(ctx context.Context, key string, uid types.UID, trigger string) {
+func (wfc *WorkflowController) enqueueAfterCompletionDelay(ctx context.Context, key string, uid types.UID, trigger requeueTrigger) {
 	wfc.lastWrittenVersions.mutex.Lock()
 	last, ok := wfc.reconcileTimings[uid]
-	waits := last.running || last.requeue != ""
-	if ok && last.requeue == "" {
-		last.requeue = trigger
+	waits := last.running || last.requeueTrigger != ""
+	if ok && last.requeueTrigger == "" {
+		last.requeueTrigger = trigger
 		wfc.reconcileTimings[uid] = last
 	}
 	wfc.lastWrittenVersions.mutex.Unlock()
@@ -186,8 +189,8 @@ func (wfc *WorkflowController) enqueueAfterCompletionDelay(ctx context.Context, 
 
 // addAfterCompletionDelay enqueues a key after the completion delay for timing and
 // records that delay with what triggered it.
-func (wfc *WorkflowController) addAfterCompletionDelay(ctx context.Context, key string, timing workflowReconcileTiming, trigger string) {
+func (wfc *WorkflowController) addAfterCompletionDelay(ctx context.Context, key string, timing workflowReconcileTiming, trigger requeueTrigger) {
 	delay := wfc.completionRequeueDelay(timing, time.Now())
-	wfc.metrics.RecordWorkflowCompletionRequeueDelay(ctx, delay.Seconds(), trigger)
+	wfc.metrics.RecordWorkflowCompletionRequeueDelay(ctx, delay.Seconds(), string(trigger))
 	wfc.wfQueue.AddAfter(key, delay)
 }
