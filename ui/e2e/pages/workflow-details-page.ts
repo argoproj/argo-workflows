@@ -14,6 +14,7 @@ export class WorkflowDetailsPage {
     readonly graph: Locator;
     readonly nodeInfo: Locator;
     readonly panel: Locator;
+    readonly tooltip: Locator;
 
     constructor(private readonly page: Page) {
         // argo-ui's TopBar renders the breadcrumb bar as `top-bar` and the action
@@ -23,6 +24,8 @@ export class WorkflowDetailsPage {
         this.graph = page.locator('.graph');
         this.nodeInfo = page.locator('.workflow-node-info');
         this.panel = page.locator('.sliding-panel--opened .sliding-panel__body');
+        // argo-ui's Tooltip (tippy) appends its popup to `<body>`, outside the toolbar.
+        this.tooltip = page.getByRole('tooltip');
     }
 
     async goto(name: string): Promise<void> {
@@ -56,6 +59,16 @@ export class WorkflowDetailsPage {
      */
     operation(title: string): Locator {
         return this.toolbar.getByRole('button', {name: title});
+    }
+
+    /**
+     * The label inside a toolbar operation button. An operation's hover
+     * description is attached to its label rather than the whole button, so
+     * this is what to hover to bring up `tooltip`. The match ignores case, as
+     * `operation` does: the label is upper case in the DOM.
+     */
+    operationLabel(title: string): Locator {
+        return this.operation(title).getByText(title);
     }
 
     async openTab(title: 'Summary' | 'Events' | 'Timeline' | 'Workflow'): Promise<void> {
