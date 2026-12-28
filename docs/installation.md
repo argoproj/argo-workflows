@@ -10,15 +10,64 @@ If you just want to try out Argo Workflows in a non-production environment (incl
 
 #### Official release manifests
 
-To install Argo Workflows, navigate to the [releases page](https://github.com/argoproj/argo-workflows/releases/latest) and find the release you wish to use (the latest full release is preferred). Scroll down to the `Controller and Server` section and execute the `kubectl` commands.
+Choose a release on the [releases page](https://github.com/argoproj/argo-workflows/releases).
+Prefer the newest full release: the highest version number that is not a pre-release.
+
+Set the release in an environment variable, replacing `v4.1.7` with the release you chose:
+
+```bash
+ARGO_WORKFLOWS_VERSION="v4.1.7"
+```
+
+Install the Workflow Controller and Argo Server:
+
+```bash
+kubectl create namespace argo
+kubectl apply --server-side -n argo -f "https://github.com/argoproj/argo-workflows/releases/download/${ARGO_WORKFLOWS_VERSION}/install.yaml"
+```
+
+`--server-side` is required for the [full CRDs](#full-crds).
+
+`install.yaml` gives workflow pods no permissions, so a Workflow you submit now ends in `Error` with `workflowtaskresults.argoproj.io is forbidden`.
+First create the Role on the [workflow RBAC](workflow-rbac.md) page and bind it to the ServiceAccount your Workflows run as.
+The Argo Server asks for a login token: create an [access token](access-token.md) to use the UI or the API, and give its Role the permissions you need, such as `create` on `workflows` to submit Workflows from the UI.
 
 You can use Kustomize to patch your preferred [configurations](managed-namespace.md) on top of the base manifest.
 
 !!! Note "Use a full hash"
-    If you are using a [remote base](https://github.com/kubernetes-sigs/kustomize/blob/ab519fdc13ded9875e42d70ac8a5b1b9023a2dbb/examples/remoteBuild.md) with Kustomize, you should specify a full commit hash, for example `?ref=960af331a8c0a3f2e263c8b90f1daf4303816ba8`.
+    If you are using a [remote base](https://github.com/kubernetes-sigs/kustomize/blob/ab519fdc13ded9875e42d70ac8a5b1b9023a2dbb/examples/remoteBuild.md) with Kustomize, you should specify the full commit hash of the release, not a tag or a branch name.
 
-!!! Warning "`latest` vs stable"
-    `latest` is the tip of the `main` branch and may not be stable.
+This command prints the commit hash of the release:
+
+```bash
+git ls-remote https://github.com/argoproj/argo-workflows "refs/tags/${ARGO_WORKFLOWS_VERSION}"
+```
+
+For `v4.1.7`, the hash is `21748f1a8b8df09c8f8b1d8d3c8d701d93991f29`.
+The manifests in the repository use the `latest` image tag, even at a release commit, so also set the image tags to the release.
+This `kustomization.yaml` is a cluster install of `v4.1.7`:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://github.com/argoproj/argo-workflows/manifests/cluster-install?ref=21748f1a8b8df09c8f8b1d8d3c8d701d93991f29
+images:
+  - name: quay.io/argoproj/argocli
+    newTag: v4.1.7
+  - name: quay.io/argoproj/workflow-controller
+    newTag: v4.1.7
+```
+
+Apply it, instead of `install.yaml`, from the directory that contains the file:
+
+```bash
+kubectl create namespace argo
+kubectl apply --server-side -k .
+```
+
+!!! Warning "The `latest` image tag"
+    The `latest` image tag is built from the tip of the `main` branch and may not be stable.
     In production, you should use a specific release version.
 
 #### Full CRDs

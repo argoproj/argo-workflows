@@ -1,0 +1,44 @@
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "WorkflowTemplate",
+  "metadata": {
+    "name": "workflow-template-whalesay-template2",
+    "namespace": "default",
+	"labels": {
+		"workflows.argoproj.io/controller-instanceid": "my-instanceid"
+  	}
+  },
+  "spec": {
+	"arguments": {
+	  "parameters": [
+		{
+			"name": "message",
+			"value": "Hello Argo",
+			"description": "message description"
+		}
+	  ]
+	},
+    "templates": [
+      {
+        "name": "whalesay-template",
+        "inputs": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "Hello Argo"
+            }
+          ]
+        },
+        "container": {
+          "image": "docker/whalesay",
+          "command": [
+            "cowsay"
+          ],
+          "args": [
+            "{{inputs.parameters.message}}"
+          ]
+        }
+      }
+    ]
+  }
+}

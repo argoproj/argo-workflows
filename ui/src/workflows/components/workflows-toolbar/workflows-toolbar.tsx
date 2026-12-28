@@ -4,7 +4,7 @@ import {useContext, useMemo} from 'react';
 
 import {Context} from '../../../shared/context';
 import {getErrorMessage} from '../../../shared/errors';
-import {isArchivedWorkflow, isWorkflowInCluster, Workflow} from '../../../shared/models';
+import {isArchivedWorkflow, Workflow} from '../../../shared/models';
 import {services} from '../../../shared/services';
 import * as Actions from '../../../shared/workflow-operations-map';
 import {WorkflowOperation, WorkflowOperationAction, WorkflowOperationName} from '../../../shared/workflow-operations-map';
@@ -80,15 +80,13 @@ export function WorkflowsToolbar(props: WorkflowsToolbarProps) {
         };
         props.selectedWorkflows.forEach((wf: Workflow) => {
             if (title === 'DELETE') {
-                // The ones without archivalStatus label or with 'Archived' labels are the live workflows.
-                if (isWorkflowInCluster(wf)) {
-                    promises.push(
-                        services.workflows.delete(wf.metadata.name, wf.metadata.namespace).then(
-                            () => true,
-                            reason => failed(`Unable to delete workflow ${wf.metadata.name} in the cluster: ${getErrorMessage(reason)}`)
-                        )
-                    );
-                }
+                // A persisted workflow can still have a live copy.
+                promises.push(
+                    services.workflows.deleteLive(wf).then(
+                        () => true,
+                        reason => failed(`Unable to delete workflow ${wf.metadata.name} in the cluster: ${getErrorMessage(reason)}`)
+                    )
+                );
                 if (deleteArchived && isArchivedWorkflow(wf)) {
                     promises.push(
                         services.workflows.deleteArchived(wf.metadata.uid, wf.metadata.namespace).then(

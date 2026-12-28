@@ -111,7 +111,7 @@ func NewMetrics(ctx context.Context, serviceName, prometheusName string, config 
 	otel.SetMeterProvider(provider)
 
 	// Add runtime metrics
-	err := runtime.Start(runtime.WithMinimumReadMemStatsInterval(time.Second))
+	err := runtime.Start(runtime.WithMinimumRefreshInterval(time.Second))
 	if err != nil {
 		return nil, err
 	}

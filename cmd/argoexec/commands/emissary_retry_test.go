@@ -43,7 +43,7 @@ func TestEmissary_OutputsSurviveRetryStartupFailure(t *testing.T) {
 			tmpl := wfv1.Template{
 				ContainerSet: &wfv1.ContainerSetTemplate{
 					Containers:    []wfv1.ContainerNode{{Container: corev1.Container{Name: "main", Image: "alpine", Command: command}}},
-					RetryStrategy: &wfv1.ContainerSetRetryStrategy{Retries: new(intstr.FromInt(2))},
+					RetryStrategy: &wfv1.ContainerSetRetryStrategy{Retries: new(intstr.FromInt32(2))},
 				},
 				Outputs: wfv1.Outputs{
 					Parameters: []wfv1.Parameter{{Name: "p", ValueFrom: &wfv1.ValueFrom{Path: param}}},
