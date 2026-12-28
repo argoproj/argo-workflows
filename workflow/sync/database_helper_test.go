@@ -21,7 +21,9 @@ import (
 
 const (
 	testDBName = `sync`
-	// root can create databases on both servers
+	// An administrator on both servers, as newDatabase creates databases: root is built in on
+	// MySQL, and the Postgres image creates the configured user as a superuser. So these tests
+	// do not check which permissions the sync queries and migrations need.
 	testDBUser     = `root`
 	testDBPassword = `pass`
 )
