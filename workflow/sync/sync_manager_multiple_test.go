@@ -176,6 +176,10 @@ func testSyncManagersContendingForSemaphore(t *testing.T, dbType sqldb.DBType) {
 			for !acquired {
 				var err error
 				acquired, _, _, _, err = sm.TryAcquire(ctx, wfCopy, wfCopy.Name, wfCopy.Spec.Synchronization)
+				if IsRetryableSyncError(err) {
+					// The controller requeues the workflow on a conflict such as a MySQL deadlock
+					continue
+				}
 				if err != nil {
 					t.Errorf("Error acquiring lock: %v", err)
 					return
