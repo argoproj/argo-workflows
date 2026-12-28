@@ -27,8 +27,7 @@ import (
 )
 
 // pooledDispatchWf runs a pooled container step beside a plain one. my-image
-// is in the test controller's image index, so no entrypoint lookup reaches a
-// registry.
+// is in the test controller's Config.Images, so its entrypoint resolves.
 const pooledDispatchWf = `
 metadata:
   name: pooled-dispatch

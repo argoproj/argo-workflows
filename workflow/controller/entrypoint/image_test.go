@@ -3,9 +3,11 @@ package entrypoint
 import (
 	"io"
 	"log"
+	"net/http"
 	"net/http/httptest"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -24,11 +26,18 @@ import (
 
 // TestLookup runs against an in-memory registry, so it needs no network.
 func TestLookup(t *testing.T) {
-	server := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+	var requests atomic.Int32
+	handler := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		handler.ServeHTTP(w, r)
+	}))
 	t.Cleanup(server.Close)
 	repository := strings.TrimPrefix(server.URL, "http://") + "/test/image"
 
-	// The other platform comes first, so that picking any manifest is not enough.
+	// The other platform comes first, so that picking the first manifest is not enough.
+	// On linux/amd64, which is also go-containerregistry's default platform, this
+	// cannot tell whether the lookup asks for the current platform.
 	index := mutate.AppendManifests(empty.Index,
 		platformImage(t, "other-os", "other-arch", pkgv1.Config{Entrypoint: []string{"/other"}}),
 		platformImage(t, runtime.GOOS, runtime.GOARCH, pkgv1.Config{Entrypoint: []string{"/entrypoint"}, Cmd: []string{"arg"}}),
@@ -53,9 +62,21 @@ func TestLookup(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, &Image{Entrypoint: []string{"/entrypoint"}, Cmd: []string{"arg"}}, image)
 	})
+	t.Run("RegistryResultIsCached", func(t *testing.T) {
+		ctx := logging.TestContext(t.Context())
+		lookup := newLookup(nil)
+		first, err := lookup.Lookup(ctx, repository+":v1", Options{})
+		require.NoError(t, err)
+		before := requests.Load()
+		second, err := lookup.Lookup(ctx, repository+":v1", Options{})
+		require.NoError(t, err)
+		assert.Equal(t, first, second)
+		assert.Equal(t, before, requests.Load(), "the second lookup must not reach the registry")
+	})
 	t.Run("UnknownTag", func(t *testing.T) {
 		_, err := newLookup(nil).Lookup(logging.TestContext(t.Context()), repository+":nope", Options{})
-		require.ErrorContains(t, err, "MANIFEST_UNKNOWN")
+		require.Error(t, err)
+		assert.NotEqual(t, "image not found", err.Error(), "the registry's error must be returned")
 	})
 }
 

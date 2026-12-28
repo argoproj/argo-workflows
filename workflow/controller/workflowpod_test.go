@@ -2369,7 +2369,7 @@ func TestArtifactPluginSidecar(t *testing.T) {
 					Image: "alpine",
 				},
 			},
-			// Avoid Docker Hub image lookup by providing entrypoint
+			// The test controller resolves the plugin images from this map only
 			Images: map[string]config.Image{
 				"busybox": {
 					Entrypoint: []string{"/plugin-server"},
