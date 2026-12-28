@@ -1,5 +1,5 @@
 import {expect, test} from '../fixtures/test';
-import {echoWorkflow} from '../fixtures/workflows';
+import {echoWorkflow, sleepWorkflow} from '../fixtures/workflows';
 
 test('resubmits a workflow from the details page', async ({api, workflowDetailsPage}) => {
     const name = await api.submitWorkflow(echoWorkflow());
@@ -30,6 +30,29 @@ test('deletes a workflow from the list', async ({api, confirmDialog, workflowLis
     await workflowListPage.rowCheckbox(name).check();
     await workflowListPage.bulkAction('Delete').click();
     await confirmDialog.ok.click();
+    if (await api.archiveEnabled()) {
+        await expect(confirmDialog.container).toContainText('Do you also want to delete them from the Archived Workflows database?');
+        await confirmDialog.ok.click();
+    }
 
     await expect(workflowListPage.row(name)).toBeHidden();
+});
+
+test('stays on workflow details when live deletion fails', async ({api, page, confirmDialog, workflowDetailsPage}) => {
+    const name = await api.submitWorkflow(sleepWorkflow());
+    await api.waitForPhase(name, 'Running');
+
+    await page.route('**/api/v1/workflows/**', async route => {
+        if (route.request().method() === 'DELETE' && new URL(route.request().url()).pathname.endsWith('/' + name)) {
+            await route.fulfill({status: 403, json: {code: 7, message: 'Deletion denied for this test'}});
+        } else {
+            await route.continue();
+        }
+    });
+    await workflowDetailsPage.goto(name);
+    await workflowDetailsPage.operation('Delete').click();
+    await confirmDialog.ok.click();
+
+    await expect(page.getByText('Deletion denied for this test', {exact: false})).toBeVisible();
+    expect(await workflowDetailsPage.currentWorkflowName()).toBe(name);
 });

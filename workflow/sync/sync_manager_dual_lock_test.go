@@ -14,27 +14,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
-const wfWithMemoryAndDatabaseMutex = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: test-dual-mutex
-  namespace: default
-spec:
-  entrypoint: whalesay
-  synchronization:
-    mutexes:
-      - name: shared
-      - name: shared
-        database: true
-  templates:
-  - name: whalesay
-    container:
-      image: docker/whalesay:latest
-      command: [cowsay]
-      args: ["hello world"]
-`
-
 // A workflow holding an in-memory and a database mutex of the same name (the
 // recommended way to migrate from one to the other) must be at the front of
 // both queues before it can acquire either. When several waiters share a
@@ -55,7 +34,7 @@ func TestDualMemoryAndDatabaseMutexTiedQueueOrder(t *testing.T) {
 
 			created := metav1.Time{Time: time.Now().Add(-time.Minute).Truncate(time.Second)}
 			newWf := func(name string) *wfv1.Workflow {
-				wf := wfv1.MustUnmarshalWorkflow(wfWithMemoryAndDatabaseMutex)
+				wf := wfv1.MustUnmarshalWorkflow("@testdata/sync_manager_dual_lock/wf-with-memory-and-database-mutex.yaml")
 				wf.Name = name
 				wf.CreationTimestamp = created
 				return wf

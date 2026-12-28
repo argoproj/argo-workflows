@@ -83,8 +83,13 @@ export class WorkflowDetailsPage {
             .locator('g.node');
     }
 
-    async openNode(label: string): Promise<void> {
-        await this.node(label).click();
+    /**
+     * Opens the node-info panel for `label`. Pass `animated` for a running or
+     * suspended node: its icon is animated, so the node is never "stable" enough
+     * for a normal click, and the click must be forced.
+     */
+    async openNode(label: string, {animated = false} = {}): Promise<void> {
+        await this.node(label).click({force: animated});
         await expect(this.nodeInfo).toBeVisible();
     }
 

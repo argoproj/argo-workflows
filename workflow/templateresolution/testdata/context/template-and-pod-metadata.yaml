@@ -1,0 +1,22 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: template-with-podmetadata
+spec:
+  podMetadata:
+    labels:
+      workflow-level-pod-label: foo
+    annotations:
+      workflow-level-pod-annotation: foo
+  templates:
+  - name: existing-template
+    metadata:
+      labels:
+        workflow-level-pod-label: bar
+        template-level-pod-label: world
+      annotations:
+        workflow-level-pod-annotation: baz
+        template-level-pod-annotation: hello
+    container:
+      image: alpine:3.23
+      command: [echo, hello]

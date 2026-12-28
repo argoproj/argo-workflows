@@ -22,32 +22,7 @@ import (
 // and the boundary would wait on it for good.
 func TestEngine_HookScopeErrorReentersExistingHooks(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: scope-err
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - {name: g, template: echo, withItems: [one]}
-      - name: a
-        depends: g
-        template: echo
-        hooks:
-          exit:
-            template: wait
-  - name: echo
-    container:
-      image: busybox
-      command: [echo]
-  - name: wait
-    suspend: {duration: "1s"}
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/engine-hook-scope-error-reenters-existing-hooks.yaml")
 	cancel, controller := newController(ctx, wf)
 	defer cancel()
 	woc := newWorkflowOperationCtx(ctx, wf, controller)
@@ -67,8 +42,7 @@ spec:
 	woc.wf.Status.Nodes[item.ID] = *item
 	hook.StartedAt = metav1.NewTime(time.Now().Add(-time.Hour))
 	woc.wf.Status.Nodes[hook.ID] = *hook
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	hook, err = woc.wf.GetNodeByName("scope-err.a.onExit")
 	require.NoError(t, err)
@@ -83,36 +57,8 @@ spec:
 // engine.finished shows no scope was built; the hooked task is the control.
 func TestEngine_C67_NoScopeBuildWithoutHooks(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: no-scope
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - {name: A, template: echo, when: "false"}
-      - {name: B, template: echo, depends: A}
-      - name: C
-        template: echo
-        depends: A
-        hooks:
-          never:
-            expression: "false"
-            template: echo
-  - name: echo
-    container:
-      image: busybox
-      command: [echo]
-`)
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/engine-no-scope-build-without-hooks.yaml")
+	_, woc := operateWorkflow(ctx, t, wf)
 
 	tmpl := woc.execWf.GetTemplateByName("main")
 	tmplCtx, err := woc.createTemplateContext(ctx, wfv1.ResourceScopeLocal, "")
@@ -137,44 +83,12 @@ spec:
 
 // --- DAG exit hook tests ---
 
-var dagExitHookOnSuccess = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-exit-hook-success
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: task-a
-        hooks:
-          exit:
-            template: exit-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: exit-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["exiting"]
-`
-
 func TestDAGExitHookOnSuccess(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(dagExitHookOnSuccess)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/dag-exit-hook-on-success.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	hasOnExit := false
 	for _, node := range woc.wf.Status.Nodes {
@@ -186,44 +100,12 @@ func TestDAGExitHookOnSuccess(t *testing.T) {
 	assert.True(t, hasOnExit, "exit handler should fire on task success")
 }
 
-var dagExitHookOnFailure = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-exit-hook-failure
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: task-a
-        hooks:
-          exit:
-            template: exit-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: exit-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["exiting"]
-`
-
 func TestDAGExitHookOnFailure(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(dagExitHookOnFailure)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/dag-exit-hook-on-failure.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	makePodsPhase(ctx, woc, apiv1.PodFailed)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	hasOnExit := false
 	for _, node := range woc.wf.Status.Nodes {
@@ -237,43 +119,12 @@ func TestDAGExitHookOnFailure(t *testing.T) {
 
 // --- Steps exit hook tests ---
 
-var stepsExitHookOnSuccess = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: steps-exit-hook-success
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: step-a
-        hooks:
-          exit:
-            template: exit-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: exit-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["exiting"]
-`
-
 func TestStepsExitHookOnSuccess(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(stepsExitHookOnSuccess)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/steps-exit-hook-on-success.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	hasOnExit := false
 	for _, node := range woc.wf.Status.Nodes {
@@ -285,43 +136,12 @@ func TestStepsExitHookOnSuccess(t *testing.T) {
 	assert.True(t, hasOnExit, "exit handler should fire on step success")
 }
 
-var stepsExitHookOnFailure = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: steps-exit-hook-failure
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: step-a
-        hooks:
-          exit:
-            template: exit-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: exit-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["exiting"]
-`
-
 func TestStepsExitHookOnFailure(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(stepsExitHookOnFailure)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/steps-exit-hook-on-failure.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	makePodsPhase(ctx, woc, apiv1.PodFailed)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	hasOnExit := false
 	for _, node := range woc.wf.Status.Nodes {
@@ -335,45 +155,12 @@ func TestStepsExitHookOnFailure(t *testing.T) {
 
 // --- Expression-based exit hook tests ---
 
-var dagExitHookExpressionTrue = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-exit-hook-expr-true
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: task-a
-        hooks:
-          exit:
-            expression: "true"
-            template: exit-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: exit-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["exiting"]
-`
-
 func TestDAGExitHookExpressionTrue(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(dagExitHookExpressionTrue)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/dag-exit-hook-expression-true.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	hasOnExit := false
 	for _, node := range woc.wf.Status.Nodes {
@@ -385,45 +172,12 @@ func TestDAGExitHookExpressionTrue(t *testing.T) {
 	assert.True(t, hasOnExit, "exit handler with expression=true should fire")
 }
 
-var dagExitHookExpressionFalse = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-exit-hook-expr-false
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: task-a
-        hooks:
-          exit:
-            expression: "false"
-            template: exit-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: exit-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["exiting"]
-`
-
 func TestDAGExitHookExpressionFalse(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(dagExitHookExpressionFalse)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/dag-exit-hook-expression-false.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	for _, node := range woc.wf.Status.Nodes {
 		assert.NotContains(t, node.Name, "onExit", "exit handler with expression=false should NOT fire")
@@ -432,46 +186,13 @@ func TestDAGExitHookExpressionFalse(t *testing.T) {
 
 // --- Lifecycle hook tests ---
 
-var dagLifecycleHookRunning = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-lifecycle-running
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: task-a
-        hooks:
-          running:
-            expression: tasks['task-a'].status == "Running"
-            template: hook-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: hook-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["hook fired"]
-`
-
 func TestDAGLifecycleHookRunning(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(dagLifecycleHookRunning)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/dag-lifecycle-hook-running.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	// Transition pods to Running so the lifecycle hook expression fires
 	makePodsPhase(ctx, woc, apiv1.PodRunning)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	hasHook := false
 	for _, node := range woc.wf.Status.Nodes {
@@ -483,45 +204,13 @@ func TestDAGLifecycleHookRunning(t *testing.T) {
 	assert.True(t, hasHook, "lifecycle hook should fire when task is Running")
 }
 
-var stepsLifecycleHookRunning = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: steps-lifecycle-running
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: step-a
-        hooks:
-          running:
-            expression: steps['step-a'].status == "Running"
-            template: hook-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: hook-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["hook fired"]
-`
-
 func TestStepsLifecycleHookRunning(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(stepsLifecycleHookRunning)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/steps-lifecycle-hook-running.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	// Transition pods to Running so the lifecycle hook expression fires
 	makePodsPhase(ctx, woc, apiv1.PodRunning)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	hasHook := false
 	for _, node := range woc.wf.Status.Nodes {
@@ -535,45 +224,13 @@ func TestStepsLifecycleHookRunning(t *testing.T) {
 
 // --- Exit hook blocks completion ---
 
-var dagExitHookBlocksCompletion = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-exit-blocks
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: task-a
-        hooks:
-          exit:
-            template: exit-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: exit-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["exiting"]
-`
-
 func TestDAGExitHookBlocksCompletion(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(dagExitHookBlocksCompletion)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/dag-exit-hook-blocks-completion.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
 	// Step 1: Run and succeed the main task
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	// The exit handler pod was created but not yet completed.
 	// The DAG/Steps parent should still be Running.
@@ -583,8 +240,7 @@ func TestDAGExitHookBlocksCompletion(t *testing.T) {
 
 	// Step 2: Complete the exit handler
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	mainNode, err = woc.wf.GetNodeByName("dag-exit-blocks")
 	require.NoError(t, err)
@@ -593,36 +249,12 @@ func TestDAGExitHookBlocksCompletion(t *testing.T) {
 
 // --- No hooks: task completes normally ---
 
-var dagNoHooks = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-no-hooks
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: task-a
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-`
-
 func TestDAGNoHooks(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(dagNoHooks)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/dag-no-hooks.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	mainNode, err := woc.wf.GetNodeByName("dag-no-hooks")
 	require.NoError(t, err)
@@ -635,55 +267,15 @@ func TestDAGNoHooks(t *testing.T) {
 
 // --- Exit hook with both lifecycle hook and exit hook on same task ---
 
-var dagExitAndLifecycleHook = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-exit-and-lifecycle
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: task-a
-        hooks:
-          running:
-            expression: tasks['task-a'].status == "Running"
-            template: hook-handler
-          exit:
-            template: exit-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: hook-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["hook"]
-  - name: exit-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["exit"]
-`
-
 func TestDAGExitAndLifecycleHookTogether(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(dagExitAndLifecycleHook)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/dag-exit-and-lifecycle-hook.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
 	// Step 1: Start the task
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 
 	// Step 2: Transition to Running to trigger lifecycle hook
 	makePodsPhase(ctx, woc, apiv1.PodRunning)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	hasRunningHook := false
 	for _, node := range woc.wf.Status.Nodes {
@@ -696,8 +288,7 @@ func TestDAGExitAndLifecycleHookTogether(t *testing.T) {
 
 	// Step 3: Complete the task to trigger exit hook
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	hasOnExit := false
 	for _, node := range woc.wf.Status.Nodes {
@@ -711,63 +302,23 @@ func TestDAGExitAndLifecycleHookTogether(t *testing.T) {
 
 // --- Sequential DAG tasks with exit hooks ---
 
-var dagSequentialExitHooks = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-seq-exit
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: task-a
-        hooks:
-          exit:
-            template: exit-handler
-        template: whalesay
-      - name: task-b
-        dependencies: [task-a]
-        hooks:
-          exit:
-            template: exit-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: exit-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["exiting"]
-`
-
 func TestDAGSequentialExitHooks(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(dagSequentialExitHooks)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/dag-sequential-exit-hooks.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
 	// Step 1: Start - task-a runs
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 
 	// Step 2: Complete task-a → exit hook fires + task-b starts
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	// Step 3: Complete task-a's exit hook + task-b
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	// Step 4: task-b's exit hook should fire now; complete it
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	exitCount := 0
 	for _, node := range woc.wf.Status.Nodes {
@@ -780,49 +331,12 @@ func TestDAGSequentialExitHooks(t *testing.T) {
 
 // --- Multiple parallel tasks ---
 
-var dagMultipleTasksExitHooks = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-multi-exit
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: task-a
-        hooks:
-          exit:
-            template: exit-handler
-        template: whalesay
-      - name: task-b
-        hooks:
-          exit:
-            template: exit-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: exit-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["exiting"]
-`
-
 func TestDAGMultipleTasksExitHooks(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(dagMultipleTasksExitHooks)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/dag-multiple-tasks-exit-hooks.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	exitCount := 0
 	for _, node := range woc.wf.Status.Nodes {
@@ -835,45 +349,12 @@ func TestDAGMultipleTasksExitHooks(t *testing.T) {
 
 // --- Lifecycle hook on error ---
 
-var dagLifecycleHookOnError = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-lifecycle-error
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: task-a
-        hooks:
-          failed:
-            expression: tasks['task-a'].status == "Failed"
-            template: hook-handler
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-  - name: hook-handler
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["task failed"]
-`
-
 func TestDAGLifecycleHookOnError(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(dagLifecycleHookOnError)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/dag-lifecycle-hook-on-error.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	makePodsPhase(ctx, woc, apiv1.PodFailed)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	hasHook := false
 	for _, node := range woc.wf.Status.Nodes {
@@ -887,57 +368,12 @@ func TestDAGLifecycleHookOnError(t *testing.T) {
 
 // --- Exit hook with output param arguments ---
 
-var dagExitHookWithOutputArgs = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-exit-args
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: task-a
-        hooks:
-          exit:
-            template: exit-handler
-            arguments:
-              parameters:
-              - name: input
-                value: '{{tasks.task-a.outputs.parameters.result}}'
-        template: whalesay
-  - name: whalesay
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-    outputs:
-      parameters:
-      - name: result
-        valueFrom:
-          default: "hello"
-          path: /tmp/result.txt
-  - name: exit-handler
-    inputs:
-      parameters:
-      - name: input
-    container:
-      image: docker/whalesay
-      command: [cowsay]
-      args: ["{{inputs.parameters.input}}"]
-`
-
 func TestDAGExitHookWithOutputArgs(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(dagExitHookWithOutputArgs)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/dag-exit-hook-with-output-args.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	hasOnExit := false
 	for _, node := range woc.wf.Status.Nodes {
@@ -957,38 +393,10 @@ func TestDAGExitHookWithOutputArgs(t *testing.T) {
 // engine.Execute called markBoundaryError, killing the DAG boundary. With
 // the fix, A's error is isolated to A; B's exit handler still fires.
 func TestBug_HookFailureDoesNotKillSiblings(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata: {name: t, namespace: argo}
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: A
-        template: echo
-        hooks:
-          exit: {template: does-not-exist}
-      - name: B
-        template: echo
-        hooks:
-          exit: {template: exit-handler}
-      - name: C
-        template: echo
-  - name: echo
-    container: {image: alpine, command: [echo, hi]}
-  - name: exit-handler
-    container: {image: alpine, command: [echo, bye]}
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/bug-hook-failure-does-not-kill-siblings.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-
 	// Cycle 1: A, B, C scheduled (no deps).
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 	for _, name := range []string{"t.A", "t.B", "t.C"} {
 		node, err := woc.wf.GetNodeByName(name)
 		require.NoError(t, err, "sibling %s must be scheduled on cycle 1", name)
@@ -1000,8 +408,7 @@ spec:
 	// hook (no node created) and prevents sibling scheduling. With the fix,
 	// A's error is isolated to A's task node and B's exit handler still runs.
 	makePodsPhase(ctx, woc, apiv1.PodSucceeded)
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	// The core fix: B's exit hook node must exist — A's hook error must NOT abort
 	// B's exit handler processing. Naming convention: GenerateOnExitNodeName(taskNode.Name).
@@ -1035,30 +442,9 @@ spec:
 // recording its completion. See engine_test.go (TestEngine lifecycle), which
 // likewise asserts the DAG stays Running while a task exit hook is pending.
 func TestExitHookGatesBoundaryCompletion(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata: {name: t, namespace: argo}
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: A
-        template: failing
-        hooks:
-          exit: {template: slow}
-  - name: failing
-    container: {image: alpine, command: [false]}
-  - name: slow
-    container: {image: alpine, command: [sleep, "9999"]}
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/exit-hook-gates-boundary-completion.yaml")
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wf)
-	defer cancel()
-	woc := newWorkflowOperationCtx(ctx, wf, controller)
-	woc.operate(ctx)
+	controller, woc := operateWorkflow(ctx, t, wf)
 
 	// Mark A as failed (its container exited).
 	aNode, err := woc.wf.GetNodeByName("t.A")
@@ -1066,8 +452,7 @@ spec:
 	woc.markNodePhase(ctx, aNode.Name, wfv1.NodeFailed, "container exited 1")
 	// Re-operate: the engine sees A failed and creates the slow exit hook.
 	// The exit hook stays Running because we never transition its pod.
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	// The exit hook node should exist and be non-terminal — the "stuck/slow
 	// hook" condition this test exercises.
@@ -1086,8 +471,7 @@ spec:
 	// Complete the exit hook, then re-operate: the gate clears and the boundary
 	// settles to a terminal phase reflecting the failed task.
 	woc.markNodePhase(ctx, hookNode.Name, wfv1.NodeSucceeded, "exit hook done")
-	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
-	woc.operate(ctx)
+	woc = operate(ctx, woc.wf, controller)
 
 	boundary, err = woc.wf.GetNodeByName("t")
 	require.NoError(t, err)
@@ -1117,26 +501,7 @@ spec:
 // workflow-level onExit handling), so the "task hook errored" Error
 // entry must NOT appear. It also asserts the user-visible outcome.
 func TestBug_ExitHookNotReRunUnderParallelism(t *testing.T) {
-	wf := wfv1.MustUnmarshalWorkflow(`
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata: {name: t, namespace: argo}
-spec:
-  entrypoint: main
-  parallelism: 1
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: A
-        template: echo
-        hooks:
-          exit: {template: exit-handler}
-  - name: echo
-    container: {image: alpine, command: [echo, hi]}
-  - name: exit-handler
-    container: {image: alpine, command: [echo, bye]}
-`)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_hooks/bug-exit-hook-not-re-run-under-parallelism.yaml")
 	// Capture controller logs so we can assert the exit handler is not errored
 	// by a spurious parallelism throttle.
 	hook := logging.NewTestHook()

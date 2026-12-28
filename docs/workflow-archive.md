@@ -1,7 +1,5 @@
 # Workflow Archive
 
-> v2.5 and after
-
 If you want to keep completed workflows for a long time, you can use the workflow archive to save them in a Postgres (>=9.4), MySQL (>= 5.7.8), or MariaDB (>= 10.2) database.
 The workflow archive stores the status of the workflow, which pods have been executed, what was the result etc.
 The job logs of the workflow pods will not be archived.
@@ -46,6 +44,12 @@ The following tables will be created in the database when you start the workflow
 * `argo_archived_workflows`
 * `argo_archived_workflows_labels`
 * `schema_history`
+
+## Retrying an Archived Workflow
+
+`argo archive retry`, and the UI's retry button, recreate an archived Workflow that is no longer in the cluster and run its failed nodes again.
+The workflow controller does this, so it must be running, with archiving enabled.
+You can also request it with `kubectl` by creating a [WorkflowAction](workflow-actions.md#retry).
 
 ## IAM-based Authentication
 

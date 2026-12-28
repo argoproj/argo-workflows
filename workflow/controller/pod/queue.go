@@ -3,8 +3,10 @@ package pod
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -51,13 +53,8 @@ func (c *Controller) getPodCleanupPatch(pod *apiv1.Pod, labelPodCompleted bool) 
 	return un.MarshalJSON()
 }
 
-// signalContainers signals all containers of a pod
-func (c *Controller) signalContainers(ctx context.Context, namespace string, podName string, sig syscall.Signal) (time.Duration, error) {
-	pod, err := c.GetPod(namespace, podName)
-	if pod == nil || err != nil {
-		return 0, err
-	}
-
+// signalContainers signals all containers of a pod, and returns its termination grace period
+func (c *Controller) signalContainers(ctx context.Context, pod *apiv1.Pod, sig syscall.Signal) time.Duration {
 	for _, container := range pod.Status.ContainerStatuses {
 		if container.State.Running == nil {
 			continue
@@ -66,19 +63,19 @@ func (c *Controller) signalContainers(ctx context.Context, namespace string, pod
 		_ = signal.Container(ctx, c.restConfig, pod, container.Name, sig)
 	}
 	if pod.Spec.TerminationGracePeriodSeconds == nil {
-		return 30 * time.Second, nil
+		return 30 * time.Second
 	}
-	return time.Duration(*pod.Spec.TerminationGracePeriodSeconds) * time.Second, nil
+	return time.Duration(*pod.Spec.TerminationGracePeriodSeconds) * time.Second
 }
 
-func (c *Controller) patchPodForCleanup(ctx context.Context, pods typedv1.PodInterface, namespace, podName string, labelPodCompleted bool) error {
+func (c *Controller) patchPodForCleanup(ctx context.Context, pods typedv1.PodInterface, namespace, podName string, labelPodCompleted bool, uid types.UID) error {
 	pod, err := c.GetPod(namespace, podName)
 	// err is always nil in all kind of caches for now
 	if err != nil {
 		return err
 	}
-	// if pod is nil, it must have been deleted
-	if pod == nil {
+	// A queued deletion may refer to a previous pod with the same name.
+	if pod == nil || (uid != "" && pod.UID != uid) {
 		return nil
 	}
 
@@ -98,17 +95,100 @@ func (c *Controller) patchPodForCleanup(ctx context.Context, pods typedv1.PodInt
 	return nil
 }
 
+// podCleanupRequest tracks one logical cleanup key across ready, running, and delayed entries.
+type podCleanupRequest struct {
+	entry      string
+	readyAt    time.Time
+	pendingAt  time.Time
+	processing bool
+	retrying   bool
+}
+
+func (c *Controller) addPodCleanup(key string, delay time.Duration) {
+	c.cleanupMu.Lock()
+	defer c.cleanupMu.Unlock()
+
+	readyAt := time.Now().Add(max(delay, 0))
+	if request := c.cleanupRequests[key]; request != nil {
+		switch {
+		case request.retrying:
+			return
+		case request.processing:
+			if request.pendingAt.IsZero() || readyAt.Before(request.pendingAt) {
+				request.pendingAt = readyAt
+			}
+			return
+		case !readyAt.Before(request.readyAt):
+			return
+		case delay > 0:
+			request.readyAt = readyAt
+			c.workqueue.AddAfter(request.entry, time.Until(readyAt))
+			return
+		}
+	}
+	c.schedulePodCleanup(key, readyAt, false)
+}
+
+// schedulePodCleanup must hold cleanupMu. A new entry lets workers ignore timers
+// left behind when immediate work supersedes a delay or a failure starts a retry.
+func (c *Controller) schedulePodCleanup(key string, readyAt time.Time, retry bool) {
+	if c.cleanupRequests == nil {
+		c.cleanupRequests = make(map[string]*podCleanupRequest)
+	}
+	c.cleanupSequence++
+	entry := fmt.Sprintf("%d:%s", c.cleanupSequence, key)
+	c.cleanupRequests[key] = &podCleanupRequest{entry: entry, readyAt: readyAt, retrying: retry}
+	delay := time.Until(readyAt)
+	switch {
+	case retry:
+		c.workqueue.AddRateLimited(entry)
+		// Preserve the cleanup queue's existing per-attempt limiter reset.
+		c.workqueue.Forget(entry)
+	case delay > 0:
+		c.workqueue.AddAfter(entry, delay)
+	default:
+		c.workqueue.Add(entry)
+	}
+}
+
+func (c *Controller) startPodCleanup(key, entry string) bool {
+	c.cleanupMu.Lock()
+	defer c.cleanupMu.Unlock()
+
+	request := c.cleanupRequests[key]
+	if request == nil || request.entry != entry {
+		return false
+	}
+	request.processing = true
+	request.retrying = false
+	return true
+}
+
+func (c *Controller) finishPodCleanup(key string, retry bool) {
+	c.cleanupMu.Lock()
+	defer c.cleanupMu.Unlock()
+
+	pendingAt := c.cleanupRequests[key].pendingAt
+	delete(c.cleanupRequests, key)
+	if retry || !pendingAt.IsZero() {
+		c.schedulePodCleanup(key, pendingAt, retry)
+	}
+}
+
 // all pods will ultimately be cleaned up by either deleting them, or labelling them
 func (c *Controller) processNextPodCleanupItem(ctx context.Context) bool {
-	key, quit := c.workqueue.Get()
+	entry, quit := c.workqueue.Get()
 	if quit {
 		return false
 	}
+	defer c.workqueue.Done(entry)
 
-	defer func() {
-		c.workqueue.Forget(key)
-		c.workqueue.Done(key)
-	}()
+	_, key, _ := strings.Cut(entry, ":")
+	if !c.startPodCleanup(key, entry) {
+		return true
+	}
+	retry := false
+	defer func() { c.finishPodCleanup(key, retry) }()
 
 	namespace, podName, action, uid := parsePodCleanupKey(key)
 	ctx, log := c.log.WithFields(logging.Fields{"key": key, "action": action, "namespace": namespace, "podName": podName}).InContext(ctx)
@@ -117,25 +197,30 @@ func (c *Controller) processNextPodCleanupItem(ctx context.Context) bool {
 		switch action {
 		case terminateContainers:
 			pod, err := c.GetPod(namespace, podName)
-			if err == nil && pod != nil && pod.Status.Phase == apiv1.PodPending {
-				c.queuePodForCleanup(ctx, namespace, podName, deletePod)
-			} else if terminationGracePeriod, err := c.signalContainers(ctx, namespace, podName, syscall.SIGTERM); err != nil {
+			if pod == nil || err != nil {
 				return err
-			} else if terminationGracePeriod > 0 {
-				c.queuePodForCleanupAfter(ctx, namespace, podName, killContainers, terminationGracePeriod)
+			}
+			if pod.Status.Phase == apiv1.PodPending {
+				c.queuePodForCleanupByUID(ctx, namespace, podName, string(pod.UID))
+			} else if terminationGracePeriod := c.signalContainers(ctx, pod, syscall.SIGTERM); terminationGracePeriod > 0 {
+				// by UID: a retried workflow's pod may have taken the name by the time this is due
+				c.queuePodForCleanupByUIDAfter(ctx, namespace, podName, killContainers, string(pod.UID), terminationGracePeriod)
 			}
 		case killContainers:
-			if _, err := c.signalContainers(ctx, namespace, podName, syscall.SIGKILL); err != nil {
+			pod, err := c.GetPod(namespace, podName)
+			if pod == nil || err != nil || string(pod.UID) != uid {
+				// gone, or replaced by a pod that is not to be killed
 				return err
 			}
+			c.signalContainers(ctx, pod, syscall.SIGKILL)
 		case labelPodCompleted:
 			pods := c.kubeclientset.CoreV1().Pods(namespace)
-			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, true); err != nil {
+			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, true, ""); err != nil {
 				return err
 			}
 		case deletePod:
 			pods := c.kubeclientset.CoreV1().Pods(namespace)
-			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false); err != nil {
+			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false, ""); err != nil {
 				return err
 			}
 			propagation := metav1.DeletePropagationBackground
@@ -148,22 +233,30 @@ func (c *Controller) processNextPodCleanupItem(ctx context.Context) bool {
 			}
 		case deletePodByUID:
 			pods := c.kubeclientset.CoreV1().Pods(namespace)
-			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false); err != nil {
+			podUID := types.UID(uid)
+			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false, podUID); err != nil {
 				return err
 			}
 			propagation := metav1.DeletePropagationBackground
-			podUID := types.UID(uid)
 			err := pods.Delete(ctx, podName, metav1.DeleteOptions{
 				PropagationPolicy:  &propagation,
 				GracePeriodSeconds: c.config.PodGCGracePeriodSeconds,
 				Preconditions:      &metav1.Preconditions{UID: &podUID},
 			})
+			if apierr.IsConflict(err) {
+				// A failed UID precondition means this cleanup cannot succeed.
+				// Check the live pod so unrelated conflicts still get retried.
+				live, getErr := pods.Get(ctx, podName, metav1.GetOptions{})
+				if apierr.IsNotFound(getErr) || (getErr == nil && live.UID != podUID) {
+					return nil
+				}
+			}
 			if err != nil && !apierr.IsNotFound(err) {
 				return err
 			}
 		case removeFinalizer:
 			pods := c.kubeclientset.CoreV1().Pods(namespace)
-			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false); err != nil {
+			if err := c.patchPodForCleanup(ctx, pods, namespace, podName, false, types.UID(uid)); err != nil {
 				return err
 			}
 		}
@@ -171,30 +264,24 @@ func (c *Controller) processNextPodCleanupItem(ctx context.Context) bool {
 	}()
 	if err != nil {
 		log.WithError(err).Warn(ctx, "failed to clean-up pod")
-		if errorsutil.IsTransientErr(ctx, err) || apierr.IsConflict(err) {
-			c.workqueue.AddRateLimited(key)
-		}
+		retry = errorsutil.IsTransientErr(ctx, err) || apierr.IsConflict(err)
 	}
 	return true
 }
 
 func (c *Controller) queuePodForCleanup(ctx context.Context, namespace string, podName string, action podCleanupAction) {
 	c.log.WithFields(logging.Fields{"namespace": namespace, "podName": podName, "action": action}).Debug(ctx, "queueing pod for cleanup")
-	c.workqueue.AddRateLimited(newPodCleanupKey(namespace, podName, action))
-}
-
-func (c *Controller) queuePodForCleanupAfter(ctx context.Context, namespace string, podName string, action podCleanupAction, duration time.Duration) {
-	logCtx := c.log.WithFields(logging.Fields{"namespace": namespace, "podName": podName, "action": action, "after": duration})
-	if duration > 0 {
-		logCtx.Debug(ctx, "queueing pod for cleanup after")
-		c.workqueue.AddAfter(newPodCleanupKey(namespace, podName, action), duration)
-	} else {
-		logCtx.Warn(ctx, "queueing pod for cleanup now, rather than delayed")
-		c.workqueue.AddRateLimited(newPodCleanupKey(namespace, podName, action))
-	}
+	// AddRateLimited reserves retry tokens before the queue deduplicates pod events.
+	c.addPodCleanup(newPodCleanupKey(namespace, podName, action), 0)
 }
 
 func (c *Controller) queuePodForCleanupByUID(ctx context.Context, namespace string, podName string, uid string) {
-	c.log.WithFields(logging.Fields{"namespace": namespace, "podName": podName, "uid": uid, "action": deletePodByUID}).Info(ctx, "queueing pod for cleanup by UID")
-	c.workqueue.AddRateLimited(newPodCleanupKeyWithUID(namespace, podName, deletePodByUID, uid))
+	c.queuePodForCleanupByUIDAfter(ctx, namespace, podName, deletePodByUID, uid, 0)
+}
+
+// queuePodForCleanupByUIDAfter queues an action on one pod only, whichever pod has its name by then:
+// pod names are deterministic, so a retried step's pod has the name of the pod it replaces.
+func (c *Controller) queuePodForCleanupByUIDAfter(ctx context.Context, namespace string, podName string, action podCleanupAction, uid string, delay time.Duration) {
+	c.log.WithFields(logging.Fields{"namespace": namespace, "podName": podName, "uid": uid, "action": action, "after": delay}).Info(ctx, "queueing pod for cleanup by UID")
+	c.addPodCleanup(newPodCleanupKeyWithUID(namespace, podName, action, uid), delay)
 }

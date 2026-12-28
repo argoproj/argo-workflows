@@ -3,7 +3,6 @@ package cron
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -32,6 +31,7 @@ import (
 	waitutil "github.com/argoproj/argo-workflows/v4/util/wait"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
+	"github.com/argoproj/argo-workflows/v4/workflow/namespacedefaults"
 
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/informer"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
@@ -47,7 +47,7 @@ type cronWfOperationCtx struct {
 	cronWf          *v1alpha1.CronWorkflow
 	wfClientset     versioned.Interface
 	wfClient        typed.WorkflowInterface
-	wfDefaults      *v1alpha1.Workflow
+	wfDefaults      namespacedefaults.Func
 	cronWfIf        typed.CronWorkflowInterface
 	wftmplInformer  wfextvv1alpha1.WorkflowTemplateInformer
 	cwftmplInformer wfextvv1alpha1.ClusterWorkflowTemplateInformer
@@ -61,7 +61,7 @@ type cronWfOperationCtx struct {
 
 func newCronWfOperationCtx(ctx context.Context, cronWorkflow *v1alpha1.CronWorkflow, wfClientset versioned.Interface,
 	metrics *metrics.Metrics, wftmplInformer wfextvv1alpha1.WorkflowTemplateInformer,
-	cwftmplInformer wfextvv1alpha1.ClusterWorkflowTemplateInformer, wfDefaults *v1alpha1.Workflow,
+	cwftmplInformer wfextvv1alpha1.ClusterWorkflowTemplateInformer, wfDefaults namespacedefaults.Func,
 ) *cronWfOperationCtx {
 	log := logging.RequireLoggerFromContext(ctx)
 	return &cronWfOperationCtx{
@@ -128,10 +128,22 @@ func (woc *cronWfOperationCtx) run(ctx context.Context, scheduledRuntime time.Ti
 
 	wf := common.ConvertCronWorkflowToWorkflowWithProperties(ctx, woc.cronWf, getChildWorkflowName(woc.cronWf.Name, scheduledRuntime), scheduledRuntime)
 
-	runWf, err := util.SubmitWorkflow(ctx, woc.wfClient, woc.wfClientset, woc.cronWf.Namespace, wf, woc.wfDefaults, &v1alpha1.SubmitOpts{})
+	wfDefaults, err := woc.workflowDefaults(ctx)
 	if err != nil {
-		// If the workflow already exists (i.e. this is a duplicate submission), do not report an error
+		woc.reportCronWorkflowError(ctx, v1alpha1.ConditionTypeSubmissionError, fmt.Sprintf("Failed to resolve workflow defaults: %s", err))
+		return
+	}
+
+	runWf, err := util.SubmitWorkflow(ctx, woc.wfClient, woc.wfClientset, woc.cronWf.Namespace, wf, wfDefaults, &v1alpha1.SubmitOpts{})
+	if err != nil {
+		// If the workflow already exists (i.e. this is a duplicate submission), do not report an error.
+		// The name is derived from the scheduled time, so the run happened and only the status update
+		// was lost. Record it, or this run is seen as missed again and resubmitted once the workflow is gone.
 		if apierrors.IsAlreadyExists(err) {
+			last := woc.cronWf.Status.LastScheduledTime
+			if last == nil || last.Before(&v1.Time{Time: scheduledRuntime}) {
+				woc.cronWf.Status.LastScheduledTime = &v1.Time{Time: scheduledRuntime}
+			}
 			return
 		}
 		woc.reportCronWorkflowError(ctx, v1alpha1.ConditionTypeSubmissionError, fmt.Sprintf("Failed to submit Workflow: %s", err))
@@ -144,10 +156,21 @@ func (woc *cronWfOperationCtx) run(ctx context.Context, scheduledRuntime time.Ti
 	woc.cronWf.Status.Conditions.RemoveCondition(v1alpha1.ConditionTypeSubmissionError)
 }
 
+// workflowDefaults resolves the defaults for this CronWorkflow's namespace. It tolerates a
+// nil resolver so a cronWfOperationCtx built without one still works.
+func (woc *cronWfOperationCtx) workflowDefaults(ctx context.Context) (*v1alpha1.Workflow, error) {
+	return namespacedefaults.Resolve(ctx, woc.wfDefaults, woc.cronWf.Namespace)
+}
+
 func (woc *cronWfOperationCtx) validateCronWorkflow(ctx context.Context) error {
+	wfDefaults, err := woc.workflowDefaults(ctx)
+	if err != nil {
+		woc.reportCronWorkflowError(ctx, v1alpha1.ConditionTypeSpecError, fmt.Sprint(err))
+		return err
+	}
 	wftmplGetter := informer.NewWorkflowTemplateFromInformerGetter(woc.wftmplInformer, woc.cronWf.Namespace)
 	cwftmplGetter := informer.NewClusterWorkflowTemplateFromInformerGetter(woc.cwftmplInformer)
-	err := validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, woc.cronWf, woc.wfDefaults)
+	err = validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, woc.cronWf, wfDefaults)
 	if err != nil {
 		woc.reportCronWorkflowError(ctx, v1alpha1.ConditionTypeSpecError, fmt.Sprint(err))
 	} else {
@@ -290,19 +313,39 @@ func (woc *cronWfOperationCtx) enforceRuntimePolicy(ctx context.Context) (bool, 
 	return true, nil
 }
 
+// terminateOutstandingWorkflows requests a Terminate WorkflowAction for each active workflow.
+// The workflow controller applies it inside its reconcile loop, so the cron controller is not a
+// second writer of the workflow; the action settles on its own (a workflow that already completed
+// or was deleted fails it, one already terminating succeeds as a no-op), so the outcome is not
+// awaited here.
 func (woc *cronWfOperationCtx) terminateOutstandingWorkflows(ctx context.Context) error {
 	for _, wfObjectRef := range woc.cronWf.Status.Active {
 		woc.log.WithField("name", wfObjectRef.Name).Info(ctx, "stopping")
-		err := util.TerminateWorkflow(ctx, woc.wfClient, wfObjectRef.Name)
+		action := &v1alpha1.WorkflowAction{
+			ObjectMeta: v1.ObjectMeta{
+				GenerateName: fmt.Sprintf("%s-terminate-", wfObjectRef.Name),
+				Namespace:    woc.cronWf.Namespace,
+				Labels: map[string]string{
+					common.LabelKeyAction:       string(v1alpha1.ActionTypeTerminate),
+					common.LabelKeyCronWorkflow: woc.cronWf.Name,
+				},
+			},
+			Spec: v1alpha1.WorkflowActionSpec{
+				WorkflowRef: v1alpha1.WorkflowActionRef{Name: wfObjectRef.Name, UID: wfObjectRef.UID},
+				Action:      v1alpha1.ActionTypeTerminate,
+			},
+		}
+		// the controller's action informer is filtered by instance ID, like its workflows
+		if instanceID, ok := woc.cronWf.GetLabels()[common.LabelKeyControllerInstanceID]; ok {
+			action.Labels[common.LabelKeyControllerInstanceID] = instanceID
+		}
+		// A retry after a create that did reach the API server leaves a second Terminate, which
+		// succeeds as a no-op.
+		err := waitutil.Backoff(retry.DefaultRetry(ctx), func() (bool, error) {
+			_, createErr := woc.wfClientset.ArgoprojV1alpha1().WorkflowActions(woc.cronWf.Namespace).Create(ctx, action, v1.CreateOptions{})
+			return !errorsutil.IsTransientErr(ctx, createErr), createErr
+		})
 		if err != nil {
-			if apierrors.IsNotFound(err) {
-				woc.log.WithField("name", wfObjectRef.Name).Warn(ctx, "workflow not found when trying to terminate outstanding workflows")
-				continue
-			}
-			if alreadyShutdownErr, ok := errors.AsType[util.AlreadyShutdownError](err); ok {
-				woc.log.Warn(ctx, alreadyShutdownErr.Error())
-				continue
-			}
 			return fmt.Errorf("error stopping workflow %s: %w", wfObjectRef.Name, err)
 		}
 	}

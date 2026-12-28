@@ -13,6 +13,8 @@ import (
 	wfsync "github.com/argoproj/argo-workflows/v4/workflow/sync"
 )
 
+// TestUpdateNSAppliesParallelismLimit verifies that the namespace label controls admission
+// through a real throttler, without waiting for a cluster workflow or wall-clock delay.
 func TestUpdateNSAppliesParallelismLimit(t *testing.T) {
 	throttler := wfsync.NewMultiThrottler(0, 0, func(string) {})
 	namespace := &apiv1.Namespace{
@@ -34,7 +36,12 @@ func TestUpdateNSAppliesParallelismLimit(t *testing.T) {
 	created := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 	throttler.Add("argo/first", 0, created)
 	throttler.Add("argo/second", 0, created.Add(time.Second))
+	throttler.Add("other/first", 0, created.Add(2*time.Second))
 
 	assert.True(t, throttler.Admit("argo/first"))
 	assert.False(t, throttler.Admit("argo/second"))
+	assert.True(t, throttler.Admit("other/first"))
+
+	throttler.Remove("argo/first")
+	assert.True(t, throttler.Admit("argo/second"))
 }

@@ -1,0 +1,44 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: some-workflow-template
+spec:
+  templates:
+  - name: local-whalesay
+    steps:
+      - - name: step
+          template: whalesay
+  - name: another-whalesay
+    steps:
+      - - name: step
+          templateRef:
+            name: another-workflow-template
+            template: whalesay
+  - name: whalesay
+    container:
+      image: docker/whalesay
+  - name: nested-whalesay-with-arguments
+    steps:
+      - - name: step
+  - name: whalesay-with-arguments
+    steps:
+      - - name: step
+          template: whalesay-with-arguments-inner
+  - name: whalesay-with-arguments-inner
+    inputs:
+      parameters:
+      - name: message
+    container:
+      image: docker/whalesay
+      command: [cowsay]
+      args: ["{{inputs.parameters.message}}"]
+  - name: infinite-local-loop-whalesay
+    steps:
+      - - name: step
+          template: infinite-local-loop-whalesay
+  - name: infinite-loop-whalesay
+    steps:
+      - - name: step
+          templateRef:
+            name: some-workflow-template
+            template: infinite-loop-whalesay

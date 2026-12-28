@@ -8,7 +8,7 @@ SleepAction describes a \"sleep\" action.
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**seconds** | **Integer** | Seconds is the number of seconds to sleep. | 
+**seconds** | **Integer** | seconds is the number of seconds to sleep. | 
 
 
 

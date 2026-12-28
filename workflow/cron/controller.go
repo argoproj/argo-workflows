@@ -35,6 +35,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/events"
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
+	"github.com/argoproj/argo-workflows/v4/workflow/namespacedefaults"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
 
@@ -50,7 +51,7 @@ type Controller struct {
 	cronWfInformer       informers.GenericInformer
 	wftmplInformer       wfextvv1alpha1.WorkflowTemplateInformer
 	cwftmplInformer      wfextvv1alpha1.ClusterWorkflowTemplateInformer
-	wfDefaults           *v1alpha1.Workflow
+	wfDefaults           namespacedefaults.Func
 	cronWfQueue          workqueue.TypedRateLimitingInterface[string]
 	dynamicInterface     dynamic.Interface
 	metrics              *metrics.Metrics
@@ -73,7 +74,7 @@ func init() {
 
 // NewCronController creates a new cron controller
 func NewCronController(ctx context.Context, wfclientset versioned.Interface, dynamicInterface dynamic.Interface, namespace string, managedNamespace string, instanceID string, metrics *metrics.Metrics,
-	eventRecorderManager events.EventRecorderManager, cronWorkflowWorkers int, wftmplInformer wfextvv1alpha1.WorkflowTemplateInformer, cwftmplInformer wfextvv1alpha1.ClusterWorkflowTemplateInformer, wfDefaults *v1alpha1.Workflow,
+	eventRecorderManager events.EventRecorderManager, cronWorkflowWorkers int, wftmplInformer wfextvv1alpha1.WorkflowTemplateInformer, cwftmplInformer wfextvv1alpha1.ClusterWorkflowTemplateInformer, wfDefaults namespacedefaults.Func,
 ) *Controller {
 	ctx, logger := logging.RequireLoggerFromContext(ctx).WithField("component", "cron").InContext(ctx)
 
@@ -289,7 +290,7 @@ func (cc *Controller) syncAll(ctx context.Context) {
 			continue
 		}
 
-		err = cc.syncCronWorkflow(ctx, cronWf, groupedWorkflows[cronWf.UID])
+		err = cc.syncCronWorkflow(ctx, cronWf, groupedWorkflows[ownerKey{cronWf.Namespace, cronWf.UID}])
 		if err != nil {
 			cc.logger.WithError(err).Error(ctx, "Unable to sync CronWorkflow")
 			continue
@@ -315,14 +316,22 @@ func (cc *Controller) syncCronWorkflow(ctx context.Context, cronWf *v1alpha1.Cro
 	return nil
 }
 
-func groupWorkflows(wfs []*v1alpha1.Workflow) map[types.UID][]v1alpha1.Workflow {
-	cwfChildren := make(map[types.UID][]v1alpha1.Workflow)
+// ownerKey identifies a Workflow's owner. An owner reference can only refer to an object in the Workflow's own
+// namespace, so its UID alone must not match a CronWorkflow in another namespace.
+type ownerKey struct {
+	namespace string
+	uid       types.UID
+}
+
+func groupWorkflows(wfs []*v1alpha1.Workflow) map[ownerKey][]v1alpha1.Workflow {
+	cwfChildren := make(map[ownerKey][]v1alpha1.Workflow)
 	for _, wf := range wfs {
 		owner := v1.GetControllerOf(wf)
 		if owner == nil || owner.Kind != workflow.CronWorkflowKind {
 			continue
 		}
-		cwfChildren[owner.UID] = append(cwfChildren[owner.UID], *wf)
+		key := ownerKey{wf.Namespace, owner.UID}
+		cwfChildren[key] = append(cwfChildren[key], *wf)
 	}
 	return cwfChildren
 }

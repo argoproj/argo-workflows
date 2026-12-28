@@ -7,11 +7,13 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto"
 	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util"
@@ -19,38 +21,52 @@ import (
 )
 
 // WaitWorkflows waits for the given workflowNames.
-func WaitWorkflows(ctx context.Context, serviceClient workflowpkg.WorkflowServiceClient, namespace string, workflowNames []string, ignoreNotFound, quiet bool) {
+func WaitWorkflows(ctx context.Context, serviceClient workflowpkg.WorkflowServiceClient, namespace string, workflowNames []string, ignoreNotFound, quiet bool) error {
 	var wg sync.WaitGroup
-	wfSuccessStatus := true
+	var anyFailed atomic.Bool
+	var errMu sync.Mutex
+	var firstErr error
 
 	for _, name := range workflowNames {
 		wg.Go(func() {
-			if ok, _ := waitOnOne(ctx, serviceClient, name, namespace, ignoreNotFound, quiet); !ok {
-				wfSuccessStatus = false
+			ok, err := waitOnOne(ctx, serviceClient, name, namespace, ignoreNotFound, quiet)
+			if err != nil {
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				errMu.Unlock()
+			}
+			if !ok {
+				anyFailed.Store(true)
 			}
 		})
 	}
 	wg.Wait()
 
-	if !wfSuccessStatus {
+	if firstErr != nil {
+		return firstErr
+	}
+	if anyFailed.Load() {
 		os.Exit(1)
 	}
+	return nil
 }
 
 func waitOnOne(ctx context.Context, serviceClient workflowpkg.WorkflowServiceClient, wfName, namespace string, ignoreNotFound, quiet bool) (bool, error) {
 	req := &workflowpkg.WatchWorkflowsRequest{
 		Namespace: namespace,
-		ListOptions: &metav1.ListOptions{
+		ListOptions: k8sproto.ListOptionsFrom(&metav1.ListOptions{
 			FieldSelector:   util.GenerateFieldSelectorFromWorkflowName(wfName),
 			ResourceVersion: "0",
-		},
+		}),
 	}
 	stream, err := serviceClient.WatchWorkflows(ctx, req)
 	if err != nil {
 		if status.Code(err) == codes.NotFound && ignoreNotFound {
 			return true, nil
 		}
-		return false, nil
+		return false, err
 	}
 	for {
 		event, err := stream.Recv()
