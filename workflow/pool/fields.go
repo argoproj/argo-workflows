@@ -15,6 +15,7 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/workflow/fieldtable"
 )
 
 // This file classifies every field of a pooled task's template and workflow
@@ -59,6 +60,9 @@ type field struct {
 
 // fieldTable classifies a struct type's fields by Go field name.
 type fieldTable map[string]field
+
+// Nested is the table of the field's fields, if they are classified one by one.
+func (f field) Nested() map[string]field { return f.fields }
 
 var (
 	hashed  = field{class: Hashed}
@@ -154,6 +158,7 @@ var templateFields = fieldTable{
 	"Data":                         rejected(notContainerOrScript),
 	"HTTP":                         rejected(notContainerOrScript),
 	"Plugin":                       rejected(notContainerOrScript),
+	"Actor":                        rejected(notContainerOrScript),
 	"Volumes":                      hashed,
 	"InitContainers":               rejected("they would run once per worker pod, not per task; a pool-level meaning needs its own design (v2)"),
 	"Sidecars":                     rejected("they would be shared by every task of the pool; that needs its own design (v2)"),
@@ -230,6 +235,7 @@ var workflowSpecFields = fieldTable{
 	"ExecutorPlugins":              perTaskBecause("controller only: sidecars of the agent pod"),
 	"PodResources":                 hashed,
 	"ResourceClaims":               hashed,
+	"ActorGC":                      controllerOnly,
 }
 
 // HashedTemplate returns the hashed fields of tmpl, a pooled task's merged
@@ -280,76 +286,25 @@ const (
 // field, naming it by its JSON path under path as a field that can't be set
 // on what.
 func copyFields(path, on string, table fieldTable, src, dst reflect.Value) error {
-	for i := range src.NumField() {
-		sf := src.Type().Field(i)
-		f, ok := table[sf.Name]
-		if !ok {
-			return fmt.Errorf("%s.%s has no pool classification: say in workflow/pool/fields.go whether it is part of the pool, set per task, or rejected", src.Type(), sf.Name)
-		}
-		s, d := src.Field(i), dst.Field(i)
-		fieldPath := joinFieldPath(path, sf)
-		switch {
-		case f.fields != nil:
-			if err := copyNestedFields(fieldPath, on, f.fields, s, d); err != nil {
-				return err
+	w := fieldtable.Walker[field]{
+		Unclassified: func(typ reflect.Type, name string) error {
+			return fmt.Errorf("%s.%s has no pool classification: say in workflow/pool/fields.go whether it is part of the pool, set per task, or rejected", typ, name)
+		},
+		Visit: func(path string, f field, s, d reflect.Value) error {
+			switch {
+			case f.class == Rejected:
+				if !fieldtable.IsUnset(s) {
+					return errors.Errorf(errors.CodeBadRequest, "%s can't be set on %s", path, on)
+				}
+			case f.class == Hashed && f.into == "":
+				d.Set(s)
+			case f.class == SplitEnv:
+				d.Set(reflect.ValueOf(poolEnv(s.Interface().([]apiv1.EnvVar))))
 			}
-		case f.class == Rejected:
-			if !isUnset(s) {
-				return errors.Errorf(errors.CodeBadRequest, "%s can't be set on %s", fieldPath, on)
-			}
-		case f.class == Hashed && f.into == "":
-			d.Set(s)
-		case f.class == SplitEnv:
-			d.Set(reflect.ValueOf(poolEnv(s.Interface().([]apiv1.EnvVar))))
-		}
+			return nil
+		},
 	}
-	return nil
-}
-
-// copyNestedFields applies table to a struct or pointer-to-struct field,
-// leaving a pointer nil when nothing in it is hashed.
-func copyNestedFields(path, on string, table fieldTable, src, dst reflect.Value) error {
-	if src.Kind() != reflect.Pointer {
-		return copyFields(path, on, table, src, dst)
-	}
-	if src.IsNil() {
-		return nil
-	}
-	copied := reflect.New(src.Type().Elem())
-	if err := copyFields(path, on, table, src.Elem(), copied.Elem()); err != nil {
-		return err
-	}
-	if !copied.Elem().IsZero() {
-		dst.Set(copied)
-	}
-	return nil
-}
-
-// isUnset reports whether a rejected field is effectively unset: a nil or
-// empty value, or a pointer to a zero value (such as `daemon: false`).
-func isUnset(v reflect.Value) bool {
-	switch v.Kind() {
-	case reflect.Pointer:
-		return v.IsNil() || isUnset(v.Elem())
-	case reflect.Slice, reflect.Map:
-		return v.Len() == 0
-	default:
-		return v.IsZero()
-	}
-}
-
-// joinFieldPath appends a field's JSON name to path. Inlined fields add
-// nothing.
-func joinFieldPath(path string, sf reflect.StructField) string {
-	name, _, _ := strings.Cut(sf.Tag.Get("json"), ",")
-	switch {
-	case name == "":
-		return path
-	case path == "":
-		return name
-	default:
-		return path + "." + name
-	}
+	return w.Walk(path, table, src, dst)
 }
 
 // poolEnv is the part of a container's env that is the same for every task of

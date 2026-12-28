@@ -89,6 +89,90 @@ ownership management and SELinux relabeling.
 
 
 
+### <span id="actor-env-var"></span> ActorEnvVar
+
+
+  
+
+
+
+> ActorEnvVar is an environment variable, as for a container but with only a literal value.
+
+**Properties**
+
+| Name | Type | Go type | Required | Default | Description | Example |
+|------|------|---------|:--------:| ------- |-------------|---------|
+| name | string| `string` |  | | Name is the variable's name. |  |
+| value | string| `string` |  | | Value is the variable's value. </br>*Optional.*|  |
+
+
+
+### <span id="actor-resource-limits"></span> ActorResourceLimits
+
+
+  
+
+
+
+> ActorResourceLimits are the CPU and memory to give an actor, each more than 0.
+
+**Properties**
+
+| Name | Type | Go type | Required | Default | Description | Example |
+|------|------|---------|:--------:| ------- |-------------|---------|
+| cpu | [Quantity](#quantity)| `Quantity` |  | |  |  |
+| memory | [Quantity](#quantity)| `Quantity` |  | |  |  |
+
+
+
+### <span id="actor-resource-requirements"></span> ActorResourceRequirements
+
+
+  
+
+
+
+> ActorResourceRequirements are the resources of an actor, as for a container but with only limits.
+
+**Properties**
+
+| Name | Type | Go type | Required | Default | Description | Example |
+|------|------|---------|:--------:| ------- |-------------|---------|
+| limits | [ActorResourceLimits](#actor-resource-limits)| `ActorResourceLimits` |  | |  |  |
+
+
+
+### <span id="actor-template"></span> ActorTemplate
+
+
+> ActorTemplate runs a command or a script in an Agent Substrate actor instead of a pod: a long-lived sandbox that keeps its memory, processes and files from one step to the next.
+This feature is not complete, and can't be used: the workflow controller can't run actor steps, so it refuses every actor template, even one that `argo lint` or the Argo Server accepted.
+Don't add one to a WorkflowTemplate that other workflows use: every workflow that references it with `workflowTemplateRef` then fails, even if it doesn't run the actor template.
+`memoize`, `parallelism`, `failFast` and the template fields that only apply to pods are refused, and so are artifacts other than S3, except raw inputs.
+A workflow with an actor template can't set `actor` or `memoize` in `templateDefaults`.
+Beta: can change incompatibly between minor releases.
+  
+
+
+
+
+
+**Properties**
+
+| Name | Type | Go type | Required | Default | Description | Example |
+|------|------|---------|:--------:| ------- |-------------|---------|
+| args | []string| `[]string` |  | | Args are the command's arguments, as for a container. </br>*Optional.*|  |
+| command | []string| `[]string` |  | | Command is the command to run.</br>Nothing looks up an image's entrypoint. |  |
+| env | [][ActorEnvVar](#actor-env-var)| `[]*ActorEnvVar` |  | | Env are the environment variables of the command.</br>Only literal values are allowed. </br>*Optional.*|  |
+| forkFrom | string| `string` |  | | ForkFrom starts this step's actor as a copy of the actor of that key, which must differ from `key`.</br>With `key`, the copy becomes that key's actor, or that key's actor is reused if it exists.</br>Without `key`, the copy is a one-off actor.</br>The step fails if no step has created the actor to copy. </br>*Optional.*|  |
+| image | string| `string` |  | | Image is the image the actor is created from, pinned by digest, as in `name@sha256:<digest>`.</br>If the step reuses an existing actor, it must be the image that actor was created from.</br>It is required when the step has neither `key` nor `forkFrom`, and can't be set with `forkFrom`. </br>*Optional.*|  |
+| key | string| `string` |  | | Key names the workflow's actor this step runs in.</br>Each workflow has its own keys.</br>Steps that use the same key must run one after another, by `depends` or by steps order.</br>With `image` or `forkFrom`, the step creates the actor if it does not exist and reuses it if it does.</br>Without them, the step reuses the actor, and fails if no step has created it.</br>An actor that a step has run in is not created again if it goes missing: the step then fails.</br>Without `key`, the step runs in a one-off actor, deleted when the step finishes. </br>*Optional.*|  |
+| resources | [ActorResourceRequirements](#actor-resource-requirements)| `ActorResourceRequirements` |  | |  |  |
+| source | string| `string` |  | | Source is a script, saved to a file whose path is the command's last argument, as for a script template. </br>*Optional.*|  |
+| workingDir | string| `string` |  | | WorkingDir is the command's working directory, as for a container. </br>*Optional.*|  |
+
+
+
 ### <span id="affinity"></span> Affinity
 
 
@@ -4373,6 +4457,7 @@ of the first container processes are calculated.
 | Name | Type | Go type | Required | Default | Description | Example |
 |------|------|---------|:--------:| ------- |-------------|---------|
 | activeDeadlineSeconds | [IntOrString](#int-or-string)| `IntOrString` |  | |  |  |
+| actor | [ActorTemplate](#actor-template)| `ActorTemplate` |  | |  |  |
 | affinity | [Affinity](#affinity)| `Affinity` |  | |  |  |
 | annotations | map of string| `map[string]string` |  | | Annotations is a list of annotations to add to the template at runtime |  |
 | archiveLocation | [ArtifactLocation](#artifact-location)| `ArtifactLocation` |  | |  |  |
@@ -4402,7 +4487,7 @@ of the first container processes are calculated.
 | pool | [Pool](#pool)| `Pool` |  | |  |  |
 | priorityClassName | string| `string` |  | | PriorityClassName to apply to workflow pods. |  |
 | resource | [ResourceTemplate](#resource-template)| `ResourceTemplate` |  | |  |  |
-| resourceClaims | [][PodResourceClaim](#pod-resource-claim)| `[]*PodResourceClaim` |  | | ResourceClaims defines the ResourceClaims that must be allocated and reserved before this template's pod is allowed to start.</br>Each entry names either an existing ResourceClaim or a ResourceClaimTemplate in the workflow's namespace, and containers ask for one by name through resources.claims.</br>Replaces the workflow-level resourceClaims as a whole rather than merging with it.</br>Not supported for a template that creates no pod: Steps, DAG and Suspend, which orchestrate other templates, and HTTP and Plugin, which run on the shared agent pod.</br>A template reached through a templateRef keeps its own claims, and falls back to those of the workflow calling it rather than to the spec-level claims of the WorkflowTemplate it was defined in.</br>Requires the DynamicResourceAllocation feature gate to be enabled on the cluster. </br>*Optional.*|  |
+| resourceClaims | [][PodResourceClaim](#pod-resource-claim)| `[]*PodResourceClaim` |  | | ResourceClaims defines the ResourceClaims that must be allocated and reserved before this template's pod is allowed to start.</br>Each entry names either an existing ResourceClaim or a ResourceClaimTemplate in the workflow's namespace, and containers ask for one by name through resources.claims.</br>Replaces the workflow-level resourceClaims as a whole rather than merging with it.</br>Not supported for a template that creates no pod: Steps, DAG and Suspend, which orchestrate other templates, HTTP and Plugin, which run on the shared agent pod, and Actor, which runs in an actor.</br>A template reached through a templateRef keeps its own claims, and falls back to those of the workflow calling it rather than to the spec-level claims of the WorkflowTemplate it was defined in.</br>Requires the DynamicResourceAllocation feature gate to be enabled on the cluster. </br>*Optional.*|  |
 | retryStrategy | [RetryStrategy](#retry-strategy)| `RetryStrategy` |  | |  |  |
 | schedulerName | string| `string` |  | | If specified, the pod will be dispatched by specified scheduler.</br>Or it will be dispatched by workflow scope scheduler if specified.</br>If neither specified, the pod will be dispatched by default scheduler. </br>*Optional.*|  |
 | script | [ScriptTemplate](#script-template)| `ScriptTemplate` |  | |  |  |

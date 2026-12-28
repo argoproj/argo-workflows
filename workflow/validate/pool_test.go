@@ -414,9 +414,9 @@ func TestPoolableEverywhere(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "pooled-cron"},
 			Spec:       wfv1.CronWorkflowSpec{Schedules: []string{"* * * * *"}, WorkflowSpec: pooledWorkflow(withSidecar).Spec},
 		}
-		require.ErrorContains(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil), want)
+		require.ErrorContains(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil, Opts{}), want)
 		cronWf.Spec.WorkflowSpec = pooledWorkflow(nil).Spec
-		require.NoError(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil))
+		require.NoError(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil, Opts{}))
 	})
 }
 

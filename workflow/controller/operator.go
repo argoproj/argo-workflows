@@ -138,7 +138,7 @@ type wfOperationCtx struct {
 	execWf *wfv1.Workflow
 
 	taskSet map[string]wfv1.Template
-	// mergedTaskSetNodes holds the HTTP and plugin nodes mergeTaskSetResults
+	// mergedTaskSetNodes holds the taskset nodes mergeTaskSetResults
 	// completed in this operation, with the template each was dispatched
 	// with, for finishMergedTaskSetNodes.
 	mergedTaskSetNodes map[string]wfv1.Template
@@ -296,7 +296,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 
 	// Populate the phase of all the nodes prior to execution, before task
 	// results and WorkflowTaskSet results are merged: a node whose task result
-	// syncs, or whose HTTP or plugin result the agent reported, now completes
+	// syncs, or whose taskset result the agent reported, now completes
 	// in this operation (handleNodeFulfilled, exportCompletedNodes).
 	for _, node := range woc.wf.Status.Nodes {
 		woc.preExecutionNodeStatuses[node.ID] = *node.DeepCopy()
@@ -417,9 +417,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			woc.endPooledTasksOnShutdownOrDeadline(reconcileCtx)
 			woc.failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(reconcileCtx)
 			// Merge the results the agent reported in the WorkflowTaskSet for
-			// HTTP and plugin nodes before reconcileTemplate, so the nodes that
+			// taskset nodes before reconcileTemplate, so the nodes that
 			// depend on them start in this operation. It runs only after the
-			// deadline and shutdown handling: HTTP and plugin nodes have no
+			// deadline and shutdown handling: taskset nodes have no
 			// shutdown or deadline guard of their own, so a node failed there
 			// must not complete and start its dependants.
 			woc.taskSetResultReconciliation(reconcileCtx)
@@ -562,7 +562,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		// transition" every reconcile until the workflow completes.
 		woc.markNodeError(ctx, node.Name, err)
 	}
-	// Hand the unfinished HTTP/Plugin nodes this operation visited to the
+	// Hand the unfinished taskset nodes this operation visited to the
 	// agent, unless shutting down. Their results were merged before
 	// reconcileTemplate.
 	if !woc.GetShutdownStrategy().Enabled() {
@@ -586,7 +586,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		onExitNode, _ = woc.execWf.GetNodeByName(onExitNodeName)
 		if onExitNode != nil || woc.GetShutdownStrategy().ShouldExecute(true) {
 			exitHook := woc.execWf.Spec.GetExitHook(woc.execWf.Spec.Arguments)
-			onExitNode, err = woc.reconcileTemplate(ctx, onExitNodeName, toTemplateReferenceHolder(exitHook), tmplCtx, exitHook.Arguments, &executeTemplateOpts{
+			onExitNode, err = woc.reconcileTemplate(ctx, onExitNodeName, common.HookTemplateHolder(exitHook), tmplCtx, exitHook.Arguments, &executeTemplateOpts{
 				onExitTemplate: true, nodeFlag: &wfv1.NodeFlag{Hooked: true},
 			})
 			if err != nil {
@@ -2579,6 +2579,13 @@ func (woc *wfOperationCtx) executeProcessedTemplate(ctx context.Context, nodeNam
 		return node, err
 	}
 
+	// Validation refuses actor templates, but can't see one behind a
+	// templateRef that holds a variable. It is refused before memoization, so
+	// a cache hit can't make it look successful.
+	if processedTmpl.GetType() == wfv1.TemplateTypeActor {
+		return node, errors.New(validate.ActorRuntimeNotConfiguredMessage)
+	}
+
 	// Determine the template scope for node creation.
 	// When opts.templateScope is set, it represents the parent scope (where the template reference was made from).
 	// The tmplCtx may be the resolved context (for child template resolution within DAG/Steps).
@@ -2664,7 +2671,7 @@ func (woc *wfOperationCtx) executeProcessedTemplate(ctx context.Context, nodeNam
 // handleNodeFulfilled finishes node, run from tmpl, once it is fulfilled (a
 // running daemon is), and reports whether it has completed, so there is
 // nothing left to run. It is the one place a node is finished, whatever
-// fulfilled it: a pod, a memoize cache hit, an HTTP or plugin result, a
+// fulfilled it: a pod, a memoize cache hit, a taskset result, a
 // suspend resumed, a template's own outputs. Its lock is released every time
 // (Release is idempotent), so a node fulfilled outside the controller (a
 // resumed suspend) still frees it. Once per completion, in the operation that
@@ -2717,7 +2724,7 @@ func (woc *wfOperationCtx) emitNodeMetrics(ctx context.Context, node *wfv1.NodeS
 // exportCompletedNodes exports the globalName outputs of the nodes fulfilled
 // since before was taken, in the order they finished. operate passes the nodes
 // as they were at the start of the operation, for those completed since the
-// last one (pods by pod reconciliation, HTTP and plugin nodes by
+// last one (pods by pod reconciliation, taskset nodes by
 // mergeTaskSetResults); a WorkflowAction passes the nodes as they were before
 // it. Both run before any template of this operation is processed:
 // a template substitutes the workflow's globals when it is processed, so a
@@ -4491,7 +4498,9 @@ func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context
 
 	// Perform one-time workflow validation
 	if woc.wf.Status.Phase == wfv1.WorkflowUnknown {
-		validateOpts := validate.Opts{}
+		// The controller has no actor runtime, so validation refuses every
+		// actor template it can resolve.
+		validateOpts := validate.Opts{RefuseActors: true}
 		apiWftmplGetter := templateresolution.WrapWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(woc.wf.Namespace))
 		apiCwftmplGetter := templateresolution.WrapClusterWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
 		wftmplGetter := templateresolution.WrapWorkflowTemplateListerWithFallback(woc.controller.wftmplInformer.Lister().WorkflowTemplates(woc.wf.Namespace), apiWftmplGetter)

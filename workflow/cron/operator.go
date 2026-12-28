@@ -42,6 +42,15 @@ const (
 	variablePrefix string = `cronworkflow`
 )
 
+// validateOpts are for validating a run. The scheduler is part of the workflow
+// controller, which has no actor runtime: a run it would refuse must not be
+// started, as concurrencyPolicy Replace terminates the active runs for it. The
+// submission validates it again, against the templates as they are then: a run
+// refused there may already have replaced the active ones, but it isn't counted
+// as scheduled, so it stays due if the CronWorkflow has run before and sets
+// startingDeadlineSeconds.
+var validateOpts = validate.Opts{RefuseActors: true}
+
 type cronWfOperationCtx struct {
 	// CronWorkflow is the CronWorkflow to be run
 	cronWf          *v1alpha1.CronWorkflow
@@ -134,7 +143,7 @@ func (woc *cronWfOperationCtx) run(ctx context.Context, scheduledRuntime time.Ti
 		return
 	}
 
-	runWf, err := util.SubmitWorkflow(ctx, woc.wfClient, woc.wfClientset, woc.cronWf.Namespace, wf, wfDefaults, &v1alpha1.SubmitOpts{})
+	runWf, err := util.SubmitWorkflow(ctx, woc.wfClient, woc.wfClientset, woc.cronWf.Namespace, wf, wfDefaults, &v1alpha1.SubmitOpts{}, validateOpts)
 	if err != nil {
 		// If the workflow already exists (i.e. this is a duplicate submission), do not report an error.
 		// The name is derived from the scheduled time, so the run happened and only the status update
@@ -170,7 +179,7 @@ func (woc *cronWfOperationCtx) validateCronWorkflow(ctx context.Context) error {
 	}
 	wftmplGetter := informer.NewWorkflowTemplateFromInformerGetter(woc.wftmplInformer, woc.cronWf.Namespace)
 	cwftmplGetter := informer.NewClusterWorkflowTemplateFromInformerGetter(woc.cwftmplInformer)
-	err = validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, woc.cronWf, wfDefaults)
+	err = validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, woc.cronWf, wfDefaults, validateOpts)
 	if err != nil {
 		woc.reportCronWorkflowError(ctx, v1alpha1.ConditionTypeSpecError, fmt.Sprint(err))
 	} else {

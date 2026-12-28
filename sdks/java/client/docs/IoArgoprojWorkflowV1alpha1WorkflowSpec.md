@@ -9,6 +9,7 @@ WorkflowSpec is the specification of a Workflow.
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
 **activeDeadlineSeconds** | **Integer** | Optional duration in seconds relative to the workflow start time which the workflow is allowed to run before the controller terminates the io.argoproj.workflow.v1alpha1. A value of zero is used to terminate a Running workflow |  [optional]
+**actorGC** | [**IoArgoprojWorkflowV1alpha1ActorGC**](IoArgoprojWorkflowV1alpha1ActorGC.md) |  |  [optional]
 **affinity** | [**io.kubernetes.client.openapi.models.V1Affinity**](io.kubernetes.client.openapi.models.V1Affinity.md) |  |  [optional]
 **archiveLogs** | **Boolean** | ArchiveLogs indicates if the container logs should be archived |  [optional]
 **arguments** | [**IoArgoprojWorkflowV1alpha1Arguments**](IoArgoprojWorkflowV1alpha1Arguments.md) |  |  [optional]

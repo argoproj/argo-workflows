@@ -139,7 +139,7 @@ These are rejected when you lint or submit the workflow, or when the task is dis
 
 | Rejected | Why |
 | --- | --- |
-| `pool` on a template other than container or script | Only container and script templates can be pooled. `containerSet`, resource, data, HTTP, plugin and suspend templates can't. |
+| `pool` on a template other than container or script | Only container and script templates can be pooled. `containerSet`, resource, data, HTTP, plugin, actor and suspend templates can't. |
 | `daemon` | A worker runs one task at a time, and a daemon runs on after its node is ready. |
 | `{{pod.name}}` | A pooled task has no pod of its own. Use `{{node.taskName}}`, the name its pod would have had. |
 | `initContainers`, `sidecars` | They would run once per worker pod and be shared by every task of the pool, not run per task. |
@@ -495,7 +495,7 @@ Before you roll the controller back to a version without hot workers, let every 
 Hot workers don't support:
 
 * Windows nodes: `main` runs only on Linux;
-* `containerSet`, daemon, resource, data, HTTP and plugin templates;
+* `containerSet`, daemon, resource, data, HTTP, plugin and actor templates;
 * `initContainers`, `sidecars` and `podSpecPatch` on pooled templates;
 * live logs, and logs of pooled tasks through the Argo Server's log API;
 * a different `workingDir` per task of one pool: templates that differ only in `workingDir` get separate pools;
