@@ -94,6 +94,19 @@ var defaultServiceAccount = &apiv1.ServiceAccount{
 // test exporter extract metric values from the metrics subsystem
 var testExporter *telemetry.TestMetricsExporter
 
+// configuredImages looks images up in the controller's Config.Images only, so
+// that no test depends on a container registry. A test that runs an image
+// without a command must list it there.
+type configuredImages struct{ controller *WorkflowController }
+
+func (c configuredImages) Lookup(_ context.Context, image string, _ entrypoint.Options) (*entrypoint.Image, error) {
+	v, ok := c.controller.Config.Images[image]
+	if !ok {
+		return nil, fmt.Errorf("image %q is not in the test controller's Config.Images", image)
+	}
+	return &entrypoint.Image{Entrypoint: v.Entrypoint, Cmd: v.Cmd}, nil
+}
+
 // newController builds a test controller from fake API objects and configuration
 // callbacks, then starts and syncs its informers. The returned cancel function
 // stops background work and shuts down the workflow and workflow action queues.
@@ -128,6 +141,9 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 				"argoproj/argosay:v2":    {Cmd: []string{""}},
 				"docker/whalesay:latest": {Cmd: []string{""}},
 				"busybox":                {Cmd: []string{""}},
+				"alpine":                 {Cmd: []string{"/bin/sh"}},
+				"alpine:3.23":            {Cmd: []string{"/bin/sh"}},
+				"python:alpine3.23":      {Cmd: []string{"python3"}},
 			},
 		},
 		artifactRepositories: armocks.DummyArtifactRepositories(&wfv1.ArtifactRepository{
@@ -182,7 +198,7 @@ func newController(ctx context.Context, options ...any) (context.CancelFunc, *Wo
 	// always compare to NewWorkflowController to see what this block of code should be doing
 	{
 		wfc.metrics, testExporter, _ = metrics.CreateDefaultTestMetrics(ctx)
-		wfc.entrypoint = entrypoint.New(kube, wfc.Config.Images)
+		wfc.entrypoint = configuredImages{wfc}
 		wfc.wfQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.wfArchiveQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 		wfc.wfActionQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
