@@ -26,8 +26,9 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/sync"
 )
 
-// pooledDispatchWf runs a pooled container step beside a plain one. my-image
-// is in the test controller's Config.Images, so its entrypoint resolves.
+// pooledDispatchWf runs a pooled container step beside a plain one. The
+// steps set no command, which works because newController lists my-image in
+// Config.Images.
 const pooledDispatchWf = `
 metadata:
   name: pooled-dispatch

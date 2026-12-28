@@ -2369,7 +2369,7 @@ func TestArtifactPluginSidecar(t *testing.T) {
 					Image: "alpine",
 				},
 			},
-			// The test controller resolves the plugin images from this map only
+			// The plugin containers set no command, so list the entrypoint of each plugin image
 			Images: map[string]config.Image{
 				"busybox": {
 					Entrypoint: []string{"/plugin-server"},

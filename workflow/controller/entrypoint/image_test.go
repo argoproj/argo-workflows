@@ -35,9 +35,9 @@ func TestLookup(t *testing.T) {
 	t.Cleanup(server.Close)
 	repository := strings.TrimPrefix(server.URL, "http://") + "/test/image"
 
-	// The other platform comes first, so that picking the first manifest is not enough.
-	// On linux/amd64, which is also go-containerregistry's default platform, this
-	// cannot tell whether the lookup asks for the current platform.
+	// Publish the image for two platforms, with the current one last, so the test
+	// fails if the lookup just takes the first. On linux/amd64, as in CI, it passes
+	// even without remote.WithPlatform, because that is the library's default platform.
 	index := mutate.AppendManifests(empty.Index,
 		platformImage(t, "other-os", "other-arch", pkgv1.Config{Entrypoint: []string{"/other"}}),
 		platformImage(t, runtime.GOOS, runtime.GOARCH, pkgv1.Config{Entrypoint: []string{"/entrypoint"}, Cmd: []string{"arg"}}),

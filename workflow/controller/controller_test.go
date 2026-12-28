@@ -94,9 +94,10 @@ var defaultServiceAccount = &apiv1.ServiceAccount{
 // test exporter extract metric values from the metrics subsystem
 var testExporter *telemetry.TestMetricsExporter
 
-// configuredImages looks images up in the controller's Config.Images only, so
-// that no test depends on a container registry. A test that runs an image
-// without a command must list it there.
+// configuredImages replaces the real image lookup, which asks the registry (such
+// as Docker Hub) for the command of any image that is not in Config.Images. It
+// only reads Config.Images, so the tests need no network. If a test runs an image
+// without a command, add that image to Config.Images.
 type configuredImages struct{ controller *WorkflowController }
 
 func (c configuredImages) Lookup(_ context.Context, image string, _ entrypoint.Options) (*entrypoint.Image, error) {

@@ -30,8 +30,8 @@ import (
 // given snapshot fully determines the output. A podBuilder is constructed from a
 // literal podBuilderInputs snapshot plus a hand-written stubPodBuilderDeps that
 // implements podBuilderDeps WITHOUT any fake clientset, informer, or live
-// cluster. lookupImage returns a canned entrypoint, so build needs no image
-// index. build is called and we assert on the resulting pod spec for each layout.
+// cluster. lookupImage returns a canned entrypoint, so build never contacts an
+// image registry. build is called and we assert on the resulting pod spec for each layout.
 
 const testStubExecutorImage = "argoproj/argoexec:build-unit-test"
 
