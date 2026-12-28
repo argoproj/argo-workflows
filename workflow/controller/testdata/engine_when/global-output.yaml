@@ -1,0 +1,46 @@
+# The nested template changes the global output its own task's when reads
+# (https://github.com/argoproj/argo-workflows/issues/4867 for Steps).
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: when-global
+  namespace: default
+spec:
+  entrypoint: dag
+  templates:
+  - name: dag
+    dag:
+      tasks:
+      - name: set
+        template: set-flag
+      - name: change
+        template: nested
+        depends: set
+        when: "{{workflow.outputs.parameters.flag}} == on"
+  - name: steps
+    steps:
+    - - name: set
+        template: set-flag
+    - - name: change
+        template: nested
+        when: "{{workflow.outputs.parameters.flag}} == on"
+  - name: nested
+    dag:
+      tasks:
+      - name: reset
+        template: set-flag
+      - name: after
+        template: echo
+        depends: reset
+  - name: set-flag
+    container:
+      image: argoproj/argosay:v2
+    outputs:
+      parameters:
+      - name: flag
+        globalName: flag
+        valueFrom:
+          path: /tmp/flag
+  - name: echo
+    container:
+      image: argoproj/argosay:v2

@@ -1,0 +1,19 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: when-duration
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: work
+        template: flaky
+        when: "{{workflow.duration}} < 1000"
+  - name: flaky
+    retryStrategy:
+      limit: 2
+    container:
+      image: argoproj/argosay:v2

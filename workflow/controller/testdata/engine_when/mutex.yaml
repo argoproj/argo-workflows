@@ -1,0 +1,51 @@
+# first and second take the same mutex, whose name and argument come from
+# gen's output; other keeps the workflow running.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: when-mutex
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: gen
+        template: key
+      - name: first
+        template: locked
+        depends: gen
+        when: "{{workflow.duration}} < 1000"
+        arguments:
+          parameters:
+          - name: key
+            value: "{{tasks.gen.outputs.result}}"
+      - name: second
+        template: locked
+        depends: gen
+        when: "{{workflow.duration}} < 1000"
+        arguments:
+          parameters:
+          - name: key
+            value: "{{tasks.gen.outputs.result}}"
+      - name: other
+        template: echo
+  - name: key
+    script:
+      image: argoproj/argosay:v2
+      command: [sh]
+      source: echo key
+  - name: locked
+    inputs:
+      parameters:
+      - name: key
+    synchronization:
+      mutexes:
+      - name: "{{inputs.parameters.key}}"
+    container:
+      image: argoproj/argosay:v2
+      args: ["{{inputs.parameters.key}}"]
+  - name: echo
+    container:
+      image: argoproj/argosay:v2

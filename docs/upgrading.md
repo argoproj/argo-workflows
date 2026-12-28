@@ -138,6 +138,19 @@ Previously the workflow failed with `failed to resolve {{index}}`.
 
 When an expanded DAG task's `templateRef` refers to other tasks' outputs, its `TaskGroup` node (or its `Skipped` node when the expansion is empty) now records the resolved `templateRef`, as Steps templates already did.
 
+#### `when` clauses of steps
+
+A step's `when` clause now decides only whether the step starts, as a DAG task's already did.
+A step that has started runs to its end, even if the value of its `when` clause changes, for example because it uses `{{workflow.duration}}` or a global output parameter.
+Previously a running step with a DAG or Steps template or a `retryStrategy` could stay `Running` forever when its `when` clause became false, and its step group ended `Error` when the clause could no longer be evaluated.
+
+If the value of a step's `when` clause changes after the step has started:
+
+* A step that waits for a mutex or semaphore still runs when it gets the lock.
+* A step with a `retryStrategy` keeps retrying. To stop retries, use `limit`, `expression` or `backoff.maxDuration`.
+* The step's hooks run and its `continueOn` applies. Previously both were ignored.
+* A clause that becomes invalid no longer fails the step group.
+
 #### Step groups
 
 A step group is still created when it starts.

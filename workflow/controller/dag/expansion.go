@@ -20,8 +20,8 @@ import (
 
 // ExpandTask expands a single DAG task containing withItems, withParams, withSequence into multiple parallel tasks.
 // The task's references to other tasks and steps are already resolved (the Engine's resolveTask), or, for a task
-// whose when is false, only its when is: such a task never runs, so an expansion that cannot be parsed gives no
-// items rather than an error.
+// that has not started and whose when is false, only its when is: such a task does not run. So for a false when, an
+// expansion that cannot be parsed gives no items rather than an error.
 func ExpandTask(ctx context.Context, task wfv1.DAGTask, scope map[string]string, substitutor Substitutor) ([]wfv1.DAGTask, error) {
 	var err error
 	var items []wfv1.Item
@@ -53,8 +53,8 @@ func ExpandTask(ctx context.Context, task wfv1.DAGTask, scope map[string]string,
 
 	// An item reference must resolve at expansion: {{item.name}} against a
 	// plain-string item is an error here, not a literal that reaches the pod.
-	// A task whose when is already known to be false never runs, so its body
-	// may stay unresolved.
+	// With a when already known to be false no further item starts, so the
+	// body may stay unresolved.
 	itemStrict := []string{varkeys.Item.Template()}
 	if !mustExecute(task.When) {
 		itemStrict = nil

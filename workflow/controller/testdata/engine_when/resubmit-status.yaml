@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: when-resubmit
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: build
+        template: echo
+      - name: deploy
+        template: nested
+        depends: build
+        when: "{{tasks.build.status}} == Succeeded"
+  - name: nested
+    dag:
+      tasks:
+      - name: first
+        template: echo
+      - name: second
+        template: echo
+        depends: first
+  - name: echo
+    container:
+      image: argoproj/argosay:v2

@@ -1,0 +1,32 @@
+# The fan-out runs only when mode is full.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: when-retry-fan
+  namespace: default
+spec:
+  entrypoint: main
+  arguments:
+    parameters:
+    - name: mode
+      value: full
+    - name: count
+      value: "1"
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: fan
+        template: echo
+        when: "{{workflow.parameters.mode}} == full"
+        withItems: [a]
+        arguments:
+          parameters:
+          - name: count
+            value: "{{=asInt(workflow.parameters.count)}}"
+  - name: echo
+    inputs:
+      parameters:
+      - name: count
+    container:
+      image: argoproj/argosay:v2

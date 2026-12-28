@@ -501,9 +501,11 @@ func (e *Engine) expansionScope(scope *wfScope) map[string]string {
 // hook error (hookErr) stops the items with no node: the group completes from
 // the others (Omitted if there are none) with
 // common.TaskGroupHookStoppedMessage, which `argo retry` resets. items are
-// the expansion of task, resolved. Only the operation deadline stops the
-// items early; its error is returned.
-func (e *Engine) reconcileTaskGroup(ctx context.Context, task dag.Task, tgNode *wfv1.NodeStatus, items []dag.Task) error {
+// the expansion of task, resolved. whenErr, if set, is why the task's when
+// could not be resolved (see resolveTask): an item with no node waits if the
+// when's reference is not in scope yet, else ends Error. Only the operation
+// deadline stops the items early; its error is returned.
+func (e *Engine) reconcileTaskGroup(ctx context.Context, task dag.Task, tgNode *wfv1.NodeStatus, items []dag.Task, whenErr error) error {
 	var msg []string
 	if e.hookErr != nil {
 		n := len(items)
@@ -514,7 +516,14 @@ func (e *Engine) reconcileTaskGroup(ctx context.Context, task dag.Task, tgNode *
 	}
 	var stopErr error
 	for _, item := range items {
-		err := e.reconcileTask(ctx, item, []string{tgNode.Name})
+		parents := []string{tgNode.Name}
+		var err error
+		if whenErr == nil || e.getTaskNode(ctx, item.GetName()) != nil {
+			err = e.reconcileTask(ctx, item, parents)
+		} else {
+			err = whenErr
+			e.recordResolveError(ctx, item, parents, whenErr)
+		}
 		if e.dispatchOutcome(ctx, item.GetName(), err) {
 			stopErr = err
 			break
@@ -600,7 +609,8 @@ func (e *Engine) resolveItems(ctx context.Context, task dag.Task, expand bool) (
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := e.resolveTask(ctx, task, scope)
+	// A when that cannot be resolved concerns only items with no node.
+	resolved, _, err := e.resolveTask(ctx, task, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -834,15 +844,10 @@ func (e *Engine) executeTask(ctx context.Context, task dag.Task) (*wfv1.NodeStat
 	if err != nil {
 		return failTask(err)
 	}
-	resolved, err := e.resolveTask(ctx, task, scope)
+	resolved, whenErr, err := e.resolveTask(ctx, task, scope)
 	if err != nil {
-		if stderrors.Is(err, ErrRequeue) {
-			// Not this task's failure: a dependency output is not in scope yet.
-			e.log.WithField("task", taskName).WithError(err).Debug(ctx, "was unable to find variable")
-			e.woc.requeue()
-			return nil, err
-		}
-		return failTask(err)
+		e.recordResolveError(ctx, task, parents, err)
+		return e.getTaskNode(ctx, taskName), err
 	}
 
 	if resolved.ShouldExpand() {
@@ -872,7 +877,7 @@ func (e *Engine) executeTask(ctx context.Context, task dag.Task) (*wfv1.NodeStat
 			tgNode = e.initTaskNode(ctx, resolved, parents, wfv1.NodeTypeTaskGroup, wfv1.NodeRunning)
 			e.adoptItems(ctx, task, tgNode.Name, expandedTasks)
 		}
-		if err := e.reconcileTaskGroup(ctx, task, tgNode, expandedTasks); err != nil {
+		if err := e.reconcileTaskGroup(ctx, task, tgNode, expandedTasks, whenErr); err != nil {
 			return nil, err
 		}
 		return tgNode, nil
@@ -942,6 +947,19 @@ func (e *Engine) initTaskNode(ctx context.Context, task dag.Task, parents []stri
 	return node
 }
 
+// recordResolveError handles err, why task could not be resolved (see
+// resolveTask): the task waits if a reference is not in scope yet, else err is
+// its own terminal outcome.
+func (e *Engine) recordResolveError(ctx context.Context, task dag.Task, parents []string, err error) {
+	if stderrors.Is(err, ErrRequeue) {
+		// Not this task's failure: a dependency output is not in scope yet.
+		e.log.WithField("task", task.GetName()).WithError(err).Debug(ctx, "was unable to find variable")
+		e.woc.requeue()
+		return
+	}
+	e.initTerminalErrorNode(ctx, task, parents, err)
+}
+
 // initTerminalErrorNode records err as the task's own terminal outcome: an
 // Error node, linked under parents, created if the task has none yet (a
 // setup failure such as an unresolvable templateRef or an unhandled absent
@@ -957,14 +975,17 @@ func (e *Engine) initTerminalErrorNode(ctx context.Context, task dag.Task, paren
 
 // createDesiredTask builds the DesiredTask the reconciler executes for task,
 // already resolved (see resolveTask), to be linked under parents when its
-// node is created. It returns nil for a task that is already fulfilled. A
-// setup error is recorded on the task's node.
+// node is created. It returns nil for a task that is already fulfilled. The
+// when decides only whether a task with no node starts: one that has a node is
+// re-entered whatever its when has become. A setup error is recorded on the
+// task's node.
 func (e *Engine) createDesiredTask(ctx context.Context, task dag.Task, parents []string) (*DesiredTask, error) {
 	taskName := task.GetName()
 	taskNodeName := e.taskNodeName(taskName)
 
 	// Check if already fulfilled
-	if taskNode := e.getTaskNode(ctx, taskName); taskNode != nil && taskNode.Fulfilled() {
+	taskNode := e.getTaskNode(ctx, taskName)
+	if taskNode != nil && taskNode.Fulfilled() {
 		return nil, nil
 	}
 
@@ -973,24 +994,26 @@ func (e *Engine) createDesiredTask(ctx context.Context, task dag.Task, parents [
 		return nil, err
 	}
 
-	// The when is resolved, so it is evaluated as is (an item's with its
-	// {{item}} substituted by the expansion).
-	proceed, err := dag.ShouldExecute(task.GetWhen())
-	if err != nil {
-		return failTask(err)
-	}
+	if taskNode == nil {
+		// The when is resolved, so it is evaluated as is (an item's with its
+		// {{item}} substituted by the expansion).
+		proceed, err := dag.ShouldExecute(task.GetWhen())
+		if err != nil {
+			return failTask(err)
+		}
 
-	if !proceed {
-		return &DesiredTask{
-			TaskName:        taskNodeName,
-			TemplateScope:   e.tmplCtx.GetTemplateScope(),
-			TemplateRef:     task.GetTemplateReferenceHolder(),
-			BoundaryID:      e.boundaryID,
-			IsOnExit:        e.onExitTemplate,
-			Skipped:         true,
-			SkipReason:      fmt.Sprintf("when '%s' evaluated false", task.GetWhen()),
-			ParentNodeNames: parents,
-		}, nil
+		if !proceed {
+			return &DesiredTask{
+				TaskName:        taskNodeName,
+				TemplateScope:   e.tmplCtx.GetTemplateScope(),
+				TemplateRef:     task.GetTemplateReferenceHolder(),
+				BoundaryID:      e.boundaryID,
+				IsOnExit:        e.onExitTemplate,
+				Skipped:         true,
+				SkipReason:      fmt.Sprintf("when '%s' evaluated false", task.GetWhen()),
+				ParentNodeNames: parents,
+			}, nil
+		}
 	}
 
 	dt, err := e.desiredTask(ctx, task)
@@ -1429,6 +1452,24 @@ func (e *Engine) updateOutboundNodesForTargetTasks(ctx context.Context, targetTa
 	return nil
 }
 
+// hasStarted reports whether the task has started: its node exists or, for an
+// expanded task, one of its items ran. A node can exist before the task runs,
+// as that of a task waiting for a lock does. The items of a step that an older
+// controller expanded have no TaskGroup yet (see adoptItems): they are looked
+// for under its StepGroup.
+func (e *Engine) hasStarted(ctx context.Context, taskName string) bool {
+	node := e.getTaskNode(ctx, taskName)
+	if node == nil && e.tmpl.GetType() == wfv1.TemplateTypeSteps {
+		if group, err := e.woc.wf.GetNodeByName(e.stepGroupNodeName(taskName)); err == nil {
+			node = &wfv1.NodeStatus{Name: e.taskNodeName(taskName), Type: wfv1.NodeTypeTaskGroup, Children: group.Children}
+		}
+	}
+	if node == nil || node.Type != wfv1.NodeTypeTaskGroup {
+		return node != nil
+	}
+	return slices.ContainsFunc(e.itemNodes(node), ran)
+}
+
 // resolveTask substitutes the task's references to other tasks' and steps'
 // outputs across its whole body except its hooks (arguments, including
 // artifact locations, templateRef, withItems/withParam/withSequence and
@@ -1442,47 +1483,64 @@ func (e *Engine) updateOutboundNodesForTargetTasks(ctx context.Context, targetTa
 // parse gives no items, a literal list gives Skipped items). An expanded
 // task's when that cannot be evaluated yet (it needs {{item}}) is evaluated
 // per item instead. A reference that is not in scope yet is ErrRequeue.
-func (e *Engine) resolveTask(ctx context.Context, task dag.Task, scope *wfScope) (dag.Task, error) {
+//
+// Once the task has started (hasStarted) its when, whose value may have
+// changed since, no longer matters: the task is resolved in full and returned
+// without it. An expanded task keeps its resolved when, for the items that
+// have no node yet; one that cannot be resolved is left out and returned as
+// whenErr, so that it does not hold back the items that have started.
+func (e *Engine) resolveTask(ctx context.Context, task dag.Task, scope *wfScope) (resolved dag.Task, whenErr, err error) {
 	// Globals were substituted into the volumes once at operate start.
-	if err := e.woc.substituteParamsInVolumes(ctx, scope.getParametersAny(nil)); err != nil {
-		return nil, err
+	if err = e.woc.substituteParamsInVolumes(ctx, scope.getParametersAny(nil)); err != nil {
+		return nil, nil, err
 	}
 	// nil-preserving view so expression tags can apply `??` fallbacks to skipped/omitted outputs
 	params := scope.getParametersAny(e.woc.globalParams())
-	if when := task.GetWhen(); when != "" {
-		resolvedWhen, err := substituteJSON(ctx, when, params)
+	started := e.hasStarted(ctx, task.GetName())
+	when := task.GetWhen()
+	if started && !task.ShouldExpand() {
+		when = ""
+	}
+	if when != "" {
+		when, err = substituteJSON(ctx, when, params)
 		if err != nil {
-			return nil, err
+			if !started {
+				return nil, nil, err
+			}
+			when, whenErr = "", err
 		}
-		proceed, err := dag.ShouldExecute(resolvedWhen)
-		if err != nil && !task.ShouldExpand() {
-			return nil, err
+		proceed, evalErr := dag.ShouldExecute(when)
+		if evalErr != nil && !task.ShouldExpand() {
+			return nil, nil, evalErr
 		}
-		if err == nil && !proceed {
-			return task.Resolve(func(body wfv1.DAGTask) (wfv1.DAGTask, error) {
-				body.When = resolvedWhen
+		if evalErr == nil && !proceed && !started {
+			resolved, err = task.Resolve(func(body wfv1.DAGTask) (wfv1.DAGTask, error) {
+				body.When = when
 				return body, nil
 			})
+			return resolved, nil, err
 		}
 	}
-	return task.Resolve(func(body wfv1.DAGTask) (wfv1.DAGTask, error) {
+	resolved, err = task.Resolve(func(body wfv1.DAGTask) (wfv1.DAGTask, error) {
 		// Hooks are resolved when they run: an exit hook may reference this
-		// task's own outputs.
+		// task's own outputs. The when is resolved already.
 		hooks := body.Hooks
 		body.Hooks = nil
+		body.When = ""
 		// A pure reference to an absent optional becomes a sentinel that
 		// ProcessArgs reads as "unsupplied" (see markAbsentOptionalArgs).
 		scope.markAbsentOptionalArgs(&body.Arguments)
-		body, err := substituteJSON(ctx, body, params)
-		if err != nil {
+		if body, err = substituteJSON(ctx, body, params); err != nil {
 			return body, err
 		}
 		if body.Arguments.Artifacts, err = scope.resolveArtifactArguments(ctx, body.Arguments.Artifacts); err != nil {
 			return body, err
 		}
 		body.Hooks = hooks
+		body.When = when
 		return body, nil
 	})
+	return resolved, whenErr, err
 }
 
 // substituteJSON substitutes the tags params resolves in v's JSON form:

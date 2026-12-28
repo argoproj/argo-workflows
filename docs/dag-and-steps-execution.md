@@ -31,6 +31,21 @@ The controller links a step or task that runs after this template under those `O
 The workflow graph also draws it there.
 If you have tools that read `outboundNodes`, expect these nodes to be `Omitted`.
 
+## When the `when` clause is evaluated
+
+The `when` clause decides only whether a step or task starts.
+After a step or task has started, it runs to its end, including its retries, even if the value of its `when` clause changes.
+A step or task that waits for a mutex or semaphore has already started.
+
+The value can change while the workflow runs, for example when the clause uses `{{workflow.duration}}` or a global output parameter.
+`argo retry -p` can also change it.
+A step or task that `argo retry` runs again from its beginning is evaluated with the new value.
+A task whose DAG or Steps template continues from where it failed has already started, so it continues.
+
+In an expanded step or task, the clause decides separately for each item.
+If the value becomes false while some items wait for `parallelism`, those items end `Skipped`, and the items that have started run to their end.
+If the clause can no longer be evaluated, the items that have not started end `Error`.
+
 ## When a step or task fails before it runs
 
 A step or task can fail before it runs.

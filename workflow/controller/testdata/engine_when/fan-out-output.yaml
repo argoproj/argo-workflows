@@ -1,0 +1,35 @@
+# parallelism starts one item at a time; only the when reads another task's
+# result. Each item holds a mutex while it runs. The retryStrategy keeps an
+# item unfinished after its pod is, so that it is re-entered.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: when-fan-output
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    parallelism: 1
+    dag:
+      tasks:
+      - name: gen
+        template: number
+      - name: fan
+        template: flaky
+        depends: gen
+        when: "{{=asInt(tasks.gen.outputs.result) == 1}}"
+        withItems: [a, b]
+  - name: number
+    script:
+      image: argoproj/argosay:v2
+      command: [sh]
+      source: echo 1
+  - name: flaky
+    retryStrategy:
+      limit: 2
+    synchronization:
+      mutexes:
+      - name: fan
+    container:
+      image: argoproj/argosay:v2

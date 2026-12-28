@@ -1,0 +1,53 @@
+# parallelism starts one item at a time; the items and the argument come from
+# another task's output, so they resolve only with the whole task. The two
+# entrypoints differ only in being a DAG or Steps.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: when-fan
+  namespace: default
+spec:
+  entrypoint: dag
+  templates:
+  - name: dag
+    parallelism: 1
+    dag:
+      tasks:
+      - name: gen
+        template: list
+      - name: fan
+        template: flaky
+        depends: gen
+        when: "{{workflow.duration}} < 1000"
+        withParam: "{{tasks.gen.outputs.result}}"
+        arguments:
+          parameters:
+          - name: msg
+            value: "{{item}}"
+  - name: steps
+    parallelism: 1
+    steps:
+    - - name: gen
+        template: list
+    - - name: fan
+        template: flaky
+        when: "{{workflow.duration}} < 1000"
+        withParam: "{{steps.gen.outputs.result}}"
+        arguments:
+          parameters:
+          - name: msg
+            value: "{{item}}"
+  - name: list
+    script:
+      image: argoproj/argosay:v2
+      command: [sh]
+      source: echo '["a","b"]'
+  - name: flaky
+    inputs:
+      parameters:
+      - name: msg
+    retryStrategy:
+      limit: 2
+    container:
+      image: argoproj/argosay:v2
+      args: ["{{inputs.parameters.msg}}"]
