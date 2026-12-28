@@ -41,9 +41,38 @@ definitions:
                 type: string
         title: Represents a Persistent Disk resource in AWS.
         type: object
+    ActorEnvVar:
+        properties:
+            name:
+                description: Name is the variable's name.
+                type: string
+            value:
+                description: |-
+                    Value is the variable's value.
+                    +optional
+                type: string
+        title: ActorEnvVar is an environment variable, as for a container but with only a literal value.
+        type: object
+    ActorResourceLimits:
+        properties:
+            cpu:
+                $ref: '#/definitions/Quantity'
+            memory:
+                $ref: '#/definitions/Quantity'
+        title: ActorResourceLimits are the CPU and memory to give an actor, each more than 0.
+        type: object
+    ActorResourceRequirements:
+        properties:
+            limits:
+                $ref: '#/definitions/ActorResourceLimits'
+        title: ActorResourceRequirements are the resources of an actor, as for a container but with only limits.
+        type: object
     ActorTemplate:
         description: |-
-            This feature is not complete yet, and can't be used: the workflow controller can't run actor steps, so it fails every workflow with an actor template, even one that `argo lint` or the Argo Server accepted.
+            This feature is not complete, and can't be used: the workflow controller can't run actor steps, so it refuses every actor template, even one that `argo lint` or the Argo Server accepted.
+            Don't add one to a WorkflowTemplate that other workflows use: every workflow that references it with `workflowTemplateRef` then fails, even if it doesn't run the actor template.
+            `memoize`, `parallelism`, `failFast` and the template fields that only apply to pods are refused, and so are artifacts other than S3, except raw inputs.
+            A workflow with an actor template can't set `actor` or `memoize` in `templateDefaults`.
             Beta: can change incompatibly between minor releases.
         properties:
             args:
@@ -72,11 +101,11 @@ definitions:
                     +listMapKey=name
                     +optional
                 items:
-                    $ref: '#/definitions/EnvVar'
+                    $ref: '#/definitions/ActorEnvVar'
                 type: array
             forkFrom:
                 description: |-
-                    ForkFrom starts this step's actor as a copy of the actor of that key.
+                    ForkFrom starts this step's actor as a copy of the actor of that key, which must differ from `key`.
                     With `key`, the copy becomes that key's actor, or that key's actor is reused if it exists.
                     Without `key`, the copy is a one-off actor.
                     The step fails if no step has created the actor to copy.
@@ -92,19 +121,16 @@ definitions:
             key:
                 description: |-
                     Key names the workflow's actor this step runs in.
-                    Each workflow has its own keys, at most 100.
+                    Each workflow has its own keys.
+                    Steps that use the same key must run one after another, by `depends` or by steps order.
                     With `image` or `forkFrom`, the step creates the actor if it does not exist and reuses it if it does.
                     Without them, the step reuses the actor, and fails if no step has created it.
                     An actor that a step has run in is not created again if it goes missing: the step then fails.
                     Without `key`, the step runs in a one-off actor, deleted when the step finishes.
-                    `argo retry` and `argo resubmit --memoized` refuse to run a step with `key` or `forkFrom` again.
-                    `argo retry` also refuses a workflow whose exit handler ran such a step, or that released an actor (`actorGC.strategy: Retain`).
-                    `argo resubmit --memoized` also refuses to keep a step that used a key, as the new workflow has none of the old one's actors.
-                    `argo resubmit` without `--memoized` always works.
                     +optional
                 type: string
             resources:
-                $ref: '#/definitions/ResourceRequirements'
+                $ref: '#/definitions/ActorResourceRequirements'
             source:
                 description: |-
                     Source is a script, saved to a file whose path is the command's last argument, as for a script template.
@@ -115,7 +141,7 @@ definitions:
                     WorkingDir is the command's working directory, as for a container.
                     +optional
                 type: string
-        title: 'ActorTemplate runs a command in an actor instead of a pod: a sandbox of the workflow controller''s actor runtime, which keeps its memory, files and processes from one step to the next.'
+        title: 'ActorTemplate runs a command or a script in an Agent Substrate actor instead of a pod: a long-lived sandbox that keeps its memory, processes and files from one step to the next.'
         type: object
     Affinity:
         properties:

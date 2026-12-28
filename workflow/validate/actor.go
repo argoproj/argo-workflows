@@ -3,94 +3,43 @@ package validate
 import (
 	"context"
 	"fmt"
+	"iter"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
 
-	apiv1 "k8s.io/api/core/v1"
+	"github.com/google/go-containerregistry/pkg/name"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/utils/ptr"
 
-	"github.com/argoproj/argo-workflows/v4/config"
 	"github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
-	"github.com/argoproj/argo-workflows/v4/workflow/actors"
+	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/util/template"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/fieldtable"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
 )
 
-// ActorRuntimeInfo is what validation needs to know about the workflow
-// controller's actor runtime.
-type ActorRuntimeInfo struct {
-	// Configured says whether the workflow controller has an actor runtime.
-	Configured bool
-	// Reason says why there is no actor runtime when an actors
-	// configuration is given but cannot be used.
-	Reason string
-	// AdminHosts are the hosts the runtime's configuration lets every actor
-	// reach, which an S3 store may be on.
-	AdminHosts actors.AdminHosts
-	// MaxSize is actors.limits.max, the largest size an actor template may
-	// ask for.
-	MaxSize config.ActorSize
-}
-
-// ActorRuntimeFromConfig returns what validation knows of the actor runtime
-// that cfg, an actors configuration with its executor image set, describes:
-// a nil cfg means no runtime, and an invalid one no runtime with the error as
-// the reason.
-func ActorRuntimeFromConfig(cfg *config.ActorsConfig) *ActorRuntimeInfo {
-	if cfg == nil {
-		return &ActorRuntimeInfo{}
-	}
-	if err := cfg.Validate(); err != nil {
-		return &ActorRuntimeInfo{Reason: err.Error()}
-	}
-	return &ActorRuntimeInfo{Configured: true, AdminHosts: ActorAdminHosts(cfg), MaxSize: cfg.Limits.Max}
-}
-
-// ActorAdminHosts are the hosts cfg lets every actor reach.
-func ActorAdminHosts(cfg *config.ActorsConfig) actors.AdminHosts {
-	key, admits := cfg.AdminHosts()
-	return actors.AdminHosts{Key: key, Admits: admits}
-}
-
 // ActorRuntimeNotConfiguredMessage refuses an actor template when the
 // workflow controller has no actor runtime.
 const ActorRuntimeNotConfiguredMessage = "actor templates are not available: the workflow controller has no actor runtime"
 
-// ActorImageNotPinnedMessage refuses the actor image of template, which is
-// not pinned by digest.
-func ActorImageNotPinnedMessage(template, image string) string {
-	name, _, _ := strings.Cut(image, "@")
-	return fmt.Sprintf("templates.%s.actor.image %q must be pinned by digest, for example %s@sha256:<digest>", template, image, name)
-}
-
-// actorRuntimeNotConfigured is ActorRuntimeNotConfiguredMessage, with the
-// reason the runtime is missing if one is known.
-func actorRuntimeNotConfigured(reason string) error {
-	msg := ActorRuntimeNotConfiguredMessage
-	if reason != "" {
-		msg += ": " + reason
-	}
-	return errors.New(errors.CodeBadRequest, msg)
-}
-
 // isTemplated says whether s holds a template variable, so its value is only
-// known at run time.
+// known at run time. In an inline template, its parent's variables are already
+// placeholders.
 func isTemplated(s string) bool {
-	return strings.Contains(s, "{{")
+	return strings.Contains(s, "{{") || strings.Contains(s, template.PlaceholderPrefix)
 }
 
 // validateActorTemplate checks an actor template as written: the choices it
-// makes first, then what is not supported, then what depends on the
-// controller's configuration.
+// makes first, then what is not supported, then whether the workflow controller
+// is the one validating, which refuses them all.
 func (tctx *templateValidationCtx) validateActorTemplate(tmpl *wfv1.Template) error {
 	for _, check := range []func(*wfv1.Template) error{
 		checkActorCreation,
 		checkActorImage,
-		checkActorEnv,
 		checkActorResources,
 		checkActorTemplateFields,
 		checkActorNotImplemented,
@@ -126,57 +75,36 @@ func checkActorCreation(tmpl *wfv1.Template) error {
 	return nil
 }
 
-func hasActorResources(r apiv1.ResourceRequirements) bool {
-	return len(r.Limits) > 0 || len(r.Requests) > 0 || len(r.Claims) > 0
+func hasActorResources(r *wfv1.ActorResourceRequirements) bool {
+	return r != nil && (r.Limits.CPU != nil || r.Limits.Memory != nil)
 }
 
 // checkActorImage checks that a literal image is pinned by digest. A
 // templated one is only known once substituted, so it is not checked here.
 func checkActorImage(tmpl *wfv1.Template) error {
 	image := tmpl.Actor.Image
-	if image == "" || isTemplated(image) || config.CheckImageDigest(image) == nil {
+	if image == "" || isTemplated(image) {
 		return nil
 	}
-	return errors.New(errors.CodeBadRequest, ActorImageNotPinnedMessage(tmpl.Name, image))
-}
-
-// checkActorEnv refuses env values from a source.
-func checkActorEnv(tmpl *wfv1.Template) error {
-	for i, e := range tmpl.Actor.Env {
-		if e.ValueFrom != nil {
-			return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.env[%d].valueFrom is not supported for actor templates: the sandbox holds no credentials", tmpl.Name, i)
-		}
+	if _, err := name.NewDigest(image); err != nil {
+		repo, _, _ := strings.Cut(image, "@")
+		return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.image %q must be pinned by digest, for example %s@sha256:<digest>", tmpl.Name, image, repo)
 	}
 	return nil
 }
 
-// checkActorResources refuses resources other than cpu and memory, and a cpu
-// or memory that isn't more than 0.
+// checkActorResources refuses a cpu or memory that isn't more than 0.
 func checkActorResources(tmpl *wfv1.Template) error {
 	r := tmpl.Actor.Resources
-	var found []string
-	for _, list := range []apiv1.ResourceList{r.Limits, r.Requests} {
-		for name := range list {
-			if name != apiv1.ResourceCPU && name != apiv1.ResourceMemory && !slices.Contains(found, string(name)) {
-				found = append(found, string(name))
-			}
-		}
+	if r == nil {
+		return nil
 	}
-	if len(r.Claims) > 0 {
-		found = append(found, "claims")
-	}
-	if len(found) > 0 {
-		slices.Sort(found)
-		return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.resources: only cpu and memory are supported for actor templates, found %s", tmpl.Name, strings.Join(found, ", "))
-	}
-	for _, field := range []struct {
-		name string
-		list apiv1.ResourceList
-	}{{"limits", r.Limits}, {"requests", r.Requests}} {
-		for _, name := range []apiv1.ResourceName{apiv1.ResourceCPU, apiv1.ResourceMemory} {
-			if q, ok := field.list[name]; ok && q.Sign() <= 0 {
-				return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.resources.%s.%s must be more than 0, got %s", tmpl.Name, field.name, name, q.String())
-			}
+	for _, limit := range []struct {
+		name  string
+		value *resource.Quantity
+	}{{"cpu", r.Limits.CPU}, {"memory", r.Limits.Memory}} {
+		if limit.value != nil && limit.value.Sign() <= 0 {
+			return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.resources.limits.%s must be more than 0, got %s", tmpl.Name, limit.name, limit.value.String())
 		}
 	}
 	return nil
@@ -308,7 +236,7 @@ func checkActorNotImplemented(tmpl *wfv1.Template) error {
 			return err
 		}
 	}
-	for kind, art := range actors.StoredArtifacts(tmpl) {
+	for kind, art := range storedArtifacts(tmpl) {
 		if err := checkActorArtifactKind(prefix+"."+kind+".artifacts."+art.Name, &art.ArtifactLocation); err != nil {
 			return err
 		}
@@ -319,9 +247,26 @@ func checkActorNotImplemented(tmpl *wfv1.Template) error {
 	return nil
 }
 
+// storedArtifacts yields "inputs" or "outputs" with each artifact of tmpl that
+// needs a store: all but raw inputs, whose data is in the template.
+func storedArtifacts(tmpl *wfv1.Template) iter.Seq2[string, *wfv1.Artifact] {
+	return func(yield func(string, *wfv1.Artifact) bool) {
+		for i := range tmpl.Inputs.Artifacts {
+			if art := &tmpl.Inputs.Artifacts[i]; art.Raw == nil && !yield("inputs", art) {
+				return
+			}
+		}
+		for i := range tmpl.Outputs.Artifacts {
+			if !yield("outputs", &tmpl.Outputs.Artifacts[i]) {
+				return
+			}
+		}
+	}
+}
+
 // checkActorArtifactKind refuses a literal artifact location other than s3.
-// An artifact without a location uses the artifact repository, which is
-// checked once resolved.
+// An artifact without a location uses the artifact repository, which validation
+// doesn't know.
 func checkActorArtifactKind(path string, l *wfv1.ArtifactLocation) error {
 	kind := l.Kind()
 	if kind == "" || kind == "s3" {
@@ -330,57 +275,13 @@ func checkActorArtifactKind(path string, l *wfv1.ArtifactLocation) error {
 	return errors.Errorf(errors.CodeBadRequest, "%s: %s artifacts are not supported for actor templates; only s3, and raw for inputs, are supported", path, kind)
 }
 
-// checkActorRuntime runs the checks that depend on the controller's actor
-// runtime: that one is configured, that the literal S3 endpoints of its
-// artifacts work with signed URLs (checkActorStores), and that its size is
-// within actors.limits.max. They are skipped when the runtime is unknown, as
-// in lint and the Argo Server, and for WorkflowTemplates and
-// ClusterWorkflowTemplates, which may be stored before the runtime is set up.
-func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error {
-	rt := tctx.ActorRuntime
-	if rt == nil || tctx.WorkflowTemplateValidation {
+// checkActorRuntime refuses every actor template when the workflow controller
+// validates (RefuseActors), as it has no actor runtime.
+func (tctx *templateValidationCtx) checkActorRuntime(*wfv1.Template) error {
+	if !tctx.RefuseActors {
 		return nil
 	}
-	if !rt.Configured {
-		return actorRuntimeNotConfigured(rt.Reason)
-	}
-	if err := checkActorStores(tmpl, rt.AdminHosts); err != nil {
-		return err
-	}
-	return checkActorSize(tmpl, rt.MaxSize)
-}
-
-// checkActorSize refuses an actor template whose cpu or memory is more than
-// maxSize allows. A template that sets none gets the default size, which the
-// configuration keeps within it.
-func checkActorSize(tmpl *wfv1.Template, maxSize config.ActorSize) error {
-	for _, name := range []apiv1.ResourceName{apiv1.ResourceCPU, apiv1.ResourceMemory} {
-		q, field, ok := actors.SizeField(tmpl.Actor.Resources, name)
-		if !ok {
-			continue
-		}
-		if limit, over := maxSize.Exceeds(name, q); over {
-			return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.resources.%s.%s %s exceeds the maximum actor size (actors.limits.max.%s: %s)", tmpl.Name, field, name, q.String(), name, limit.String())
-		}
-	}
-	return nil
-}
-
-// checkActorStores refuses an artifact whose literal S3 endpoint no signed URL
-// works with, given admin, the hosts the configuration lists. Whether an
-// endpoint is one actors may reach at all depends on the artifact repository,
-// and a templated one is only known once substituted, so neither is checked
-// here.
-func checkActorStores(tmpl *wfv1.Template, admin actors.AdminHosts) error {
-	for kind, art := range actors.StoredArtifacts(tmpl) {
-		if art.S3 == nil || art.S3.Endpoint == "" || isTemplated(art.S3.Endpoint+art.S3.Bucket+art.S3.Region) {
-			continue
-		}
-		if _, err := actors.CheckS3Store(art.S3.S3Bucket, admin); err != nil {
-			return errors.Errorf(errors.CodeBadRequest, "templates.%s.%s.artifacts.%s: %v", tmpl.Name, kind, art.Name, err)
-		}
-	}
-	return nil
+	return errors.New(errors.CodeBadRequest, ActorRuntimeNotConfiguredMessage)
 }
 
 // Two steps that write the actor of one key must be ordered, or whichever
@@ -430,28 +331,18 @@ func checkDAGActorKeys(ctx context.Context, tmpl *wfv1.Template, dctx *dagValida
 	}) {
 		return nil
 	}
-	// Each writer's ancestry is computed once: a walk of the DAG per pair
-	// would be cubic.
-	type writer struct {
-		name      string
-		ancestors map[string]bool
-	}
-	writers := map[string][]writer{}
+	// The tasks are sorted, each after those it depends on. So a writer that
+	// depends on the one before it runs after all the earlier ones.
+	writers := map[string]string{}
 	for _, task := range tmpl.DAG.Tasks {
 		key := certainActorKey(resolved[task.Name], task.When, task.ShouldExpand(), nil)
 		if key == "" {
 			continue
 		}
-		w := writer{name: task.Name, ancestors: map[string]bool{}}
-		for _, ancestor := range common.GetTaskAncestry(ctx, dctx, task.Name) {
-			w.ancestors[ancestor] = true
+		if other, ok := writers[key]; ok && !slices.Contains(common.GetTaskAncestry(ctx, dctx, task.Name), other) {
+			return unorderedActorKeyError(tmpl.Name, other, task.Name, key)
 		}
-		for _, other := range writers[key] {
-			if !w.ancestors[other.name] && !other.ancestors[w.name] {
-				return unorderedActorKeyError(tmpl.Name, other.name, w.name, key)
-			}
-		}
-		writers[key] = append(writers[key], w)
+		writers[key] = task.Name
 	}
 	return nil
 }
@@ -465,12 +356,13 @@ func checkDAGActorKeys(ctx context.Context, tmpl *wfv1.Template, dctx *dagValida
 // deprecated onExit instead of hooks, or nil.
 func (tctx *templateValidationCtx) validateHookActors(ctx context.Context, tmplCtx *templateresolution.TemplateContext, hooks wfv1.LifecycleHooks, exit *wfv1.LifecycleHook) error {
 	for _, name := range slices.Sorted(maps.Keys(hooks)) {
-		if err := tctx.validateReachedActors(ctx, tmplCtx, &wfv1.WorkflowStep{Template: hooks[name].Template, TemplateRef: hooks[name].TemplateRef}); err != nil {
+		hook := hooks[name]
+		if err := tctx.validateReachedActors(ctx, tmplCtx, common.HookTemplateHolder(&hook)); err != nil {
 			return errors.Errorf(errors.CodeBadRequest, "hooks.%s %s", name, err)
 		}
 	}
 	if exit != nil {
-		if err := tctx.validateReachedActors(ctx, tmplCtx, &wfv1.WorkflowStep{Template: exit.Template, TemplateRef: exit.TemplateRef}); err != nil {
+		if err := tctx.validateReachedActors(ctx, tmplCtx, common.HookTemplateHolder(exit)); err != nil {
 			return errors.Errorf(errors.CodeBadRequest, "onExit %s", err)
 		}
 	}
@@ -480,44 +372,48 @@ func (tctx *templateValidationCtx) validateHookActors(ctx context.Context, tmplC
 // validateReachedActors runs validateActorTemplate on every actor template
 // that holder's template is or runs, through steps, DAG tasks and their hooks.
 func (tctx *templateValidationCtx) validateReachedActors(ctx context.Context, tmplCtx *templateresolution.TemplateContext, holder wfv1.TemplateReferenceHolder) error {
-	holderCtx, err := tmplCtx.WithTemplateHolder(ctx, holder)
-	if err != nil {
-		return nil //nolint:nilerr // reported when the hook runs
-	}
-	// Not ResolveTemplate, which stores the template in the workflow.
-	tmpl, err := tmplCtx.GetTemplate(ctx, holder)
-	if err != nil {
-		return nil //nolint:nilerr // reported when the hook runs
-	}
-	tmplCtx = holderCtx
-	if holder.GetTemplate() == nil {
+	tmpl := holder.GetTemplate()
+	if tmpl == nil {
 		// A named template is checked once, which also ends a recursion.
-		id := tmplCtx.GetTemplateScope() + "/" + tmpl.Name
+		name, id := holder.GetTemplateName(), tmplCtx.GetTemplateScope()+"/"+holder.GetTemplateName()
+		if ref := holder.GetTemplateRef(); ref != nil {
+			name, id = ref.Template, fmt.Sprintf("templateRef/%t/%s/%s", ref.ClusterScope, ref.Name, ref.Template)
+		}
 		if tctx.reachedByHooks[id] {
 			return nil
 		}
 		tctx.reachedByHooks[id] = true
+		// Not ResolveTemplate, which stores the template in the workflow.
+		holderCtx, err := tmplCtx.WithTemplateHolder(ctx, holder)
+		if err == nil {
+			tmplCtx = holderCtx
+			tmpl, err = tmplCtx.GetTemplateByName(ctx, name)
+		}
+		if err != nil {
+			logging.RequireLoggerFromContext(ctx).WithField("template", id).WithError(err).Warn(ctx, "not checking a hook's template for actor templates: it can't be looked up")
+			return nil
+		}
 	}
 	if tmpl.Actor != nil {
 		tctx.hasActorTemplate = true
 		return tctx.validateActorTemplate(tmpl)
 	}
+	check := func(holder wfv1.TemplateReferenceHolder, hooks wfv1.LifecycleHooks, exit *wfv1.LifecycleHook) error {
+		if err := tctx.validateReachedActors(ctx, tmplCtx, holder); err != nil {
+			return err
+		}
+		return tctx.validateHookActors(ctx, tmplCtx, hooks, exit)
+	}
 	for _, group := range tmpl.Steps {
 		for _, step := range group.Steps {
-			if err := tctx.validateReachedActors(ctx, tmplCtx, &step); err != nil {
-				return err
-			}
-			if err := tctx.validateHookActors(ctx, tmplCtx, step.Hooks, step.GetExitHook(step.Arguments)); err != nil {
+			if err := check(&step, step.Hooks, step.GetExitHook(step.Arguments)); err != nil {
 				return err
 			}
 		}
 	}
 	if tmpl.DAG != nil {
 		for _, task := range tmpl.DAG.Tasks {
-			if err := tctx.validateReachedActors(ctx, tmplCtx, &task); err != nil {
-				return err
-			}
-			if err := tctx.validateHookActors(ctx, tmplCtx, task.Hooks, task.GetExitHook(task.Arguments)); err != nil {
+			if err := check(&task, task.Hooks, task.GetExitHook(task.Arguments)); err != nil {
 				return err
 			}
 		}
@@ -526,23 +422,22 @@ func (tctx *templateValidationCtx) validateReachedActors(ctx context.Context, tm
 }
 
 // validateActorSteps runs the checks that need every template the workflow
-// runs, once they have all been validated. submitted are the specs the user
-// submitted: the workflow's own and its workflowTemplateRef's.
-// spec.templateDefaults.actor and memoize are refused only on a workflow with
-// an actor template, so pod-only workflows are never refused for them.
+// runs, once they have all been validated. submitted are the workflow's own
+// spec and its workflowTemplateRef's. In the controller, the spec of a workflow
+// without a workflowTemplateRef already has the workflow defaults merged in. So
+// all of these checks are only for a workflow with an actor template: a bad
+// default never refuses a pod-only one.
 // memoize is refused from the workflow defaults too: it would be merged into
 // the actor templates, and a cache hit would skip a step whose actor later
 // steps need.
 func (tctx *templateValidationCtx) validateActorSteps(submitted []*wfv1.WorkflowSpec) error {
-	for _, spec := range submitted {
-		if err := checkActorGC(spec.ActorGC); err != nil {
-			return err
-		}
-	}
 	if !tctx.hasActorTemplate {
 		return nil
 	}
 	for _, spec := range submitted {
+		if err := checkActorGC(spec.ActorGC); err != nil {
+			return err
+		}
 		if spec.TemplateDefaults != nil && spec.TemplateDefaults.Actor != nil {
 			return errors.New(errors.CodeBadRequest, "spec.templateDefaults.actor is not supported: set actor fields on each template")
 		}

@@ -179,7 +179,7 @@ func IsWorkflowCompleted(wf *wfv1.Workflow) bool {
 }
 
 // SubmitWorkflow validates and submits a single workflow and overrides some of the fields of the workflow
-func SubmitWorkflow(ctx context.Context, wfIf v1alpha1.WorkflowInterface, wfClientset wfclientset.Interface, namespace string, wf *wfv1.Workflow, wfDefaults *wfv1.Workflow, opts *wfv1.SubmitOpts) (*wfv1.Workflow, error) {
+func SubmitWorkflow(ctx context.Context, wfIf v1alpha1.WorkflowInterface, wfClientset wfclientset.Interface, namespace string, wf *wfv1.Workflow, wfDefaults *wfv1.Workflow, opts *wfv1.SubmitOpts, validateOpts validate.Opts) (*wfv1.Workflow, error) {
 	err := ApplySubmitOpts(wf, opts)
 	if err != nil {
 		return nil, err
@@ -187,7 +187,8 @@ func SubmitWorkflow(ctx context.Context, wfIf v1alpha1.WorkflowInterface, wfClie
 	wftmplGetter := templateresolution.WrapWorkflowTemplateInterface(wfClientset.ArgoprojV1alpha1().WorkflowTemplates(namespace))
 	cwftmplGetter := templateresolution.WrapClusterWorkflowTemplateInterface(wfClientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
 
-	err = validate.Workflow(ctx, wftmplGetter, cwftmplGetter, wf, wfDefaults, validate.Opts{Submit: true})
+	validateOpts.Submit = true
+	err = validate.Workflow(ctx, wftmplGetter, cwftmplGetter, wf, wfDefaults, validateOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -811,20 +812,14 @@ func FormulateResubmitWorkflow(ctx context.Context, wf *wfv1.Workflow, memoized 
 		return nil, err
 	}
 
-	// An execution node that did not finish cannot be re-used, its pod or
-	// actor task belongs to the original workflow. Delete it along with everything that
+	// An execution node that did not finish cannot be re-used, its pod
+	// belongs to the original workflow. Delete it along with everything that
 	// came after it, as a retry deletes a failed node, so the controller
 	// creates them afresh under the new workflow.
 	for id, node := range wf.Status.Nodes {
 		if isExecutionNodeType(node.Type) && !node.Phase.Completed() {
 			markSubtree(wf.Status.Nodes, id, plan.toDelete)
 		}
-	}
-	if err = refuseActorRerun(wf, plan); err != nil {
-		return nil, err
-	}
-	if err = refuseLostActorState(wf, plan); err != nil {
-		return nil, err
 	}
 
 	// Apply the plan under the new workflow name. Node IDs are derived from node
@@ -843,28 +838,22 @@ func FormulateResubmitWorkflow(ctx context.Context, wf *wfv1.Workflow, memoized 
 		node.Name = rename(node.Name)
 		node.StartedAt = now
 		node.FinishedAt = now
-		if node.IsExecutorNode() {
-			// A completed pod or actor step is memoized: it keeps its outputs
-			// but becomes a Skipped placeholder that points at the node of the
-			// original workflow rather than expecting a pod or actor here. A
-			// failed step is only still here because the workflow carried on
-			// past it, through continueOn or a later attempt that succeeded,
-			// so it keeps its failure and its message.
-			original := "original pod"
-			if node.Type == wfv1.NodeTypeActor {
-				original = memoizedActorStep
-			}
+		if node.Type == wfv1.NodeTypePod {
+			// A completed pod is memoized: it keeps its phase and outputs but
+			// becomes a placeholder that points at the pod of the original
+			// workflow rather than expecting one here. A failed pod is only
+			// still here because the workflow carried on past it, through
+			// continueOn or a later attempt that succeeded, so it keeps its
+			// failure and its message.
 			node.Type = wfv1.NodeTypeSkipped
 			// A pooled task's ledger, like a pod, belongs to the original
 			// workflow: the placeholder isn't pooled.
 			node.PooledTask = nil
-			// So does an actor step's task: the placeholder has no actor.
-			node.ActorTask = nil
 			if node.FailedOrError() {
-				node.Message = fmt.Sprintf("%s: %s: %s", original, node.ID, node.Message)
+				node.Message = fmt.Sprintf("original pod: %s: %s", node.ID, node.Message)
 			} else {
 				node.Phase = wfv1.NodeSkipped
-				node.Message = fmt.Sprintf("%s: %s", original, node.ID)
+				node.Message = fmt.Sprintf("original pod: %s", node.ID)
 			}
 		}
 		return node
@@ -1101,7 +1090,7 @@ func newWorkflowsDag(wf *wfv1.Workflow) ([]*dagNode, error) {
 
 	for _, wfNode := range wf.Status.Nodes {
 		parentWfNode, ok := parentsMap[wfNode.ID]
-		if !ok && wfNode.Name != wf.Name && !isExitHandlerNode(wf, wfNode) {
+		if !ok && wfNode.Name != wf.Name && !strings.HasPrefix(wfNode.Name, wf.Name+".onExit") {
 			return nil, fmt.Errorf("couldn't find parent node for %s", wfNode.ID)
 		}
 
@@ -1330,7 +1319,7 @@ func isGroupNodeType(nodeType wfv1.NodeType) bool {
 }
 
 func isExecutionNodeType(nodeType wfv1.NodeType) bool {
-	return nodeType == wfv1.NodeTypeContainer || nodeType == wfv1.NodeTypePod || nodeType == wfv1.NodeTypeHTTP || nodeType == wfv1.NodeTypePlugin || nodeType == wfv1.NodeTypeActor
+	return nodeType == wfv1.NodeTypeContainer || nodeType == wfv1.NodeTypePod || nodeType == wfv1.NodeTypeHTTP || nodeType == wfv1.NodeTypePlugin
 }
 
 // dagSortedNodes sorts the nodes based on topological order, omits onExitNode
@@ -1542,6 +1531,7 @@ func FormulateRetryWorkflow(ctx context.Context, wf *wfv1.Workflow, restartSucce
 		return nil, nil, errors.Errorf(errors.CodeBadRequest, "Cannot retry a workflow in phase %s", wf.Status.Phase)
 	}
 
+	onExitNodeName := wf.Name + ".onExit"
 	var err error
 	err = packer.DecompressWorkflow(ctx, wf)
 	if err != nil {
@@ -1557,15 +1547,6 @@ func FormulateRetryWorkflow(ctx context.Context, wf *wfv1.Workflow, restartSucce
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = refuseActorRerun(wf, plan); err != nil {
-		return nil, nil, err
-	}
-	if err = refuseActorExitHandlerRerun(wf); err != nil {
-		return nil, nil, err
-	}
-	if err = refuseReleasedActorsRetry(wf); err != nil {
-		return nil, nil, err
-	}
 	applyResetPlan(ctx, wf, newWf, plan, nil, nil)
 
 	// The pods of deleted nodes, and of the whole onExit subtree, belong to
@@ -1579,7 +1560,7 @@ func FormulateRetryWorkflow(ctx context.Context, wf *wfv1.Workflow, restartSucce
 		}
 	}
 	for _, n := range wf.Status.Nodes {
-		if n.Name != common.GenerateOnExitNodeName(wf.Name) {
+		if n.Name != onExitNodeName {
 			continue
 		}
 		queue := list.New()
@@ -1610,12 +1591,6 @@ func FormulateRetryWorkflow(ctx context.Context, wf *wfv1.Workflow, restartSucce
 	return newWf, podsToDelete, nil
 }
 
-// isExitHandlerNode reports whether node is the node of wf's exit handler, or
-// one beneath it.
-func isExitHandlerNode(wf *wfv1.Workflow, node wfv1.NodeStatus) bool {
-	return strings.HasPrefix(node.Name, common.GenerateOnExitNodeName(wf.Name))
-}
-
 // applyResetPlan fills dst.Status.Nodes with the nodes of wf that survive
 // plan. Nodes in plan.toDelete and the onExit subtree are dropped, nodes in
 // plan.toReset go through resetNode, and references to nodes that did not
@@ -1628,12 +1603,13 @@ func isExitHandlerNode(wf *wfv1.Workflow, node wfv1.NodeStatus) bool {
 //
 // rewrite, if set, is applied to every surviving node before it is reset.
 // mapID, if set, rewrites every node ID and reference. Memoized resubmit uses
-// them to move the nodes under a new workflow name and to turn pod and actor
-// steps into placeholders; retry passes neither.
+// them to move the nodes under a new workflow name and to turn pods into
+// placeholders; retry passes neither.
 func applyResetPlan(ctx context.Context, wf, dst *wfv1.Workflow, plan resetPlan, rewrite func(node wfv1.NodeStatus) wfv1.NodeStatus, mapID func(id string) string) {
+	onExitNodeName := wf.Name + ".onExit"
 	dst.Status.Nodes = make(wfv1.Nodes)
 	for id, node := range wf.Status.Nodes {
-		if plan.toDelete[id] || isExitHandlerNode(wf, node) {
+		if plan.toDelete[id] || strings.HasPrefix(node.Name, onExitNodeName) {
 			continue
 		}
 		newNode := *node.DeepCopy()

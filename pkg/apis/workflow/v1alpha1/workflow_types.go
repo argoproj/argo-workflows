@@ -518,6 +518,7 @@ type WorkflowSpec struct {
 
 	// ActorGC says what happens to the workflow's keyed actors when it completes.
 	// Defaults to deleting them.
+	// It has no effect: actor templates are not complete, and can't be used.
 	// +optional
 	ActorGC *ActorGC `json:"actorGC,omitempty" protobuf:"bytes,49,opt,name=actorGC"`
 }
@@ -918,8 +919,8 @@ type Template struct {
 	// +optional
 	Pool *Pool `json:"pool,omitempty" protobuf:"bytes,48,opt,name=pool"`
 
-	// Actor runs a command in an actor, a sandbox of the workflow controller's actor runtime, instead of a pod.
-	// This feature is not complete yet, and can't be used: the workflow controller fails every workflow with an actor template.
+	// Actor runs a command or a script in an Agent Substrate actor, a long-lived sandbox, instead of a pod.
+	// This feature is not complete, and can't be used: the workflow controller refuses every actor template.
 	// Beta: can change incompatibly between minor releases.
 	// +optional
 	Actor *ActorTemplate `json:"actor,omitempty" protobuf:"bytes,49,opt,name=actor"`
@@ -2354,6 +2355,7 @@ type WorkflowStatus struct {
 
 	// Actors records every actor the workflow is responsible for.
 	// Each is recorded before it starts.
+	// It is never set: actor templates are not complete, and can't be used.
 	// +listType=map
 	// +listMapKey=name
 	// +optional
@@ -2768,7 +2770,7 @@ type NodeStatus struct {
 	PooledTask *PooledTaskStatus `json:"pooledTask,omitempty" protobuf:"bytes,31,opt,name=pooledTask"`
 
 	// ActorTask records how the step of a node whose template is an actor template was given to its actor, which runs it instead of a pod.
-	// Nil for other nodes.
+	// It is never set: actor templates are not complete, and can't be used.
 	// +optional
 	ActorTask *ActorTaskStatus `json:"actorTask,omitempty" protobuf:"bytes,32,opt,name=actorTask"`
 }
@@ -3044,11 +3046,6 @@ type S3Bucket struct {
 	// +kubebuilder:validation:Minimum=900
 	// +kubebuilder:validation:Maximum=43200
 	TokenExpirationSeconds *int32 `json:"tokenExpirationSeconds,omitempty" protobuf:"varint,14,opt,name=tokenExpirationSeconds"`
-}
-
-// IsSecure reports whether the bucket is reached over TLS, which is the default.
-func (b *S3Bucket) IsSecure() bool {
-	return b.Insecure == nil || !*b.Insecure
 }
 
 // S3EncryptionOptions used to determine encryption options during s3 operations

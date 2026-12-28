@@ -1,6 +1,8 @@
 package validate
 
 import (
+	"context"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -11,11 +13,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
-	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
-	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/fieldtable"
+	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
 )
 
 const actorImage = "my/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000"
@@ -52,13 +53,26 @@ func tmplNamed(wf *wfv1.Workflow, name string) *wfv1.Template {
 	panic("no template " + name)
 }
 
-// actorRuntime is a configured runtime.
-func actorRuntime() *ActorRuntimeInfo {
-	return &ActorRuntimeInfo{Configured: true}
+func submitOpts() Opts {
+	return Opts{Submit: true}
 }
 
-func submitOpts() Opts {
-	return Opts{Submit: true, ActorRuntime: actorRuntime()}
+// podWorkflow is a workflow without an actor template.
+func podWorkflow() *wfv1.Workflow {
+	return &wfv1.Workflow{Spec: wfv1.WorkflowSpec{Entrypoint: "main", Templates: []wfv1.Template{{Name: "main", Container: &apiv1.Container{Image: "alpine"}}}}}
+}
+
+// actorLimits are the resources of an actor template with the limits cpu and
+// memory, each unset if empty.
+func actorLimits(cpu, memory string) *wfv1.ActorResourceRequirements {
+	r := &wfv1.ActorResourceRequirements{}
+	if cpu != "" {
+		r.Limits.CPU = new(resource.MustParse(cpu))
+	}
+	if memory != "" {
+		r.Limits.Memory = new(resource.MustParse(memory))
+	}
+	return r
 }
 
 func validateActor(t *testing.T, wf *wfv1.Workflow, wfDefaults *wfv1.Workflow, opts Opts) error {
@@ -202,18 +216,6 @@ func TestActorTemplateChecks(t *testing.T) {
 			},
 			"templates.agent.memoize is not supported for actor templates",
 		},
-		"env valueFrom": {
-			func(wf *wfv1.Workflow) {
-				tmplNamed(wf, "agent").Actor.Env = []apiv1.EnvVar{{Name: "TOKEN", ValueFrom: &apiv1.EnvVarSource{SecretKeyRef: &apiv1.SecretKeySelector{Key: "t"}}}}
-			},
-			"templates.agent.actor.env[0].valueFrom is not supported for actor templates: the sandbox holds no credentials",
-		},
-		"unsupported resource": {
-			func(wf *wfv1.Workflow) {
-				tmplNamed(wf, "create").Actor.Resources.Limits = apiv1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")}
-			},
-			"templates.create.actor.resources: only cpu and memory are supported for actor templates, found nvidia.com/gpu",
-		},
 		"templateDefaults.actor": {
 			func(wf *wfv1.Workflow) {
 				wf.Spec.TemplateDefaults = &wfv1.Template{Actor: &wfv1.ActorTemplate{Image: actorImage}}
@@ -222,15 +224,15 @@ func TestActorTemplateChecks(t *testing.T) {
 		},
 		"zero cpu limit": {
 			func(wf *wfv1.Workflow) {
-				tmplNamed(wf, "create").Actor.Resources.Limits = apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("0")}
+				tmplNamed(wf, "create").Actor.Resources = actorLimits("0", "")
 			},
 			"templates.create.actor.resources.limits.cpu must be more than 0, got 0",
 		},
-		"negative memory request": {
+		"negative memory limit": {
 			func(wf *wfv1.Workflow) {
-				tmplNamed(wf, "create").Actor.Resources.Requests = apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("1"), apiv1.ResourceMemory: resource.MustParse("-1Gi")}
+				tmplNamed(wf, "create").Actor.Resources = actorLimits("1", "-1Gi")
 			},
-			"templates.create.actor.resources.requests.memory must be more than 0, got -1Gi",
+			"templates.create.actor.resources.limits.memory must be more than 0, got -1Gi",
 		},
 		"command": {
 			func(wf *wfv1.Workflow) { tmplNamed(wf, "agent").Actor.Command = nil },
@@ -242,7 +244,7 @@ func TestActorTemplateChecks(t *testing.T) {
 		},
 		"resources without image": {
 			func(wf *wfv1.Workflow) {
-				tmplNamed(wf, "agent").Actor.Resources.Limits = apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("1")}
+				tmplNamed(wf, "agent").Actor.Resources = actorLimits("1", "")
 			},
 			"templates.agent.actor.resources can only be set with actor.image: the size is fixed when the actor is created",
 		},
@@ -250,7 +252,7 @@ func TestActorTemplateChecks(t *testing.T) {
 			func(wf *wfv1.Workflow) {
 				a := tmplNamed(wf, "agent").Actor
 				a.Key, a.ForkFrom = "", "repo"
-				a.Resources.Requests = apiv1.ResourceList{apiv1.ResourceMemory: resource.MustParse("1Gi")}
+				a.Resources = actorLimits("", "1Gi")
 			},
 			"templates.agent.actor.resources can only be set with actor.image",
 		},
@@ -276,12 +278,6 @@ func TestActorTemplateChecks(t *testing.T) {
 		"automountServiceAccountToken": {
 			func(wf *wfv1.Workflow) { tmplNamed(wf, "agent").AutomountServiceAccountToken = new(true) },
 			"templates.agent.automountServiceAccountToken: true is not supported for actor templates: no token enters the sandbox",
-		},
-		"claims": {
-			func(wf *wfv1.Workflow) {
-				tmplNamed(wf, "create").Actor.Resources.Claims = []apiv1.ResourceClaim{{Name: "c"}}
-			},
-			"templates.create.actor.resources: only cpu and memory are supported for actor templates, found claims",
 		},
 		"output artifact": {
 			func(wf *wfv1.Workflow) {
@@ -355,17 +351,14 @@ func TestActorTemplateAccepted(t *testing.T) {
 		"raw input artifact": func(wf *wfv1.Workflow) {
 			tmplNamed(wf, "agent").Inputs.Artifacts = []wfv1.Artifact{{Name: "in", Path: "/in", ArtifactLocation: wfv1.ArtifactLocation{Raw: &wfv1.RawArtifact{Data: "x"}}}}
 		},
-		"node.taskName": func(wf *wfv1.Workflow) {
-			tmplNamed(wf, "agent").Actor.Args = []string{"{{node.taskName}}", "{{= node.taskName}}"}
-		},
 		"cpu and memory": func(wf *wfv1.Workflow) {
-			tmplNamed(wf, "create").Actor.Resources = apiv1.ResourceRequirements{
-				Limits:   apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("4")},
-				Requests: apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("8"), apiv1.ResourceMemory: resource.MustParse("1Gi")},
-			}
+			tmplNamed(wf, "create").Actor.Resources = actorLimits("4", "1Gi")
 		},
-		"literal env": func(wf *wfv1.Workflow) {
-			tmplNamed(wf, "agent").Actor.Env = []apiv1.EnvVar{{Name: "A", Value: "b"}}
+		"resources without limits": func(wf *wfv1.Workflow) {
+			tmplNamed(wf, "agent").Actor.Resources = &wfv1.ActorResourceRequirements{}
+		},
+		"env": func(wf *wfv1.Workflow) {
+			tmplNamed(wf, "agent").Actor.Env = []wfv1.ActorEnvVar{{Name: "A", Value: "b"}}
 		},
 		"automountServiceAccountToken false": func(wf *wfv1.Workflow) {
 			tmplNamed(wf, "agent").AutomountServiceAccountToken = new(false)
@@ -388,21 +381,15 @@ func TestActorTemplateAccepted(t *testing.T) {
 			tmplNamed(wf, "agent").Actor.Key = "rpeo"
 		},
 		"pod-only workflow fields without pod steps": func(wf *wfv1.Workflow) {
-			// They apply to argo-agent.
 			wf.Spec.NodeSelector = map[string]string{"a": "b"}
 			wf.Spec.PodSpecPatch = `{"terminationGracePeriodSeconds": 3}`
 			wf.Spec.PodMetadata = &wfv1.Metadata{Labels: map[string]string{"a": "b"}, Annotations: map[string]string{"c": "d"}}
 		},
-		// Main's log is archived through argo-agent, as for a pod step.
 		"archiveLogs on an actor template": func(wf *wfv1.Workflow) {
 			tmplNamed(wf, "agent").ArchiveLocation = &wfv1.ArtifactLocation{ArchiveLogs: new(true)}
 		},
 		"archiveLogs on a workflow with actor steps": func(wf *wfv1.Workflow) {
 			wf.Spec.ArchiveLogs = new(true)
-		},
-		"archiveLogs without actor steps": func(wf *wfv1.Workflow) {
-			wf.Spec.ArchiveLogs = new(true)
-			wf.Spec.Templates = []wfv1.Template{{Name: "main", Container: &apiv1.Container{Image: "alpine"}}}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -421,9 +408,6 @@ func TestActorTemplateDefaults(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	defaults := &wfv1.Template{Actor: &wfv1.ActorTemplate{Image: actorImage}}
 	const want = "spec.templateDefaults.actor is not supported: set actor fields on each template"
-	podWorkflow := func() *wfv1.Workflow {
-		return &wfv1.Workflow{Spec: wfv1.WorkflowSpec{Entrypoint: "main", Templates: []wfv1.Template{{Name: "main", Container: &apiv1.Container{Image: "alpine"}}}}}
-	}
 
 	t.Run("workflow", func(t *testing.T) {
 		wf := actorWorkflow()
@@ -454,20 +438,6 @@ func TestActorTemplateDefaults(t *testing.T) {
 	})
 }
 
-// TestCheckDAGActorKeysUnsorted checks tasks listed before the ones they
-// depend on, which validateDAG sorts first.
-func TestCheckDAGActorKeysUnsorted(t *testing.T) {
-	keyed := &wfv1.Template{Actor: &wfv1.ActorTemplate{Key: "repo", Image: actorImage}}
-	tmpl := &wfv1.Template{Name: "main", DAG: &wfv1.DAGTemplate{Tasks: []wfv1.DAGTask{{Name: "last", Depends: "middle"}, {Name: "middle", Depends: "first"}, {Name: "first"}}}}
-	dctx := &dagValidationContext{tasks: map[string]wfv1.DAGTask{}, dependencies: map[string]map[string]common.DependencyType{}}
-	resolved := map[string]*wfv1.Template{}
-	for _, task := range tmpl.DAG.Tasks {
-		dctx.tasks[task.Name] = task
-		resolved[task.Name] = keyed
-	}
-	require.NoError(t, checkDAGActorKeys(logging.TestContext(t.Context()), tmpl, dctx, resolved))
-}
-
 // TestActorTemplateDefaultsMemoize checks that templateDefaults.memoize,
 // which would be merged into the actor templates, is refused from every spec
 // it can come from on a workflow with an actor template, and only there.
@@ -475,9 +445,6 @@ func TestActorTemplateDefaultsMemoize(t *testing.T) {
 	defaults := &wfv1.Template{Memoize: &wfv1.Memoize{Key: "k", MaxAge: "1h", Cache: &wfv1.Cache{ConfigMap: &apiv1.LocalObjectReference{Name: "c"}}}}
 	wfDefaults := &wfv1.Workflow{Spec: wfv1.WorkflowSpec{TemplateDefaults: defaults}}
 	const want = "spec.templateDefaults.memoize is not supported for actor templates"
-	podWorkflow := func() *wfv1.Workflow {
-		return &wfv1.Workflow{Spec: wfv1.WorkflowSpec{Entrypoint: "main", Templates: []wfv1.Template{{Name: "main", Container: &apiv1.Container{Image: "alpine"}}}}}
-	}
 
 	t.Run("workflow", func(t *testing.T) {
 		wf := actorWorkflow()
@@ -530,7 +497,7 @@ spec:
 	hooks := func(template string) wfv1.LifecycleHooks {
 		return wfv1.LifecycleHooks{"running": {Expression: "true", TemplateRef: &wfv1.TemplateRef{Name: hooked.Name, Template: template}}}
 	}
-	podWorkflow := func() *wfv1.Workflow {
+	hookable := func() *wfv1.Workflow {
 		return wfv1.MustUnmarshalWorkflow(`
 spec:
   entrypoint: main
@@ -564,9 +531,9 @@ spec:
 			"{{= 'actor'}}":             where == "step" || where == "task",
 		} {
 			t.Run(where+"/"+template, func(t *testing.T) {
-				wf := podWorkflow()
+				wf := hookable()
 				set(wf, hooks(template))
-				err := validateActor(t, wf, nil, Opts{ActorRuntime: &ActorRuntimeInfo{}})
+				err := validateActor(t, wf, nil, Opts{RefuseActors: true})
 				if refused {
 					require.ErrorContains(t, err, errNoActorRuntime)
 					require.ErrorContains(t, err, "hooks.running")
@@ -580,18 +547,227 @@ spec:
 	_ = deleteWorkflowTemplate(logging.TestContext(t.Context()), "with-hooks")
 
 	t.Run("missing WorkflowTemplate", func(t *testing.T) {
-		wf := podWorkflow()
+		wf := hookable()
 		wf.Spec.Hooks = wfv1.LifecycleHooks{"running": {Expression: "true", TemplateRef: &wfv1.TemplateRef{Name: "missing", Template: "actor"}}}
-		require.NoError(t, validateActor(t, wf, nil, Opts{ActorRuntime: &ActorRuntimeInfo{}}))
+		require.NoError(t, validateActor(t, wf, nil, Opts{RefuseActors: true}))
 	})
 }
 
-// TestActorGC checks spec.actorGC.strategy: OnWorkflowCompletion and Retain
-// are accepted, with or without an actor template; anything else is refused.
-func TestActorGC(t *testing.T) {
-	podWorkflow := func() *wfv1.Workflow {
-		return &wfv1.Workflow{Spec: wfv1.WorkflowSpec{Entrypoint: "main", Templates: []wfv1.Template{{Name: "main", Container: &apiv1.Container{Image: "alpine"}}}}}
+// TestActorTemplatesOfHooksChecked checks that an actor template reached only
+// through a hook gets every check of validateActorTemplate, and those of the
+// workflow it is in.
+func TestActorTemplatesOfHooksChecked(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	hooked := wfv1.MustUnmarshalWorkflowTemplate(`
+metadata: {name: actor-hooks-checked}
+spec:
+  templates:
+  - name: actor
+    actor: {image: "` + actorImage + `", command: ["true"]}
+  - name: unpinned
+    actor: {image: alpine, command: ["true"]}
+`)
+	require.NoError(t, createWorkflowTemplate(ctx, hooked))
+	defer func() { _ = deleteWorkflowTemplate(ctx, hooked.Name) }()
+
+	workflow := func(run string) *wfv1.Workflow {
+		return wfv1.MustUnmarshalWorkflow(`
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    ` + run + `
+  - name: pod
+    container: {image: alpine}
+`)
 	}
+	for name, run := range map[string]string{
+		"step hook": `steps: [[{name: a, template: pod, hooks: {running: {expression: "true", templateRef: {name: actor-hooks-checked, template: %s}}}}]]`,
+		"task hook": `dag: {tasks: [{name: a, template: pod, hooks: {running: {expression: "true", templateRef: {name: actor-hooks-checked, template: %s}}}}]}`,
+		"step exit": `steps: [[{name: a, template: pod, hooks: {exit: {templateRef: {name: actor-hooks-checked, template: %s}}}}]]`,
+		"task exit": `dag: {tasks: [{name: a, template: pod, hooks: {exit: {templateRef: {name: actor-hooks-checked, template: %s}}}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorContains(t, validateActor(t, workflow(fmt.Sprintf(run, "unpinned")), nil, Opts{Lint: true}), `actor.image "alpine" must be pinned by digest`)
+			wf := workflow(fmt.Sprintf(run, "actor"))
+			require.NoError(t, validateActor(t, wf, nil, Opts{Lint: true}))
+			wf.Spec.TemplateDefaults = &wfv1.Template{Memoize: &wfv1.Memoize{Key: "k"}}
+			require.ErrorContains(t, validateActor(t, wf, nil, Opts{Lint: true}), "spec.templateDefaults.memoize is not supported for actor templates")
+		})
+	}
+}
+
+// TestActorTemplatesOfHooksWithOneName checks that a hook's template is checked
+// even if another hook ran one with its name, from elsewhere.
+func TestActorTemplatesOfHooksWithOneName(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	const pod, actor = `container: {image: alpine}`, `actor: {image: "` + actorImage + `", command: ["true"]}`
+	spec := func(run string) string {
+		return `
+spec:
+  templates:
+  - name: main
+    steps: [[{name: a, template: run}]]
+  - name: run
+    ` + run
+	}
+	for _, wftmpl := range []*wfv1.WorkflowTemplate{
+		wfv1.MustUnmarshalWorkflowTemplate("metadata: {name: one-name-pod}" + spec(pod)),
+		wfv1.MustUnmarshalWorkflowTemplate("metadata: {name: one-name-actor}" + spec(actor)),
+	} {
+		require.NoError(t, createWorkflowTemplate(ctx, wftmpl))
+		t.Cleanup(func() { _ = deleteWorkflowTemplate(ctx, wftmpl.Name) })
+	}
+	cluster := wfClientset.ArgoprojV1alpha1().ClusterWorkflowTemplates()
+	_, err := cluster.Create(ctx, wfv1.MustUnmarshalClusterWorkflowTemplate("metadata: {name: one-name-pod}"+spec(actor)), metav1.CreateOptions{})
+	require.NoError(t, err)
+	defer func() { _ = cluster.Delete(ctx, "one-name-pod", metav1.DeleteOptions{}) }()
+
+	for name, second := range map[string]string{
+		"in another WorkflowTemplate":  `{name: one-name-actor, template: main}`,
+		"in a ClusterWorkflowTemplate": `{name: one-name-pod, template: run, clusterScope: true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			first := `{name: one-name-pod, template: main}`
+			if name == "in a ClusterWorkflowTemplate" {
+				first = `{name: one-name-pod, template: run}`
+			}
+			// Hooks are checked in the order of their names.
+			wf := wfv1.MustUnmarshalWorkflow(`
+spec:
+  entrypoint: main
+  hooks: {a: {expression: "true", templateRef: ` + first + `}, b: {expression: "true", templateRef: ` + second + `}}
+  templates: [{name: main, container: {image: alpine}}]
+`)
+			require.ErrorContains(t, validateActor(t, wf, nil, Opts{RefuseActors: true}), "hooks.b "+errNoActorRuntime)
+		})
+	}
+}
+
+// TestActorTemplatesOfReferencedHooks checks that a workflow-level hook finds
+// its template in the WorkflowTemplate that the workflow runs.
+func TestActorTemplatesOfReferencedHooks(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	shared := wfv1.MustUnmarshalWorkflowTemplate(`
+metadata: {name: actor-local-hook}
+spec:
+  entrypoint: pod
+  hooks: {running: {expression: "true", template: actor}}
+  templates:
+  - name: pod
+    container: {image: alpine}
+  - name: actor
+    actor: {image: "` + actorImage + `", command: ["true"]}
+`)
+	require.NoError(t, createWorkflowTemplate(ctx, shared))
+	defer func() { _ = deleteWorkflowTemplate(ctx, shared.Name) }()
+	// Validation stores the templates it finds in the workflow, so each call
+	// gets a new one.
+	wf := func() *wfv1.Workflow {
+		return wfv1.MustUnmarshalWorkflow(`spec: {workflowTemplateRef: {name: actor-local-hook}}`)
+	}
+	require.NoError(t, validateActor(t, wf(), nil, Opts{Lint: true}))
+	require.ErrorContains(t, validateActor(t, wf(), nil, Opts{RefuseActors: true}), "hooks.running "+errNoActorRuntime)
+}
+
+// TestActorTemplatesOfOnExit checks that the actor template of a step's or DAG
+// task's deprecated onExit is checked, in a template of another
+// WorkflowTemplate, whose other templates nothing else validates.
+func TestActorTemplatesOfOnExit(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	shared := wfv1.MustUnmarshalWorkflowTemplate(`
+metadata: {name: actor-on-exit}
+spec:
+  templates:
+  - name: steps
+    steps: [[{name: a, template: pod, onExit: actor}]]
+  - name: dag
+    dag: {tasks: [{name: a, template: pod, onExit: actor}]}
+  - name: pod
+    container: {image: alpine}
+  - name: actor
+    actor: {image: "` + actorImage + `", command: ["true"]}
+`)
+	require.NoError(t, createWorkflowTemplate(ctx, shared))
+	defer func() { _ = deleteWorkflowTemplate(ctx, shared.Name) }()
+	for _, template := range []string{"steps", "dag"} {
+		t.Run(template, func(t *testing.T) {
+			wf := wfv1.MustUnmarshalWorkflow(`
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps: [[{name: s, templateRef: {name: actor-on-exit, template: ` + template + `}}]]
+`)
+			require.NoError(t, validateActor(t, wf, nil, Opts{Lint: true}))
+			err := validateActor(t, wf, nil, Opts{RefuseActors: true})
+			require.ErrorContains(t, err, "onExit "+errNoActorRuntime)
+		})
+	}
+}
+
+// countingGetter counts the WorkflowTemplates looked up through it.
+type countingGetter struct {
+	templateresolution.WorkflowTemplateNamespacedGetter
+	gets int
+}
+
+func (g *countingGetter) Get(ctx context.Context, name string) (*wfv1.WorkflowTemplate, error) {
+	g.gets++
+	return g.WorkflowTemplateNamespacedGetter.Get(ctx, name)
+}
+
+// TestHookTemplateFetchedOnce checks that a template many hooks run is looked
+// up once, as every lookup may be an API call.
+func TestHookTemplateFetchedOnce(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	shared := wfv1.MustUnmarshalWorkflowTemplate(`
+metadata: {name: hooked-pod}
+spec: {templates: [{name: pod, container: {image: alpine}}]}
+`)
+	require.NoError(t, createWorkflowTemplate(ctx, shared))
+	defer func() { _ = deleteWorkflowTemplate(ctx, shared.Name) }()
+	wf := wfv1.MustUnmarshalWorkflow(`
+spec:
+  entrypoint: main
+  hooks: {running: {expression: "true", templateRef: {name: hooked-pod, template: pod}}, failed: {expression: "true", templateRef: {name: hooked-pod, template: pod}}}
+  templates: [{name: main, container: {image: alpine}}]
+`)
+	getter := &countingGetter{WorkflowTemplateNamespacedGetter: wftmplGetter}
+	require.NoError(t, Workflow(ctx, getter, cwftmplGetter, wf, nil, Opts{Lint: true}))
+	assert.Equal(t, 1, getter.gets)
+}
+
+// TestActorTemplateInline checks inline actor templates whose fields hold a
+// variable of the template they are in, which validation has replaced with a
+// placeholder by the time it checks them.
+func TestActorTemplateInline(t *testing.T) {
+	for name, run := range map[string]string{
+		"step": `steps: [[{name: a, inline: {actor: {image: "%s", command: ["true"]}}}]]`,
+		"task": `dag: {tasks: [{name: a, inline: {actor: {image: "%s", command: ["true"]}}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			workflow := func(image string) *wfv1.Workflow {
+				return wfv1.MustUnmarshalWorkflow(`
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps: [[{name: b, template: run, arguments: {parameters: [{name: image, value: "` + actorImage + `"}]}}]]
+  - name: run
+    inputs: {parameters: [{name: image}]}
+    ` + fmt.Sprintf(run, image))
+			}
+			require.NoError(t, validateActor(t, workflow("{{inputs.parameters.image}}"), nil, Opts{Lint: true}))
+			require.ErrorContains(t, validateActor(t, workflow("alpine"), nil, Opts{Lint: true}), "must be pinned by digest")
+		})
+	}
+}
+
+// TestActorGC checks spec.actorGC.strategy: OnWorkflowCompletion and Retain
+// are accepted, with or without an actor template; anything else is refused
+// on a workflow with one.
+func TestActorGC(t *testing.T) {
 	for _, strategy := range []wfv1.ActorGCStrategy{"", wfv1.ActorGCOnWorkflowCompletion, wfv1.ActorGCRetain} {
 		t.Run("accepted "+string(strategy), func(t *testing.T) {
 			wf := actorWorkflow()
@@ -609,21 +785,20 @@ func TestActorGC(t *testing.T) {
 			require.EqualError(t, validateActor(t, wf, nil, Opts{Lint: true}), `spec.actorGC.strategy "`+string(strategy)+`" is not supported: use OnWorkflowCompletion or Retain`)
 			pod := podWorkflow()
 			pod.Spec.ActorGC = &wfv1.ActorGC{Strategy: strategy}
-			require.Error(t, validateActor(t, pod, nil, Opts{Lint: true}))
+			require.NoError(t, validateActor(t, pod, nil, Opts{Lint: true}), "it has no effect without an actor template")
+			require.NoError(t, validateActor(t, pod, &wfv1.Workflow{Spec: wfv1.WorkflowSpec{ActorGC: pod.Spec.ActorGC}}, Opts{RefuseActors: true}), "as the controller validates it, with a bad workflow default merged in")
 		})
 	}
 }
 
-// TestActorRuntimeChecks checks the config-dependent checks
-// and where they are skipped.
+// TestActorRuntimeChecks checks where every actor template is refused, and where
+// it isn't.
 func TestActorRuntimeChecks(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	unconfigured := &ActorRuntimeInfo{}
 
 	for name, opts := range map[string]Opts{
-		"lint":       {Lint: true, ActorRuntime: unconfigured},
-		"submit":     {Submit: true, ActorRuntime: unconfigured},
-		"controller": {ActorRuntime: unconfigured},
+		"submit":     {Submit: true, RefuseActors: true},
+		"controller": {RefuseActors: true},
 	} {
 		t.Run("no runtime "+name, func(t *testing.T) {
 			assert.ErrorContains(t, validateActor(t, actorWorkflow(), nil, opts), errNoActorRuntime)
@@ -635,7 +810,7 @@ func TestActorRuntimeChecks(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "actor-cron", Namespace: "team-x"},
 			Spec:       wfv1.CronWorkflowSpec{Schedules: []string{"* * * * *"}, WorkflowSpec: actorWorkflow().Spec},
 		}
-		require.ErrorContains(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil, Opts{ActorRuntime: unconfigured}), errNoActorRuntime)
+		require.ErrorContains(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil, Opts{RefuseActors: true}), errNoActorRuntime)
 		assert.NoError(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil, Opts{}), "the Argo Server doesn't know the runtime")
 	})
 
@@ -643,7 +818,7 @@ func TestActorRuntimeChecks(t *testing.T) {
 		wf := actorWorkflow()
 		tmplNamed(wf, "main").Steps = nil
 		tmplNamed(wf, "main").Container = &apiv1.Container{Image: "alpine"}
-		assert.ErrorContains(t, validateActor(t, wf, nil, Opts{ActorRuntime: unconfigured}), errNoActorRuntime)
+		assert.ErrorContains(t, validateActor(t, wf, nil, Opts{RefuseActors: true}), errNoActorRuntime)
 	})
 
 	t.Run("skipped when the runtime is unknown", func(t *testing.T) {
@@ -651,45 +826,24 @@ func TestActorRuntimeChecks(t *testing.T) {
 		assert.NoError(t, validateActor(t, actorWorkflow(), nil, Opts{Submit: true}))
 	})
 
-	t.Run("skipped for WorkflowTemplates", func(t *testing.T) {
+	t.Run("WorkflowTemplates can be stored", func(t *testing.T) {
 		wftmpl := &wfv1.WorkflowTemplate{ObjectMeta: metav1.ObjectMeta{Name: "actor-tmpl"}, Spec: actorWorkflow().Spec}
-		require.NoError(t, WorkflowTemplate(ctx, wftmplGetter, cwftmplGetter, wftmpl, nil, Opts{Lint: true, ActorRuntime: unconfigured}))
+		require.NoError(t, WorkflowTemplate(ctx, wftmplGetter, cwftmplGetter, wftmpl, nil, Opts{}))
 		cwftmpl := &wfv1.ClusterWorkflowTemplate{ObjectMeta: metav1.ObjectMeta{Name: "actor-tmpl"}, Spec: actorWorkflow().Spec}
-		require.NoError(t, ClusterWorkflowTemplate(ctx, wftmplGetter, cwftmplGetter, cwftmpl, nil, Opts{Lint: true, ActorRuntime: unconfigured}))
+		require.NoError(t, ClusterWorkflowTemplate(ctx, wftmplGetter, cwftmplGetter, cwftmpl, nil, Opts{}))
 
 		// A workflow submitted from the template is checked.
 		require.NoError(t, createWorkflowTemplate(ctx, wftmpl))
 		defer func() { _ = deleteWorkflowTemplate(ctx, wftmpl.Name) }()
 		wf := &wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a"}, Spec: wfv1.WorkflowSpec{WorkflowTemplateRef: &wfv1.WorkflowTemplateRef{Name: wftmpl.Name}}}
-		require.ErrorContains(t, Workflow(ctx, wftmplGetter, cwftmplGetter, wf, nil, Opts{Submit: true, ActorRuntime: unconfigured}), errNoActorRuntime)
+		require.ErrorContains(t, Workflow(ctx, wftmplGetter, cwftmplGetter, wf, nil, Opts{Submit: true, RefuseActors: true}), errNoActorRuntime)
 		assert.NoError(t, Workflow(ctx, wftmplGetter, cwftmplGetter, wf, nil, submitOpts()))
-	})
-
-	t.Run("size", func(t *testing.T) {
-		rt := actorRuntime()
-		rt.MaxSize = config.ActorSize{CPU: new(resource.MustParse("4")), Memory: new(resource.MustParse("8Gi"))}
-		opts := Opts{Submit: true, ActorRuntime: rt}
-		wf := actorWorkflow()
-		create := tmplNamed(wf, "create")
-		create.Actor.Resources.Limits = apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("4")}
-		create.Actor.Resources.Requests = apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("8"), apiv1.ResourceMemory: resource.MustParse("8Gi")}
-		require.NoError(t, validateActor(t, wf, nil, opts), "at the max, and a request over it under a limit within it")
-
-		create.Actor.Resources.Limits[apiv1.ResourceCPU] = resource.MustParse("5")
-		require.ErrorContains(t, validateActor(t, wf, nil, opts), "templates.create.actor.resources.limits.cpu 5 exceeds the maximum actor size (actors.limits.max.cpu: 4)")
-
-		create.Actor.Resources.Limits[apiv1.ResourceCPU] = resource.MustParse("4")
-		create.Actor.Resources.Requests[apiv1.ResourceMemory] = resource.MustParse("16Gi")
-		require.ErrorContains(t, validateActor(t, wf, nil, opts), "templates.create.actor.resources.requests.memory 16Gi exceeds the maximum actor size (actors.limits.max.memory: 8Gi)")
-
-		require.NoError(t, validateActor(t, wf, nil, submitOpts()), "no max")
-		require.NoError(t, validateActor(t, wf, nil, Opts{Submit: true}), "skipped when the runtime is unknown")
 	})
 
 	t.Run("static checks run first", func(t *testing.T) {
 		wf := actorWorkflow()
 		tmplNamed(wf, "create").Actor.Command = nil
-		assert.ErrorContains(t, validateActor(t, wf, nil, Opts{ActorRuntime: unconfigured}), "templates.create.actor.command is required")
+		assert.ErrorContains(t, validateActor(t, wf, nil, Opts{RefuseActors: true}), "templates.create.actor.command is required")
 	})
 }
 
@@ -723,7 +877,8 @@ func TestActorUnorderedKeys(t *testing.T) {
 		"dag dependencies": {dag(wfv1.DAGTask{Name: "a", Template: "agent", Dependencies: []string{"create"}},
 			wfv1.DAGTask{Name: "b", Template: "agent", Dependencies: []string{"create"}}), true},
 
-		"ordered dag": {dag(wfv1.DAGTask{Name: "a", Template: "agent", Depends: "create"}, wfv1.DAGTask{Name: "b", Template: "agent", Depends: "a"}), false},
+		"ordered dag":                  {dag(wfv1.DAGTask{Name: "a", Template: "agent", Depends: "create"}, wfv1.DAGTask{Name: "b", Template: "agent", Depends: "a"}), false},
+		"ordered dag, dependent first": {dag(wfv1.DAGTask{Name: "b", Template: "agent", Depends: "a"}, wfv1.DAGTask{Name: "a", Template: "agent", Depends: "create"}), false},
 		"ordered through another task": {dag(wfv1.DAGTask{Name: "a", Template: "agent", Depends: "create"},
 			wfv1.DAGTask{Name: "other", Template: "other", Depends: "a"}, wfv1.DAGTask{Name: "b", Template: "agent", Depends: "create && other"}), false},
 		"depends on either": {dag(wfv1.DAGTask{Name: "a", Template: "agent", Depends: "create || other"}, wfv1.DAGTask{Name: "b", Template: "agent", Depends: "create"},

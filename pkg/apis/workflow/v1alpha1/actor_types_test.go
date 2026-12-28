@@ -3,13 +3,11 @@ package v1alpha1
 import (
 	"encoding/json"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -35,22 +33,30 @@ func TestActorTemplateType(t *testing.T) {
 	assert.Equal(t, reflect.TypeFor[*ActorTemplate](), field.Type)
 }
 
-// TestActorFieldsAreTagged checks every field of the actor types has a JSON
-// and a protobuf tag. encoding/json falls back to the Go field name without
-// one, so a round trip alone wouldn't notice.
 func TestActorFieldsAreTagged(t *testing.T) {
-	for _, typ := range []reflect.Type{
+	assertFieldsAreTagged(t,
 		reflect.TypeFor[ActorTemplate](), reflect.TypeFor[ActorGC](), reflect.TypeFor[ActorStatus](), reflect.TypeFor[ActorResources](),
+		reflect.TypeFor[ActorEnvVar](), reflect.TypeFor[ActorResourceRequirements](), reflect.TypeFor[ActorResourceLimits](),
 		reflect.TypeFor[ActorCheckpoint](), reflect.TypeFor[ActorTaskStatus](),
 		reflect.TypeFor[ActorTask](),
-	} {
-		for field := range typ.Fields() {
-			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-			assert.NotEmpty(t, name, "%s.%s has no json tag", typ.Name(), field.Name)
-			assert.NotEqual(t, "-", name, "%s.%s isn't serialised", typ.Name(), field.Name)
-			assert.NotEmpty(t, field.Tag.Get("protobuf"), "%s.%s has no protobuf tag", typ.Name(), field.Name)
-		}
-	}
+	)
+}
+
+// TestActorTemplateFieldNames checks the names a user writes, which a round
+// trip through the same type wouldn't notice changing.
+func TestActorTemplateFieldNames(t *testing.T) {
+	data, err := json.Marshal(&WorkflowSpec{
+		ActorGC: &ActorGC{Strategy: ActorGCRetain},
+		Templates: []Template{{Actor: &ActorTemplate{
+			Key: "k", ForkFrom: "f", Image: "i", Command: []string{"c"}, Args: []string{"a"}, WorkingDir: "/w", Source: "s",
+			Env:       []ActorEnvVar{{Name: "n", Value: "v"}},
+			Resources: &ActorResourceRequirements{Limits: ActorResourceLimits{CPU: new(resource.MustParse("1")), Memory: new(resource.MustParse("1Gi"))}},
+		}}},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"arguments": {}, "actorGC": {"strategy": "Retain"}, "templates": [{"inputs": {}, "outputs": {}, "metadata": {}, "actor": {
+		"key": "k", "forkFrom": "f", "image": "i", "command": ["c"], "args": ["a"], "workingDir": "/w", "source": "s",
+		"env": [{"name": "n", "value": "v"}], "resources": {"limits": {"cpu": "1", "memory": "1Gi"}}}}]}`, string(data))
 }
 
 // TestActorObjectsRoundTrip checks every actor field, each set to a value,
@@ -70,9 +76,9 @@ func TestActorObjectsRoundTrip(t *testing.T) {
 			Args:       []string{"-u"},
 			WorkingDir: "/work",
 			Source:     "print('hi')",
-			Env:        []apiv1.EnvVar{{Name: "MODE", Value: "plan"}},
-			Resources: apiv1.ResourceRequirements{
-				Limits: apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("2"), apiv1.ResourceMemory: resource.MustParse("4Gi")},
+			Env:        []ActorEnvVar{{Name: "MODE", Value: "plan"}},
+			Resources: &ActorResourceRequirements{
+				Limits: ActorResourceLimits{CPU: new(resource.MustParse("2")), Memory: new(resource.MustParse("4Gi"))},
 			},
 		},
 	}

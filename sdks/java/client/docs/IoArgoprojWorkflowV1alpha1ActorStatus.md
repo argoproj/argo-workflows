@@ -2,7 +2,7 @@
 
 # IoArgoprojWorkflowV1alpha1ActorStatus
 
-ActorStatus records an actor the workflow is responsible for. A workflow holds one record per key, which a re-created actor of the key replaces, and one per running actor without a key, dropped when it is deleted.
+ActorStatus records an actor the workflow is responsible for. A workflow holds one record per key, which a re-created actor of the key replaces, and one per running actor without a key, dropped when it is deleted. It is never set: actor templates are not complete, and can't be used.
 
 ## Properties
 

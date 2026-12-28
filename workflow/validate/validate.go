@@ -52,10 +52,10 @@ type Opts struct {
 	// more stringent requirements (e.g. require input values for all spec arguments)
 	Submit bool
 
-	// ActorRuntime describes the workflow controller's actor runtime, for the
-	// actor template checks that depend on its configuration. nil means it is
-	// not known, as in offline lint, and those checks are skipped.
-	ActorRuntime *ActorRuntimeInfo
+	// RefuseActors refuses a workflow with an actor template. The workflow
+	// controller sets it, as it has no actor runtime; lint and the Argo Server
+	// don't, as they don't know what the controller has.
+	RefuseActors bool
 }
 
 // templateValidationCtx is the context for validating a workflow spec
@@ -209,7 +209,7 @@ func Workflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTempl
 	if hasWorkflowTemplateRef {
 		tctx.workflowSpecLayers = append(tctx.workflowSpecLayers, wfSpecHolder.GetWorkflowSpec())
 	}
-	// The specs the user submitted, without the workflow defaults.
+	// The workflow's and its workflowTemplateRef's specs, without the layer of the workflow defaults.
 	submittedSpecs := tctx.workflowSpecLayers
 	if wfDefaults != nil {
 		tctx.workflowSpecLayers = append(tctx.workflowSpecLayers, &wfDefaults.Spec)
@@ -365,11 +365,16 @@ func Workflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTempl
 	if err != nil {
 		return err
 	}
-	if err = tctx.validateHookActors(ctx, tmplCtx, wf.Spec.Hooks, nil); err != nil {
-		return err
-	}
+	hookCtx := tmplCtx
 	if hasWorkflowTemplateRef {
-		if err = tctx.validateHookActors(ctx, tmplCtx, wfSpecHolder.GetWorkflowSpec().Hooks, nil); err != nil {
+		// The templates the hooks name are the WorkflowTemplate's.
+		hookCtx, err = tmplCtx.WithTemplateHolder(ctx, &wfv1.WorkflowStep{TemplateRef: wfTmplRef})
+		if err != nil {
+			return err
+		}
+	}
+	for _, spec := range submittedSpecs {
+		if err = tctx.validateHookActors(ctx, hookCtx, spec.Hooks, nil); err != nil {
 			return err
 		}
 	}
@@ -783,11 +788,11 @@ func validateTemplateType(tmpl *wfv1.Template) error {
 	}
 	switch numTypes {
 	case 0:
-		return errors.Errorf(errors.CodeBadRequest, "templates.%s template type unspecified. choose one of: container, containerSet, steps, script, resource, dag, suspend, template, template ref", tmpl.Name)
+		return errors.Errorf(errors.CodeBadRequest, "templates.%s template type unspecified. choose one of: container, containerSet, steps, script, resource, dag, suspend, data, http, plugin, actor, template, template ref", tmpl.Name)
 	case 1:
 		// Do nothing
 	default:
-		return errors.Errorf(errors.CodeBadRequest, "templates.%s multiple template types specified. choose one of: container, containerSet, steps, script, resource, dag, suspend, template, template ref", tmpl.Name)
+		return errors.Errorf(errors.CodeBadRequest, "templates.%s multiple template types specified. choose one of: container, containerSet, steps, script, resource, dag, suspend, data, http, plugin, actor, template, template ref", tmpl.Name)
 	}
 	return nil
 }
