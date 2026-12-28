@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
@@ -60,8 +61,23 @@ func scanLinesOrGiveLong(data []byte, atEOF bool) (advance int, token []byte, er
 
 	// our buffer is getting massive, stop waiting for line breaks and return data now
 	// this avoids bufio.ErrTooLong
-	return maxTokenLength, data[0:maxTokenLength], nil
+	end := maxTokenLength
+	// leave a character that continues past the end for the next piece, rather than cutting it in two
+	for i := end - 1; i > end-utf8.UTFMax; i-- {
+		if utf8.RuneStart(data[i]) {
+			if !utf8.FullRune(data[i:end]) {
+				end = i
+			}
+			break
+		}
+	}
+	return end, data[:end], nil
 }
+
+// invalidUTF8Replacement stands in for each run of invalid UTF-8 bytes in a log line.
+// Containers can log any bytes, but protobuf refuses to marshal a string field
+// that is not valid UTF-8, and that error ends the log stream.
+const invalidUTF8Replacement = "\uFFFD"
 
 func WorkflowLogs(ctx context.Context, wfClient versioned.Interface, kubeClient kubernetes.Interface, req request, sender sender) error {
 	wfInterface := wfClient.ArgoprojV1alpha1().Workflows(req.GetNamespace())
@@ -294,7 +310,7 @@ func WorkflowLogs(ctx context.Context, wfClient versioned.Interface, kubeClient 
 				var e logEntry
 				e, entries = entries[0], entries[1:]
 				logger.WithFields(logging.Fields{"timestamp": e.timestamp, "content": e.content}).Debug(ctx, "Sending entry")
-				err := sender.Send(&workflowpkg.LogEntry{Content: e.content, PodName: e.podName})
+				err := sender.Send(&workflowpkg.LogEntry{Content: strings.ToValidUTF8(e.content, invalidUTF8Replacement), PodName: e.podName})
 				if err != nil {
 					return err
 				}

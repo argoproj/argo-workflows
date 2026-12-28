@@ -2,6 +2,7 @@ package logs
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"io"
 	"regexp"
@@ -15,6 +16,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
+// Callback receives a log line of a pod, with invalid UTF-8 replaced.
 type Callback func(pod *corev1.Pod, data []byte) error
 
 func LogPods(ctx context.Context, kubernetesClient kubernetes.Interface, namespace, labelSelector, grep string, podLogOptions *corev1.PodLogOptions, callback Callback) error {
@@ -60,7 +62,7 @@ func LogPods(ctx context.Context, kubernetesClient kubernetes.Interface, namespa
 						data := s.Bytes()
 						if rx.Match(data) {
 							logger.Debug(ctx, string(data))
-							if err := callback(pod, data); err != nil {
+							if err := callback(pod, bytes.ToValidUTF8(data, []byte(invalidUTF8Replacement))); err != nil {
 								return err
 							}
 						}
