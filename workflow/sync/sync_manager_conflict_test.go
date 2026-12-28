@@ -85,6 +85,9 @@ func TestTryAcquireSurfacesSerializationConflict(t *testing.T) {
 				require.NotNil(t, syncManager)
 				semA := &stubLock{poisonedLock: newPoisonedLock("sem-a", "")}
 				semB := &stubLock{poisonedLock: newPoisonedLock("sem-b", ""), tryAcquireErr: errB}
+				// The background notifier already reads the map
+				syncManager.lock.Lock()
+				defer syncManager.lock.Unlock()
 				syncManager.syncLockMap["default/Database/sem-a"] = semA
 				syncManager.syncLockMap["default/Database/sem-b"] = semB
 				return syncManager, semA, semB, &requeued
