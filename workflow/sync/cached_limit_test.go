@@ -13,8 +13,12 @@ import (
 // Mock time for testing
 var mockNow time.Time
 
-// Override the nowFn for testing
-func init() {
+// useMockClock makes nowFn return mockNow until the test ends, starting from a fixed time
+func useMockClock(t *testing.T) {
+	t.Helper()
+	originalNowFn := nowFn
+	t.Cleanup(func() { nowFn = originalNowFn })
+	mockNow = time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	nowFn = func() time.Time {
 		return mockNow
 	}
@@ -27,7 +31,7 @@ func advanceTime(duration time.Duration) {
 
 func TestGetLimitFirstCall(t *testing.T) {
 	// Setup
-	mockNow = time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	useMockClock(t)
 	expectedLimit := 42
 	mockGetter := func(ctx context.Context, key string) (int, error) { return expectedLimit, nil }
 	cl := newCachedLimit(mockGetter, 10*time.Minute)
@@ -52,7 +56,7 @@ func TestGetLimitFirstCall(t *testing.T) {
 func TestGetLimitMultipleCalls(t *testing.T) {
 	ctx := context.Background()
 	// Setup
-	mockNow = time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	useMockClock(t)
 	initialLimit := 42
 	callCount := 0
 	ttl := 10 * time.Minute
@@ -116,7 +120,7 @@ func TestGetLimitMultipleCalls(t *testing.T) {
 func TestGetLimitErrorThenSuccess(t *testing.T) {
 	ctx := context.Background()
 	// Setup
-	mockNow = time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	useMockClock(t)
 	expectedError := errors.New("limit service unavailable")
 	shouldFail := true
 	expectedLimit := 42
@@ -159,7 +163,7 @@ func TestGetLimitErrorThenSuccess(t *testing.T) {
 func TestGetLimitErrorReturnsCachedValue(t *testing.T) {
 	ctx := context.Background()
 	// Setup
-	mockNow = time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	useMockClock(t)
 	expectedError := errors.New("limit service unavailable")
 	shouldFail := false
 
