@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/name"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/utils/ptr"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	"github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
@@ -86,7 +86,7 @@ func checkActorImage(tmpl *wfv1.Template) error {
 	if image == "" || isTemplated(image) {
 		return nil
 	}
-	if _, err := name.NewDigest(image); err != nil {
+	if err := config.CheckImageDigest(image); err != nil {
 		repo, _, _ := strings.Cut(image, "@")
 		return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.image %q must be pinned by digest, for example %s@sha256:<digest>", tmpl.Name, image, repo)
 	}

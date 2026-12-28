@@ -152,6 +152,12 @@
         "devenv.nix"
       ],
       "automerge": false
+    },
+    {
+      "description": "The Agent Substrate API client must be regenerated in the same PR, never automerge",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["agent-substrate/substrate"],
+      "automerge": false
     }
   ],
   "platformAutomerge": true,
@@ -220,6 +226,16 @@
         "go install (?<depName>github\\.com/grpc-ecosystem/grpc-gateway/v2)/protoc-gen-openapiv2@(?<currentValue>v[\\d.]+)"
       ],
       "datasourceTemplate": "go"
+    },
+    {
+      "description": "Agent Substrate commit its control API client is generated from",
+      "customType": "regex",
+      "managerFilePatterns": ["/^workflow/actors/substrate/ateapi/buf\\.gen\\.yaml$/"],
+      "matchStrings": [
+        "commit: (?<currentDigest>[a-f0-9]{40}) # (?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "agent-substrate/substrate",
+      "datasourceTemplate": "github-tags"
     },
     {
       "description": "Kubernetes OpenAPI spec version in Makefile",

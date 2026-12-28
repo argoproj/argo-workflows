@@ -1,0 +1,79 @@
+# Generates the Go client for Agent Substrate's control API with the same
+# protoc-gen-go and protoc-gen-go-grpc as pkg/apiclient. Run by `make codegen`;
+# never edit the generated *.pb.go by hand.
+#
+# buf reads the proto from Substrate's repository, at the commit of the v1.1.0
+# release. To move to a newer release, change the commit and regenerate.
+#
+# buf rather than protoc: ateapi.proto uses `debug_redact`, which needs a
+# newer protoc than the one pkg/apiclient's codegen runs, and buf can
+# generate a part of a proto file. For the same reason the proto is not in
+# argo-proto.yaml, which vendors the protos that codegen reads whole.
+#
+# types lists the control API methods the substrate runtime calls, and
+# exclude_types what those methods can carry but the runtime never uses. A
+# method or message the runtime starts using must be added or removed here.
+#
+# The M options map ateapi.proto to this package instead of its go_package,
+# so Argo never imports Substrate's Go module.
+version: v2
+inputs:
+  - git_repo: https://github.com/agent-substrate/substrate.git
+    commit: 16a64bfcacc70d0c151d3a4be810fe87632f34a5 # v1.1.0
+    paths:
+      - api/ateapi/v1/ateapi.proto
+    types:
+      - substrate.ateapi.v1.Control.CreateActor
+      - substrate.ateapi.v1.Control.GetActor
+      - substrate.ateapi.v1.Control.ResumeActor
+      - substrate.ateapi.v1.Control.SuspendActor
+      - substrate.ateapi.v1.Control.RevertActor
+      - substrate.ateapi.v1.Control.DeleteActor
+      - substrate.ateapi.v1.Control.CreateActorTemplate
+      - substrate.ateapi.v1.Control.GetActorTemplate
+      - substrate.ateapi.v1.Control.DeleteActorTemplate
+      - substrate.ateapi.v1.Control.CreateActorEgressPolicy
+      - substrate.ateapi.v1.Control.GetActorEgressPolicy
+      - substrate.ateapi.v1.Control.CreateTag
+      - substrate.ateapi.v1.Control.GetTag
+      - substrate.ateapi.v1.Control.DeleteTag
+    exclude_types:
+      - substrate.ateapi.v1.resource
+      - substrate.ateapi.v1.method
+      - substrate.ateapi.v1.field
+      - substrate.ateapi.v1.HttpsUpstreamTlsEffects
+      - substrate.ateapi.v1.ClientCertificateSource
+      - substrate.ateapi.v1.ClientCertificateProviderBundle
+      - substrate.ateapi.v1.ActorClientCertificateSource
+      - substrate.ateapi.v1.ActorCertificateKeyType
+      - substrate.ateapi.v1.TokenExchangeSource
+      - substrate.ateapi.v1.FormEntry
+      - substrate.ateapi.v1.ExternalVolumeSource
+      - substrate.ateapi.v1.ExternalVolumeTemplate
+      - substrate.ateapi.v1.ActorExternalVolume
+      - substrate.ateapi.v1.SecurityContext
+      - substrate.ateapi.v1.Capabilities
+      - substrate.ateapi.v1.GoldenSnapshotConfig
+      - substrate.ateapi.v1.GoldenSnapshotMode
+      - substrate.ateapi.v1.SnapshotCapabilities
+      - substrate.ateapi.v1.EgressPolicyTemplate
+      - substrate.ateapi.v1.AllPorts
+      - substrate.ateapi.v1.ActorSandboxRuntime
+      - substrate.ateapi.v1.VersionedSandboxCompat
+      - substrate.ateapi.v1.AttributeEntry
+      - substrate.ateapi.v1.ResourceAnnotation
+      - substrate.ateapi.v1.MethodAnnotation
+      - substrate.ateapi.v1.MethodPreviewGate
+      - substrate.ateapi.v1.FieldAnnotation
+      - substrate.ateapi.v1.FieldPreviewGate
+plugins:
+  - local: protoc-gen-go
+    out: .
+    opt:
+      - module=github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/ateapi
+      - Mapi/ateapi/v1/ateapi.proto=github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/ateapi
+  - local: protoc-gen-go-grpc
+    out: .
+    opt:
+      - module=github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/ateapi
+      - Mapi/ateapi/v1/ateapi.proto=github.com/argoproj/argo-workflows/v4/workflow/actors/substrate/ateapi
