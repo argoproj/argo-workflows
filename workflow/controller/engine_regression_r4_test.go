@@ -947,14 +947,26 @@ func r4DeletePod(ctx context.Context, t *testing.T, woc *wfOperationCtx, nodeNam
 			continue
 		}
 		found = true
-		require.NoError(t, woc.controller.kubeclientset.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{}))
-		key := pod.Namespace + "/" + pod.Name
+		r4DeletePods(ctx, t, woc.controller, pod.Namespace, pod.Name)
+	}
+	require.True(t, found, "no pod for %s", nodeName)
+}
+
+// r4DeletePods deletes the named pods, ignoring those already gone, and waits
+// for the pod informer to drop them, so that the next reconcile cannot take an
+// old pod for a new one.
+func r4DeletePods(ctx context.Context, t *testing.T, controller *WorkflowController, namespace string, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		err := controller.kubeclientset.CoreV1().Pods(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+		if !apierr.IsNotFound(err) {
+			require.NoError(t, err)
+		}
 		require.NoError(t, kwait.PollUntilContextTimeout(ctx, time.Millisecond, 10*time.Second, true, func(context.Context) (bool, error) {
-			_, exists, err := woc.controller.PodController.TestingPodInformer().GetStore().GetByKey(key)
+			_, exists, err := controller.PodController.TestingPodInformer().GetStore().GetByKey(namespace + "/" + name)
 			return !exists, err
 		}))
 	}
-	require.True(t, found, "no pod for %s", nodeName)
 }
 
 // r4Cycle reports a node that is its own descendant through Children, or "".
@@ -1168,9 +1180,7 @@ func TestRegressionR4_C1_RetryWorkflowWithOmittedRetryTask(t *testing.T) {
 	retried, podsToDelete, err := wfutil.FormulateRetryWorkflow(ctx, woc.wf.DeepCopy(), false, "", nil)
 	require.NoError(t, err)
 	require.Empty(t, r4Cycle(retried), "node graph after argo retry has a cycle")
-	for _, p := range podsToDelete {
-		require.NoError(t, controller.kubeclientset.CoreV1().Pods(wf.Namespace).Delete(ctx, p, metav1.DeleteOptions{}))
-	}
+	r4DeletePods(ctx, t, controller, wf.Namespace, podsToDelete...)
 	_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Update(ctx, retried, metav1.UpdateOptions{})
 	require.NoError(t, err)
 
@@ -1709,9 +1719,7 @@ func TestRegressionR4_P3_RetryParameterEmptiesFanOut(t *testing.T) {
 
 	retried, podsToDelete, err := wfutil.FormulateRetryWorkflow(ctx, woc.wf.DeepCopy(), false, "", []string{"list=[]"})
 	require.NoError(t, err)
-	for _, p := range podsToDelete {
-		require.NoError(t, controller.kubeclientset.CoreV1().Pods(wf.Namespace).Delete(ctx, p, metav1.DeleteOptions{}))
-	}
+	r4DeletePods(ctx, t, controller, wf.Namespace, podsToDelete...)
 	_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Update(ctx, retried, metav1.UpdateOptions{})
 	require.NoError(t, err)
 
@@ -1971,9 +1979,7 @@ func TestRegressionR4_C54_ChainedOmittedReverseOrderRetry(t *testing.T) {
 
 	retried, podsToDelete, err := wfutil.FormulateRetryWorkflow(ctx, woc.wf.DeepCopy(), false, "", nil)
 	require.NoError(t, err, "argo retry")
-	for _, p := range podsToDelete {
-		require.NoError(t, controller.kubeclientset.CoreV1().Pods(wf.Namespace).Delete(ctx, p, metav1.DeleteOptions{}))
-	}
+	r4DeletePods(ctx, t, controller, wf.Namespace, podsToDelete...)
 	_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Update(ctx, retried, metav1.UpdateOptions{})
 	require.NoError(t, err)
 
@@ -4547,9 +4553,7 @@ func r4RetryStored(t *testing.T, ctx context.Context, controller *WorkflowContro
 	t.Helper()
 	retried, podsToDelete, err := wfutil.FormulateRetryWorkflow(ctx, wf.DeepCopy(), false, "", nil)
 	require.NoError(t, err, "argo retry")
-	for _, p := range podsToDelete {
-		_ = controller.kubeclientset.CoreV1().Pods(wf.Namespace).Delete(ctx, p, metav1.DeleteOptions{})
-	}
+	r4DeletePods(ctx, t, controller, wf.Namespace, podsToDelete...)
 	retried, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Update(ctx, retried, metav1.UpdateOptions{})
 	require.NoError(t, err)
 	return retried
@@ -12158,9 +12162,7 @@ spec:
 	require.NoError(t, err)
 	assert.Equal(t, wfv1.NodeRunning, fan.Phase, "the stopped TaskGroup")
 
-	for _, pod := range podsToDelete {
-		_ = r.controller.kubeclientset.CoreV1().Pods(retried.Namespace).Delete(ctx, pod, metav1.DeleteOptions{})
-	}
+	r4DeletePods(ctx, t, r.controller, retried.Namespace, podsToDelete...)
 	retried, err = r.controller.wfclientset.ArgoprojV1alpha1().Workflows(retried.Namespace).Update(ctx, retried, metav1.UpdateOptions{})
 	require.NoError(t, err)
 	r.woc = r4Operate(t, ctx, r.controller, retried)
