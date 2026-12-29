@@ -398,12 +398,14 @@ func TestPoolFinally_LeavesABusyTask(t *testing.T) {
 	assert.FileExists(t, filepath.Join(vol, "file"))
 }
 
-// finalizingSink counts Finalize calls, which fail with err.
+// finalizingSink counts Start and Finalize calls. Finalize fails with err.
 type finalizingSink struct {
-	recordingSink
-	finalized int
-	err       error
+	reportingSink
+	started, finalized int
+	err                error
 }
+
+func (s *finalizingSink) Start(context.Context) error { s.started++; return nil }
 
 func (s *finalizingSink) Finalize(context.Context) error {
 	s.finalized++

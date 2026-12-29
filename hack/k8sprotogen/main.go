@@ -7,8 +7,7 @@
 // cost. It differs only in two ways:
 //
 //   - It has the ProtoMessage() marker method, which google.golang.org/protobuf
-//     needs and which Kubernetes hides behind a build tag in k8s.io/* v0.35
-//     and no longer generates from v0.36.
+//     needs and which the k8s.io/* types don't have.
 //   - Its protobuf struct tags are corrected where Kubernetes tags a string
 //     field as varint (PodLogOptions.stream, DeleteOptions.propagationPolicy).
 //     google.golang.org/protobuf derives these messages' descriptors from the

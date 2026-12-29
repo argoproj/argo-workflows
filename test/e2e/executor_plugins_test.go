@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,36 +43,40 @@ func (s *ExecutorPluginsSuite) TestTemplateExecutor() {
 				RunAsNonRoot:   new(true),
 				SeccompProfile: &apiv1.SeccompProfile{Type: "RuntimeDefault"},
 			}, spec.SecurityContext)
-			require.Len(t, spec.Volumes, 7)
-			assert.Contains(t, spec.Volumes[0].Name, "kube-api-access-")
-			assert.Equal(t, "var-run-argo", spec.Volumes[1].Name)
-			assert.Contains(t, spec.Volumes[2].Name, "kube-api-access-")
-			assert.Equal(t, common.AgentWorkspaceVolumeName, spec.Volumes[3].Name)
-			assert.Equal(t, "tmp-dir-argo", spec.Volumes[4].Name)
+			// volumes and mounts are found by name, not by count or position:
+			// the e2e coverage admission policy (test/e2e/manifests/coverage)
+			// adds one of each to every pod and container
+			volumes := volumeNames(spec.Volumes)
+			assert.Contains(t, volumes, "var-run-argo")
+			assert.Contains(t, volumes, "argo-workflows-agent-ca-certificates")
+			assert.Len(t, namesWithPrefix(volumes, "kube-api-access-"), 2)
+			assert.Contains(t, volumes, common.AgentWorkspaceVolumeName)
+			assert.Contains(t, volumes, "tmp-dir-argo")
 			// the secret of the namespace's artifact repository
-			assert.Contains(t, spec.Volumes[5].Name, "artifact-secret-")
-			assert.Equal(t, "argo-workflows-agent-ca-certificates", spec.Volumes[6].Name)
+			assert.Len(t, namesWithPrefix(volumes, "artifact-secret-"), 1)
 
 			require.Len(t, spec.Containers, 3)
 			{
 				plug := requireFindContainerByName(t, spec.Containers, "hello-executor-plugin")
 				require.NotNil(t, plug)
 				require.Equal(t, "hello-executor-plugin", plug.Name)
-				require.Len(t, plug.VolumeMounts, 3)
-				assert.Equal(t, "var-run-argo", plug.VolumeMounts[0].Name)
-				assert.Equal(t, common.AgentWorkspaceVolumeName, plug.VolumeMounts[1].Name)
-				assert.Contains(t, plug.VolumeMounts[2].Name, "kube-api-access-")
+				mounts := volumeMountNames(plug.VolumeMounts)
+				assert.Contains(t, mounts, "var-run-argo")
+				assert.Len(t, namesWithPrefix(mounts, "kube-api-access-"), 1)
+				assert.NotContains(t, mounts, "argo-workflows-agent-ca-certificates")
+				assert.Contains(t, mounts, common.AgentWorkspaceVolumeName)
 			}
 			{
 				agent := requireFindContainerByName(t, spec.Containers, "main")
 				require.Equal(t, "main", agent.Name)
-				require.Len(t, agent.VolumeMounts, 6)
-				assert.Equal(t, "var-run-argo", agent.VolumeMounts[0].Name)
-				assert.Contains(t, agent.VolumeMounts[1].Name, "kube-api-access-")
-				assert.Equal(t, common.AgentWorkspaceVolumeName, agent.VolumeMounts[2].Name)
-				assert.Equal(t, "/tmp", agent.VolumeMounts[3].MountPath)
-				assert.Equal(t, common.SecretVolMountPath+"/my-minio-cred", agent.VolumeMounts[4].MountPath)
-				assert.Equal(t, "argo-workflows-agent-ca-certificates", agent.VolumeMounts[5].Name)
+				mounts := volumeMountNames(agent.VolumeMounts)
+				assert.Contains(t, mounts, "var-run-argo")
+				assert.Len(t, namesWithPrefix(mounts, "kube-api-access-"), 1)
+				assert.Contains(t, mounts, "argo-workflows-agent-ca-certificates")
+				assert.Contains(t, mounts, common.AgentWorkspaceVolumeName)
+				mountPaths := volumeMountPaths(agent.VolumeMounts)
+				assert.Contains(t, mountPaths, "/tmp")
+				assert.Contains(t, mountPaths, common.SecretVolMountPath+"/my-minio-cred")
 				assert.Equal(t, &apiv1.SecurityContext{
 					RunAsUser:                new(int64(8737)),
 					RunAsNonRoot:             new(true),
@@ -175,4 +180,38 @@ func requireFindContainerByName(t *testing.T, containers []apiv1.Container, name
 	}
 	require.NotNil(t, result, "could not find container %s", name)
 	return result
+}
+
+func volumeNames(volumes []apiv1.Volume) []string {
+	var names []string
+	for _, v := range volumes {
+		names = append(names, v.Name)
+	}
+	return names
+}
+
+func volumeMountNames(mounts []apiv1.VolumeMount) []string {
+	var names []string
+	for _, m := range mounts {
+		names = append(names, m.Name)
+	}
+	return names
+}
+
+func volumeMountPaths(mounts []apiv1.VolumeMount) []string {
+	var paths []string
+	for _, m := range mounts {
+		paths = append(paths, m.MountPath)
+	}
+	return paths
+}
+
+func namesWithPrefix(names []string, prefix string) []string {
+	var matching []string
+	for _, name := range names {
+		if strings.HasPrefix(name, prefix) {
+			matching = append(matching, name)
+		}
+	}
+	return matching
 }

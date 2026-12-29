@@ -30,7 +30,6 @@ rules:
       - get
       - list
       - watch
-      - delete
   - apiGroups:
       - ""
     resources:
@@ -65,3 +64,11 @@ rules:
       - update
       - patch
       - delete
+  - apiGroups:
+      - argoproj.io
+    resources:
+      - workflowactions
+    verbs:
+      - create
+      - get
+      - watch

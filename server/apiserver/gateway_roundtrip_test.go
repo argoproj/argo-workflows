@@ -88,7 +88,7 @@ func (s *fakeWorkflowServer) WorkflowLogs(req *workflowpkg.WorkflowLogRequest, w
 func (s *fakeWorkflowServer) ListWorkflows(_ context.Context, req *workflowpkg.WorkflowListRequest) (*wfv1.WorkflowList, error) {
 	o := req.GetListOptions().K8s()
 	return &wfv1.WorkflowList{Items: wfv1.Workflows{{ObjectMeta: metav1.ObjectMeta{
-		Name: fmt.Sprintf("selector=%s limit=%d match=%s", o.LabelSelector, o.Limit, o.ResourceVersionMatch),
+		Name: fmt.Sprintf("selector=%s limit=%d match=%s shard=%s", o.LabelSelector, o.Limit, o.ResourceVersionMatch, o.ShardSelector),
 	}}}}, nil
 }
 
@@ -96,6 +96,9 @@ func (s *fakeWorkflowServer) ListWorkflows(_ context.Context, req *workflowpkg.W
 // (the response has no fields), so the tests can verify population.
 func (s *fakeWorkflowServer) DeleteWorkflow(_ context.Context, req *workflowpkg.WorkflowDeleteRequest) (*workflowpkg.WorkflowDeleteResponse, error) {
 	o := req.GetDeleteOptions().K8s()
+	if o != nil && o.Preconditions != nil && o.Preconditions.UID != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "uid=%s", *o.Preconditions.UID)
+	}
 	if o == nil || o.PropagationPolicy == nil {
 		return nil, status.Errorf(codes.InvalidArgument, "delete options not populated: %v", o)
 	}
@@ -266,9 +269,9 @@ func TestGatewayRoundtrip_QueryParamsPopulateK8sOptions(t *testing.T) {
 		{
 			name:       "list options",
 			method:     http.MethodGet,
-			path:       "/api/v1/workflows/argo?listOptions.labelSelector=a%3Db&listOptions.limit=3&listOptions.resourceVersionMatch=Exact",
+			path:       "/api/v1/workflows/argo?listOptions.labelSelector=a%3Db&listOptions.limit=3&listOptions.resourceVersionMatch=Exact&listOptions.shardSelector=shard-a",
 			wantStatus: http.StatusOK,
-			wantBody:   "selector=a=b limit=3 match=Exact",
+			wantBody:   "selector=a=b limit=3 match=Exact shard=shard-a",
 		},
 		{
 			// The DeleteOptions then travel over gRPC. Kubernetes tags the
@@ -289,6 +292,13 @@ func TestGatewayRoundtrip_QueryParamsPopulateK8sOptions(t *testing.T) {
 			path:       "/api/v1/workflows/argo/my-wf?deleteOptions.propagationPolicy=Foreground&deleteOptions.gracePeriodSeconds=0",
 			wantStatus: http.StatusBadRequest,
 			wantBody:   "propagationPolicy=Foreground gracePeriodSeconds=0",
+		},
+		{
+			name:       "delete UID precondition",
+			method:     http.MethodDelete,
+			path:       "/api/v1/workflows/argo/my-wf?deleteOptions.preconditions.uid=selected-uid",
+			wantStatus: http.StatusBadRequest,
+			wantBody:   "uid=selected-uid",
 		},
 	}
 	for _, tt := range tests {

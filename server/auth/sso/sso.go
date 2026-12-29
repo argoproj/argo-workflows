@@ -1,12 +1,14 @@
 package sso
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"fmt"
+	"html/template"
 	"net/http"
 	"regexp"
 	"strings"
@@ -25,13 +27,14 @@ import (
 
 	authcookie "github.com/argoproj/argo-workflows/v4/server/auth/cookie"
 	"github.com/argoproj/argo-workflows/v4/server/auth/types"
+	"github.com/argoproj/argo-workflows/v4/util/auth/clilogin"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	pkgrand "github.com/argoproj/argo-workflows/v4/util/rand"
 )
 
 const (
-	Prefix                              = "Bearer v2:"
-	issuer                              = "argo-server"                // the JWT issuer
+	Prefix                              = clilogin.TokenPrefix
+	issuer                              = clilogin.TokenIssuer
 	secretName                          = "sso"                        // where we store SSO secret
 	cookieEncryptionPrivateKeySecretKey = "cookieEncryptionPrivateKey" // the key name for the private key in the secret
 )
@@ -280,6 +283,22 @@ func (s *sso) HandleRedirect(w http.ResponseWriter, r *http.Request) {
 	if !isValidFinalRedirectURL(finalRedirectURL) {
 		finalRedirectURL = s.baseHRef
 	}
+	cookieValue := finalRedirectURL
+	cliRequest, err := clilogin.ParseRequest(r.URL.Query())
+	if err != nil {
+		s.logger.WithError(err).Warn(r.Context(), "rejected CLI login request")
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if cliRequest != nil {
+		encoded, encodeErr := cliRequest.EncodeCookie()
+		if encodeErr != nil {
+			s.logger.WithError(encodeErr).Error(r.Context(), "failed to encode CLI login request")
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		cookieValue = encoded
+	}
 	state, err := pkgrand.String(10)
 	if err != nil {
 		s.logger.WithError(err).Error(r.Context(), "failed to create state")
@@ -288,8 +307,8 @@ func (s *sso) HandleRedirect(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     state,
-		Value:    finalRedirectURL,
-		Expires:  time.Now().Add(3 * time.Minute),
+		Value:    cookieValue,
+		Expires:  time.Now().Add(clilogin.LoginTimeout),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.secure,
@@ -369,11 +388,12 @@ func (s *sso) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		}
 		groups = filteredGroups
 	}
+	expiry := time.Now().Add(s.expiry)
 	argoClaims := &types.Claims{
 		Claims: jwt.Claims{
 			Issuer:  issuer,
 			Subject: c.Subject,
-			Expiry:  jwt.NewNumericDate(time.Now().Add(s.expiry)),
+			Expiry:  jwt.NewNumericDate(expiry),
 		},
 		Groups:                  groups,
 		Email:                   c.Email,
@@ -391,13 +411,66 @@ func (s *sso) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	value := Prefix + raw
 	s.logger.Debug(r.Context(), "handing oauth2 callback")
-	authcookie.SetAuthCookie(w, value, s.baseHRef, time.Now().Add(s.expiry), s.secure)
+	authcookie.SetAuthCookie(w, value, s.baseHRef, expiry, s.secure)
+
+	if cliRequest, isCLI, err := clilogin.DecodeCookie(cookie.Value); isCLI {
+		if err != nil {
+			s.logger.WithError(err).Error(r.Context(), "failed to decode CLI login request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		user := cmp.Or(argoClaims.Email, argoClaims.PreferredUsername, argoClaims.Name, argoClaims.Subject, "authenticated user")
+		s.confirmCLILogin(w, r, cliRequest, user, clilogin.Payload{Token: value, Expiry: expiry})
+		return
+	}
 
 	finalRedirectURL := cookie.Value
 	if !isValidFinalRedirectURL(cookie.Value) {
 		finalRedirectURL = s.baseHRef
 	}
 	http.Redirect(w, r, finalRedirectURL, http.StatusFound)
+}
+
+var cliConfirmPage = template.Must(template.New("cliConfirm").Parse(`<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Argo Workflows CLI Login</title>
+<style>
+body { font-family: sans-serif; text-align: center; margin: 4em auto; max-width: 34em; padding: 0 1em; line-height: 1.5; color: #222; }
+code { background: #f3f4f6; padding: 0.15em 0.35em; border-radius: 4px; }
+a.btn { display: inline-block; margin-top: 1.2em; padding: 0.65em 1.4em; background: #0d6efd; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 600; }
+</style></head>
+<body>
+<h1>Log in to the Argo CLI?</h1>
+<p>You are signed in as <strong>{{.User}}</strong>.</p>
+<p>Only continue if you just ran <code>argo auth login</code> on this computer (<code>{{.CallbackHost}}</code>).</p>
+<p><a class="btn" id="cli-confirm" href="{{.Location}}" rel="noreferrer">Log in to Argo CLI</a></p>
+</body></html>`))
+
+// confirmCLILogin shows a confirmation page before sending the encrypted token
+// to the loopback port named in HandleRedirect, so opening a crafted link with
+// an active IdP session cannot silently deliver a token to another local listener.
+func (s *sso) confirmCLILogin(w http.ResponseWriter, r *http.Request, cliRequest *clilogin.Request, user string, payload clilogin.Payload) {
+	location, err := cliRequest.Seal(payload)
+	if err != nil {
+		s.logger.WithError(err).Error(r.Context(), "failed to encrypt token for the CLI")
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+	if err := cliConfirmPage.Execute(w, struct {
+		User         string
+		CallbackHost string
+		Location     string
+	}{
+		User:         user,
+		CallbackHost: cliRequest.CallbackHost(),
+		Location:     location,
+	}); err != nil {
+		s.logger.WithError(err).Error(r.Context(), "failed to render CLI confirmation page")
+	}
 }
 
 // isValidFinalRedirectURL checks whether the final redirect URL is safe.

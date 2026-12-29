@@ -113,6 +113,10 @@ type Config struct {
 	// Workflow retention by number of workflows
 	RetentionPolicy *RetentionPolicy `json:"retentionPolicy,omitempty"`
 
+	// WorkflowActionTTLSeconds is how long, in seconds, a WorkflowAction is retained after it reaches a
+	// terminal phase before the controller deletes it. Defaults to 86400 (24 hours). 0 deletes immediately.
+	WorkflowActionTTLSeconds *int64 `json:"workflowActionTTLSeconds,omitempty"`
+
 	// NavColor is an ui navigation bar background color
 	NavColor string `json:"navColor,omitempty"`
 
@@ -124,6 +128,10 @@ type Config struct {
 
 	// Synchronization via databases config
 	Synchronization *SyncConfig `json:"synchronization,omitempty"`
+
+	// Memoization configures memoization cache storage. When set, cache entries are stored in a
+	// database instead of ConfigMaps. ConfigMap-based caching remains the default when omitted.
+	Memoization *MemoizationConfig `json:"memoization,omitempty"`
 
 	// ArtifactDrivers lists artifact driver plugins we can use
 	ArtifactDrivers []ArtifactDriver `json:"artifactDrivers,omitempty"`
@@ -381,6 +389,14 @@ func (c Config) GetPodGCDeleteDelayDuration() time.Duration {
 	return c.PodGCDeleteDelayDuration.Duration
 }
 
+// GetWorkflowActionTTL returns the TTL for terminal WorkflowActions, defaulting to 24h
+func (c Config) GetWorkflowActionTTL() time.Duration {
+	if c.WorkflowActionTTLSeconds == nil {
+		return 24 * time.Hour
+	}
+	return time.Duration(*c.WorkflowActionTTLSeconds) * time.Second
+}
+
 func (c Config) ValidateProtocol(inputProtocol string, allowedProtocol []string) error {
 	if slices.Contains(allowedProtocol, inputProtocol) {
 		return nil
@@ -454,7 +470,7 @@ func (c DBConfig) ConnectionTimeout() time.Duration {
 
 // DBReconnectConfig contains database reconnect settings
 type DBReconnectConfig struct {
-	// MaxRetries defines how many connection attempts should be made before we give up. Default: 5
+	// MaxRetries defines how many times a database operation retries connecting after a network error before it fails. A later operation tries to reconnect again. Default: 5
 	MaxRetries int `json:"maxRetries"`
 	// BaseDelaySeconds delays retries by this amount multiplied by the retryMultiple, capped to `maxDelaySeconds`. Default: 0 (100ms)
 	BaseDelaySeconds int `json:"baseDelaySeconds"`
@@ -522,6 +538,17 @@ type SyncConfig struct {
 	// SemaphoreLimitCacheSeconds specifies the duration in seconds before the workflow controller will re-fetch the limit
 	// for a semaphore from its associated data source. Defaults to 0 seconds (re-fetch every time the semaphore is checked).
 	SemaphoreLimitCacheSeconds *int64 `json:"semaphoreLimitCacheSeconds,omitempty"`
+}
+
+// MemoizationConfig contains memoization cache configuration for database-backed storage.
+// When configured, cache entries are stored in the specified database table instead of ConfigMaps.
+type MemoizationConfig struct {
+	DBConfig
+	// TableName is the name of the table to use for memoization cache entries.
+	// Defaults to "cache_entries"; use at most 48 lowercase letters, digits or underscores, starting with a letter.
+	TableName string `json:"tableName,omitempty"`
+	// SkipMigration skips schema migrations by the leader, including after memoization configuration changes.
+	SkipMigration bool `json:"skipMigration,omitempty"`
 }
 
 // ConnectionPool contains database connection pool settings

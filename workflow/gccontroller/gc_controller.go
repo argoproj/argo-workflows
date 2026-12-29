@@ -38,11 +38,17 @@ type Controller struct {
 	orderedQueueLock sync.Mutex
 	orderedQueue     map[wfv1.WorkflowPhase]Heap
 	retentionPolicy  *config.RetentionPolicy
+	retryPending     func(key string) bool
 	log              logging.Logger
 }
 
-// NewController returns a new workflow ttl controller
-func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInformer cache.SharedIndexInformer, metrics *metrics.Metrics, retentionPolicy *config.RetentionPolicy) *Controller {
+// pendingRetryRecheck is how long to keep a workflow that is due for deletion but has a Retry
+// pending, before looking at it again.
+const pendingRetryRecheck = time.Minute
+
+// NewController returns a new workflow ttl controller. retryPending reports whether the workflow with
+// the given namespace/name is completed only until a pending Retry is applied to it.
+func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInformer cache.SharedIndexInformer, metrics *metrics.Metrics, retentionPolicy *config.RetentionPolicy, retryPending func(key string) bool) *Controller {
 	ctx, log := logging.RequireLoggerFromContext(ctx).WithField("component", "gc_controller").InContext(ctx)
 	orderedQueue := map[wfv1.WorkflowPhase]Heap{
 		wfv1.WorkflowFailed:    NewHeap(),
@@ -58,6 +64,7 @@ func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInf
 		metrics:         metrics,
 		orderedQueue:    orderedQueue,
 		retentionPolicy: retentionPolicy,
+		retryPending:    retryPending,
 		log:             log,
 	}
 
@@ -226,17 +233,33 @@ func (c *Controller) deleteWorkflow(ctx context.Context, key string) error {
 		//nolint: nilerr
 		return nil
 	}
+	options := metav1.DeleteOptions{PropagationPolicy: commonutil.GetDeletePropagation()}
 	if exists {
 		un, ok := obj.(*unstructured.Unstructured)
 		if ok && !common.IsDone(un) {
 			c.log.WithField("workflow", key).Info(ctx, "Workflow is not completed due to a retry operation, ignore deletion")
 			return nil
 		}
+		if ok {
+			// a Retry may have been applied since, which the informer has yet to see
+			options.Preconditions = &metav1.Preconditions{UID: new(un.GetUID()), ResourceVersion: new(un.GetResourceVersion())}
+		}
+	}
+
+	if c.retryPending != nil && c.retryPending(key) {
+		c.log.WithField("workflow", key).Info(ctx, "Workflow is about to be retried, delaying its deletion")
+		c.workqueue.AddAfter(key, pendingRetryRecheck)
+		return nil
 	}
 
 	// Any workflow that was queued must need deleting, therefore we do not check the expiry again.
 	c.log.WithField("workflow", key).Info(ctx, "Deleting garbage collected workflow")
-	err = c.wfclientset.ArgoprojV1alpha1().Workflows(namespace).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: commonutil.GetDeletePropagation()})
+	err = c.wfclientset.ArgoprojV1alpha1().Workflows(namespace).Delete(ctx, name, options)
+	if apierr.IsConflict(err) {
+		c.log.WithField("workflow", key).Info(ctx, "Workflow has changed, checking again whether to delete it")
+		c.workqueue.AddAfter(key, time.Second)
+		return nil
+	}
 	if err != nil {
 		if !apierr.IsNotFound(err) {
 			return err

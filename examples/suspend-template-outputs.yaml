@@ -1,5 +1,6 @@
 # This example uses a suspend template that expects outputs to be provided to it. These outputs may be provided by the CLI
-# with the 'argo node set' command, the API with the '/set' endpoint, or directly via K8s.
+# with the 'argo node set' command, the API with the '/set' endpoint, or directly via K8s by creating a WorkflowAction
+# with 'action: Set' (see docs/workflow-actions.md).
 #
 # Example:
 #   argo node set suspend-outputs -p message="Hello, world!" --node-field-selector displayName=approve

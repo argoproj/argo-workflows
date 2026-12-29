@@ -124,6 +124,10 @@ sprig.trim(inputs.parameters['my-string-param'])
     For example, if `int` is used on an invalid value, it returns `0`.
     Please review the Sprig documentation to understand which functions raise errors and which do not.
 
+!!! Note "Unavailable Sprig functions"
+    `env`, `expandenv` and `getHostByName` are not available.
+    They read the environment or the network of the process that evaluates the expression.
+
 ## Reference
 
 ### All Templates

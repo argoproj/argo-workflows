@@ -85,6 +85,15 @@ func Test_Replace(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, toJSONString(`{{=workflow.failures == "Succeeded" ? "SUCCESSFUL" : "FAILED"}}`), replaced)
 			})
+			t.Run("RemovedSprigFunctionAllowed", func(t *testing.T) {
+				replaced, err := Replace(ctx, toJSONString("{{=sprig.getHostByName('localhost')}}"), nil, true)
+				require.NoError(t, err)
+				assert.Equal(t, toJSONString("{{=sprig.getHostByName('localhost')}}"), replaced)
+			})
+			t.Run("RemovedSprigFunctionDisallowed", func(t *testing.T) {
+				_, err := Replace(ctx, toJSONString("{{=sprig.getHostByName('localhost')}}"), nil, false)
+				require.ErrorContains(t, err, "failed to evaluate expression")
+			})
 			t.Run("Disallowed", func(t *testing.T) {
 				_, err := Replace(ctx, toJSONString("{{=foo}}"), nil, false)
 				require.EqualError(t, err, "failed to evaluate expression: foo is missing")

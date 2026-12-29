@@ -54,6 +54,8 @@ func (*Backoff) ProtoMessage() {}
 
 func (*BasicAuth) ProtoMessage() {}
 
+func (*BearerAuth) ProtoMessage() {}
+
 func (*Cache) ProtoMessage() {}
 
 func (*ClientCertAuth) ProtoMessage() {}
@@ -224,6 +226,10 @@ func (*RawArtifact) ProtoMessage() {}
 
 func (*ResourceTemplate) ProtoMessage() {}
 
+func (*ResumeAction) ProtoMessage() {}
+
+func (*RetryAction) ProtoMessage() {}
+
 func (*RetryAffinity) ProtoMessage() {}
 
 func (*RetryNodeAntiAffinity) ProtoMessage() {}
@@ -247,6 +253,10 @@ func (*SemaphoreRef) ProtoMessage() {}
 func (*SemaphoreStatus) ProtoMessage() {}
 
 func (*Sequence) ProtoMessage() {}
+
+func (*SetAction) ProtoMessage() {}
+
+func (*StopAction) ProtoMessage() {}
 
 func (*StopStrategy) ProtoMessage() {}
 
@@ -285,6 +295,16 @@ func (*Version) ProtoMessage() {}
 func (*VolumeClaimGC) ProtoMessage() {}
 
 func (*Workflow) ProtoMessage() {}
+
+func (*WorkflowAction) ProtoMessage() {}
+
+func (*WorkflowActionList) ProtoMessage() {}
+
+func (*WorkflowActionRef) ProtoMessage() {}
+
+func (*WorkflowActionSpec) ProtoMessage() {}
+
+func (*WorkflowActionStatus) ProtoMessage() {}
 
 func (*WorkflowArtifactGCTask) ProtoMessage() {}
 

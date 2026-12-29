@@ -16,7 +16,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	controllercache "github.com/argoproj/argo-workflows/v4/workflow/controller/cache"
 	wfsync "github.com/argoproj/argo-workflows/v4/workflow/sync"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
 	wfutil "github.com/argoproj/argo-workflows/v4/workflow/util"
@@ -183,7 +182,11 @@ func (woc *wfOperationCtx) handleMemoization(ctx context.Context, nodeName strin
 	}
 
 	if node == nil || unlockedNode {
-		memoizationCache := woc.controller.cacheFactory.GetCache(controllercache.ConfigMapCache, processedTmpl.Memoize.Cache.ConfigMap.Name)
+		if processedTmpl.Memoize.Cache == nil || processedTmpl.Memoize.Cache.ConfigMap == nil || processedTmpl.Memoize.Cache.ConfigMap.Name == "" {
+			err := fmt.Errorf("memoize.cache.configMap.name is required")
+			return true, woc.initializeNodeOrMarkError(ctx, node, nodeName, templateScope, orgTmpl, boundaryID, nodeFlag, err), err
+		}
+		memoizationCache := woc.controller.cacheFactory.GetCache(processedTmpl.Memoize.Cache.ConfigMap.Name)
 		if memoizationCache == nil {
 			err := fmt.Errorf("cache could not be found or created")
 			woc.log.WithFields(logging.Fields{"cacheName": processedTmpl.Memoize.Cache.ConfigMap.Name}).WithError(err).Error(ctx, "memoization cache could not be found or created")
@@ -216,6 +219,7 @@ func (woc *wfOperationCtx) handleMemoization(ctx context.Context, nodeName strin
 			Hit:       hit,
 			Key:       processedTmpl.Memoize.Key,
 			CacheName: processedTmpl.Memoize.Cache.ConfigMap.Name,
+			MaxAge:    processedTmpl.Memoize.MaxAge,
 		}
 		if hit {
 			if node == nil {
@@ -345,13 +349,26 @@ func (woc *wfOperationCtx) handleRetries(ctx context.Context, node *wfv1.NodeSta
 	duration := "0"
 	message := ""
 
-	if lastChildNode != nil {
-		if lastChildNode.Outputs != nil && lastChildNode.Outputs.ExitCode != nil {
-			exitCode = *lastChildNode.Outputs.ExitCode
+	// lastRetry is the attempt before the one that runs now. An attempt that
+	// is re-entered, such as a pod not created yet or a Steps or DAG template
+	// still running, is the last child itself.
+	lastRetryNode := lastChildNode
+	if node != nil && lastChildNode != nil && node.ID == lastChildNode.ID {
+		lastRetryNode = nil
+		if len(childNodeIDs) > 1 {
+			lastRetryNode, err = woc.wf.Status.Nodes.Get(childNodeIDs[len(childNodeIDs)-2])
+			if err != nil {
+				return node, err
+			}
 		}
-		status = string(lastChildNode.Phase)
-		duration = fmt.Sprint(lastChildNode.GetDuration().Seconds())
-		message = lastChildNode.Message
+	}
+	if lastRetryNode != nil {
+		if lastRetryNode.Outputs != nil && lastRetryNode.Outputs.ExitCode != nil {
+			exitCode = *lastRetryNode.Outputs.ExitCode
+		}
+		status = string(lastRetryNode.Phase)
+		duration = fmt.Sprint(lastRetryNode.GetDuration().Seconds())
+		message = lastRetryNode.Message
 	}
 
 	localParams[varkeys.RetriesLastExitCode.Template()] = exitCode

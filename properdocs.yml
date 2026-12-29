@@ -108,6 +108,7 @@ nav:
           - workflow-templates.md
           - cluster-workflow-templates.md
           - cron-workflows.md
+          - workflow-actions.md
       - Template Types:
           - http-template.md
           - container-set-template.md
@@ -202,6 +203,8 @@ nav:
           - argo archive resubmit: cli/argo_archive_resubmit.md
           - argo archive retry: cli/argo_archive_retry.md
           - argo auth: cli/argo_auth.md
+          - argo auth login: cli/argo_auth_login.md
+          - argo auth logout: cli/argo_auth_logout.md
           - argo auth token: cli/argo_auth_token.md
           - argo cluster-template: cli/argo_cluster-template.md
           - argo cluster-template create: cli/argo_cluster-template_create.md
@@ -310,6 +313,7 @@ nav:
       - artifact-plugin.md
       - static-code-analysis.md
       - stress-testing.md
+      - backporting-fixes.md
       - releasing.md
       - survey-data-privacy.md
   - Roadmap: roadmap.md

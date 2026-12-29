@@ -26,7 +26,7 @@ argo cp my-wf output-directory ... [flags]
   -h, --help[=true|false]      help for cp
   -n, --namespace string       namespace of workflow
       --node-id string         id of node in workflow
-      --path string            use variables {workflowName}, {nodeId}, {templateName}, {artifactName}, and {namespace} to create a customized path to store the artifacts; example: {workflowName}/{templateName}/{artifactName} (default "{namespace}/{workflowName}/{nodeId}/outputs/{artifactName}")
+      --path string            path inside the output directory to store each artifact in; use variables {workflowName}, {nodeId}, {templateName}, {artifactName}, and {namespace}; each variable must expand to a single path element, and a path that leaves the output directory is an error; example: {workflowName}/{templateName}/{artifactName} (default "{namespace}/{workflowName}/{nodeId}/outputs/{artifactName}")
       --template-name string   name of template in workflow
 ```
 
@@ -46,7 +46,7 @@ argo cp my-wf output-directory ... [flags]
       --context string                          The name of the kubeconfig context to use
       --disable-compression[=true|false]        If true, opt-out of response compression for all requests to the server
       --gloglevel int                           Set the glog logging level
-  -H, --header strings                          Sets additional header to all requests made by Argo CLI. (Can be repeated multiple times to add multiple headers, also supports comma separated headers) Used only when either ARGO_HTTP1 or --argo-http1 is set to true.
+  -H, --header strings                          Sets additional header to all requests made by Argo CLI. (Can be repeated multiple times to add multiple headers, also supports comma separated headers) Used when ARGO_HTTP1 or --argo-http1 is set to true, and for HTTP requests such as 'argo auth login' preflight.
       --insecure-skip-tls-verify[=true|false]   If true, the server's certificate will not be checked for validity. This will make your HTTPS connections insecure
   -k, --insecure-skip-verify[=true|false]       If true, the Argo Server's certificate will not be checked for validity. This will make your HTTPS connections insecure. Defaults to the ARGO_INSECURE_SKIP_VERIFY environment variable.
       --instanceid string                       submit with a specific controller's instance id label. Default to the ARGO_INSTANCEID environment variable.

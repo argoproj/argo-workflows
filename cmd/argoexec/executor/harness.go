@@ -44,7 +44,7 @@ func podSink(process *executor.Process) func(executor.Task) executor.ResultSink 
 }
 
 // RunHarness runs the pod's task through role: the composition root for
-// the init, wait and supervisor commands. The task's spans continue the
+// the init, wait, supervisor and resource commands. The task's spans continue the
 // trace context the controller gave the pod, which the task carries
 // (executor.TaskConfig.TraceContext).
 func RunHarness(ctx context.Context, clientConfig clientcmd.ClientConfig, varRunArgo string, role executor.Role) error {

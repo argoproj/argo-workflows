@@ -80,6 +80,27 @@ and point the tests at it with `ARGO_UI_BASE_URL`.
 Timeouts scale by `E2E_ENV_FACTOR` (set to `2` in CI) to absorb runner
 contention.
 
+## Writing a test
+
+- Add a spec to the `e2e/tests/*.spec.ts` file for the area you changed, or a
+  new file when there is none.
+- Import `test` and `expect` from `e2e/fixtures/test.ts`, not from
+  `@playwright/test`. It provides the `api` client and the page objects, and
+  fails the test on any uncaught exception in the page.
+- Seed backend state with the `api` fixture (shared manifests are in
+  `e2e/fixtures/workflows.ts`). Wait for a workflow to settle
+  (`api.waitForPhase`) before asserting on the page.
+- Pass the name of anything the browser creates to `api.track()` so teardown
+  deletes it. Pass the kind too when it isn't a workflow, for example
+  `api.track(name, 'cronWorkflow')`.
+- Put selectors in a page object under `e2e/pages/`, extending an existing one
+  where it fits.
+- Navigate with paths relative to the base URL (no leading `/`), so the spec
+  also passes under a base href.
+- If the spec depends on the workflow archive, check `api.archiveEnabled()`.
+- Run `yarn --cwd ui lint` (it type-checks `e2e/` too) and the suite locally
+  before you push.
+
 ## What CI runs
 
 The `e2e-ui` job runs the suite three times, so both the bundle users get and

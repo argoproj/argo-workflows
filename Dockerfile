@@ -3,7 +3,7 @@ ARG GIT_COMMIT=unknown
 ARG GIT_TAG=unknown
 ARG GIT_TREE_STATE=unknown
 
-FROM golang:1.27.4-alpine3.23 AS builder
+FROM golang:1.27.5-alpine3.25 AS builder
 
 # libc-dev to build openapi-gen
 RUN apk update && apk add --no-cache \
@@ -37,9 +37,11 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 ####################################################################################################
 
-FROM node:20-alpine AS argo-ui
+FROM node:26-alpine AS argo-ui
 
-RUN apk update && apk add --no-cache git
+# Node.js 26 images no longer bundle yarn classic, which the UI uses.
+RUN apk update && apk add --no-cache git \
+  && npm install -g yarn@1.22.22
 
 COPY ui/package.json ui/yarn.lock ui/
 COPY hack/retry-download.sh /usr/local/bin/retry-download.sh
@@ -62,8 +64,10 @@ FROM builder AS argoexec-build
 ARG GIT_COMMIT
 ARG GIT_TAG
 ARG GIT_TREE_STATE
+# true builds argoexec with -cover, for e2e coverage
+ARG COVER=false
 
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build make dist/argoexec GIT_COMMIT=${GIT_COMMIT} GIT_TAG=${GIT_TAG} GIT_TREE_STATE=${GIT_TREE_STATE}
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build make dist/argoexec GIT_COMMIT=${GIT_COMMIT} GIT_TAG=${GIT_TAG} GIT_TREE_STATE=${GIT_TREE_STATE} COVER=${COVER}
 
 ####################################################################################################
 
@@ -143,7 +147,7 @@ ENTRYPOINT [ "argo" ]
 
 ####################################################################################################
 
-FROM registry.k8s.io/kubectl:v1.37.3@sha256:82f06779a0dcd86225ffdb96c005418b9716093a39907a5ecf686d7a22e6b788 AS argo-workflows-crdinstaller
+FROM registry.k8s.io/kubectl:v1.38.0@sha256:7e9c684fa950b451d3e0a1a70f58ed5896873280819abdf83987bddbac65e9c5 AS argo-workflows-crdinstaller
 
 USER 8737
 

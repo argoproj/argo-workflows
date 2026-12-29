@@ -23,6 +23,7 @@ var allowedUserOverrideFields = map[string]bool{
 	"Arguments":             true,
 	"Entrypoint":            true,
 	"Shutdown":              true,
+	"StartSuspended":        true,
 	"Suspend":               true,
 	"ActiveDeadlineSeconds": true,
 	"Priority":              true,
@@ -124,6 +125,41 @@ func ValidateUserOverrides(userSpec *wfv1.WorkflowSpec) error {
 	if len(violations) > 0 {
 		sort.Strings(violations)
 		return fmt.Errorf("fields %v are not permitted when using workflowTemplateRef with templateReferencing restriction", violations)
+	}
+	return nil
+}
+
+// ValidateUserParameterOverrides checks, for templateReferencing Strict/Secure, each
+// argument parameter of mergedSpec, the result of JoinWorkflowSpec with the user's spec.
+// A parameter that reads a ConfigMap must read the ConfigMap name and key the
+// baseline gives it. wftSpec is the baseline: on the first merge the WorkflowTemplate spec,
+// and on a later merge, such as after a suspend or shutdown change, the stored workflow spec
+// that setStoredWfSpec passes in its place. wfDefaultSpec is layered under it. Otherwise the user could have the
+// controller read any parameter ConfigMap in the namespace into their workflow.
+func ValidateUserParameterOverrides(mergedSpec, wftSpec, wfDefaultSpec *wfv1.WorkflowSpec) error {
+	if mergedSpec == nil || len(mergedSpec.Arguments.Parameters) == 0 {
+		return nil
+	}
+	base, err := JoinWorkflowSpec(&wfv1.WorkflowSpec{}, wftSpec, wfDefaultSpec)
+	if err != nil {
+		return err
+	}
+	baseParams := parametersToMapByName(&base.Spec)
+	var violations []string
+	for _, p := range mergedSpec.Arguments.Parameters {
+		if p.ValueFrom == nil || p.ValueFrom.ConfigMapKeyRef == nil {
+			continue
+		}
+		ref := p.ValueFrom.ConfigMapKeyRef
+		if b, ok := baseParams[p.Name]; ok && b.ValueFrom != nil && b.ValueFrom.ConfigMapKeyRef != nil &&
+			b.ValueFrom.ConfigMapKeyRef.Name == ref.Name && b.ValueFrom.ConfigMapKeyRef.Key == ref.Key {
+			continue
+		}
+		violations = append(violations, p.Name)
+	}
+	if len(violations) > 0 {
+		sort.Strings(violations)
+		return fmt.Errorf("arguments.parameters %v may not set or change valueFrom.configMapKeyRef when using workflowTemplateRef with templateReferencing restriction", violations)
 	}
 	return nil
 }
