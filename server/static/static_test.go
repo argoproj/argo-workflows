@@ -85,6 +85,12 @@ func TestReplaceBaseHRef(t *testing.T) {
 </html>`,
 			replaceWith: `<base href="/">`,
 		},
+		{
+			name:        "minified production build with unquoted attributes",
+			data:        `<!doctype html><html lang=en><head><meta charset=UTF-8><title>Argo</title><meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon type=image/png href=assets/favicon/favicon-32x32.png sizes=32x32><base href=/><script defer src=main.js></script></head><body><div id=app></div></body></html>`,
+			expected:    `<!doctype html><html lang=en><head><meta charset=UTF-8><title>Argo</title><meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon type=image/png href=assets/favicon/favicon-32x32.png sizes=32x32><base href="/argo/"><script defer src=main.js></script></head><body><div id=app></div></body></html>`,
+			replaceWith: `<base href="/argo/">`,
+		},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
