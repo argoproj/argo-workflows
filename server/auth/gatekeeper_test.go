@@ -658,6 +658,7 @@ func TestServer_GetWFClient(t *testing.T) {
 			rbacEnabled bool
 			method      string
 			req         any
+			wantMsg     string
 			wantFields  logging.Fields
 		}{
 			{
@@ -665,26 +666,29 @@ func TestServer_GetWFClient(t *testing.T) {
 				rbacEnabled: true,
 				method:      "/workflow.WorkflowService/StopWorkflow",
 				req:         &workflowpkg.WorkflowStopRequest{Namespace: "user1-ns", Name: "my-wf"},
-				wantFields:  logging.Fields{"serviceAccount": "my-sa", "grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"},
+				wantMsg:     "selected SSO RBAC service account for user",
+				wantFields:  logging.Fields{"serviceAccount": "my-sa", "loginServiceAccount": "my-sa", "subject": "my-sub", "email": "my@email", "rbacSource": "SSO", "delegationAllowed": false, "delegated": false, "grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"},
 			},
 			{
 				name:        "RBAC submit names the template",
 				rbacEnabled: true,
 				method:      "/workflow.WorkflowService/SubmitWorkflow",
 				req:         &workflowpkg.WorkflowSubmitRequest{Namespace: "user1-ns", ResourceKind: "WorkflowTemplate", ResourceName: "my-tmpl"},
-				wantFields:  logging.Fields{"serviceAccount": "my-sa", "grpcMethod": "/workflow.WorkflowService/SubmitWorkflow", "namespace": "user1-ns", "resourceKind": "WorkflowTemplate", "resourceName": "my-tmpl"},
+				wantMsg:     "selected SSO RBAC service account for user",
+				wantFields:  logging.Fields{"serviceAccount": "my-sa", "loginServiceAccount": "my-sa", "subject": "my-sub", "email": "my@email", "rbacSource": "SSO", "delegationAllowed": false, "delegated": false, "grpcMethod": "/workflow.WorkflowService/SubmitWorkflow", "namespace": "user1-ns", "resourceKind": "WorkflowTemplate", "resourceName": "my-tmpl"},
 			},
 			{
 				name:       "default service account stop names the workflow",
 				method:     "/workflow.WorkflowService/StopWorkflow",
 				req:        &workflowpkg.WorkflowStopRequest{Namespace: "user1-ns", Name: "my-wf"},
-				wantFields: logging.Fields{"grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"},
+				wantMsg:    "using the default service account for user",
+				wantFields: logging.Fields{"subject": "my-sub", "email": "my@email", "grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"},
 			},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				ssoIf := &ssomocks.Interface{}
-				ssoIf.On("Authorize", mock.Anything, mock.Anything).Return(&authTypes.Claims{Groups: []string{"my-group"}}, nil)
+				ssoIf.On("Authorize", mock.Anything, mock.Anything).Return(&authTypes.Claims{Claims: jwt.Claims{Subject: "my-sub"}, Email: "my@email", Groups: []string{"my-group"}}, nil)
 				ssoIf.On("IsRBACEnabled").Return(tt.rbacEnabled)
 				g, err := NewGatekeeper(Modes{SSO: true}, clients, &rest.Config{Username: "my-username"}, ssoIf, nil, clientForAuthorization, "my-ns", "my-ns", "my-ns", true, resourceCache, time.Minute)
 				require.NoError(t, err)
@@ -695,7 +699,8 @@ func TestServer_GetWFClient(t *testing.T) {
 				require.NoError(t, err)
 				entry := hook.LastEntry()
 				require.NotNil(t, entry)
-				assert.Subset(t, entry.Fields, tt.wantFields)
+				assert.Equal(t, tt.wantMsg, entry.Msg)
+				assert.Equal(t, tt.wantFields, entry.Fields)
 			})
 		}
 	})
@@ -847,6 +852,16 @@ func TestAddRequestLogFields(t *testing.T) {
 			name:       "archived workflow delete by name logs no uid",
 			req:        &workflowarchivepkg.DeleteArchivedWorkflowRequest{Namespace: "my-ns", Name: "my-wf"},
 			wantFields: logging.Fields{"namespace": "my-ns", "name": "my-wf"},
+		},
+		{
+			name:       "empty namespace and name are left out",
+			req:        &workflowpkg.WorkflowStopRequest{},
+			wantFields: logging.Fields{},
+		},
+		{
+			name:       "empty resource is left out",
+			req:        &workflowpkg.WorkflowSubmitRequest{Namespace: "my-ns"},
+			wantFields: logging.Fields{"namespace": "my-ns"},
 		},
 	}
 	for _, tt := range tests {
