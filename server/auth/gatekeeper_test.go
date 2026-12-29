@@ -827,7 +827,23 @@ func TestAddRequestLogFields(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "my-wf"},
 				Spec:       wfv1.WorkflowSpec{WorkflowTemplateRef: &wfv1.WorkflowTemplateRef{Name: "my-tmpl"}},
 			}},
-			wantFields: logging.Fields{"namespace": "my-ns", "name": "my-wf", "workflowTemplateRef": "my-tmpl"},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "my-wf", "workflowTemplateRef": "my-tmpl", "clusterScope": false},
+		},
+		{
+			name: "workflow create says when its template is cluster scoped",
+			req: &workflowpkg.WorkflowCreateRequest{Namespace: "my-ns", Workflow: &wfv1.Workflow{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-wf"},
+				Spec:       wfv1.WorkflowSpec{WorkflowTemplateRef: &wfv1.WorkflowTemplateRef{Name: "my-tmpl", ClusterScope: true}},
+			}},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "my-wf", "workflowTemplateRef": "my-tmpl", "clusterScope": true},
+		},
+		{
+			name: "empty template reference is left out",
+			req: &workflowpkg.WorkflowCreateRequest{Namespace: "my-ns", Workflow: &wfv1.Workflow{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-wf"},
+				Spec:       wfv1.WorkflowSpec{WorkflowTemplateRef: &wfv1.WorkflowTemplateRef{}},
+			}},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "my-wf"},
 		},
 		{
 			name:       "workflow create falls back to generateName",

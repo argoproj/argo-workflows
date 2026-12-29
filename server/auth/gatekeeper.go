@@ -523,8 +523,9 @@ func addRequestLogFields(ctx context.Context, req any, fields logging.Fields) lo
 	case interface{ GetWorkflow() *wfv1.Workflow }:
 		wf := r.GetWorkflow()
 		addObjectLogFields(fields, wf)
-		if wf != nil && wf.Spec.WorkflowTemplateRef != nil {
+		if wf != nil && wf.Spec.WorkflowTemplateRef != nil && wf.Spec.WorkflowTemplateRef.Name != "" {
 			fields["workflowTemplateRef"] = wf.Spec.WorkflowTemplateRef.Name
+			fields["clusterScope"] = wf.Spec.WorkflowTemplateRef.ClusterScope
 		}
 	case interface{ GetTemplate() *wfv1.WorkflowTemplate }:
 		addObjectLogFields(fields, r.GetTemplate())
