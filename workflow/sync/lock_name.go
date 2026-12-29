@@ -81,14 +81,24 @@ func getMutexLockName(mtx *v1alpha1.Mutex, wfNamespace string) *lockName {
 }
 
 func (i *syncItem) lockName(wfNamespace string) (*lockName, error) {
+	var ln *lockName
 	switch {
 	case i.semaphore != nil:
-		return getSemaphoreLockName(i.semaphore, wfNamespace)
+		var err error
+		ln, err = getSemaphoreLockName(i.semaphore, wfNamespace)
+		if err != nil {
+			return nil, err
+		}
 	case i.mutex != nil:
-		return getMutexLockName(i.mutex, wfNamespace), nil
+		ln = getMutexLockName(i.mutex, wfNamespace)
 	default:
 		return nil, fmt.Errorf("cannot get lockName if not semaphore or mutex")
 	}
+	// String panics for a name that DecodeLockName does not accept
+	if err := ln.validate(); err != nil {
+		return nil, err
+	}
+	return ln, nil
 }
 
 func DecodeLockName(ctx context.Context, name string) (LockName, error) {
@@ -144,6 +154,9 @@ func (ln *lockName) validate() error {
 	}
 	if ln.kind == lockKindConfigMap && ln.key == "" {
 		return errors.New(errors.CodeBadRequest, "Invalid lock key: Key is missing for ConfigMap lock")
+	}
+	if strings.Contains(ln.namespace, "/") || ln.kind == lockKindConfigMap && strings.Contains(ln.resourceName+ln.key, "/") {
+		return errors.New(errors.CodeBadRequest, "Invalid lock key: \"/\" is not allowed in a namespace, ConfigMap name or key")
 	}
 	return nil
 }
