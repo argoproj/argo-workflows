@@ -30,6 +30,9 @@ attributes:
     description: The version of Argo
   - name: ConcurrencyPolicy
     description: "The concurrency policy which was triggered, will be either `Forbid` or `Replace`"
+  - name: ConsistencyDisagreement
+    displayName: direction
+    description: "Which check was behind: `consistency_store_behind` if only client-go's ConsistencyStore said the informer had not caught up, or `legacy_behind` if only the controller's own per-workflow check said so"
   - name: ContainerName
     displayName: container_name
     description: The name of the container
@@ -45,6 +48,9 @@ attributes:
   - name: ErrorCause
     displayName: cause
     description: The cause of the error
+  - name: GroupResource
+    displayName: group_resource
+    description: "The Kubernetes resource whose informer had not caught up with the controller's writes, such as `workflows.argoproj.io`"
   - name: LockAcquired
     displayName: acquired
     description: Whether the lock was successfully acquired
@@ -172,6 +178,38 @@ metrics:
     unit: s
     type: Float64Histogram
     defaultBuckets: [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 180.0]
+  - name: ConsistencyStoreDisagreementsTotal
+    description: A counter of the times client-go's ConsistencyStore and the controller's own check disagreed about whether the workflow informer had caught up
+    extendedDescription: |
+      Only recorded when the client-go `AtomicFIFO` feature gate is on, when the controller uses `ConsistencyStore` to decide whether its workflow informer has caught up with the controller's own writes.
+      For one release the controller also runs its own per-workflow resource version check alongside it, and counts each disagreement here.
+      The controller acts on what `ConsistencyStore` says.
+      Any disagreement that remains after the controller re-checks is a bug, either in the controller or in client-go: please report it.
+    attributes:
+      - name: ConsistencyDisagreement
+    unit: "{disagreement}"
+    type: Int64Counter
+  - name: ConsistencyStoreNotReadyTotal
+    description: A counter of the times client-go's ConsistencyStore said an informer had not caught up with the controller's writes
+    extendedDescription: |
+      Only recorded when the client-go `AtomicFIFO` feature gate is on.
+      Each check counts, so a reconcile skipped because the informer is behind usually counts more than once: once when the worker skips it, and again when the controller checks whether to retry it.
+    attributes:
+      - name: GroupResource
+    unit: "{check}"
+    type: Int64Counter
+  - name: ConsistencyStoreTimeToReady
+    description: A histogram of how long an informer took to catch up with the controller's writes, according to client-go's ConsistencyStore
+    extendedDescription: |
+      Only recorded when the client-go `AtomicFIFO` feature gate is on.
+      Measured per workflow, from the first check that found the informer behind to the first check that found it caught up.
+      A workflow that was never found behind records nothing, and neither does one that completed or was deleted while still behind.
+      `group_resource` is the resource that was behind at the first check.
+    attributes:
+      - name: GroupResource
+    unit: s
+    type: Float64Histogram
+    defaultBuckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0]
   - name: CronworkflowsConcurrencypolicyTriggered
     description: A counter of the number of times a CronWorkflow has triggered its `concurrencyPolicy` to limit the number of workflows running
     attributes:

@@ -27,6 +27,7 @@ func NewFilteredUnstructuredInformer(ctx context.Context, resource schema.GroupV
 					tweakListRequestListOptions(&options)
 				}
 				var allWorkflows []unstructured.Unstructured
+				var resourceVersion string
 				continueTok := ""
 				options.Limit = workflowPaginationLimit
 				for {
@@ -40,19 +41,27 @@ func NewFilteredUnstructuredInformer(ctx context.Context, resource schema.GroupV
 						return nil, err
 					}
 					allWorkflows = append(allWorkflows, unList.Items...)
+					// Every page is served from the first page's snapshot.
+					resourceVersion = unList.GetResourceVersion()
 
 					if unList.GetContinue() == "" {
 						break
 					}
 					continueTok = unList.GetContinue()
 				}
-				return &unstructured.UnstructuredList{
+				// Keep the list's resourceVersion: the reflector starts its watch
+				// from it, and the informer's store reports it as the version it
+				// has reached until the first event, which client-go's
+				// ConsistencyStore relies on.
+				list := &unstructured.UnstructuredList{
 					Object: map[string]any{
 						"apiVersion": "v1",
 						"kind":       "List",
 					},
 					Items: allWorkflows,
-				}, nil
+				}
+				list.SetResourceVersion(resourceVersion)
+				return list, nil
 			},
 			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 				if tweakWatchRequestListOptions != nil {

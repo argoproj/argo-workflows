@@ -21,11 +21,13 @@ const (
 	AttribBuildPlatform            string = `platform`
 	AttribBuildVersion             string = `version`
 	AttribConcurrencyPolicy        string = `concurrency_policy`
+	AttribConsistencyDisagreement  string = `direction`
 	AttribContainerName            string = `container_name`
 	AttribCronWFName               string = `name`
 	AttribCronWFNamespace          string = `namespace`
 	AttribDeprecatedFeature        string = `feature`
 	AttribErrorCause               string = `cause`
+	AttribGroupResource            string = `group_resource`
 	AttribLockAcquired             string = `acquired`
 	AttribLockName                 string = `lock_name`
 	AttribLockNamespace            string = `namespace`
