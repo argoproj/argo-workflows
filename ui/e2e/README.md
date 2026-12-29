@@ -86,7 +86,8 @@ contention.
   new file when there is none.
 - Import `test` and `expect` from `e2e/fixtures/test.ts`, not from
   `@playwright/test`. It provides the `api` client and the page objects, and
-  fails the test on any uncaught exception in the page.
+  fails the test on any uncaught exception in the page, and on any font, script
+  or stylesheet answered with HTML.
 - Seed backend state with the `api` fixture (shared manifests are in
   `e2e/fixtures/workflows.ts`). Wait for a workflow to settle
   (`api.waitForPhase`) before asserting on the page.
