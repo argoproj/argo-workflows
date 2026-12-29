@@ -778,15 +778,11 @@ func x(ctx context.Context, authorization string) context.Context {
 }
 
 type mockServerTransportStream struct {
+	grpc.ServerTransportStream
 	method string
 }
 
-func (m mockServerTransportStream) Method() string             { return m.method }
-func (mockServerTransportStream) SetHeader(metadata.MD) error  { return nil }
-func (mockServerTransportStream) SendHeader(metadata.MD) error { return nil }
-func (mockServerTransportStream) SetTrailer(metadata.MD) error { return nil }
-
-var _ grpc.ServerTransportStream = mockServerTransportStream{}
+func (m mockServerTransportStream) Method() string { return m.method }
 
 func TestAddRequestLogFields(t *testing.T) {
 	critical := metav1.ObjectMeta{Name: "critical"}
