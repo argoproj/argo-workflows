@@ -637,12 +637,19 @@ func TestServer_GetWFClient(t *testing.T) {
 	})
 	t.Run("SSO+RBAC,denied", func(t *testing.T) {
 		ssoIf := &ssomocks.Interface{}
-		ssoIf.On("Authorize", mock.Anything, mock.Anything).Return(&authTypes.Claims{}, nil)
+		ssoIf.On("Authorize", mock.Anything, mock.Anything).Return(&authTypes.Claims{Claims: jwt.Claims{Subject: "my-sub"}, Email: "my@email", Groups: []string{"no-match"}}, nil)
 		ssoIf.On("IsRBACEnabled").Return(true)
 		g, err := NewGatekeeper(Modes{SSO: true}, clients, &rest.Config{Username: "my-username"}, ssoIf, nil, clientForAuthorization, "my-ns", "my-ns", "my-ns", true, resourceCache, time.Minute)
 		require.NoError(t, err)
-		_, err = g.Context(x(logging.TestContext(t.Context()), "Bearer v2:whatever"))
+		hook := logging.NewTestHook()
+		ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.Text, hook))
+		ctx = grpc.NewContextWithServerTransportStream(x(ctx, "Bearer v2:whatever"), mockServerTransportStream{method: "/workflow.WorkflowService/StopWorkflow"})
+		_, err = g.ContextWithRequest(ctx, &workflowpkg.WorkflowStopRequest{Namespace: "user1-ns", Name: "my-wf"})
 		require.EqualError(t, err, "rpc error: code = PermissionDenied desc = not allowed")
+		entry := hook.LastEntry()
+		require.NotNil(t, entry)
+		assert.Equal(t, "failed to perform RBAC authorization", entry.Msg)
+		assert.Subset(t, entry.Fields, logging.Fields{"subject": "my-sub", "email": "my@email", "grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"})
 	})
 	t.Run("SSO, audit entry names the call and its target", func(t *testing.T) {
 		tests := []struct {

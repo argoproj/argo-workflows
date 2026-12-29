@@ -374,7 +374,7 @@ func (s *gatekeeper) authenticateClaims(
 	if rbacEnabled {
 		clients, err := s.rbacAuthorization(ctx, src, claims, req)
 		if err != nil {
-			logger.WithError(err).Error(ctx, "failed to perform RBAC authorization")
+			logger.WithFields(addRequestLogFields(ctx, req, addClaimsLogFields(claims, nil))).WithError(err).Error(ctx, "failed to perform RBAC authorization")
 			return nil, nil, status.Error(codes.PermissionDenied, "not allowed")
 		}
 		return clients, claims, nil
