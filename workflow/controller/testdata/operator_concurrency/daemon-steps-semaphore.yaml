@@ -1,0 +1,43 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: daemon-steps-semaphore
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      steps:
+        - - name: server
+            template: daemon
+            withItems: [1, 2]
+        - - name: client
+            template: client
+    - name: daemon
+      daemon: true
+      synchronization:
+        semaphores:
+          - configMapKeyRef:
+              name: my-config
+              key: template
+      metrics:
+        prometheus:
+          - name: daemon_ready
+            help: Counts the daemons that became ready
+            labels:
+              - key: status
+                value: "{{status}}"
+            counter:
+              value: "1"
+      container:
+        image: busybox
+        command: [sleep, "600"]
+    - name: client
+      synchronization:
+        semaphores:
+          - configMapKeyRef:
+              name: my-config
+              key: template
+      container:
+        image: busybox
+        command: ["true"]

@@ -43,6 +43,10 @@ So a hook can use the same lock, for example through `templateDefaults.synchroni
 The controller also exports the step's or task's completion metrics and `globalName` outputs when the step or task finishes.
 The steps or tasks that depend on it, and its DAG or Steps template, still wait for the hooks to finish.
 
+A [daemon](walk-through/daemon-containers.md) releases its lock when it becomes ready.
+The controller exports its completion metrics at the same time, with the `status` `Running`.
+Without a `retryStrategy`, it does not export them again when the daemon ends.
+
 ## When a hook ends `Error`
 
 A hook of a step or task can end `Error` in these cases:

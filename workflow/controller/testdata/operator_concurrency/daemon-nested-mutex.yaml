@@ -1,0 +1,41 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: daemon-nested-mutex
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      steps:
+        - - name: first
+            template: nested
+        - - name: second
+            template: nested
+    - name: nested
+      steps:
+        - - name: server
+            template: daemon
+        - - name: client
+            template: client
+    - name: daemon
+      daemon: true
+      synchronization:
+        mutexes:
+          - name: shared
+      metrics:
+        prometheus:
+          - name: daemon_ready
+            help: Counts the daemons that became ready
+            labels:
+              - key: status
+                value: "{{status}}"
+            counter:
+              value: "1"
+      container:
+        image: busybox
+        command: [sleep, "600"]
+    - name: client
+      container:
+        image: busybox
+        command: ["true"]

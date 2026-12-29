@@ -94,6 +94,7 @@ The template waits for these hooks to finish, and then ends `Failed`.
 The items of an expanded daemon step or task that die in this way do not start new hooks.
 
 When a daemon with a `retryStrategy` dies, the controller retries it while the steps or tasks that use it are running.
+If the daemon has a [lock](../synchronization.md#template-level-synchronization), the new attempt waits for that lock before it starts.
 A daemon can also die in the same reconciliation in which the controller sees the last of those steps or tasks finish.
 The controller then also retries the daemon: the template starts a new attempt and waits for it to be ready before the template ends.
 So the workflow runs one more pod and finishes later.
