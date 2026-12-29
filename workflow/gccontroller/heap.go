@@ -1,7 +1,10 @@
 package gccontroller
 
 import (
+	"container/heap"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/tools/cache"
 )
 
 // Heap is the interface for a GC heap (implements heap.Interface)
@@ -11,6 +14,8 @@ type Heap interface {
 	Swap(i, j int)
 	Push(x any)
 	Pop() any
+	// Remove removes the workflow with the given namespace/name, if it is in the heap
+	Remove(key string)
 }
 
 type gcHeap struct {
@@ -46,4 +51,13 @@ func (h *gcHeap) Pop() any {
 	h.heap = old[0 : n-1]
 	delete(h.dedup, x.GetName())
 	return x
+}
+
+func (h *gcHeap) Remove(key string) {
+	for i, un := range h.heap {
+		if cache.MetaObjectToName(un).String() == key {
+			heap.Remove(h, i)
+			return
+		}
+	}
 }
