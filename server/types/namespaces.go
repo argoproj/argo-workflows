@@ -8,6 +8,10 @@ type NamedRequest interface {
 	GetName() string
 }
 
+type UIDRequest interface {
+	GetUid() string
+}
+
 type ResourceRequest interface {
 	GetResourceKind() string
 	GetResourceName() string

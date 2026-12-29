@@ -29,6 +29,7 @@ import (
 	eventsourcepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/eventsource"
 	sensorpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/sensor"
 	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
+	workflowarchivepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflowarchive"
 	workflowtemplatepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflowtemplate"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
@@ -836,6 +837,16 @@ func TestAddRequestLogFields(t *testing.T) {
 			name:       "workflow create without a body logs no name",
 			req:        &workflowpkg.WorkflowCreateRequest{Namespace: "my-ns"},
 			wantFields: logging.Fields{"namespace": "my-ns"},
+		},
+		{
+			name:       "archived workflow delete logs the uid",
+			req:        &workflowarchivepkg.DeleteArchivedWorkflowRequest{Uid: "my-uid"},
+			wantFields: logging.Fields{"uid": "my-uid"},
+		},
+		{
+			name:       "archived workflow delete by name logs no uid",
+			req:        &workflowarchivepkg.DeleteArchivedWorkflowRequest{Namespace: "my-ns", Name: "my-wf"},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "my-wf"},
 		},
 	}
 	for _, tt := range tests {

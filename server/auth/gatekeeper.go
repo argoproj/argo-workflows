@@ -545,6 +545,9 @@ func addRequestLogFields(ctx context.Context, req any, fields logging.Fields) lo
 			fields["name"] = r.GetName()
 		}
 	}
+	if r, ok := req.(servertypes.UIDRequest); ok && r.GetUid() != "" {
+		fields["uid"] = r.GetUid()
+	}
 	if r, ok := req.(servertypes.ResourceRequest); ok && r.GetResourceName() != "" {
 		fields["resourceKind"] = r.GetResourceKind()
 		fields["resourceName"] = r.GetResourceName()
