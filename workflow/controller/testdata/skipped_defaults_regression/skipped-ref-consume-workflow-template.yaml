@@ -1,0 +1,15 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: skipped-ref-consume
+  namespace: default
+spec:
+  templates:
+  - name: consume
+    inputs:
+      parameters:
+      - name: in
+        default: "FALLBACK"
+    container:
+      image: alpine:3.23
+      command: [echo, "{{inputs.parameters.in}}"]
