@@ -166,7 +166,8 @@ Later ones join that request instead of making their own.
 If the first one arrives while a reconciliation is running, the controller requests the delay when the reconciliation ends, so the gap counts from that end.
 That completion can therefore wait longer than `DEFAULT_REQUEUE_TIME`, by up to the time the reconciliation still had to run.
 Skipping a reconcile as outdated does not restart the gap, which still counts from the end of the last finished reconciliation.
-Until the controller has measured a workflow's reconciliation, completions between reconciliations each use `COMPLETED_REQUEUE_TIME_MS`, capped at `DEFAULT_REQUEUE_TIME`.
+While the controller has no timing record for a workflow, completions between reconciliations each use `COMPLETED_REQUEUE_TIME_MS`, capped at `DEFAULT_REQUEUE_TIME`.
+So does every completion of a pod that is not owned by the workflow named in its `workflows.argoproj.io/workflow` label, even during a reconciliation.
 If `COMPLETED_REQUEUE_TIME_MS` exceeds `DEFAULT_REQUEUE_TIME`, `DEFAULT_REQUEUE_TIME` takes precedence and the controller logs a warning at startup.
 The controller tracks timing by workflow UID, clears it on completion or deletion, and sweeps timing records idle for more than 40 minutes at most once per minute during reconciliation or workflow-version bookkeeping.
 

@@ -313,6 +313,18 @@ func TestWorkflowReconcileTiming(t *testing.T) {
 	assert.Empty(t, controller.reconcileTimings, "completion clears timing immediately")
 }
 
+// TestWorkflowReconcileTimingWithoutBegin checks that recording a reconcile works
+// before any beginWorkflowReconcile has allocated the timing records.
+func TestWorkflowReconcileTimingWithoutBegin(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	controller, _ := newCompletionDelayController(t, 10*time.Second, new(time.Millisecond))
+	require.Nil(t, controller.reconcileTimings)
+	wf := &wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{UID: "uid"}}
+	start := time.Now()
+	controller.recordWorkflowReconcile(ctx, wf, start, start.Add(time.Second))
+	assert.Equal(t, workflowReconcileTiming{duration: time.Second, lastEnd: start.Add(time.Second)}, controller.reconcileTimings[wf.UID])
+}
+
 // TestWorkflowReconcileTimingDisabled ensures the opt-out path neither allocates
 // timing state nor emits utilization metrics or triggers lifecycle cleanup.
 func TestWorkflowReconcileTimingDisabled(t *testing.T) {

@@ -83,6 +83,9 @@ func (wfc *WorkflowController) recordWorkflowReconcile(ctx context.Context, wf *
 	defer wfc.lastWrittenVersions.mutex.Unlock()
 	wfc.expireCompletedVersions()
 
+	if wfc.reconcileTimings == nil {
+		wfc.reconcileTimings = make(map[types.UID]workflowReconcileTiming)
+	}
 	last := wfc.reconcileTimings[wf.UID]
 	duration := end.Sub(start)
 	if !last.lastEnd.IsZero() && end.After(last.lastEnd) {
