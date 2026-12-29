@@ -651,7 +651,7 @@ func TestServer_GetWFClient(t *testing.T) {
 		entry := hook.LastEntry()
 		require.NotNil(t, entry)
 		assert.Equal(t, "failed to perform RBAC authorization", entry.Msg)
-		assert.Subset(t, entry.Fields, logging.Fields{"subject": "my-sub", "email": "my@email", "grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"})
+		assert.Equal(t, logging.Fields{"error": errors.New("no service account rule matches"), "subject": "my-sub", "email": "my@email", "grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"}, entry.Fields)
 	})
 	t.Run("SSO, audit entry names the call and its target", func(t *testing.T) {
 		tests := []struct {
