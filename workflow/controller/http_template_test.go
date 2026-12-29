@@ -42,8 +42,8 @@ func TestNodeRequiresHttpReconciliation(t *testing.T) {
 	assert.True(t, woc.nodeRequiresTaskSetReconciliation(ctx, "parent"))
 }
 
-// A parent may reference a child ID whose node has not been created yet (e.g. executeTemplate
-// returned ErrDeadlineExceeded after the DAG task was connected). This must not crash the controller.
+// A workflow saved by an older controller can list a child ID whose node was
+// never created. This must not exit the controller.
 func TestNodeRequiresTaskSetReconciliationDanglingChild(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wf := &v1alpha1.Workflow{ObjectMeta: v1.ObjectMeta{Name: "test-wf"}}
@@ -59,10 +59,8 @@ func TestNodeRequiresTaskSetReconciliationDanglingChild(t *testing.T) {
 	}
 	woc := &wfOperationCtx{log: logging.RequireLoggerFromContext(ctx), wf: wf}
 
-	assert.NotPanics(t, func() {
-		// dangling child is skipped; the existing HTTP sibling is still found
-		assert.True(t, woc.nodeRequiresTaskSetReconciliation(ctx, "test-wf.onExit"))
-		// only a dangling child: no reconciliation needed
-		assert.False(t, woc.nodeRequiresTaskSetReconciliation(ctx, "no-http-parent"))
-	})
+	// the dangling child is skipped, and its HTTP sibling is still found
+	assert.True(t, woc.nodeRequiresTaskSetReconciliation(ctx, "test-wf.onExit"))
+	// only a dangling child: no reconciliation needed
+	assert.False(t, woc.nodeRequiresTaskSetReconciliation(ctx, "no-http-parent"))
 }
