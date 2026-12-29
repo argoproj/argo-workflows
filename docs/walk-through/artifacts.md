@@ -210,7 +210,7 @@ Here are two examples:
 - (B) When keeping the default archive option to `.tgz`, in this case, it is important that it does NOT end with "/".
   Otherwise, Argo will fail to create the archive file.
 
-When a key ends with "/", garbage collection deletes everything stored under it.
+When an S3 or OSS key ends with "/", garbage collection deletes everything stored under it.
 This includes any other artifact saved under that key, even if its own strategy is `Never`.
 Store artifacts you want to keep under a different key.
 
