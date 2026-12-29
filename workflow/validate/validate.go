@@ -52,10 +52,11 @@ type Opts struct {
 	// more stringent requirements (e.g. require input values for all spec arguments)
 	Submit bool
 
-	// RefuseActors refuses a workflow with an actor template. The workflow
-	// controller sets it, as it has no actor runtime; lint and the Argo Server
-	// don't, as they don't know what the controller has.
-	RefuseActors bool
+	// ActorRuntime describes the workflow controller's actor runtime, for the
+	// actor template checks that depend on its configuration. The workflow
+	// controller sets it. nil means it is not known, as in lint and the Argo
+	// Server, and those checks are skipped.
+	ActorRuntime *ActorRuntimeInfo
 }
 
 // templateValidationCtx is the context for validating a workflow spec

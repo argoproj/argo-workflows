@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,7 +50,7 @@ func TestActorsConfig(t *testing.T) {
 	require.NoError(t, c.Validate())
 	s := c.Substrate
 	assert.Equal(t, "cluster.local", s.GetClusterDomain())
-	assert.Equal(t, int64(7200), *c.SignedURLLifetimeSeconds)
+	assert.Equal(t, 2*time.Hour, c.GetSignedURLLifetime())
 	assert.Equal(t, map[string]string{"pool": "agents"}, s.WorkerSelector)
 	assert.Equal(t, []SubstrateEgressRule{{Host: "llm-gateway.example"}, {Host: "registry.example.com"}}, s.Egress)
 	assert.Equal(t, "4", c.Limits.Max.CPU.String())
@@ -57,6 +58,7 @@ func TestActorsConfig(t *testing.T) {
 
 	var nilConfig *ActorsConfig
 	require.NoError(t, nilConfig.Validate())
+	assert.Equal(t, 6*time.Hour, nilConfig.GetSignedURLLifetime())
 }
 
 func TestSubstrateEgressCredential(t *testing.T) {
@@ -172,6 +174,23 @@ func TestActorsConfigValidate(t *testing.T) {
 	c, err := parseActors(t, "substrate: {clusterDomain: example.internal}")
 	require.NoError(t, err)
 	assert.Equal(t, "example.internal", c.Substrate.GetClusterDomain())
+}
+
+func TestActorsConfigAdminHosts(t *testing.T) {
+	for name, c := range map[string]*ActorsConfig{"no configuration": nil, "no substrate": {}} {
+		t.Run(name, func(t *testing.T) {
+			key, admits := c.AdminHosts()
+			assert.Equal(t, "actors.substrate.egress", key, "an error can still name the setting")
+			assert.Nil(t, admits)
+		})
+	}
+	c, err := parseActors(t, actorsYAML)
+	require.NoError(t, err)
+	key, admits := c.AdminHosts()
+	assert.Equal(t, "actors.substrate.egress", key)
+	assert.True(t, admits("llm-gateway.example", AdminEgressPort), "a listed host")
+	assert.False(t, admits("llm-gateway.example", 8443), "a listed host on another port")
+	assert.False(t, admits("other.example", AdminEgressPort), "a host not listed")
 }
 
 func TestCheckImageDigest(t *testing.T) {

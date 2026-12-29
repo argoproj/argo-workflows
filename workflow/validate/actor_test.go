@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/fieldtable"
@@ -55,7 +56,7 @@ func tmplNamed(wf *wfv1.Workflow, name string) *wfv1.Template {
 }
 
 func submitOpts() Opts {
-	return Opts{Submit: true}
+	return Opts{Submit: true, ActorRuntime: &ActorRuntimeInfo{Configured: true}}
 }
 
 // podWorkflow is a workflow without an actor template.
@@ -534,7 +535,7 @@ spec:
 			t.Run(where+"/"+template, func(t *testing.T) {
 				wf := hookable()
 				set(wf, hooks(template))
-				err := validateActor(t, wf, nil, Opts{RefuseActors: true})
+				err := validateActor(t, wf, nil, Opts{ActorRuntime: &ActorRuntimeInfo{}})
 				if refused {
 					require.ErrorContains(t, err, errNoActorRuntime)
 					require.ErrorContains(t, err, "hooks.running")
@@ -550,7 +551,7 @@ spec:
 	t.Run("missing WorkflowTemplate", func(t *testing.T) {
 		wf := hookable()
 		wf.Spec.Hooks = wfv1.LifecycleHooks{"running": {Expression: "true", TemplateRef: &wfv1.TemplateRef{Name: "missing", Template: "actor"}}}
-		require.NoError(t, validateActor(t, wf, nil, Opts{RefuseActors: true}))
+		require.NoError(t, validateActor(t, wf, nil, Opts{ActorRuntime: &ActorRuntimeInfo{}}))
 	})
 }
 
@@ -640,7 +641,7 @@ spec:
   hooks: {a: {expression: "true", templateRef: ` + first + `}, b: {expression: "true", templateRef: ` + second + `}}
   templates: [{name: main, container: {image: alpine}}]
 `)
-			require.ErrorContains(t, validateActor(t, wf, nil, Opts{RefuseActors: true}), "hooks.b "+errNoActorRuntime)
+			require.ErrorContains(t, validateActor(t, wf, nil, Opts{ActorRuntime: &ActorRuntimeInfo{}}), "hooks.b "+errNoActorRuntime)
 		})
 	}
 }
@@ -668,7 +669,7 @@ spec:
 		return wfv1.MustUnmarshalWorkflow(`spec: {workflowTemplateRef: {name: actor-local-hook}}`)
 	}
 	require.NoError(t, validateActor(t, wf(), nil, Opts{Lint: true}))
-	require.ErrorContains(t, validateActor(t, wf(), nil, Opts{RefuseActors: true}), "hooks.running "+errNoActorRuntime)
+	require.ErrorContains(t, validateActor(t, wf(), nil, Opts{ActorRuntime: &ActorRuntimeInfo{}}), "hooks.running "+errNoActorRuntime)
 }
 
 // TestActorTemplatesOfOverriddenHooks checks that only the workflow-level hooks
@@ -721,7 +722,7 @@ spec:
 		"another name than the hook of the defaults": {strings.Replace(spec(pod), "running", "other", 1), defaults, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := validateActor(t, wfv1.MustUnmarshalWorkflow(tc.wf), tc.defaults, Opts{RefuseActors: true})
+			err := validateActor(t, wfv1.MustUnmarshalWorkflow(tc.wf), tc.defaults, Opts{ActorRuntime: &ActorRuntimeInfo{}})
 			if tc.refused {
 				require.ErrorContains(t, err, "hooks.running "+errNoActorRuntime)
 			} else {
@@ -761,7 +762,7 @@ spec:
     steps: [[{name: s, templateRef: {name: actor-on-exit, template: ` + template + `}}]]
 `)
 			require.NoError(t, validateActor(t, wf, nil, Opts{Lint: true}))
-			err := validateActor(t, wf, nil, Opts{RefuseActors: true})
+			err := validateActor(t, wf, nil, Opts{ActorRuntime: &ActorRuntimeInfo{}})
 			require.ErrorContains(t, err, "onExit "+errNoActorRuntime)
 		})
 	}
@@ -847,7 +848,7 @@ func TestActorGC(t *testing.T) {
 			pod := podWorkflow()
 			pod.Spec.ActorGC = &wfv1.ActorGC{Strategy: strategy}
 			require.NoError(t, validateActor(t, pod, nil, Opts{Lint: true}), "it has no effect without an actor template")
-			require.NoError(t, validateActor(t, pod, &wfv1.Workflow{Spec: wfv1.WorkflowSpec{ActorGC: pod.Spec.ActorGC}}, Opts{RefuseActors: true}), "as the controller validates it, with a bad workflow default merged in")
+			require.NoError(t, validateActor(t, pod, &wfv1.Workflow{Spec: wfv1.WorkflowSpec{ActorGC: pod.Spec.ActorGC}}, Opts{ActorRuntime: &ActorRuntimeInfo{}}), "as the controller validates it, with a bad workflow default merged in")
 		})
 	}
 }
@@ -858,8 +859,8 @@ func TestActorRuntimeChecks(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 
 	for name, opts := range map[string]Opts{
-		"submit":     {Submit: true, RefuseActors: true},
-		"controller": {RefuseActors: true},
+		"submit":     {Submit: true, ActorRuntime: &ActorRuntimeInfo{}},
+		"controller": {ActorRuntime: &ActorRuntimeInfo{}},
 	} {
 		t.Run("no runtime "+name, func(t *testing.T) {
 			assert.ErrorContains(t, validateActor(t, actorWorkflow(), nil, opts), errNoActorRuntime)
@@ -871,7 +872,7 @@ func TestActorRuntimeChecks(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "actor-cron", Namespace: "team-x"},
 			Spec:       wfv1.CronWorkflowSpec{Schedules: []string{"* * * * *"}, WorkflowSpec: actorWorkflow().Spec},
 		}
-		require.ErrorContains(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil, Opts{RefuseActors: true}), errNoActorRuntime)
+		require.ErrorContains(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil, Opts{ActorRuntime: &ActorRuntimeInfo{}}), errNoActorRuntime)
 		assert.NoError(t, CronWorkflow(ctx, wftmplGetter, cwftmplGetter, cronWf, nil, Opts{}), "the Argo Server doesn't know the runtime")
 	})
 
@@ -879,7 +880,7 @@ func TestActorRuntimeChecks(t *testing.T) {
 		wf := actorWorkflow()
 		tmplNamed(wf, "main").Steps = nil
 		tmplNamed(wf, "main").Container = &apiv1.Container{Image: "alpine"}
-		assert.ErrorContains(t, validateActor(t, wf, nil, Opts{RefuseActors: true}), errNoActorRuntime)
+		assert.ErrorContains(t, validateActor(t, wf, nil, Opts{ActorRuntime: &ActorRuntimeInfo{}}), errNoActorRuntime)
 	})
 
 	t.Run("skipped when the runtime is unknown", func(t *testing.T) {
@@ -897,14 +898,32 @@ func TestActorRuntimeChecks(t *testing.T) {
 		require.NoError(t, createWorkflowTemplate(ctx, wftmpl))
 		defer func() { _ = deleteWorkflowTemplate(ctx, wftmpl.Name) }()
 		wf := &wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a"}, Spec: wfv1.WorkflowSpec{WorkflowTemplateRef: &wfv1.WorkflowTemplateRef{Name: wftmpl.Name}}}
-		require.ErrorContains(t, Workflow(ctx, wftmplGetter, cwftmplGetter, wf, nil, Opts{Submit: true, RefuseActors: true}), errNoActorRuntime)
+		require.ErrorContains(t, Workflow(ctx, wftmplGetter, cwftmplGetter, wf, nil, Opts{Submit: true, ActorRuntime: &ActorRuntimeInfo{}}), errNoActorRuntime)
 		assert.NoError(t, Workflow(ctx, wftmplGetter, cwftmplGetter, wf, nil, submitOpts()))
+	})
+
+	t.Run("size", func(t *testing.T) {
+		opts := submitOpts()
+		opts.ActorRuntime.MaxSize = config.ActorSize{CPU: new(resource.MustParse("4")), Memory: new(resource.MustParse("8Gi"))}
+		wf := actorWorkflow()
+		create := tmplNamed(wf, "create").Actor
+		create.Resources = actorLimits("4", "8Gi")
+		require.NoError(t, validateActor(t, wf, nil, opts), "at the max")
+
+		create.Resources = actorLimits("5", "")
+		require.ErrorContains(t, validateActor(t, wf, nil, opts), "templates.create.actor.resources.limits.cpu 5 exceeds the maximum actor size (actors.limits.max.cpu: 4)")
+
+		create.Resources = actorLimits("4", "16Gi")
+		require.ErrorContains(t, validateActor(t, wf, nil, opts), "templates.create.actor.resources.limits.memory 16Gi exceeds the maximum actor size (actors.limits.max.memory: 8Gi)")
+
+		require.NoError(t, validateActor(t, wf, nil, submitOpts()), "no max")
+		require.NoError(t, validateActor(t, wf, nil, Opts{Submit: true}), "skipped when the runtime is unknown")
 	})
 
 	t.Run("static checks run first", func(t *testing.T) {
 		wf := actorWorkflow()
 		tmplNamed(wf, "create").Actor.Command = nil
-		assert.ErrorContains(t, validateActor(t, wf, nil, Opts{RefuseActors: true}), "templates.create.actor.command is required")
+		assert.ErrorContains(t, validateActor(t, wf, nil, Opts{ActorRuntime: &ActorRuntimeInfo{}}), "templates.create.actor.command is required")
 	})
 }
 

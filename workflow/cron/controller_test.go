@@ -92,7 +92,7 @@ spec:
 
 	// concurrencyPolicy: Replace requests a Terminate WorkflowAction for whatever status.active lists.
 	synced.Spec.ConcurrencyPolicy = v1alpha1.ReplaceConcurrent
-	require.NoError(t, newCronWfOperationCtx(ctx, synced, cs, nil, nil, nil, nil).terminateOutstandingWorkflows(ctx))
+	require.NoError(t, newCronWfOperationCtx(ctx, synced, cs, nil, nil, nil, nil, nil).terminateOutstandingWorkflows(ctx))
 	actions, err := cs.ArgoprojV1alpha1().WorkflowActions("ns-b").List(ctx, v1.ListOptions{})
 	require.NoError(t, err)
 	assert.Empty(t, actions.Items, "no Terminate is requested")

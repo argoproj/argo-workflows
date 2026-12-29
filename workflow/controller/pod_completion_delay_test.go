@@ -211,7 +211,7 @@ func TestEnqueueWfFromPodLabelRejectsUnrelatedPods(t *testing.T) {
 // TestTaskResultCompletionDelay drives the handlers the TaskResult informer
 // registers, so it also checks they pass the old and new results in order. A
 // TaskResult getting its final outputs takes the completion delay only when its pod,
-// found by node ID, has already finished.
+// found by node ID, has already finished, or when it is an actor step's.
 func TestTaskResultCompletionDelay(t *testing.T) {
 	for _, tt := range []struct {
 		name            string
@@ -222,6 +222,7 @@ func TestTaskResultCompletionDelay(t *testing.T) {
 		podPhase        *apiv1.PodPhase // nil means no pod in the informer
 		noPodController bool
 		noNodeIDIndex   bool
+		actor           bool // argo-agent created the result, for an actor step
 		completion      bool
 	}{
 		{name: "pod succeeded", oldLabel: "false", newLabel: "true", podPhase: new(apiv1.PodSucceeded), completion: true},
@@ -237,6 +238,13 @@ func TestTaskResultCompletionDelay(t *testing.T) {
 		{name: "reverted to incomplete", oldLabel: "true", newLabel: "false", podPhase: new(apiv1.PodSucceeded)},
 		{name: "add, complete", add: true, newLabel: "true", podPhase: new(apiv1.PodSucceeded)},
 		{name: "disabled", disabled: true, oldLabel: "false", newLabel: "true", podPhase: new(apiv1.PodSucceeded)},
+		{name: "actor node, no pod", oldLabel: "false", newLabel: "true", actor: true, completion: true},
+		{name: "actor node, no pod controller", oldLabel: "false", newLabel: "true", actor: true, noPodController: true, completion: true},
+		{name: "actor node, label added as true", oldLabel: "", newLabel: "true", actor: true, completion: true},
+		{name: "actor node, not complete", oldLabel: "false", newLabel: "false", actor: true},
+		{name: "actor node, already complete", oldLabel: "true", newLabel: "true", actor: true},
+		{name: "actor node, add", add: true, newLabel: "true", actor: true},
+		{name: "actor node, disabled", disabled: true, oldLabel: "false", newLabel: "true", actor: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -255,10 +263,17 @@ func TestTaskResultCompletionDelay(t *testing.T) {
 					controller.PodController = pod.TestingNewController(cache.NewSharedIndexInformer(&cache.ListWatch{}, &apiv1.Pod{}, 0, cache.Indexers{}))
 				}
 				handlers := controller.taskResultEventHandlers(logging.TestContext(t.Context()))
+				result := func(label string) *wfv1.WorkflowTaskResult {
+					r := podCompletionTaskResult(label)
+					if tt.actor {
+						r.Annotations = map[string]string{common.AnnotationKeyActorTask: "{}"}
+					}
+					return r
+				}
 				if tt.add {
-					handlers.OnAdd(podCompletionTaskResult(tt.newLabel), false)
+					handlers.OnAdd(result(tt.newLabel), false)
 				} else {
-					handlers.OnUpdate(podCompletionTaskResult(tt.oldLabel), podCompletionTaskResult(tt.newLabel))
+					handlers.OnUpdate(result(tt.oldLabel), result(tt.newLabel))
 				}
 				want := podRoutineDelay
 				if tt.completion {

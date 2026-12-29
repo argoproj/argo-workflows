@@ -4,8 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net"
-	"strconv"
 
 	"google.golang.org/protobuf/proto"
 
@@ -142,7 +140,7 @@ func (r *Runtime) templateFor(atespace, image string, res actors.Resources) (*at
 // trustBundle, the actor trusts caBundleFile (SSL_CERT_FILE), which the
 // executor then protects from the steps' input artifacts.
 func (r *Runtime) command(namespace string, trustBundle bool) []string {
-	agentURL := "http://" + net.JoinHostPort(actors.AgentHost(actors.AgentKeyPlaceholder, namespace, r.substrate.GetClusterDomain()), strconv.Itoa(int(actors.AgentPort)))
+	agentURL := "http://" + actors.Endpoint{Host: actors.AgentHost(actors.AgentKeyPlaceholder, namespace, r.substrate.GetClusterDomain()), Port: actors.AgentPort}.HostPort()
 	cmd := []string{
 		executorBinary, "actor",
 		"--agent-url=" + agentURL,

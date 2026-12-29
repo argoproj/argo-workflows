@@ -332,7 +332,7 @@ The outputs of a DAG or Steps template can refer to `workflow.outputs`, for exam
 | Variable | Description|
 |----------|------------|
 | `workflow.status` | Workflow status. One of: `Succeeded`, `Failed`, `Error` |
-| `workflow.failures` | A list of JSON objects containing information about nodes that failed or errored during execution. Available fields: `displayName`, `message`, `templateName`, `phase`, `podName`, `taskName` (the node's `node.taskName`), and `finishedAt`. `podName` is the pod the node ran in: its own pod, the worker pod holding a pooled node, or empty for a pooled node no worker holds. The list does not include `TaskGroup` nodes. It includes the failed items of an expanded step or task. |
+| `workflow.failures` | A list of JSON objects containing information about nodes that failed or errored during execution. Available fields: `displayName`, `message`, `templateName`, `phase`, `podName`, `taskName` (the node's `node.taskName`), and `finishedAt`. `podName` is the pod the node ran in: its own pod, the worker pod holding a pooled node, or empty for a pooled node no worker holds and for an actor step. The list does not include `TaskGroup` nodes. It includes the failed items of an expanded step or task. |
 
 ### Knowing where you are
 

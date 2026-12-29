@@ -34,6 +34,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	argoerrors "github.com/argoproj/argo-workflows/v4/errors"
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -58,7 +59,9 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/variables"
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	waitutil "github.com/argoproj/argo-workflows/v4/util/wait"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/controller/actorcalls"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/dag"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/estimation"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/indexes"
@@ -138,6 +141,34 @@ type wfOperationCtx struct {
 	execWf *wfv1.Workflow
 
 	taskSet map[string]wfv1.Template
+	// actorDispatch holds, beside taskSet, the hand-out settings of the actor
+	// nodes this operation offers to argo-agent (spec.actorDispatch).
+	actorDispatch map[string]wfv1.ActorTask
+	// actorsCrashed are the actors this operation found crashed under a step:
+	// its task needs no grace period to stop.
+	actorsCrashed []string
+	// actorAgent is set when an actor node waits for argo-agent, which must
+	// then exist, and serve actors as it says, although no task is offered
+	// yet.
+	actorAgent *actors.AgentSetup
+	// deferredActorSteps are the new actor nodes that start using their
+	// actors once this operation has linked them into the node graph.
+	deferredActorSteps []deferredActorStep
+	// actorsOnly are the IDs of the nodes checkParallelism let through at a
+	// limit only for the steps beneath them that use an actor.
+	actorsOnly map[string]bool
+	// actorCalls makes this operation's calls to the controller's actor
+	// runtime as the operation started, through its pool, and is nil when
+	// none is configured; actorsConfig is the configuration the runtime was
+	// built from.
+	actorCalls   *actorcalls.Caller
+	actorsConfig *config.ActorsConfig
+	// actorAgentServiceFound is set once this operation has found the
+	// namespace's argo-agents Service (checkActorAgentService).
+	actorAgentServiceFound bool
+	// newActorRecords are the names of the actors this operation recorded:
+	// none is started before a later operation finds its record persisted.
+	newActorRecords []string
 	// mergedTaskSetNodes holds the taskset nodes mergeTaskSetResults
 	// completed in this operation, with the template each was dispatched
 	// with, for finishMergedTaskSetNodes.
@@ -210,10 +241,13 @@ func newWorkflowOperationCtx(ctx context.Context, wf *wfv1.Workflow, wfc *Workfl
 		exportedNodes:            make(map[string]bool),
 		mergedTaskSetNodes:       make(map[string]wfv1.Template),
 		taskSet:                  make(map[string]wfv1.Template),
+		actorDispatch:            make(map[string]wfv1.ActorTask),
 		currentStackDepth:        0,
 	}
 	if wfc != nil {
 		woc.eventRecorder = wfc.eventRecorderManager.Get(ctx, wf.Namespace)
+		key, _ := cache.MetaNamespaceKeyFunc(wf)
+		woc.actorCalls, woc.actorsConfig = wfc.actorRuntime.forOperation(ctx, key)
 	}
 
 	if woc.wf.Status.Nodes == nil {
@@ -259,6 +293,20 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 
 	woc.log.WithFields(logging.Fields{"phase": woc.wf.Status.Phase, "resourceVersion": woc.wf.ObjectMeta.ResourceVersion}).Info(ctx, "Processing workflow")
 
+	woc.disownRetriedActors()
+
+	// A finished or deleted workflow's actors are deleted, and its actors
+	// finalizer removed, before anything below that can return early, such as
+	// a spec that no longer resolves.
+	hadActors := hasActorsFinalizer(woc.wf)
+	if woc.wf.Status.Fulfilled() || woc.wf.DeletionTimestamp != nil {
+		woc.finishWorkflowActors(ctx)
+	}
+	if hadActors && woc.wf.Labels[common.LabelKeyCompleted] == "true" && !slices.Contains(woc.wf.Finalizers, common.FinalizerArtifactGC) {
+		// The completed workflow was here only for its actors.
+		return
+	}
+
 	// Set the Execute workflow spec for execution
 	// ExecWF is a runtime execution spec which merged from Wf, WFT and Wfdefault
 	ctx, err := woc.setExecWorkflow(ctx)
@@ -275,7 +323,8 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 	reconcileCtx, span := woc.controller.tracing.StartReconcileWorkflow(ctx)
 	defer span.End()
 
-	if woc.wf.Status.ArtifactRepositoryRef == nil {
+	firstResolve := woc.wf.Status.ArtifactRepositoryRef == nil
+	if firstResolve {
 		ref, resolveErr := woc.controller.artifactRepositories.Resolve(reconcileCtx, woc.execWf.Spec.ArtifactRepositoryRef, woc.wf.Namespace)
 		if resolveErr != nil {
 			ctx = woc.markWorkflowError(ctx, fmt.Errorf("failed to resolve artifact repository: %w", resolveErr))
@@ -291,6 +340,14 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		return
 	}
 	woc.artifactRepository = repo
+	if firstResolve {
+		// Once, at the workflow's first reconcile: actor steps need an S3
+		// artifact repository.
+		if checkErr := woc.checkActorArtifactRepository(ctx); checkErr != nil {
+			woc.markWorkflowError(ctx, checkErr)
+			return
+		}
+	}
 
 	woc.addArtifactGCFinalizer(reconcileCtx)
 
@@ -307,7 +364,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 
 	// Mirror the client-owned spec.suspend into status.suspended (counting deprecated use)
 	// before draining actions, so actions observe the converged suspension state. A completed
-	// workflow, here only for artifact GC, is left as it is.
+	// workflow, here only for artifact GC or its actors, is left as it is.
 	completed := woc.wf.Labels[common.LabelKeyCompleted] == "true"
 	if !completed {
 		woc.suspendReconciliation(reconcileCtx)
@@ -416,6 +473,11 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 			// Pooled nodes have no pods of their own either; their tasks are shut down through their pools.
 			woc.endPooledTasksOnShutdownOrDeadline(reconcileCtx)
 			woc.failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(reconcileCtx)
+			// Actor nodes have no pods either: their actors are polled, and
+			// the actors of ended steps are settled at the end of the
+			// operation, including when it returns early.
+			defer woc.endActorSteps(reconcileCtx, true)
+			woc.reconcileActors(reconcileCtx)
 			// Merge the results the agent reported in the WorkflowTaskSet for
 			// taskset nodes before reconcileTemplate, so the nodes that
 			// depend on them start in this operation. It runs only after the
@@ -524,6 +586,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		if node.FailedOrError() && node.Type != wfv1.NodeTypeTaskGroup {
 			taskName := wfutil.GeneratePodName(woc.wf.Name, node.Name, wfutil.GetTemplateFromNode(node), node.ID, wfutil.GetPodNameVersion())
 			podName := taskName
+			if isActorNode(&node) {
+				podName = "" // it ran in an actor
+			}
 			if isPooled(&node) {
 				// A pooled node ran in the worker pod holding it, or in no pod
 				// if no worker holds it (never claimed, or released).
@@ -562,6 +627,9 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 		// transition" every reconcile until the workflow completes.
 		woc.markNodeError(ctx, node.Name, err)
 	}
+	// The new actor steps start using their actors now that they are linked
+	// into the node graph.
+	woc.startDeferredActorSteps(ctx)
 	// Hand the unfinished taskset nodes this operation visited to the
 	// agent, unless shutting down. Their results were merged before
 	// reconcileTemplate.
@@ -609,6 +677,7 @@ func (woc *wfOperationCtx) operate(ctx context.Context) {
 				return
 			}
 
+			woc.startDeferredActorSteps(ctx)
 			woc.reconcileTaskSetFor(ctx, onExitNode)
 
 			if onExitNode == nil || !onExitNode.Fulfilled() {
@@ -1083,6 +1152,13 @@ func (woc *wfOperationCtx) reapplyUpdate(ctx context.Context, wfClient v1alpha1.
 		if currWf.Status.Fulfilled() {
 			return nil, fmt.Errorf("must never update completed workflows")
 		}
+		if woc.mergeLosesActors(currWf) {
+			// Nothing of this operation is written: the workflow is operated on
+			// again from the version read here, or a newer one.
+			woc.controller.recordWorkflowWrite(currWf)
+			woc.requeueAfter(woc.controller.shortActorRequeueDelay())
+			return nil, fmt.Errorf("must never update the actors of a workflow from an outdated copy")
+		}
 		err = woc.controller.hydrator.Hydrate(ctx, currWf)
 		if err != nil {
 			return nil, err
@@ -1269,6 +1345,12 @@ func (woc *wfOperationCtx) processNodeRetries(ctx context.Context, node *wfv1.No
 		opts.executionDeadline = maxDurationDeadline
 
 		node = woc.markNodePhase(ctx, node.Name, node.Phase, "")
+	}
+
+	if woc.attemptBeingRestored(lastChildNode) {
+		// The next attempt waits for the failed attempt's actor to be
+		// restored, which can end the retries (restoreActor).
+		return node, false, nil
 	}
 
 	retryOnFailed, retryOnError, err := retryPolicyAllows(ctx, lastChildNode, retryStrategy)
@@ -1589,12 +1671,18 @@ func (woc *wfOperationCtx) failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(ct
 		if node.Fulfilled() || isPooled(&node) {
 			continue
 		}
+		onExit := func() bool {
+			if isActorNode(&node) {
+				return woc.actorNodeOnExit(&node)
+			}
+			return node.IsPartOfExitHandler(ctx, nodes)
+		}
 		// Only fail nodes that are not part of exit handler if we are "Stopping" or all pods if we are "Terminating"
-		if woc.GetShutdownStrategy().Enabled() && !woc.GetShutdownStrategy().ShouldExecute(node.IsPartOfExitHandler(ctx, nodes)) {
+		if woc.GetShutdownStrategy().Enabled() && !woc.GetShutdownStrategy().ShouldExecute(onExit()) {
 			// fail suspended nodes or taskset nodes when shutting down
 			if node.IsActiveSuspendNode() || node.IsTaskSetNode() {
 				message := fmt.Sprintf("Stopped with strategy '%s'", woc.GetShutdownStrategy())
-				woc.markNodePhase(ctx, node.Name, wfv1.NodeFailed, message)
+				woc.endNode(ctx, &node, wfv1.NodeFailed, message)
 				continue
 			}
 			// fail pending nodes waiting for a synchronization lock when
@@ -1618,10 +1706,14 @@ func (woc *wfOperationCtx) failNodesWithoutCreatedPodsAfterDeadlineOrShutdown(ct
 			}
 		}
 
-		// fail pending and suspended nodes that are not part of exit handler when exceeding deadline
+		// past the deadline, fail pending and suspended nodes, and actor nodes
+		// in any unfinished phase, that are not part of the exit handler. A
+		// running actor node isn't left to its executor, which enforces the
+		// deadline too: the node fails at once even when the executor or
+		// argo-agent is gone.
 		deadlineExceeded := woc.workflowDeadlineExceeded()
-		if deadlineExceeded && !node.IsPartOfExitHandler(ctx, nodes) && (node.Phase == wfv1.NodePending || node.IsActiveSuspendNode()) {
-			woc.markNodePhase(ctx, node.Name, wfv1.NodeFailed, common.DeadlineExceededMessage)
+		if deadlineExceeded && !onExit() && (node.Phase == wfv1.NodePending || node.IsActiveSuspendNode() || isActorNode(&node)) {
+			woc.endNode(ctx, &node, wfv1.NodeFailed, common.DeadlineExceededMessage)
 			continue
 		}
 	}
@@ -2019,13 +2111,8 @@ func getLatestFinishedAt(pod *apiv1.Pod) metav1.Time {
 }
 
 func getPendingReason(pod *apiv1.Pod) string {
-	for _, ctrStatus := range pod.Status.ContainerStatuses {
-		if ctrStatus.State.Waiting != nil {
-			if ctrStatus.State.Waiting.Message != "" {
-				return fmt.Sprintf("%s: %s", ctrStatus.State.Waiting.Reason, ctrStatus.State.Waiting.Message)
-			}
-			return ctrStatus.State.Waiting.Reason
-		}
+	if reason, waiting := containerWaitingReason(pod.Status.ContainerStatuses); waiting {
+		return reason
 	}
 	// Example:
 	// - lastProbeTime: null
@@ -2043,6 +2130,20 @@ func getPendingReason(pod *apiv1.Pod) string {
 		}
 	}
 	return ""
+}
+
+// containerWaitingReason returns why the first waiting container of statuses
+// waits, with its message, and whether one waits.
+func containerWaitingReason(statuses []apiv1.ContainerStatus) (string, bool) {
+	for _, ctrStatus := range statuses {
+		if w := ctrStatus.State.Waiting; w != nil {
+			if w.Message != "" {
+				return fmt.Sprintf("%s: %s", w.Reason, w.Message), true
+			}
+			return w.Reason, true
+		}
+	}
+	return "", false
 }
 
 // inferFailedReason returns metadata about a Failed pod to be used in its NodeStatus
@@ -2593,13 +2694,6 @@ func (woc *wfOperationCtx) executeProcessedTemplate(ctx context.Context, nodeNam
 		return node, err
 	}
 
-	// Validation refuses actor templates, but can't see one behind a
-	// templateRef that holds a variable. It is refused before memoization, so
-	// a cache hit can't make it look successful.
-	if processedTmpl.GetType() == wfv1.TemplateTypeActor {
-		return node, errors.New(validate.ActorRuntimeNotConfiguredMessage)
-	}
-
 	// Determine the template scope for node creation.
 	// When opts.templateScope is set, it represents the parent scope (where the template reference was made from).
 	// The tmplCtx may be the resolved context (for child template resolution within DAG/Steps).
@@ -2664,6 +2758,8 @@ func (woc *wfOperationCtx) executeProcessedTemplate(ctx context.Context, nodeNam
 			dispatchNode = woc.executePluginTemplate(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
 		case wfv1.TemplateTypeSuspend:
 			dispatchNode, dispatchErr = woc.executeSuspend(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
+		case wfv1.TemplateTypeActor:
+			dispatchNode, dispatchErr = woc.executeActor(ctx, nodeName, nodeScope, tmpl, orgTmpl, opts)
 		default:
 			return nil, fmt.Errorf("unsupported type %s in executeProcessedTemplate", tmpl.GetType())
 		}
@@ -2940,7 +3036,10 @@ func (woc *wfOperationCtx) markWorkflowPhase(ctx context.Context, phase wfv1.Wor
 			}
 		}
 		woc.updated = true
-		if woc.hasTaskSetNodes() {
+		// argo-agent stays while the workflow's actors are cleaned up, so the
+		// executor of an actor step that hasn't stopped in its grace period can
+		// still get its interrupt (finishWorkflowActors).
+		if woc.hasTaskSetNodes() && !hasActorsFinalizer(woc.wf) {
 			woc.controller.PodController.DeletePod(ctx, woc.wf.Namespace, woc.getAgentPodName())
 		}
 	}
@@ -3303,6 +3402,7 @@ func (woc *wfOperationCtx) markNodePhase(ctx context.Context, nodeName string, p
 		woc.log.WithFields(logging.Fields{"node": node.ID, "finishedAt": node.FinishedAt}).Info(ctx, "node finished")
 		woc.updated = true
 	}
+	woc.setActorResourcesDuration(node)
 	woc.wf.Status.Nodes.Set(ctx, node.ID, *node)
 	return node
 }
@@ -3458,8 +3558,8 @@ func (woc *wfOperationCtx) failOpenGroups(ctx context.Context, boundaryID, messa
 	}
 }
 
-// checkParallelism checks if the given template is able to be executed, considering the current active pods and workflow/template parallelism
-func (woc *wfOperationCtx) checkParallelism(ctx context.Context, tmpl *wfv1.Template, node *wfv1.NodeStatus, boundaryID string) error {
+// checkParallelismLimits checks if the given template is able to be executed, considering the current active pods and workflow/template parallelism
+func (woc *wfOperationCtx) checkParallelismLimits(ctx context.Context, tmpl *wfv1.Template, node *wfv1.NodeStatus, boundaryID string) error {
 	if woc.execWf.Spec.Parallelism != nil && woc.activePods >= *woc.execWf.Spec.Parallelism {
 		woc.log.WithFields(logging.Fields{"activePods": woc.activePods, "parallelism": *woc.execWf.Spec.Parallelism}).Info(ctx, "workflow active pod spec parallelism reached")
 		return ErrParallelismReached
@@ -3553,7 +3653,7 @@ func (woc *wfOperationCtx) getOutboundNodes(ctx context.Context, nodeID string) 
 		woc.log.WithPanic().WithField("nodeID", nodeID).Error(ctx, "was unable to obtain node")
 	}
 	switch node.Type {
-	case wfv1.NodeTypeSkipped, wfv1.NodeTypeSuspend, wfv1.NodeTypeHTTP, wfv1.NodeTypePlugin:
+	case wfv1.NodeTypeSkipped, wfv1.NodeTypeSuspend, wfv1.NodeTypeHTTP, wfv1.NodeTypePlugin, wfv1.NodeTypeActor:
 		return []string{node.ID}
 	case wfv1.NodeTypePod:
 
@@ -4539,9 +4639,7 @@ func (woc *wfOperationCtx) setExecWorkflow(ctx context.Context) (context.Context
 
 	// Perform one-time workflow validation
 	if woc.wf.Status.Phase == wfv1.WorkflowUnknown {
-		// The controller has no actor runtime, so validation refuses every
-		// actor template it can resolve.
-		validateOpts := validate.Opts{RefuseActors: true}
+		validateOpts := woc.controller.validateOpts()
 		apiWftmplGetter := templateresolution.WrapWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().WorkflowTemplates(woc.wf.Namespace))
 		apiCwftmplGetter := templateresolution.WrapClusterWorkflowTemplateInterface(woc.controller.wfclientset.ArgoprojV1alpha1().ClusterWorkflowTemplates())
 		wftmplGetter := templateresolution.WrapWorkflowTemplateListerWithFallback(woc.controller.wftmplInformer.Lister().WorkflowTemplates(woc.wf.Namespace), apiWftmplGetter)

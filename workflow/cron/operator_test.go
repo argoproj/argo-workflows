@@ -28,7 +28,14 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
+	"github.com/argoproj/argo-workflows/v4/workflow/validate"
 )
+
+// noActorRuntime are the validation options of a workflow controller without an
+// actor runtime.
+func noActorRuntime() validate.Opts {
+	return validate.Opts{ActorRuntime: validate.ActorRuntimeFromConfig(nil)}
+}
 
 func TestRunOutstandingWorkflows(t *testing.T) {
 	// To ensure consistency, always start at the next 30 second mark
@@ -52,8 +59,9 @@ func TestRunOutstandingWorkflows(t *testing.T) {
 	// StartingDeadlineSeconds is after the current second, so cron should be run
 	cronWf.Spec.StartingDeadlineSeconds = new(int64(35))
 	woc := &cronWfOperationCtx{
-		cronWf: &cronWf,
-		log:    logging.RequireLoggerFromContext(ctx),
+		validateOpts: noActorRuntime,
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
 	}
 	woc.cronWf.SetSchedule(woc.cronWf.Spec.GetScheduleWithTimezoneString())
 	missedExecutionTime, err := woc.shouldOutstandingWorkflowsBeRun(ctx)
@@ -64,8 +72,9 @@ func TestRunOutstandingWorkflows(t *testing.T) {
 	// StartingDeadlineSeconds is not after the current second, so cron should not be run
 	cronWf.Spec.StartingDeadlineSeconds = new(int64(25))
 	woc = &cronWfOperationCtx{
-		cronWf: &cronWf,
-		log:    logging.RequireLoggerFromContext(ctx),
+		validateOpts: noActorRuntime,
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
 	}
 	missedExecutionTime, err = woc.shouldOutstandingWorkflowsBeRun(ctx)
 	require.NoError(t, err)
@@ -90,8 +99,9 @@ func TestRunOutstandingWorkflows(t *testing.T) {
 	// StartingDeadlineSeconds is after the current second, so cron should be run
 	cronWf.Spec.StartingDeadlineSeconds = new(int64(35))
 	woc = &cronWfOperationCtx{
-		cronWf: &cronWf,
-		log:    logging.RequireLoggerFromContext(ctx),
+		validateOpts: noActorRuntime,
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
 	}
 	// Reset last-used-schedule as if the current schedule has been used before
 	woc.cronWf.SetSchedule(woc.cronWf.Spec.GetScheduleWithTimezoneString())
@@ -103,8 +113,9 @@ func TestRunOutstandingWorkflows(t *testing.T) {
 	// StartingDeadlineSeconds is not after the current second, so cron should not be run
 	cronWf.Spec.StartingDeadlineSeconds = new(int64(25))
 	woc = &cronWfOperationCtx{
-		cronWf: &cronWf,
-		log:    logging.RequireLoggerFromContext(ctx),
+		validateOpts: noActorRuntime,
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
 	}
 	missedExecutionTime, err = woc.shouldOutstandingWorkflowsBeRun(ctx)
 	require.NoError(t, err)
@@ -168,8 +179,9 @@ func TestRunOutstandingWorkflowsAcrossTimezones(t *testing.T) {
 
 	cronWf.Status.LastScheduledTime = &v1.Time{Time: time.Now().Add(-24*time.Hour + -1*time.Minute)}
 	woc := &cronWfOperationCtx{
-		cronWf: &cronWf,
-		log:    logging.RequireLoggerFromContext(ctx),
+		validateOpts: noActorRuntime,
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
 	}
 	woc.cronWf.SetSchedule(woc.cronWf.Spec.GetScheduleWithTimezoneString())
 	missedExecutionTime, err := woc.shouldOutstandingWorkflowsBeRun(ctx)
@@ -185,8 +197,9 @@ func TestRunOutstandingWorkflowsAcrossTimezones(t *testing.T) {
 
 	cronWf.Status.LastScheduledTime = &v1.Time{Time: time.Now().Add(-24*time.Hour + -1*time.Minute)}
 	woc = &cronWfOperationCtx{
-		cronWf: &cronWf,
-		log:    logging.RequireLoggerFromContext(ctx),
+		validateOpts: noActorRuntime,
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
 	}
 	woc.cronWf.SetSchedule(woc.cronWf.Spec.GetScheduleWithTimezoneString())
 	missedExecutionTime, err = woc.shouldOutstandingWorkflowsBeRun(ctx)
@@ -212,6 +225,7 @@ func TestCronWorkflowConditionSubmissionError(t *testing.T) {
 	testMetrics, err := metrics.New(logging.TestContext(t.Context()), telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
 	require.NoError(t, err)
 	woc := &cronWfOperationCtx{
+		validateOpts:      noActorRuntime,
 		wfClientset:       cs,
 		wfClient:          cs.ArgoprojV1alpha1().Workflows(""),
 		cronWfIf:          cs.ArgoprojV1alpha1().CronWorkflows(""),
@@ -239,12 +253,13 @@ func TestSpecError(t *testing.T) {
 	testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
 	require.NoError(t, err)
 	woc := &cronWfOperationCtx{
-		wfClientset: cs,
-		wfClient:    cs.ArgoprojV1alpha1().Workflows(""),
-		cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows(""),
-		cronWf:      &cronWf,
-		log:         logging.RequireLoggerFromContext(ctx),
-		metrics:     testMetrics,
+		validateOpts: noActorRuntime,
+		wfClientset:  cs,
+		wfClient:     cs.ArgoprojV1alpha1().Workflows(""),
+		cronWfIf:     cs.ArgoprojV1alpha1().CronWorkflows(""),
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
+		metrics:      testMetrics,
 	}
 
 	err = woc.validateCronWorkflow(ctx)
@@ -264,6 +279,7 @@ func TestScheduleTimeParam(t *testing.T) {
 	cs := fake.NewClientset()
 	testMetrics, _ := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
 	woc := &cronWfOperationCtx{
+		validateOpts:      noActorRuntime,
 		wfClientset:       cs,
 		wfClient:          cs.ArgoprojV1alpha1().Workflows(""),
 		cronWfIf:          cs.ArgoprojV1alpha1().CronWorkflows(""),
@@ -292,6 +308,7 @@ func TestLastUsedSchedule(t *testing.T) {
 	testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
 	require.NoError(t, err)
 	woc := &cronWfOperationCtx{
+		validateOpts:      noActorRuntime,
 		wfClientset:       cs,
 		wfClient:          cs.ArgoprojV1alpha1().Workflows(""),
 		cronWfIf:          cs.ArgoprojV1alpha1().CronWorkflows(""),
@@ -321,8 +338,9 @@ func TestMissedScheduleAfterCronScheduleWithForbid(t *testing.T) {
 	t.Run("ForbiddenWithMissedScheduleAfterCron", func(t *testing.T) {
 		cronWf.Spec.StartingDeadlineSeconds = nil
 		woc := &cronWfOperationCtx{
-			cronWf: &cronWf,
-			log:    logging.RequireLoggerFromContext(ctx),
+			validateOpts: noActorRuntime,
+			cronWf:       &cronWf,
+			log:          logging.RequireLoggerFromContext(ctx),
 		}
 		woc.cronWf.SetSchedule(woc.cronWf.Spec.GetScheduleWithTimezoneString())
 		missedExecutionTime, err := woc.shouldOutstandingWorkflowsBeRun(ctx)
@@ -340,6 +358,7 @@ func TestMultipleSchedules(t *testing.T) {
 	testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
 	require.NoError(t, err)
 	woc := &cronWfOperationCtx{
+		validateOpts:      noActorRuntime,
 		wfClientset:       cs,
 		wfClient:          cs.ArgoprojV1alpha1().Workflows(""),
 		cronWfIf:          cs.ArgoprojV1alpha1().CronWorkflows(""),
@@ -368,12 +387,13 @@ func TestSpecErrorWithEmptySchedules(t *testing.T) {
 	testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
 	require.NoError(t, err)
 	woc := &cronWfOperationCtx{
-		wfClientset: cs,
-		wfClient:    cs.ArgoprojV1alpha1().Workflows(""),
-		cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows(""),
-		cronWf:      &cronWf,
-		log:         logging.RequireLoggerFromContext(ctx),
-		metrics:     testMetrics,
+		validateOpts: noActorRuntime,
+		wfClientset:  cs,
+		wfClient:     cs.ArgoprojV1alpha1().Workflows(""),
+		cronWfIf:     cs.ArgoprojV1alpha1().CronWorkflows(""),
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
+		metrics:      testMetrics,
 	}
 
 	err = woc.validateCronWorkflow(ctx)
@@ -394,12 +414,13 @@ func TestSpecErrorWithValidAndInvalidSchedules(t *testing.T) {
 	testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
 	require.NoError(t, err)
 	woc := &cronWfOperationCtx{
-		wfClientset: cs,
-		wfClient:    cs.ArgoprojV1alpha1().Workflows(""),
-		cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows(""),
-		cronWf:      &cronWf,
-		log:         logging.RequireLoggerFromContext(ctx),
-		metrics:     testMetrics,
+		validateOpts: noActorRuntime,
+		wfClientset:  cs,
+		wfClient:     cs.ArgoprojV1alpha1().Workflows(""),
+		cronWfIf:     cs.ArgoprojV1alpha1().CronWorkflows(""),
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
+		metrics:      testMetrics,
 	}
 
 	err = woc.validateCronWorkflow(ctx)
@@ -435,8 +456,9 @@ func TestRunOutstandingWorkflowsWithMultipleSchedules(t *testing.T) {
 	startingDeadlineSeconds := int64(35)
 	cronWf.Spec.StartingDeadlineSeconds = &startingDeadlineSeconds
 	woc := &cronWfOperationCtx{
-		cronWf: &cronWf,
-		log:    logging.RequireLoggerFromContext(ctx),
+		validateOpts: noActorRuntime,
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
 	}
 	woc.cronWf.SetSchedule(woc.cronWf.Spec.GetScheduleWithTimezoneString())
 	missedExecutionTime, err := woc.shouldOutstandingWorkflowsBeRun(ctx)
@@ -448,8 +470,9 @@ func TestRunOutstandingWorkflowsWithMultipleSchedules(t *testing.T) {
 	startingDeadlineSeconds = int64(25)
 	cronWf.Spec.StartingDeadlineSeconds = &startingDeadlineSeconds
 	woc = &cronWfOperationCtx{
-		cronWf: &cronWf,
-		log:    logging.RequireLoggerFromContext(ctx),
+		validateOpts: noActorRuntime,
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
 	}
 	missedExecutionTime, err = woc.shouldOutstandingWorkflowsBeRun(ctx)
 	require.NoError(t, err)
@@ -475,8 +498,9 @@ func TestRunOutstandingWorkflowsWithMultipleSchedules(t *testing.T) {
 	startingDeadlineSeconds = int64(35)
 	cronWf.Spec.StartingDeadlineSeconds = &startingDeadlineSeconds
 	woc = &cronWfOperationCtx{
-		cronWf: &cronWf,
-		log:    logging.RequireLoggerFromContext(ctx),
+		validateOpts: noActorRuntime,
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
 	}
 	// Reset last-used-schedule as if the current schedule has been used before
 	woc.cronWf.SetSchedule(woc.cronWf.Spec.GetScheduleWithTimezoneString())
@@ -489,8 +513,9 @@ func TestRunOutstandingWorkflowsWithMultipleSchedules(t *testing.T) {
 	startingDeadlineSeconds = int64(25)
 	cronWf.Spec.StartingDeadlineSeconds = &startingDeadlineSeconds
 	woc = &cronWfOperationCtx{
-		cronWf: &cronWf,
-		log:    logging.RequireLoggerFromContext(ctx),
+		validateOpts: noActorRuntime,
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
 	}
 	missedExecutionTime, err = woc.shouldOutstandingWorkflowsBeRun(ctx)
 	require.NoError(t, err)
@@ -566,7 +591,7 @@ func TestCronWorkflowDefaultsResolvedPerNamespace(t *testing.T) {
 	v1alpha1.MustUnmarshal("@testdata/scheduled-wf.yaml", &cronWf)
 
 	t.Run("NilResolverIsTolerated", func(t *testing.T) {
-		woc := &cronWfOperationCtx{cronWf: &cronWf, log: logging.RequireLoggerFromContext(ctx)}
+		woc := &cronWfOperationCtx{validateOpts: noActorRuntime, cronWf: &cronWf, log: logging.RequireLoggerFromContext(ctx)}
 		wfDefaults, err := woc.workflowDefaults(ctx)
 		require.NoError(t, err)
 		assert.Nil(t, wfDefaults)
@@ -575,8 +600,9 @@ func TestCronWorkflowDefaultsResolvedPerNamespace(t *testing.T) {
 	t.Run("ResolvedForTheCronWorkflowsNamespace", func(t *testing.T) {
 		var asked string
 		woc := &cronWfOperationCtx{
-			cronWf: &cronWf,
-			log:    logging.RequireLoggerFromContext(ctx),
+			validateOpts: noActorRuntime,
+			cronWf:       &cronWf,
+			log:          logging.RequireLoggerFromContext(ctx),
 			wfDefaults: func(_ context.Context, namespace string) (*v1alpha1.Workflow, error) {
 				asked = namespace
 				return &v1alpha1.Workflow{Spec: v1alpha1.WorkflowSpec{ServiceAccountName: "from-namespace"}}, nil
@@ -602,12 +628,13 @@ func TestCronWorkflowDefaultsErrorSurfacesOnValidate(t *testing.T) {
 	require.NoError(t, err)
 
 	woc := &cronWfOperationCtx{
-		wfClientset: cs,
-		wfClient:    cs.ArgoprojV1alpha1().Workflows(""),
-		cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows(""),
-		cronWf:      &cronWf,
-		log:         logging.RequireLoggerFromContext(ctx),
-		metrics:     testMetrics,
+		validateOpts: noActorRuntime,
+		wfClientset:  cs,
+		wfClient:     cs.ArgoprojV1alpha1().Workflows(""),
+		cronWfIf:     cs.ArgoprojV1alpha1().CronWorkflows(""),
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
+		metrics:      testMetrics,
 		wfDefaults: func(context.Context, string) (*v1alpha1.Workflow, error) {
 			return nil, fmt.Errorf("namespace has 2 ConfigMaps labelled workflows.argoproj.io/configmap-type=WorkflowDefaults")
 		},
@@ -637,11 +664,12 @@ func TestTerminateOutstandingWorkflowsCreatesActions(t *testing.T) {
 		return false, nil, nil
 	})
 	woc := &cronWfOperationCtx{
-		wfClientset: cs,
-		wfClient:    cs.ArgoprojV1alpha1().Workflows("argo"),
-		cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows("argo"),
-		cronWf:      &cronWf,
-		log:         logging.RequireLoggerFromContext(ctx),
+		validateOpts: noActorRuntime,
+		wfClientset:  cs,
+		wfClient:     cs.ArgoprojV1alpha1().Workflows("argo"),
+		cronWfIf:     cs.ArgoprojV1alpha1().CronWorkflows("argo"),
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
 	}
 
 	// Replace no longer patches spec.shutdown (a second writer of the workflow, and deprecated):
@@ -680,11 +708,12 @@ func TestTerminateOutstandingWorkflowsRetriesTransientErrors(t *testing.T) {
 		return false, nil, nil
 	})
 	woc := &cronWfOperationCtx{
-		wfClientset: cs,
-		wfClient:    cs.ArgoprojV1alpha1().Workflows("argo"),
-		cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows("argo"),
-		cronWf:      &cronWf,
-		log:         logging.RequireLoggerFromContext(ctx),
+		validateOpts: noActorRuntime,
+		wfClientset:  cs,
+		wfClient:     cs.ArgoprojV1alpha1().Workflows("argo"),
+		cronWfIf:     cs.ArgoprojV1alpha1().CronWorkflows("argo"),
+		cronWf:       &cronWf,
+		log:          logging.RequireLoggerFromContext(ctx),
 	}
 
 	// one transient API error must not fail the run policy, which would skip the scheduled run
@@ -702,15 +731,23 @@ func TestTerminateOutstandingWorkflowsRetriesTransientErrors(t *testing.T) {
 	require.Error(t, woc.terminateOutstandingWorkflows(ctx))
 }
 
-// TestActorCronWorkflowKeepsActiveRun checks that a CronWorkflow the workflow
-// controller can't run, for its actor template, starts no run, and so doesn't
-// terminate the active one to replace it.
-func TestActorCronWorkflowKeepsActiveRun(t *testing.T) {
-	ctx := logging.TestContext(t.Context())
-	testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
-	require.NoError(t, err)
-	var cronWf v1alpha1.CronWorkflow
-	v1alpha1.MustUnmarshal(`
+// TestActorCronWorkflow checks that a CronWorkflow the workflow controller
+// can't run, for its actor template, starts no run, and so doesn't terminate
+// the active one to replace it, and that one it can run does both.
+func TestActorCronWorkflow(t *testing.T) {
+	for name, tc := range map[string]struct {
+		opts func() validate.Opts
+		runs int
+	}{
+		"no runtime": {noActorRuntime, 0},
+		"runtime":    {func() validate.Opts { return validate.Opts{ActorRuntime: &validate.ActorRuntimeInfo{Configured: true}} }, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			testMetrics, err := metrics.New(ctx, telemetry.TestScopeName, telemetry.TestScopeName, &telemetry.MetricsConfig{}, metrics.Callbacks{})
+			require.NoError(t, err)
+			var cronWf v1alpha1.CronWorkflow
+			v1alpha1.MustUnmarshal(`
 metadata: {name: actor, namespace: argo}
 spec:
   schedules: ["0 * * * *"]
@@ -725,29 +762,28 @@ spec:
 status:
   active: [{name: actor-1, namespace: argo, uid: uid-1}]
 `, &cronWf)
-	cs := fake.NewClientset(cronWf.DeepCopy())
-	woc := &cronWfOperationCtx{
-		wfClientset: cs,
-		wfClient:    cs.ArgoprojV1alpha1().Workflows("argo"),
-		cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows("argo"),
-		cronWf:      &cronWf,
-		log:         logging.RequireLoggerFromContext(ctx),
-		metrics:     testMetrics,
-		ctx:         ctx,
+			cs := fake.NewClientset(cronWf.DeepCopy())
+			woc := newCronWfOperationCtx(ctx, &cronWf, cs, testMetrics, nil, nil, nil, tc.opts)
+
+			woc.run(ctx, time.Now())
+
+			actions, err := cs.ArgoprojV1alpha1().WorkflowActions("argo").List(ctx, v1.ListOptions{})
+			require.NoError(t, err)
+			assert.Len(t, actions.Items, tc.runs, "the active run is terminated only to be replaced")
+			wfs, err := cs.ArgoprojV1alpha1().Workflows("argo").List(ctx, v1.ListOptions{})
+			require.NoError(t, err)
+			assert.Len(t, wfs.Items, tc.runs)
+			if tc.runs > 0 {
+				assert.NotNil(t, woc.cronWf.Status.LastScheduledTime)
+				assert.Empty(t, woc.cronWf.Status.Conditions)
+				return
+			}
+			assert.Nil(t, woc.cronWf.Status.LastScheduledTime)
+			require.Len(t, woc.cronWf.Status.Conditions, 1)
+			assert.Equal(t, v1alpha1.ConditionTypeSpecError, woc.cronWf.Status.Conditions[0].Type)
+			assert.Contains(t, woc.cronWf.Status.Conditions[0].Message, "the workflow controller has no actor runtime")
+		})
 	}
-
-	woc.run(ctx, time.Now())
-
-	actions, err := cs.ArgoprojV1alpha1().WorkflowActions("argo").List(ctx, v1.ListOptions{})
-	require.NoError(t, err)
-	assert.Empty(t, actions.Items, "no Terminate is requested")
-	wfs, err := cs.ArgoprojV1alpha1().Workflows("argo").List(ctx, v1.ListOptions{})
-	require.NoError(t, err)
-	assert.Empty(t, wfs.Items)
-	assert.Nil(t, woc.cronWf.Status.LastScheduledTime)
-	require.Len(t, woc.cronWf.Status.Conditions, 1)
-	assert.Equal(t, v1alpha1.ConditionTypeSpecError, woc.cronWf.Status.Conditions[0].Type)
-	assert.Contains(t, woc.cronWf.Status.Conditions[0].Message, "the workflow controller has no actor runtime")
 }
 
 // TestActorTemplateAtSubmission checks a run whose WorkflowTemplate gets an
@@ -781,6 +817,7 @@ spec:
 	require.NoError(t, err)
 	require.NoError(t, informers.WorkflowTemplates().Informer().GetStore().Add(&unstructured.Unstructured{Object: cached}))
 	woc := &cronWfOperationCtx{
+		validateOpts:    noActorRuntime,
 		wfClientset:     cs,
 		wfClient:        cs.ArgoprojV1alpha1().Workflows("argo"),
 		cronWfIf:        cs.ArgoprojV1alpha1().CronWorkflows("argo"),
@@ -832,13 +869,14 @@ func TestRunRecordsLastScheduledTimeWhenWorkflowAlreadyExists(t *testing.T) {
 		}}
 		cs := fake.NewClientset(cronWf.DeepCopy(), existing)
 		return &cronWfOperationCtx{
-			wfClientset: cs,
-			wfClient:    cs.ArgoprojV1alpha1().Workflows(cronWf.Namespace),
-			cronWfIf:    cs.ArgoprojV1alpha1().CronWorkflows(cronWf.Namespace),
-			cronWf:      &cronWf,
-			log:         logging.RequireLoggerFromContext(ctx),
-			metrics:     testMetrics,
-			ctx:         ctx,
+			validateOpts: noActorRuntime,
+			wfClientset:  cs,
+			wfClient:     cs.ArgoprojV1alpha1().Workflows(cronWf.Namespace),
+			cronWfIf:     cs.ArgoprojV1alpha1().CronWorkflows(cronWf.Namespace),
+			cronWf:       &cronWf,
+			log:          logging.RequireLoggerFromContext(ctx),
+			metrics:      testMetrics,
+			ctx:          ctx,
 		}, cs
 	}
 

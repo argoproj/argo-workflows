@@ -112,7 +112,9 @@ func (woc *wfOperationCtx) resolveTimeoutWithRetries(ctx context.Context, tmpl *
 	return common.SubstituteParams(ctx, tmpl.DeepCopy(), allParams, nil)
 }
 
-// markTimeoutError marks a node as failed/error due to timeout and returns the error
+// markTimeoutError marks a node as failed/error due to timeout and returns the
+// error, or nil for an actor node whose task turns out to be out: it waits for
+// the task's final result, or has it.
 func (woc *wfOperationCtx) markTimeoutError(ctx context.Context, processedTmpl *wfv1.Template, node *wfv1.NodeStatus, nodeName string, err error) error {
 	woc.log.WithField("template", processedTmpl.Name).Warn(ctx, "Template exceeded its deadline")
 	if node != nil && node.Type == wfv1.NodeTypePod {
@@ -122,11 +124,11 @@ func (woc *wfOperationCtx) markTimeoutError(ctx context.Context, processedTmpl *
 			woc.controller.PodController.DeletePodByUID(ctx, pod.Namespace, pod.Name, string(pod.UID))
 		}
 	}
-	phase := wfv1.NodeFailed
-	if node != nil {
-		phase = timedOutPhase(node)
+	if node == nil {
+		_ = woc.markNodePhase(ctx, nodeName, wfv1.NodeFailed, err.Error())
+	} else if woc.endNode(ctx, node, timedOutPhase(node), err.Error()) {
+		return nil
 	}
-	_ = woc.markNodePhase(ctx, nodeName, phase, err.Error())
 	return err
 }
 
@@ -175,9 +177,11 @@ func (woc *wfOperationCtx) handleSynchronization(ctx context.Context, nodeName s
 	return true, node, nil
 }
 
-// handleMemoization checks the cache.
+// handleMemoization checks the cache. It never does for an actor template,
+// which doesn't support memoize: a cache hit would make the step succeed
+// before executeActor refuses it.
 func (woc *wfOperationCtx) handleMemoization(ctx context.Context, nodeName string, node *wfv1.NodeStatus, processedTmpl *wfv1.Template, templateScope string, orgTmpl wfv1.TemplateReferenceHolder, boundaryID string, nodeFlag *wfv1.NodeFlag, unlockedNode bool) (bool, *wfv1.NodeStatus, error) {
-	if processedTmpl.Memoize == nil {
+	if processedTmpl.Memoize == nil || processedTmpl.GetType() == wfv1.TemplateTypeActor {
 		return false, node, nil
 	}
 

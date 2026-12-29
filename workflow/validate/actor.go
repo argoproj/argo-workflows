@@ -3,12 +3,12 @@ package validate
 import (
 	"context"
 	"fmt"
-	"iter"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
 
+	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/utils/ptr"
 
@@ -17,14 +17,56 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/template"
+	"github.com/argoproj/argo-workflows/v4/workflow/actors"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/fieldtable"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
 )
 
+// ActorRuntimeInfo is what validation needs to know about the workflow
+// controller's actor runtime.
+type ActorRuntimeInfo struct {
+	// Configured says whether the workflow controller has an actor runtime.
+	Configured bool
+	// AdminHosts are the hosts the runtime's configuration lets every actor
+	// reach, which an S3 store may be on.
+	AdminHosts actors.AdminHosts
+	// MaxSize is actors.limits.max, the largest size an actor template may
+	// ask for.
+	MaxSize config.ActorSize
+}
+
+// ActorRuntimeFromConfig returns what validation knows of the actor runtime
+// that cfg, a valid actors configuration, describes: a nil cfg means no
+// runtime.
+func ActorRuntimeFromConfig(cfg *config.ActorsConfig) *ActorRuntimeInfo {
+	if cfg == nil {
+		return &ActorRuntimeInfo{}
+	}
+	return &ActorRuntimeInfo{Configured: true, AdminHosts: ActorAdminHosts(cfg), MaxSize: cfg.Limits.Max}
+}
+
+// ActorAdminHosts are the hosts cfg lets every actor reach.
+func ActorAdminHosts(cfg *config.ActorsConfig) actors.AdminHosts {
+	key, admits := cfg.AdminHosts()
+	return actors.AdminHosts{Key: key, Admits: admits}
+}
+
 // ActorRuntimeNotConfiguredMessage refuses an actor template when the
 // workflow controller has no actor runtime.
 const ActorRuntimeNotConfiguredMessage = "actor templates are not available: the workflow controller has no actor runtime"
+
+// ActorMemoizeMessage refuses memoize on the actor template template.
+func ActorMemoizeMessage(template string) string {
+	return fmt.Sprintf("templates.%s.memoize is not supported for actor templates", template)
+}
+
+// ActorImageNotPinnedMessage refuses the actor image of template, which is
+// not pinned by digest.
+func ActorImageNotPinnedMessage(template, image string) string {
+	repo, _, _ := strings.Cut(image, "@")
+	return fmt.Sprintf("templates.%s.actor.image %q must be pinned by digest, for example %s@sha256:<digest>", template, image, repo)
+}
 
 // isTemplated says whether s holds a template variable, so its value is only
 // known at run time. In an inline template, its parent's variables are already
@@ -34,8 +76,8 @@ func isTemplated(s string) bool {
 }
 
 // validateActorTemplate checks an actor template as written: the choices it
-// makes first, then what is not supported, then whether the workflow controller
-// is the one validating, which refuses them all.
+// makes first, then what is not supported, then what depends on the
+// controller's configuration.
 func (tctx *templateValidationCtx) validateActorTemplate(tmpl *wfv1.Template) error {
 	for _, check := range []func(*wfv1.Template) error{
 		checkActorCreation,
@@ -83,14 +125,10 @@ func hasActorResources(r *wfv1.ActorResourceRequirements) bool {
 // templated one is only known once substituted, so it is not checked here.
 func checkActorImage(tmpl *wfv1.Template) error {
 	image := tmpl.Actor.Image
-	if image == "" || isTemplated(image) {
+	if image == "" || isTemplated(image) || config.CheckImageDigest(image) == nil {
 		return nil
 	}
-	if err := config.CheckImageDigest(image); err != nil {
-		repo, _, _ := strings.Cut(image, "@")
-		return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.image %q must be pinned by digest, for example %s@sha256:<digest>", tmpl.Name, image, repo)
-	}
-	return nil
+	return errors.New(errors.CodeBadRequest, ActorImageNotPinnedMessage(tmpl.Name, image))
 }
 
 // checkActorResources refuses a cpu or memory that isn't more than 0.
@@ -236,32 +274,15 @@ func checkActorNotImplemented(tmpl *wfv1.Template) error {
 			return err
 		}
 	}
-	for kind, art := range storedArtifacts(tmpl) {
+	for kind, art := range actors.StoredArtifacts(tmpl) {
 		if err := checkActorArtifactKind(prefix+"."+kind+".artifacts."+art.Name, &art.ArtifactLocation); err != nil {
 			return err
 		}
 	}
 	if tmpl.Memoize != nil {
-		return errors.Errorf(errors.CodeBadRequest, "%s.memoize is not supported for actor templates", prefix)
+		return errors.New(errors.CodeBadRequest, ActorMemoizeMessage(tmpl.Name))
 	}
 	return nil
-}
-
-// storedArtifacts yields "inputs" or "outputs" with each artifact of tmpl that
-// needs a store: all but raw inputs, whose data is in the template.
-func storedArtifacts(tmpl *wfv1.Template) iter.Seq2[string, *wfv1.Artifact] {
-	return func(yield func(string, *wfv1.Artifact) bool) {
-		for i := range tmpl.Inputs.Artifacts {
-			if art := &tmpl.Inputs.Artifacts[i]; art.Raw == nil && !yield("inputs", art) {
-				return
-			}
-		}
-		for i := range tmpl.Outputs.Artifacts {
-			if !yield("outputs", &tmpl.Outputs.Artifacts[i]) {
-				return
-			}
-		}
-	}
 }
 
 // checkActorArtifactKind refuses a literal artifact location other than s3.
@@ -275,13 +296,63 @@ func checkActorArtifactKind(path string, l *wfv1.ArtifactLocation) error {
 	return errors.Errorf(errors.CodeBadRequest, "%s: %s artifacts are not supported for actor templates; only s3, and raw for inputs, are supported", path, kind)
 }
 
-// checkActorRuntime refuses every actor template when the workflow controller
-// validates (RefuseActors), as it has no actor runtime.
-func (tctx *templateValidationCtx) checkActorRuntime(*wfv1.Template) error {
-	if !tctx.RefuseActors {
+// checkActorRuntime runs the checks that depend on the controller's actor
+// runtime: that one is configured, that the literal S3 endpoints of its
+// artifacts work with signed URLs (checkActorStores), and that its size is
+// within actors.limits.max. They are skipped when the runtime is unknown, as
+// in lint and the Argo Server.
+func (tctx *templateValidationCtx) checkActorRuntime(tmpl *wfv1.Template) error {
+	rt := tctx.ActorRuntime
+	if rt == nil {
 		return nil
 	}
-	return errors.New(errors.CodeBadRequest, ActorRuntimeNotConfiguredMessage)
+	if !rt.Configured {
+		return errors.New(errors.CodeBadRequest, ActorRuntimeNotConfiguredMessage)
+	}
+	if err := checkActorStores(tmpl, rt.AdminHosts); err != nil {
+		return err
+	}
+	return CheckActorSize(tmpl, rt.MaxSize)
+}
+
+// CheckActorSize refuses an actor template whose cpu or memory is more than
+// maxSize allows. A template that sets none gets the default size, which the
+// configuration keeps within it. The controller checks it again as each step
+// starts, for a template whose size it knows only then.
+func CheckActorSize(tmpl *wfv1.Template, maxSize config.ActorSize) error {
+	r := tmpl.Actor.Resources
+	if r == nil {
+		return nil
+	}
+	for _, size := range []struct {
+		name  apiv1.ResourceName
+		value *resource.Quantity
+	}{{apiv1.ResourceCPU, r.Limits.CPU}, {apiv1.ResourceMemory, r.Limits.Memory}} {
+		if size.value == nil {
+			continue
+		}
+		if limit, over := maxSize.Exceeds(size.name, *size.value); over {
+			return errors.Errorf(errors.CodeBadRequest, "templates.%s.actor.resources.limits.%s %s exceeds the maximum actor size (actors.limits.max.%s: %s)", tmpl.Name, size.name, size.value.String(), size.name, limit.String())
+		}
+	}
+	return nil
+}
+
+// checkActorStores refuses an artifact whose literal S3 endpoint no signed URL
+// works with, given admin, the hosts the configuration lists. Whether an
+// endpoint is one actors may reach at all depends on the artifact repository,
+// and a templated one is only known once substituted, so neither is checked
+// here.
+func checkActorStores(tmpl *wfv1.Template, admin actors.AdminHosts) error {
+	for kind, art := range actors.StoredArtifacts(tmpl) {
+		if art.S3 == nil || art.S3.Endpoint == "" || isTemplated(art.S3.Endpoint+art.S3.Bucket+art.S3.Region) {
+			continue
+		}
+		if _, err := actors.CheckS3Store(art.S3.S3Bucket, admin); err != nil {
+			return errors.Errorf(errors.CodeBadRequest, "templates.%s.%s.artifacts.%s: %v", tmpl.Name, kind, art.Name, err)
+		}
+	}
+	return nil
 }
 
 // Two steps that write the actor of one key must be ordered, or whichever

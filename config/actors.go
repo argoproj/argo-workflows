@@ -178,6 +178,15 @@ const (
 	defaultSubstrateClusterDomain = "cluster.local"
 )
 
+// GetSignedURLLifetime returns the configured signed URL lifetime or its
+// default.
+func (c *ActorsConfig) GetSignedURLLifetime() time.Duration {
+	if c == nil || c.SignedURLLifetimeSeconds == nil {
+		return DefaultActorsSignedURLLifetime
+	}
+	return time.Duration(*c.SignedURLLifetimeSeconds) * time.Second
+}
+
 // GetClusterDomain returns the configured cluster domain or its default.
 func (c *SubstrateConfig) GetClusterDomain() string {
 	return cmp.Or(c.ClusterDomain, defaultSubstrateClusterDomain)
@@ -195,6 +204,18 @@ func (c *SubstrateEgressCredential) GetHeader() string {
 func (c *SubstrateConfig) HasEgressRule(host string, port int32) bool {
 	return port == AdminEgressPort &&
 		slices.ContainsFunc(c.Egress, func(r SubstrateEgressRule) bool { return strings.EqualFold(r.Host, host) })
+}
+
+// AdminHosts returns the hosts c lets every actor reach, as the key of the
+// setting that lists them and a function that reports whether it lists a
+// host on a port: the actors.substrate.egress hosts, on AdminEgressPort.
+// admits is nil if c configures no runtime.
+func (c *ActorsConfig) AdminHosts() (key string, admits func(host string, port int32) bool) {
+	const egressKey = "actors.substrate.egress"
+	if c == nil || c.Substrate == nil {
+		return egressKey, nil
+	}
+	return egressKey, c.Substrate.HasEgressRule
 }
 
 // Validate rejects a missing or malformed setting. A nil config is valid.

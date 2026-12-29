@@ -162,3 +162,33 @@ func testNodePodExists(t *testing.T, woc *wfOperationCtx) {
 		assert.True(t, doesPodExist)
 	}
 }
+
+func TestCountersActorNodes(t *testing.T) {
+	task := &v1alpha1.ActorTaskStatus{ActorName: "a"}
+	woc := &wfOperationCtx{wf: &v1alpha1.Workflow{Status: v1alpha1.WorkflowStatus{Nodes: v1alpha1.Nodes{
+		"waiting":    {ID: "waiting", Type: v1alpha1.NodeTypeActor, Phase: v1alpha1.NodePending, BoundaryID: "b"},
+		"dispatched": {ID: "dispatched", Type: v1alpha1.NodeTypeActor, Phase: v1alpha1.NodePending, BoundaryID: "b", ActorTask: task},
+		"running":    {ID: "running", Type: v1alpha1.NodeTypeActor, Phase: v1alpha1.NodeRunning, BoundaryID: "b", ActorTask: task},
+		"locked":     {ID: "locked", Type: v1alpha1.NodeTypeActor, Phase: v1alpha1.NodePending, BoundaryID: "b", ActorTask: task, SynchronizationStatus: &v1alpha1.NodeSynchronizationStatus{Waiting: "yes"}},
+		"succeeded":  {ID: "succeeded", Type: v1alpha1.NodeTypeActor, Phase: v1alpha1.NodeSucceeded, BoundaryID: "b", ActorTask: task},
+		"failed":     {ID: "failed", Type: v1alpha1.NodeTypeActor, Phase: v1alpha1.NodeFailed, BoundaryID: "b", ActorTask: task},
+		"errored":    {ID: "errored", Type: v1alpha1.NodeTypeActor, Phase: v1alpha1.NodeError, BoundaryID: "b"},
+		"other":      {ID: "other", Type: v1alpha1.NodeTypeActor, Phase: v1alpha1.NodeRunning, BoundaryID: "c", ActorTask: task},
+	}}}}
+
+	// An Actor node counts towards parallelism once it uses an actor, never
+	// while it waits to claim one or for a lock.
+	assert.Equal(t, int64(2), woc.getActivePods("b"))
+	assert.Equal(t, int64(3), woc.getActivePods(""))
+	woc.wf.Status.Actors = []v1alpha1.ActorStatus{
+		{Name: "starting", State: v1alpha1.ActorCreating, LastNodeID: "waiting"},
+		{Name: "failed", State: v1alpha1.ActorRunning, LastNodeID: "failed"},
+	}
+	assert.Equal(t, int64(3), woc.getActivePods("b"), "an actor that is created or starting is in use, until its step ends")
+	woc.wf.Status.Actors[0].State = v1alpha1.ActorSuspended
+	assert.Equal(t, int64(2), woc.getActivePods("b"), "a suspended one is not")
+	woc.wf.Status.Actors = nil
+	assert.Equal(t, int64(4), woc.getActiveChildren("b"))
+	// failFast sees failed and errored Actor nodes.
+	assert.Equal(t, int64(2), woc.getUnsuccessfulChildren("b"))
+}

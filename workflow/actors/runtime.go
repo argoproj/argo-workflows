@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -124,6 +126,11 @@ type Endpoint struct {
 	// TLS says the actor connects with TLS, which the runtime must pass
 	// through untouched.
 	TLS bool
+}
+
+// HostPort is the endpoint's host and port, as in a URL.
+func (e Endpoint) HostPort() string {
+	return net.JoinHostPort(e.Host, strconv.Itoa(int(e.Port)))
 }
 
 // StartResult is the outcome of a Start that returned no error.

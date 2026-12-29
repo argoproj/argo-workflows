@@ -5,11 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"regexp"
 	"slices"
-	"strconv"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
@@ -229,13 +227,9 @@ func (a *artifactSigner) sign(ctx context.Context, secrets secretReader, name st
 	// minio-go replaces the host of some AWS endpoints, such as the global
 	// one, and drops their port.
 	if signed := actors.EndpointOf(u.Host, u.Scheme == "https"); signed != store {
-		return "", fmt.Errorf("artifact %q: its URL is signed for %s, not the endpoint's %s, so the actor could not reach it", name, hostPort(signed), hostPort(store))
+		return "", fmt.Errorf("artifact %q: its URL is signed for %s, not the endpoint's %s, so the actor could not reach it", name, signed.HostPort(), store.HostPort())
 	}
 	return u.String(), nil
-}
-
-func hostPort(e actors.Endpoint) string {
-	return net.JoinHostPort(e.Host, strconv.Itoa(int(e.Port)))
 }
 
 // errNoS3Endpoint is why an actor step refuses an S3 store without an
