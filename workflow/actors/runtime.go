@@ -203,6 +203,11 @@ const ReadyzPath = "/readyz"
 // when it is stopped: a pod's default terminationGracePeriodSeconds.
 const GracePeriod = 30 * time.Second
 
+// StopSlack is how much longer than GracePeriod a stopped step may take: a
+// command that ignores SIGTERM is killed only once the grace period is over,
+// and what it left is saved after that.
+const StopSlack = 30 * time.Second
+
 // AgentKeyPlaceholder marks, in the argo-agent URL the executor is given, where
 // the agent key goes: the actor's name up to its first hyphen. Every actor of
 // a workflow is to be named <agent key>-<suffix>, where <agent key> is the

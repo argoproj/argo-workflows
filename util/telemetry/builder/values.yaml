@@ -652,7 +652,7 @@ spans:
     parents: [SaveArtifact]
   - name: CaptureScriptResult
     description: Capturing script output as a result
-    parents: [RunWaitContainer, RunSupervisorContainer, RunWorkerTask]
+    parents: [RunWaitContainer, RunSupervisorContainer, RunWorkerTask, RunActorTask]
   - name: CreateTaskResult
     description: Creating the WorkflowTaskResult
     attributes:
@@ -670,7 +670,7 @@ spans:
       - name: ArtifactPath
   - name: LoadArtifacts
     description: Load the artifacts
-    parents: [RunInitContainer, RunSupervisorContainer, RunWorkerTask]
+    parents: [RunInitContainer, RunSupervisorContainer, RunWorkerTask, RunActorTask]
   - name: Node
     description: One node in the DAG of a workflow
     attributes:
@@ -716,6 +716,14 @@ spans:
   - name: ReconcileWorkflow
     description: Reconciliation between actual and desired state for a single workflow
     parents: [Workflow]
+  - name: RunActorTask
+    description: Run one attempt of an actor node in an Agent Substrate actor
+    root: true
+    extendedDescription: |
+      Workflows never emits this span, because the workflow controller refuses every `actor` template.
+    attributes:
+      - name: WorkflowName
+      - name: WorkflowNamespace
   - name: RunAgentTask
     description: Run one HTTP or plugin task in the agent
     root: true
@@ -773,7 +781,7 @@ spans:
     parents: [SaveArtifacts]
   - name: SaveArtifacts
     description: Save all the artifacts
-    parents: [RunWaitContainer, RunSupervisorContainer, RunWorkerTask]
+    parents: [RunWaitContainer, RunSupervisorContainer, RunWorkerTask, RunActorTask]
   - name: SaveContainerLogs
     description: Saving logs for a specific container
     parents: [SaveLogs]
@@ -781,10 +789,10 @@ spans:
       - name: ContainerName
   - name: SaveLogs
     description: Saving container logs as artifacts
-    parents: [RunWaitContainer, RunSupervisorContainer, RunWorkerTask]
+    parents: [RunWaitContainer, RunSupervisorContainer, RunWorkerTask, RunActorTask]
   - name: StageFiles
     description: Staging script or manifest files for execution
-    parents: [RunInitContainer, RunResourceContainer, RunSupervisorContainer, RunWorkerTask]
+    parents: [RunInitContainer, RunResourceContainer, RunSupervisorContainer, RunWorkerTask, RunActorTask]
   - name: StartupCacheSync
     description: Controllers informer caches have been synchronized
     parents: [StartupController]

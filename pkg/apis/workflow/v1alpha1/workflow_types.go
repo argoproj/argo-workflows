@@ -3048,6 +3048,11 @@ type S3Bucket struct {
 	TokenExpirationSeconds *int32 `json:"tokenExpirationSeconds,omitempty" protobuf:"varint,14,opt,name=tokenExpirationSeconds"`
 }
 
+// IsSecure reports whether the bucket is reached over TLS, which is the default.
+func (b *S3Bucket) IsSecure() bool {
+	return b.Insecure == nil || !*b.Insecure
+}
+
 // S3EncryptionOptions used to determine encryption options during s3 operations
 type S3EncryptionOptions struct {
 	// KMSKeyId tells the driver to encrypt the object using the specified KMS Key.

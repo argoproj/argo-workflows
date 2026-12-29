@@ -44,6 +44,26 @@ var (
 	createPoolTask = Stage{Name: "create-pool-task", Run: func(_ context.Context, we *WorkflowExecutor) error {
 		return we.createPoolTask()
 	}}
+	// clearOutputPaths removes what an earlier step in the actor left at
+	// the task's declared output paths, so the task never reports that
+	// step's output as its own.
+	clearOutputPaths = Stage{Name: "clear-output-paths", Run: func(_ context.Context, we *WorkflowExecutor) error {
+		return we.clearOutputPaths()
+	}}
+	// checkActorArtifacts refuses an actor's task with an artifact that has
+	// no pre-signed URL from argo-agent, other than a raw input.
+	checkActorArtifacts = Stage{Name: "check-actor-artifacts", Run: func(_ context.Context, we *WorkflowExecutor) error {
+		return we.checkActorArtifacts()
+	}}
+	// loadActorArtifacts loads an actor's task's input artifacts, each to
+	// its path in place of what an earlier step or the image left there.
+	loadActorArtifacts = Stage{Name: "load-actor-artifacts", Run: func(ctx context.Context, we *WorkflowExecutor) error {
+		return we.loadActorArtifacts(ctx)
+	}}
+	// createActorTask creates an actor's task's own directories.
+	createActorTask = Stage{Name: "create-actor-task", Run: func(_ context.Context, we *WorkflowExecutor) error {
+		return we.createActorTask()
+	}}
 	// writePoolTask writes the task file a pool pod's main runs the task
 	// from, once everything else main needs is in place.
 	writePoolTask = Stage{Name: "write-pool-task", Run: func(_ context.Context, we *WorkflowExecutor) error {
@@ -83,6 +103,11 @@ var (
 	// it.
 	runInPool = Stage{Name: "run-in-pool", Run: func(ctx context.Context, we *WorkflowExecutor) error {
 		return we.runPoolMain(ctx)
+	}}
+	// runInActor runs an actor's task's command as the executor's child,
+	// stopping it at its deadline or when it is interrupted.
+	runInActor = Stage{Name: "run-in-actor", Run: func(ctx context.Context, we *WorkflowExecutor) error {
+		return we.runActorMain(ctx)
 	}}
 )
 
@@ -145,6 +170,10 @@ var (
 	// removePoolTask removes a pool pod's task's own directories.
 	removePoolTask = Stage{Name: "remove-pool-task", Run: func(ctx context.Context, we *WorkflowExecutor) error {
 		return we.afterPoolTask(ctx, we.removePoolTask())
+	}}
+	// removeActorTask removes an actor's task's own directories.
+	removeActorTask = Stage{Name: "remove-actor-task", Run: func(_ context.Context, we *WorkflowExecutor) error {
+		return we.removeActorTask()
 	}}
 	// wipeEmptyDirs empties main's emptyDir volumes after a pool pod's task.
 	wipeEmptyDirs = Stage{Name: "wipe-empty-dirs", Run: func(ctx context.Context, we *WorkflowExecutor) error {

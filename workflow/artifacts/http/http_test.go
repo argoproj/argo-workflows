@@ -471,3 +471,51 @@ func TestErrorsRedactSignedURLs(t *testing.T) {
 		})
 	}
 }
+
+// TestLoadRetry checks that Load retries transient failures, and that each
+// attempt replaces what the one before wrote.
+func TestLoadRetry(t *testing.T) {
+	t.Setenv("EXECUTOR_RETRY_BACKOFF_DURATION", "1ms")
+	t.Setenv("EXECUTOR_RETRY_BACKOFF_STEPS", "3")
+	t.Setenv("TRANSIENT_ERROR_PATTERN", "")
+	const cutShort = -1
+	for name, tc := range map[string]struct {
+		answers      []int // status per attempt, the last one repeats
+		wantAttempts int32
+		wantErr      string
+	}{
+		"5xx, then found":       {[]int{http.StatusServiceUnavailable, http.StatusOK}, 2, ""},
+		"429, then found":       {[]int{http.StatusTooManyRequests, http.StatusOK}, 2, ""},
+		"cut short, then found": {[]int{cutShort, http.StatusOK}, 2, ""},
+		"always 5xx":            {[]int{http.StatusServiceUnavailable}, 3, "503 Service Unavailable"},
+		"not found":             {[]int{http.StatusNotFound}, 1, "404 Not Found"},
+		"forbidden":             {[]int{http.StatusForbidden}, 1, "403 Forbidden"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var attempts atomic.Int32
+			svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				answer := tc.answers[min(int(attempts.Add(1)), len(tc.answers))-1]
+				if answer == cutShort {
+					w.Header().Set("Content-Length", "1000")
+					_, _ = w.Write([]byte("longer than the whole artifact"))
+					return
+				}
+				w.WriteHeader(answer)
+				_, _ = w.Write([]byte("artifact"))
+			}))
+			defer svr.Close()
+			path := filepath.Join(t.TempDir(), "in")
+			driver := &ArtifactDriver{Client: &http.Client{}}
+			err := driver.Load(logging.TestContext(t.Context()), &wfv1.Artifact{ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: svr.URL}}}, path)
+			assert.Equal(t, tc.wantAttempts, attempts.Load())
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, "artifact", string(data))
+		})
+	}
+}

@@ -1,8 +1,10 @@
 package executor
 
 import (
+	"fmt"
 	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/executor/poolpod"
@@ -11,16 +13,17 @@ import (
 // TaskPaths is where one task's files live. A pod runs one task, so its
 // paths are the fixed locations the controller mounts (PodPaths); a pool
 // pod gives each task its own directory beneath each of the fixed
-// locations (PoolTask). Paths outside TaskPaths are still
-// shared between tasks: the template's own input and output paths, the
-// resource manifest, and, outside a pool pod, the emissary's large-argument
-// files.
+// locations (PoolTask), and an actor gives each a directory tree of its own
+// (ActorTaskPaths). Paths outside TaskPaths are still shared between tasks:
+// the template's own input and output paths, the resource manifest, and, in a
+// one-task pod, the emissary's large-argument files.
 type TaskPaths struct {
 	// VarRunArgo is the directory shared between main and its auxiliary
 	// containers: template, staged outputs, per-container logs and exit
 	// codes.
 	VarRunArgo string
-	// InputArtifacts is where Prepare loads input artifacts.
+	// InputArtifacts is where Prepare loads input artifacts. Empty in an
+	// actor, which loads each to its own path (actorInput).
 	InputArtifacts string
 	// Staging holds files Prepare writes for main, such as script source.
 	Staging string
@@ -101,11 +104,11 @@ func (p TaskPaths) taskPool() TaskPaths {
 	}
 }
 
-// poolDirs lists p's VarRunArgo, InputArtifacts, Staging and Scratch. For
+// dirs lists p's VarRunArgo, InputArtifacts, Staging and Scratch. For
 // a pool pod's shared directories (poolShared) they are the directories its
 // tasks each have one of their own beneath, the pool directory first; for
 // one of its tasks, the task's own.
-func (p TaskPaths) poolDirs() []string {
+func (p TaskPaths) dirs() []string {
 	return []string{p.VarRunArgo, p.InputArtifacts, p.Staging, p.Scratch}
 }
 
@@ -118,4 +121,26 @@ func (p TaskPaths) ContainerDir(name string) string {
 // joined with forward slashes, like the paths the controller hands main.
 func (p TaskPaths) ScriptSource() string {
 	return path.Join(p.Staging, "script")
+}
+
+// ActorTaskPaths returns the paths of one task in an actor whose tasks'
+// directories are beneath base: each task has a tree of its own, named
+// task, which the actor's executor removes once the task is over. task
+// must name a single directory.
+func ActorTaskPaths(base, task string) (TaskPaths, error) {
+	if task == "" || task == "." || task == ".." || strings.ContainsAny(task, `/\`) {
+		return TaskPaths{}, fmt.Errorf("%q cannot name an actor task's directory: it must be a single path element", task)
+	}
+	root := filepath.Join(base, task)
+	return TaskPaths{
+		VarRunArgo: filepath.Join(root, "argo"),
+		Staging:    filepath.Join(root, "staging"),
+		Scratch:    filepath.Join(root, "scratch"),
+	}, nil
+}
+
+// actorTaskRoot is the directory an actor's task's paths (ActorTaskPaths)
+// are all beneath.
+func (p TaskPaths) actorTaskRoot() string {
+	return filepath.Dir(p.VarRunArgo)
 }

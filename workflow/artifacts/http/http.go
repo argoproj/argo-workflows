@@ -42,6 +42,8 @@ func (h *ArtifactDriver) setAuth(req *http.Request) {
 	}
 }
 
+// retrieveContent requests the artifact. On failure the response holds only
+// the status code, 0 if there was no response.
 func (h *ArtifactDriver) retrieveContent(ctx context.Context, inputArtifact *wfv1.Artifact) (http.Response, error) {
 	var req *http.Request
 	var url string
@@ -77,33 +79,43 @@ func (h *ArtifactDriver) retrieveContent(ctx context.Context, inputArtifact *wfv
 	}
 	if res.StatusCode == http.StatusNotFound {
 		_ = res.Body.Close()
-		return http.Response{}, errors.New(errors.CodeNotFound, res.Status)
+		return http.Response{StatusCode: res.StatusCode}, errors.New(errors.CodeNotFound, res.Status)
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		_ = res.Body.Close()
-		return http.Response{}, errors.InternalErrorf("loading content from %s failed with reason: %s", redact(url), res.Status)
+		return http.Response{StatusCode: res.StatusCode}, errors.InternalErrorf("loading content from %s failed with reason: %s", redact(url), res.Status)
 	}
 	return *res, nil
 }
 
-// Load reads the artifact from the HTTP URL
+// Load reads the artifact from the URL, retrying transient failures with the
+// EXECUTOR_RETRY_BACKOFF_* backoff.
 func (h *ArtifactDriver) Load(ctx context.Context, inputArtifact *wfv1.Artifact, path string) error {
+	return waitutil.Backoff(retry.ExecutorRetry(ctx), func() (bool, error) {
+		statusCode, err := h.load(ctx, inputArtifact, path)
+		return err == nil || !isTransientErr(ctx, statusCode, err), err
+	})
+}
+
+// load reads the artifact once, into a new file at path. The returned status
+// code is 0 if no response was received.
+func (h *ArtifactDriver) load(ctx context.Context, inputArtifact *wfv1.Artifact, path string) (int, error) {
 	lf, err := os.Create(path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() {
 		_ = lf.Close()
 	}()
 	res, err := h.retrieveContent(ctx, inputArtifact)
 	if err != nil {
-		return err
+		return res.StatusCode, err
 	}
 	defer func() {
 		_ = res.Body.Close()
 	}()
 	_, err = io.Copy(lf, res.Body)
-	return err
+	return res.StatusCode, err
 }
 
 func (h *ArtifactDriver) OpenStream(ctx context.Context, inputArtifact *wfv1.Artifact) (io.ReadCloser, error) {
@@ -160,10 +172,10 @@ func (h *ArtifactDriver) doPutRequest(req *http.Request, url, what string) (int,
 	return res.StatusCode, nil
 }
 
-// isTransientSaveErr reports whether a failed upload is worth retrying: a 408,
+// isTransientErr reports whether a failed request is worth retrying: a 408,
 // 429 or 5xx response, or an error util/errors classifies as transient (network
 // errors and TRANSIENT_ERROR_PATTERN matches).
-func isTransientSaveErr(ctx context.Context, statusCode int, err error) bool {
+func isTransientErr(ctx context.Context, statusCode int, err error) bool {
 	if statusCode == http.StatusRequestTimeout || statusCode == http.StatusTooManyRequests || (statusCode >= 500 && statusCode < 600) {
 		logging.RequireLoggerFromContext(ctx).WithError(err).Info(ctx, "Transient error")
 		return true
@@ -216,7 +228,7 @@ func (h *ArtifactDriver) Save(ctx context.Context, path string, outputArtifact *
 			}
 		}
 		statusCode, err := h.doPutRequest(req, url, fmt.Sprintf("saving file %s", path))
-		return err == nil || !isTransientSaveErr(ctx, statusCode, err), err
+		return err == nil || !isTransientErr(ctx, statusCode, err), err
 	})
 	if err != nil {
 		return fmt.Errorf("failed after %d attempt(s): %w", attempts, err)

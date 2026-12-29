@@ -15,8 +15,9 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
-// PodStager stages main's outputs under VarRunArgo/outputs for the wait or
-// supervisor container. Logs stay in WorkDir.
+// PodStager stages main's outputs under VarRunArgo/outputs for whatever
+// collects them: the wait, supervisor or worker container, or, in an actor,
+// the executor itself. Logs stay in WorkDir.
 type PodStager struct {
 	VarRunArgo    string
 	ContainerName string
