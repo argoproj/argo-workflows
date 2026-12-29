@@ -35,7 +35,7 @@ export const test = base.extend<Fixtures>({
         const htmlAssets: string[] = [];
         page.on('response', response => {
             const isAsset = ['font', 'script', 'stylesheet'].includes(response.request().resourceType());
-            if (isAsset && response.headers()['content-type']?.startsWith('text/html')) {
+            if (isAsset && response.headers()['content-type']?.toLowerCase().startsWith('text/html')) {
                 htmlAssets.push(response.url());
             }
         });
