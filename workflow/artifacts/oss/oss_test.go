@@ -46,6 +46,8 @@ type fakeOSS struct {
 	listCalls int
 	// failDelete is a key whose deletion is denied
 	failDelete string
+	// denyList denies listing objects
+	denyList bool
 }
 
 func (f *fakeOSS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +71,11 @@ func (f *fakeOSS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	case http.MethodGet:
 		f.listCalls++
+		if f.denyList {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("<Error><Code>AccessDenied</Code></Error>"))
+			return
+		}
 		// a small page size, so that listing a directory needs more than one request
 		const pageSize = 2
 		query := r.URL.Query()
@@ -145,5 +152,17 @@ func TestDelete(t *testing.T) {
 		require.Error(t, err)
 		assert.True(t, IsOssErrCode(err, "AccessDenied"))
 		assert.Contains(t, fake.keys, "wf/dir/a.txt")
+	})
+
+	t.Run("DirectoryListDenied", func(t *testing.T) {
+		ctx := logging.TestContext(t.Context())
+		keys := []string{"wf/dir/", "wf/dir/a.txt"}
+		fake, driver := newFakeOSS(t, slices.Clone(keys)...)
+		fake.denyList = true
+
+		err := driver.Delete(ctx, ossArtifact("wf/dir/"))
+		require.Error(t, err)
+		assert.True(t, IsOssErrCode(err, "AccessDenied"))
+		assert.Equal(t, keys, fake.keys)
 	})
 }
