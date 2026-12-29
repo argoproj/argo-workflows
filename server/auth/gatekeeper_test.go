@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	eventsv1a1 "github.com/argoproj/argo-events/pkg/apis/events/v1alpha1"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -23,7 +24,13 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/argoproj/argo-workflows/v4/config"
+	clusterworkflowtemplatepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/clusterworkflowtemplate"
+	cronworkflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/cronworkflow"
+	eventsourcepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/eventsource"
+	sensorpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/sensor"
 	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
+	workflowtemplatepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflowtemplate"
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	headerauth "github.com/argoproj/argo-workflows/v4/server/auth/header"
 	headermocks "github.com/argoproj/argo-workflows/v4/server/auth/header/mocks"
@@ -767,6 +774,69 @@ func (mockServerTransportStream) SendHeader(metadata.MD) error { return nil }
 func (mockServerTransportStream) SetTrailer(metadata.MD) error { return nil }
 
 var _ grpc.ServerTransportStream = mockServerTransportStream{}
+
+func TestAddRequestLogFields(t *testing.T) {
+	critical := metav1.ObjectMeta{Name: "critical"}
+	tests := []struct {
+		name       string
+		req        any
+		wantFields logging.Fields
+	}{
+		{
+			name:       "workflow template update names the body",
+			req:        &workflowtemplatepkg.WorkflowTemplateUpdateRequest{Namespace: "my-ns", Name: "harmless", Template: &wfv1.WorkflowTemplate{ObjectMeta: critical}}, //nolint:staticcheck // the deprecated name must not be logged
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "critical"},
+		},
+		{
+			name:       "cluster workflow template update names the body",
+			req:        &clusterworkflowtemplatepkg.ClusterWorkflowTemplateUpdateRequest{Name: "harmless", Template: &wfv1.ClusterWorkflowTemplate{ObjectMeta: critical}}, //nolint:staticcheck // the deprecated name must not be logged
+			wantFields: logging.Fields{"name": "critical"},
+		},
+		{
+			name:       "cron workflow update names the body",
+			req:        &cronworkflowpkg.UpdateCronWorkflowRequest{Namespace: "my-ns", Name: "harmless", CronWorkflow: &wfv1.CronWorkflow{ObjectMeta: critical}}, //nolint:staticcheck // the deprecated name must not be logged
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "critical"},
+		},
+		{
+			name:       "event source update names the body",
+			req:        &eventsourcepkg.UpdateEventSourceRequest{Namespace: "my-ns", Name: "harmless", EventSource: &eventsv1a1.EventSource{ObjectMeta: critical}},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "critical"},
+		},
+		{
+			name:       "sensor update names the body",
+			req:        &sensorpkg.UpdateSensorRequest{Namespace: "my-ns", Name: "harmless", Sensor: &eventsv1a1.Sensor{ObjectMeta: critical}},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "critical"},
+		},
+		{
+			name:       "update without a body logs no name",
+			req:        &workflowtemplatepkg.WorkflowTemplateUpdateRequest{Namespace: "my-ns", Name: "harmless"}, //nolint:staticcheck // the deprecated name must not be logged
+			wantFields: logging.Fields{"namespace": "my-ns"},
+		},
+		{
+			name: "workflow create names the workflow and its template",
+			req: &workflowpkg.WorkflowCreateRequest{Namespace: "my-ns", Workflow: &wfv1.Workflow{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-wf"},
+				Spec:       wfv1.WorkflowSpec{WorkflowTemplateRef: &wfv1.WorkflowTemplateRef{Name: "my-tmpl"}},
+			}},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "my-wf", "workflowTemplateRef": "my-tmpl"},
+		},
+		{
+			name:       "workflow create falls back to generateName",
+			req:        &workflowpkg.WorkflowCreateRequest{Namespace: "my-ns", Workflow: &wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{GenerateName: "my-wf-"}}},
+			wantFields: logging.Fields{"namespace": "my-ns", "generateName": "my-wf-"},
+		},
+		{
+			name:       "workflow create without a body logs no name",
+			req:        &workflowpkg.WorkflowCreateRequest{Namespace: "my-ns"},
+			wantFields: logging.Fields{"namespace": "my-ns"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.wantFields, addRequestLogFields(t.Context(), tt.req, logging.Fields{}))
+		})
+	}
+}
 
 func TestGetClaimSet(t *testing.T) {
 	assert.Nil(t, GetClaims(logging.TestContext(t.Context())))

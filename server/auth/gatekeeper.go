@@ -15,6 +15,7 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/util/secrets"
 
+	eventsv1a1 "github.com/argoproj/argo-events/pkg/apis/events/v1alpha1"
 	events "github.com/argoproj/argo-events/pkg/client/clientset/versioned"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -28,6 +29,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	workflow "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	authcookie "github.com/argoproj/argo-workflows/v4/server/auth/cookie"
 	"github.com/argoproj/argo-workflows/v4/server/auth/header"
@@ -517,14 +519,51 @@ func addRequestLogFields(ctx context.Context, req any, fields logging.Fields) lo
 	if namespace := getNamespace(req); namespace != "" {
 		fields["namespace"] = namespace
 	}
-	if r, ok := req.(servertypes.NamedRequest); ok && r.GetName() != "" {
-		fields["name"] = r.GetName()
+	switch r := req.(type) {
+	case interface{ GetWorkflow() *wfv1.Workflow }:
+		wf := r.GetWorkflow()
+		addObjectLogFields(fields, wf)
+		if wf != nil && wf.Spec.WorkflowTemplateRef != nil {
+			fields["workflowTemplateRef"] = wf.Spec.WorkflowTemplateRef.Name
+		}
+	case interface{ GetTemplate() *wfv1.WorkflowTemplate }:
+		addObjectLogFields(fields, r.GetTemplate())
+	case interface {
+		GetTemplate() *wfv1.ClusterWorkflowTemplate
+	}:
+		addObjectLogFields(fields, r.GetTemplate())
+	case interface{ GetCronWorkflow() *wfv1.CronWorkflow }:
+		addObjectLogFields(fields, r.GetCronWorkflow())
+	case interface {
+		GetEventSource() *eventsv1a1.EventSource
+	}:
+		addObjectLogFields(fields, r.GetEventSource())
+	case interface{ GetSensor() *eventsv1a1.Sensor }:
+		addObjectLogFields(fields, r.GetSensor())
+	case servertypes.NamedRequest:
+		if r.GetName() != "" {
+			fields["name"] = r.GetName()
+		}
 	}
 	if r, ok := req.(servertypes.ResourceRequest); ok && r.GetResourceName() != "" {
 		fields["resourceKind"] = r.GetResourceKind()
 		fields["resourceName"] = r.GetResourceName()
 	}
 	return fields
+}
+
+func addObjectLogFields[T any, P interface {
+	*T
+	metav1.Object
+}](fields logging.Fields, obj P) {
+	if obj == nil {
+		return
+	}
+	if name := obj.GetName(); name != "" {
+		fields["name"] = name
+	} else if generateName := obj.GetGenerateName(); generateName != "" {
+		fields["generateName"] = generateName
+	}
 }
 
 func DefaultClientForAuthorization(authorization string, config *rest.Config) (*rest.Config, *servertypes.Clients, error) {
