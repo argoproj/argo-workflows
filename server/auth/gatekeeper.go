@@ -29,6 +29,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	syncpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/sync"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	workflow "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	authcookie "github.com/argoproj/argo-workflows/v4/server/auth/cookie"
@@ -541,6 +542,18 @@ func addRequestLogFields(ctx context.Context, req any, fields logging.Fields) lo
 		addObjectLogFields(fields, r.GetEventSource())
 	case interface{ GetSensor() *eventsv1a1.Sensor }:
 		addObjectLogFields(fields, r.GetSensor())
+	case interface {
+		GetType() syncpkg.SyncConfigType
+		GetCmName() string
+		GetKey() string
+	}:
+		fields["syncType"] = r.GetType().String()
+		if r.GetCmName() != "" {
+			fields["cmName"] = r.GetCmName()
+		}
+		if r.GetKey() != "" {
+			fields["key"] = r.GetKey()
+		}
 	case servertypes.NamedRequest:
 		if r.GetName() != "" {
 			fields["name"] = r.GetName()

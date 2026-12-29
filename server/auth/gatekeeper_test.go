@@ -28,6 +28,7 @@ import (
 	cronworkflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/cronworkflow"
 	eventsourcepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/eventsource"
 	sensorpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/sensor"
+	syncpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/sync"
 	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
 	workflowarchivepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflowarchive"
 	workflowtemplatepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflowtemplate"
@@ -864,6 +865,16 @@ func TestAddRequestLogFields(t *testing.T) {
 			name:       "archived workflow delete by name logs no uid",
 			req:        &workflowarchivepkg.DeleteArchivedWorkflowRequest{Namespace: "my-ns", Name: "my-wf"},
 			wantFields: logging.Fields{"namespace": "my-ns", "name": "my-wf"},
+		},
+		{
+			name:       "config map sync limit delete names the config map and key",
+			req:        &syncpkg.DeleteSyncLimitRequest{Namespace: "my-ns", Type: syncpkg.SyncConfigType_CONFIGMAP, CmName: "my-cm", Key: "my-key"},
+			wantFields: logging.Fields{"namespace": "my-ns", "syncType": "CONFIGMAP", "cmName": "my-cm", "key": "my-key"},
+		},
+		{
+			name:       "database sync limit update names the key",
+			req:        &syncpkg.UpdateSyncLimitRequest{Namespace: "my-ns", Type: syncpkg.SyncConfigType_DATABASE, Key: "my-key"},
+			wantFields: logging.Fields{"namespace": "my-ns", "syncType": "DATABASE", "key": "my-key"},
 		},
 		{
 			name:       "empty namespace and name are left out",
