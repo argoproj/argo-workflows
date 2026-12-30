@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
@@ -165,6 +166,46 @@ func TestNeedDBSession(t *testing.T) {
 				require.NoError(t, err)
 			}
 			assert.Equalf(t, tt.want, got, "needDBS(%v)", tt.lockKeys)
+		})
+	}
+}
+
+func TestTryAcquireInvalidLockName(t *testing.T) {
+	tests := map[string]struct {
+		sync    string
+		wantErr string
+	}{
+		"mutex without a name":              {`    mutexes: [{namespace: default}]`, "ResourceName is missing"},
+		"database mutex without a name":     {`    mutexes: [{database: true}]`, "ResourceName is missing"},
+		"semaphore without a ConfigMap":     {`    semaphores: [{configMapKeyRef: {key: workflow}}]`, "ResourceName is missing"},
+		"semaphore without a key":           {`    semaphores: [{configMapKeyRef: {name: my-config}}]`, "Key is missing"},
+		"database semaphore without a key":  {`    semaphores: [{database: {}}]`, "ResourceName is missing"},
+		"semaphore without a reference":     {`    semaphores: [{}]`, "without a ConfigMapRef or Database"},
+		"slash in the ConfigMap name":       {`    semaphores: [{configMapKeyRef: {name: my/config, key: workflow}}]`, `"/" is not allowed`},
+		"slash in the ConfigMap key":        {`    semaphores: [{configMapKeyRef: {name: my-config, key: a/b}}]`, `"/" is not allowed`},
+		"slash in the namespace":            {`    mutexes: [{name: test, namespace: a/b}]`, `"/" is not allowed`},
+		"slash in the name of a mutex":      {`    mutexes: [{name: a/b}]`, ""},
+		"mutex with a name and a namespace": {`    mutexes: [{name: test, namespace: other}]`, ""},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			kube := fake.NewClientset()
+			syncManager, err := NewLockManager(ctx, kube, "", nil, GetSyncLimitFunc(kube), func(string) {}, WorkflowExistenceFunc, false)
+			require.NoError(t, err)
+
+			wf := templatedWorkflow("one", tt.sync)
+			var acquired bool
+			require.NotPanics(t, func() {
+				acquired, _, _, _, err = syncManager.TryAcquire(ctx, wf, "", wf.Spec.Synchronization)
+			})
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, "requested configuration is invalid")
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, acquired)
 		})
 	}
 }
