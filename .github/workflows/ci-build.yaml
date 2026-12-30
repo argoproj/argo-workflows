@@ -55,6 +55,7 @@ jobs:
               - Dockerfile
               - hack/tilt/**
               - hack/retry-download.sh
+              - dev/nix/**
             tests: &tests
               - *common
               - cmd/**

@@ -170,7 +170,7 @@
   ],
   "customManagers": [
     {
-      "description": "Update tool versions annotated with `# renovate:` in hack/k8s-versions.sh",
+      "description": "Update tool versions annotated with `# renovate:` in hack/k8s-versions.sh. Only release-4.0 and release-4.1 still pin K3D_VERSION there: remove this when they are out of support",
       "customType": "regex",
       "managerFilePatterns": [
         "/(^|/)hack/k8s-versions.sh$/"
@@ -194,7 +194,7 @@
       "extractVersionTemplate": "^(?<version>v\\d+\\.\\d+\\.\\d+)-k3s1$"
     },
     {
-      "description": "k8s.io/code-generator pins in Makefile (go install and go list)",
+      "description": "k8s.io/code-generator pins in Makefile (go install and go list). Only release-4.0 and release-4.1 still pin it there: remove this when they are out of support",
       "customType": "regex",
       "managerFilePatterns": ["/^Makefile$/"],
       "matchStrings": [
@@ -205,25 +205,13 @@
       "datasourceTemplate": "go"
     },
     {
-      "description": "controller-gen pin in Makefile",
+      "description": "controller-gen pin in Makefile. Only release-4.0 and release-4.1 still pin it there: remove this when they are out of support",
       "customType": "regex",
       "managerFilePatterns": ["/^Makefile$/"],
       "matchStrings": [
         "go install sigs\\.k8s\\.io/controller-tools/cmd/controller-gen@(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
       ],
       "depNameTemplate": "sigs.k8s.io/controller-tools",
-      "datasourceTemplate": "go"
-    },
-    {
-      "description": "protoc plugin pins in Makefile",
-      "customType": "regex",
-      "managerFilePatterns": ["/^Makefile$/"],
-      "matchStrings": [
-        "go install (?<depName>google\\.golang\\.org/protobuf)/cmd/protoc-gen-go@(?<currentValue>v[\\d.]+)",
-        "go install (?<depName>google\\.golang\\.org/grpc/cmd/protoc-gen-go-grpc)@(?<currentValue>v[\\d.]+)",
-        "go install (?<depName>github\\.com/grpc-ecosystem/grpc-gateway/v2)/protoc-gen-grpc-gateway@(?<currentValue>v[\\d.]+)",
-        "go install (?<depName>github\\.com/grpc-ecosystem/grpc-gateway/v2)/protoc-gen-openapiv2@(?<currentValue>v[\\d.]+)"
-      ],
       "datasourceTemplate": "go"
     },
     {
@@ -247,7 +235,7 @@
       "datasourceTemplate": "go"
     },
     {
-      "description": "Tool pins annotated with `# renovate:` in the nix dev env (kept in lockstep with the Makefile pins)",
+      "description": "Tool versions annotated with `# renovate:` in the nix dev env, the single source the Makefile reads",
       "customType": "regex",
       "managerFilePatterns": [
         "/^dev/nix/flake\\.nix$/",

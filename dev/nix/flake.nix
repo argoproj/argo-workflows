@@ -27,12 +27,11 @@
           argoConfig = import ./conf.nix;
           myyarn = pkgs.yarn.override { inherit nodejs; };
           filter = inputs.nix-filter.lib;
-          # Keep these aligned with the matching go install targets in the Makefile.
-          # The `# renovate:` annotations let Renovate propose bumps in lockstep
-          # with the Makefile pins; the fetch/vendor hashes below still need a
-          # manual update in the same PR (Renovate cannot compute them).
+          # The Makefile and CI read these with sed: keep each as `name = "version";` on one line.
           toolVersions = {
+            # renovate: datasource=github-releases depName=kitproj/kubeauto
             kubeauto = "0.0.7";
+            # renovate: datasource=go depName=github.com/vektra/mockery/v3
             mockery = "3.8.1";
             # renovate: datasource=go depName=sigs.k8s.io/controller-tools
             controllerTools = "0.23.0";
@@ -45,10 +44,39 @@
             # renovate: datasource=go depName=github.com/grpc-ecosystem/grpc-gateway/v2
             grpcGateway = "2.35.0";
             kubeOpenapi = "0.0.0-20260821135717-be32def86098";
+            # renovate: datasource=go depName=github.com/go-swagger/go-swagger
             goSwagger = "0.33.1";
+            # renovate: datasource=go depName=golang.org/x/tools
             goimports = "0.35.0";
+            # renovate: datasource=go depName=gotest.tools/gotestsum
             gotestsum = "1.12.3";
+            # renovate: datasource=go depName=github.com/bufbuild/buf
             buf = "1.65.0";
+            # renovate: datasource=go depName=github.com/mattn/goreman
+            goreman = "0.3.11";
+            # renovate: datasource=go depName=github.com/stern/stern
+            stern = "1.25.0";
+            # renovate: datasource=github-releases depName=kaplanelad/snipdoc
+            snipdoc = "0.1.12";
+            # renovate: datasource=go depName=github.com/golangci/golangci-lint/v2
+            golangciLint = "2.15.0";
+            # renovate: datasource=github-releases depName=crate-ci/typos
+            typos = "1.47.0";
+            # renovate: datasource=github-releases depName=k3d-io/k3d
+            k3d = "5.9.0";
+            # renovate: datasource=npm depName=markdownlint-cli
+            markdownlintCli = "0.33.0";
+            # renovate: datasource=npm depName=markdown-link-check
+            markdownLinkCheck = "3.11.1";
+            # renovate: datasource=npm depName=@devcontainers/cli
+            devcontainer = "0.75.0";
+            # renovate: datasource=pypi depName=properdocs
+            properdocs = "1.6.7";
+            # Only the Makefile's non-Nix install reads these two: the Nix shells take tilt and cspell from flake.lock.
+            # renovate: datasource=github-releases depName=tilt-dev/tilt
+            tilt = "0.37.7";
+            # renovate: datasource=npm depName=cspell
+            cspell = "10.7.0";
           };
           goVersion = argoConfig.goVersion;
           goVersionParts = lib.splitString "." goVersion;
@@ -105,26 +133,16 @@
           };
 
           nodejs = pkgs.nodejs_26;
-          nodeEnv = import ./node-env.nix {
-            inherit (pkgs) stdenv lib python2 runCommand writeTextFile writeShellScript;
-            inherit pkgs nodejs;
-            libtool = if pkgs.stdenv.isDarwin then pkgs.darwin.cctools else null;
-          };
-
-          nodePackages = import ./node-packages.nix {
-            inherit (pkgs) fetchurl nix-gitignore stdenv lib fetchgit;
-            inherit nodeEnv;
-          };
           pythonPkgs = pkgs.python312Packages;
           # ProperDocs is the MkDocs fork we build the docs with (see the Makefile
           # and docs/requirements.txt — keep the version aligned). It is not yet in
           # nixpkgs, so we build it from its PyPI wheel; the Material theme,
           # mkdocs-redirects and pymdown-extensions come from nixpkgs, which also
           # pulls in the `mkdocs` package that those plugins import at runtime.
-          properdocs = with pythonPkgs; # upgrade this in the Makefile if upgraded here
+          properdocs = with pythonPkgs;
             buildPythonPackage rec {
               pname = "properdocs";
-              version = "1.6.7";
+              version = toolVersions.properdocs;
               format = "wheel";
               src = fetchPypi {
                 inherit pname version format;
@@ -157,6 +175,59 @@
             ps.mkdocs-material
             ps.mkdocs-redirects
           ]);
+
+          # Pin a nixpkgs Go package to another release.
+          overrideGoVersion = package: { version, hash, vendorHash }: package.overrideAttrs (old: {
+            inherit version vendorHash;
+            src = old.src.override { name = "${old.pname}-${version}-source"; tag = "v${version}"; inherit hash; };
+          });
+          # Pin a nixpkgs npm package to another release.
+          overrideNpmVersion = package: { version, hash, npmDepsHash }: package.overrideAttrs (old: rec {
+            inherit version;
+            src = old.src.override { name = "${old.pname}-${version}-source"; rev = "v${version}"; inherit hash; };
+            npmDeps = pkgs.fetchNpmDeps { inherit src; name = "${old.pname}-${version}-npm-deps"; hash = npmDepsHash; };
+          });
+
+          tools = with pkgs; [
+            config.packages.mockery
+            config.packages.protoc-gen-go
+            config.packages.protoc-gen-go-grpc
+            config.packages.grpc-ecosystem
+            config.packages.go-swagger
+            config.packages.controller-tools
+            config.packages.k8sio-tools
+            config.packages.goreman
+            config.packages.stern
+            config.packages.buf
+            config.packages.openapi-gen
+            config.packages.snipdoc
+            config.packages.kubeauto
+            config.packages.markdownlint-cli
+            config.packages.markdown-link-check
+            config.packages.devcontainer
+            config.packages.typos
+            cspell
+            gopls
+            go
+            config.packages.goimports
+            jq
+            nodejs
+            pythonEnv
+            protobuf
+            myyarn
+            diffutils
+            kustomize
+            config.packages.gomod2nix
+            config.packages.gotestsum
+            config.packages.golangci-lint
+            gotools
+            kubectl
+            tilt
+            config.packages.k3d
+            docker
+            gettext
+            lsof
+          ];
 
           mkEnvSerialize = (envKey: envValue: "export ${envKey}=${envValue};");
           mkEnv = (envAttrs:
@@ -313,7 +384,7 @@
 
             goreman = buildGoModule rec {
               pname = "goreman";
-              version = "0.3.11"; # upgrade this in the Makefile if upgraded here
+              version = toolVersions.goreman;
               src = fetchFromGitHub {
                 owner = "mattn";
                 repo = "goreman";
@@ -326,7 +397,7 @@
 
             stern = buildGoModule rec {
               pname = "stern";
-              version = "1.25.0"; # upgrade this in the Makefile if upgraded here
+              version = toolVersions.stern;
               src = fetchFromGitHub {
                 owner = "stern";
                 repo = "stern";
@@ -356,7 +427,7 @@
               src = fetchFromGitHub {
                 owner = "kubernetes";
                 repo = "kube-openapi";
-                rev = "be32def86098";
+                rev = lib.last (lib.splitString "-" version);
                 hash = "sha256-qOHlpI97/0PLP1qF1RwogcorySTVb2uotOOfeZjfN6w=";
               };
               subPackages = [ "cmd/openapi-gen" ];
@@ -393,7 +464,7 @@
 
             snipdoc = pkgs.rustPlatform.buildRustPackage rec {
               pname = "snipdoc";
-              version = "0.1.12";
+              version = toolVersions.snipdoc;
               src = fetchFromGitHub {
                 owner = "kaplanelad";
                 repo = "snipdoc";
@@ -404,9 +475,63 @@
               doCheck = false;
             };
 
-            nodeDependencies = nodePackages.shell.nodeDependencies;
+            golangci-lint = overrideGoVersion pkgs.golangci-lint {
+              version = toolVersions.golangciLint;
+              hash = "sha256-m9PoJHescRuT9DiKsb6LL+lQlc7RKAWDiRyf8pNMffA=";
+              vendorHash = "sha256-gWbhZc/BJwuiwyTMaR1ShEBI1lo0bGLCXsdj5n91baw=";
+            };
 
-            inherit (pkgs) jq protobuf diffutils golangci-lint kustomize gotools kubectl k3d docker gettext lsof typos cspell;
+            k3d = overrideGoVersion pkgs.k3d {
+              version = toolVersions.k3d;
+              hash = "sha256-W/fcpIgpE6kn87EXNVU+K9rFis5QAvVC2LgthI9M6yg=";
+              vendorHash = "sha256-QRr8dmiqoNHu30OILwrS9AXK68hnNIqXlKMkASbcKVo=";
+            };
+
+            typos = pkgs.typos.overrideAttrs (finalAttrs: old: {
+              version = toolVersions.typos;
+              src = old.src.override {
+                name = "${old.pname}-${finalAttrs.version}-source";
+                tag = "v${finalAttrs.version}";
+                hash = "sha256-ESKwH9w6TXmn4sqiaZua7cDi6BbwgKtP6dPgedGNhC8=";
+              };
+              cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
+                inherit (finalAttrs) src;
+                name = "${finalAttrs.pname}-${finalAttrs.version}-vendor";
+                hash = "sha256-0iGunX9HbZXmpwJA5bOr60cBiATcDmnI0+OpNipo0oY=";
+              };
+            });
+
+            markdownlint-cli = overrideNpmVersion pkgs.markdownlint-cli {
+              version = toolVersions.markdownlintCli;
+              hash = "sha256-ONiep0fpsgtwSUV8j1HyMl4R/tf0S/+jpd0J9otTTr0=";
+              npmDepsHash = "sha256-gG0Xqv5EQqbUP0jdaGO9RqZVAozdIc784zdM5sCT378=";
+            };
+
+            markdown-link-check = overrideNpmVersion pkgs.markdown-link-check {
+              version = toolVersions.markdownLinkCheck;
+              hash = "sha256-FFPW7pvfL9dyrsH51onB1TiaonmydsHFiJQ7fEiY4Yg=";
+              npmDepsHash = "sha256-FujfTaDpvfAtqUcVvzOJwqswYjpd9u76HxLC+JuhLWU=";
+            };
+
+            devcontainer = pkgs.devcontainer.overrideAttrs (finalAttrs: old: {
+              version = toolVersions.devcontainer;
+              src = old.src.override {
+                name = "${old.pname}-${finalAttrs.version}-source";
+                tag = "v${finalAttrs.version}";
+                hash = "sha256-mzS5ejiD8HuvcD6aHIgbRU1pi43P8AiuDLaIlwpGllE=";
+              };
+              yarnOfflineCache = pkgs.fetchYarnDeps {
+                name = "devcontainer-${finalAttrs.version}-yarn-deps";
+                yarnLock = "${finalAttrs.src}/yarn.lock";
+                hash = "sha256-ix9rixdrvt6hYtx4QTvsg3fm2uz3MvZxFZQfKkTDWc8=";
+              };
+            });
+
+            inherit properdocs;
+            # tilt and cspell follow flake.lock: nixpkgs builds them with version-specific patches and lockfiles.
+            inherit (pkgs) tilt cspell;
+
+            inherit (pkgs) jq protobuf diffutils kustomize gotools kubectl docker gettext lsof;
             inherit go;
             gomod2nix = pkgs.gomod2nix.override { inherit go; };
             inherit nodejs;
@@ -430,46 +555,10 @@
                 (pkgs.rust-bin.selectLatestNightlyWith (toolchain: toolchain.default))
                 config.packages.${package.name}
               ];
-              packages = with pkgs; [
-                (rust-bin.selectLatestNightlyWith (toolchain: toolchain.default))
-                config.packages.mockery
-                config.packages.protoc-gen-go
-                config.packages.protoc-gen-go-grpc
-                config.packages.grpc-ecosystem
-                config.packages.go-swagger
-                config.packages.controller-tools
-                config.packages.k8sio-tools
-                config.packages.goreman
-                config.packages.stern
-                config.packages.buf
-                config.packages.openapi-gen
-                config.packages.snipdoc
+              packages = [
+                (pkgs.rust-bin.selectLatestNightlyWith (toolchain: toolchain.default))
                 config.packages.${package.name}
-                config.packages.kubeauto
-                nodePackages.shell.nodeDependencies
-                typos
-                cspell
-                gopls
-                go
-                config.packages.goimports
-                jq
-                nodejs
-                pythonEnv
-                protobuf
-                myyarn
-                diffutils
-                kustomize
-                config.packages.gomod2nix
-                config.packages.gotestsum
-                golangci-lint
-                gotools
-                kubectl
-                tilt
-                k3d
-                docker
-                gettext
-                lsof
-              ];
+              ] ++ tools;
             };
 
             devEnv = inputs.devenv.lib.mkShell {
@@ -478,44 +567,7 @@
                 ({ pkgs, ... }: {
                   env = argoConfig.env;
                   # This is your devenv configuration
-                  packages = with pkgs; [
-                    config.packages.mockery
-                    config.packages.protoc-gen-go
-                    config.packages.protoc-gen-go-grpc
-                    config.packages.grpc-ecosystem
-                    config.packages.go-swagger
-                    config.packages.controller-tools
-                    config.packages.k8sio-tools
-                    config.packages.goreman
-                    config.packages.stern
-                    config.packages.buf
-                    config.packages.openapi-gen
-                    config.packages.snipdoc
-                    config.packages.kubeauto
-                    nodePackages.shell.nodeDependencies
-                    typos
-                    cspell
-                    gopls
-                    go
-                    config.packages.goimports
-                    jq
-                    nodejs
-                    pythonEnv
-                    protobuf
-                    myyarn
-                    diffutils
-                    config.packages.${package.name}
-                    kustomize
-                    config.packages.gotestsum
-                    golangci-lint
-                    gotools
-                    kubectl
-                    tilt
-                    k3d
-                    docker
-                    gettext
-                    lsof
-                  ];
+                  packages = [ config.packages.${package.name} ] ++ tools;
                   enterShell = ''
                     unset GOPATH;
                     unset GOROOT;

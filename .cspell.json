@@ -84,6 +84,7 @@
 	"mainctrfs",
     "maxworkflowcount",
     "mypassword",
+    "nixpkgs",
     "nonroot",
     "optimisation",
     "parameterizing",
