@@ -76,8 +76,11 @@ func LookupEnvFloatOr(ctx context.Context, key string, o float64) float64 {
 	v, found := os.LookupEnv(key)
 	if found && v != "" {
 		d, err := strconv.ParseFloat(v, 64)
-		if err == nil {
+		if err == nil && !math.IsNaN(d) && !math.IsInf(d, 0) {
 			return d
+		}
+		if err == nil {
+			err = fmt.Errorf("value %q must be a finite float", v)
 		}
 		logger = logger.WithField(key, v).WithError(err)
 		logger.WithPanic().Error(ctx, "failed to convert to float")
