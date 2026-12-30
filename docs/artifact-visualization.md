@@ -17,6 +17,8 @@ Use cases:
 * Known file types such as images, text or HTML are shown in an inline-frame (`iframe`).
 * Artifacts are sandboxed using a Content-Security-Policy that prevents JavaScript execution.
 * JSON is shown with syntax highlighting.
+* Select an uncompressed Markdown artifact with a key ending in `.md` or `.markdown` to preview headings, tables, lists and code blocks.
+  The preview ignores raw HTML tags and displays link labels and image descriptions as text.
 
 To start, take a look at the [example](https://github.com/argoproj/argo-workflows/blob/main/examples/artifacts-workflowtemplate.yaml).
 

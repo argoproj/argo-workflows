@@ -1,4 +1,4 @@
-'use strict;' /* eslint-env node */
+'use strict;'; /* eslint-env node */
 
 const MonacoWebpackPlugin = require('monaco-editor-webpack-plugin');
 const CopyWebpackPlugin = require('copy-webpack-plugin');
@@ -23,7 +23,7 @@ const config = {
     },
     output: {
         filename: '[name].[contenthash].js',
-        path: __dirname + '/dist/app',
+        path: __dirname + '/dist/app'
     },
 
     // Enable source maps in production for easier debugging, but use faster eval-source-map in development for better performance
@@ -76,7 +76,7 @@ const config = {
         new HtmlWebpackPlugin({
             template: 'src/index.html',
             // Inject <base href="..."> tag into <head> to support non-root base using "--base-href" or "ARGO_BASE_HREF"
-            base,
+            base
         }),
         new CopyWebpackPlugin({
             patterns: [
@@ -126,24 +126,39 @@ const config = {
             index: base
         },
         devMiddleware: {
-            publicPath: base,
+            publicPath: base
         },
         headers: {
             'X-Frame-Options': 'SAMEORIGIN'
         },
-        proxy: [
-            {
-                // Proxy paths handled by the API server defined at https://github.com/argoproj/argo-workflows/blob/cb7ebd9393f3322abf455d906e39a3a976421b30/server/apiserver/argoserver.go#L413-L428
-                context: ['api/v1', 'artifact-files', 'artifacts', 'input-artifacts', 'artifacts-by-uid', 'input-artifacts-by-uid', 'upload-artifacts', 'oauth2', 'auth']
-                    .map(path => `${base}${path}`),
+        proxy: (() => {
+            // Proxy paths handled by the API server defined at https://github.com/argoproj/argo-workflows/blob/cb7ebd9393f3322abf455d906e39a3a976421b30/server/apiserver/argoserver.go#L413-L428
+            const apiPaths = ['api/v1', 'artifact-files', 'artifacts', 'input-artifacts', 'artifacts-by-uid', 'input-artifacts-by-uid', 'upload-artifacts', 'oauth2', 'auth'];
+            // pathFilter matches req.path with indexOf === 0, so every entry needs a leading slash.
+            const apiPathFilters = apiPaths.map(path => `/${path}`);
+            const prefixed = {
+                context: apiPathFilters.map(path => `${base.slice(0, -1)}${path}`),
                 target: proxyTarget,
                 secure: false,
                 // Rewrite the base href for non-root paths
                 // Docs: https://github.com/chimurai/http-proxy-middleware?tab=readme-ov-file#pathrewrite-objectfunction
-                pathRewrite: { [`^${base}`]: '' },
+                pathRewrite: {[`^${base}`]: ''},
                 xfwd: true // add x-forwarded-* headers to simulate real-world reverse proxy servers
-            }
-        ]
+            };
+            // ArtifactServer redirects use absolute paths without the UI base href. XHR and iframes that
+            // follow those redirects still hit the dev server on e.g. /artifact-files/..., so proxy those
+            // routes when simulating a sub-path deployment (BASE_HREF=/argo/).
+            const unprefixed =
+                base !== '/'
+                    ? {
+                          context: apiPathFilters,
+                          target: proxyTarget,
+                          secure: false,
+                          xfwd: true
+                      }
+                    : null;
+            return unprefixed ? [prefixed, unprefixed] : [prefixed];
+        })()
     }
 };
 
