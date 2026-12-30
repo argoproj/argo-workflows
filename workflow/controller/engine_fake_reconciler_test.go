@@ -44,7 +44,7 @@ func (f *fakeReconciler) allDesiredTaskNames() []string {
 // machinery so we can inspect what would be reconciled.
 func engineWithFakeReconciler(ctx context.Context, t *testing.T) (*Engine, *fakeReconciler, *wfOperationCtx, []dag.Task) {
 	t.Helper()
-	wf := wfv1.MustUnmarshalWorkflow(dagWithSequenceForIntegration)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/engine_fake_reconciler/dag-with-sequence.yaml")
 	cancel, controller := newController(ctx, wf)
 	t.Cleanup(cancel)
 
@@ -77,28 +77,6 @@ func engineWithFakeReconciler(ctx context.Context, t *testing.T) (*Engine, *fake
 	engine.evaluator = dag.NewDAGEvaluatorFromTasks(woc.wf, tasks, tmpl, mainNode.ID, mainNode.Name)
 	return engine, fake, woc, tasks
 }
-
-const dagWithSequenceForIntegration = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: dag-seq-integ
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    dag:
-      tasks:
-      - name: client
-        template: client
-        withSequence:
-          count: "3"
-  - name: client
-    container:
-      image: alpine:3.23
-      command: [echo, hi]
-`
 
 // expandCountingTask counts how often an expanded task is expanded.
 type expandCountingTask struct {

@@ -21,34 +21,6 @@ import (
 	memodb "github.com/argoproj/argo-workflows/v4/util/memo/db"
 )
 
-const memoizedInlineWorkflow = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: inline-memo
-  namespace: default
-spec:
-  entrypoint: main
-  arguments:
-    parameters:
-    - name: cacheAge
-      value: 1h
-  templates:
-  - name: main
-    steps:
-    - - name: a
-        inline:
-          memoize:
-            key: k
-            maxAge: "{{workflow.parameters.cacheAge}}"
-            cache:
-              configMap:
-                name: inline-cache
-          container:
-            image: alpine
-            command: [echo, hello]
-`
-
 func TestMemoizedInlineTemplateSucceeds(t *testing.T) {
 	for _, variant := range []string{"configmap-inline-steps", "sql-inline-steps", "configmap-inline-dag", "sql-inline-dag", "configmap-named-steps", "sql-named-steps"} {
 		t.Run(variant, func(t *testing.T) {
@@ -67,7 +39,7 @@ func TestMemoizedInlineTemplateSucceeds(t *testing.T) {
 					},
 				})
 			}
-			wf := wfv1.MustUnmarshalWorkflow(memoizedInlineWorkflow)
+			wf := wfv1.MustUnmarshalWorkflow("@testdata/memoization_regression/memoized-inline.yaml")
 			step := &wf.Spec.Templates[0].Steps[0].Steps[0]
 			if strings.Contains(variant, "named") {
 				tmpl := step.Inline.DeepCopy()

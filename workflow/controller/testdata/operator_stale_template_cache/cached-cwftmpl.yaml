@@ -1,0 +1,9 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ClusterWorkflowTemplate
+metadata:
+  name: cached-cwft
+spec:
+  templates:
+  - name: entry
+    container:
+      image: busybox

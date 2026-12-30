@@ -1,0 +1,14 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: stale-cache-wft
+  namespace: default
+spec:
+  templates:
+  - name: old-entry
+    container:
+      image: busybox
+      args: [api]
+  - name: new-entry
+    container:
+      image: busybox
