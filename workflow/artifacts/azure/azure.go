@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/argoproj/argo-workflows/v4/util/logging"
@@ -200,7 +201,7 @@ func (azblobDriver *ArtifactDriver) DownloadDirectory(ctx context.Context, conta
 		WithField("blob", artifact.Azure.Blob).
 		Info(ctx, "Downloading directory from Azure Blob Storage")
 
-	files, err := azblobDriver.ListObjects(ctx, artifact)
+	files, err := azblobDriver.listDirectory(ctx, artifact)
 	if err != nil {
 		return fmt.Errorf("unable to list blob %s in Azure Storage: %w", artifact.Azure.Blob, err)
 	}
@@ -377,7 +378,7 @@ func (azblobDriver *ArtifactDriver) Delete(ctx context.Context, artifact *wfv1.A
 	if !isDir {
 		return DeleteBlob(ctx, containerClient, artifact.Azure.Blob, true)
 	}
-	files, err := azblobDriver.ListObjects(ctx, artifact)
+	files, err := azblobDriver.listDirectory(ctx, artifact)
 	if err != nil {
 		return fmt.Errorf("unable to list files in %s: %w", artifact.Azure.Blob, err)
 	}
@@ -442,6 +443,23 @@ func (azblobDriver *ArtifactDriver) ListObjects(ctx context.Context, artifact *w
 		}
 	}
 	return files, nil
+}
+
+// listDirectory lists the blobs in the directory that the artifact represents, including the blob for the
+// directory itself that ADLS Gen 2 accounts have. ListObjects matches any blob name that starts with the
+// artifact's, so for "dir" it also returns blobs outside the directory, such as "dir-2/file" and "dir.log".
+func (azblobDriver *ArtifactDriver) listDirectory(ctx context.Context, artifact *wfv1.Artifact) ([]string, error) {
+	files, err := azblobDriver.ListObjects(ctx, artifact)
+	if err != nil {
+		return nil, err
+	}
+	directory := artifact.Azure.Blob
+	if directory == "" || strings.HasSuffix(directory, "/") {
+		return files, nil
+	}
+	return slices.DeleteFunc(files, func(file string) bool {
+		return file != directory && !strings.HasPrefix(file, directory+"/")
+	}), nil
 }
 
 // IsDirectory indicates whether or not the artifact represents a directory or a single file.
