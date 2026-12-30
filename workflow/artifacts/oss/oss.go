@@ -301,9 +301,23 @@ func (ossDriver *ArtifactDriver) Delete(ctx context.Context, artifact *wfv1.Arti
 				return !isTransientOSSErr(ctx, err), err
 			}
 			objectName := artifact.OSS.Key
-			err = bucket.DeleteObject(objectName)
+			// check the suffix instead of calling IsOssDirectory, as that needs another request to delete a file (the most common case)
+			if !strings.HasSuffix(objectName, "/") {
+				err = bucket.DeleteObject(objectName)
+				if err != nil {
+					return !isTransientOSSErr(ctx, err), err
+				}
+				return true, nil
+			}
+			keys, err := ListOssDirectory(ctx, bucket, objectName)
 			if err != nil {
-				return !isTransientOSSErr(ctx, err), err
+				return !isTransientOSSErr(ctx, err), fmt.Errorf("unable to list files in %s: %w", objectName, err)
+			}
+			for _, key := range keys {
+				err = bucket.DeleteObject(key)
+				if err != nil {
+					return !isTransientOSSErr(ctx, err), fmt.Errorf("unable to delete %s: %w", key, err)
+				}
 			}
 			return true, nil
 		})
@@ -493,7 +507,8 @@ func putDirectory(ctx context.Context, bucket *oss.Bucket, objectName, dir strin
 		if err != nil {
 			return argoerrors.InternalWrapError(err)
 		}
-		fObjectName := filepath.Join(objectName, nameInDir)
+		// OSS object names always use "/", but filepath.Join uses "\\" on Windows
+		fObjectName := filepath.ToSlash(filepath.Join(objectName, nameInDir))
 		// create an OSS dir explicitly for every local dir, , including empty dirs.
 		if info.Mode().IsDir() {
 			// create OSS dir
