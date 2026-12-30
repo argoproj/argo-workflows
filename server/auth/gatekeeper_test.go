@@ -6,10 +6,12 @@ import (
 	"testing"
 	"time"
 
+	eventsv1a1 "github.com/argoproj/argo-events/pkg/apis/events/v1alpha1"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -22,6 +24,15 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/argoproj/argo-workflows/v4/config"
+	clusterworkflowtemplatepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/clusterworkflowtemplate"
+	cronworkflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/cronworkflow"
+	eventsourcepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/eventsource"
+	sensorpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/sensor"
+	syncpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/sync"
+	workflowpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
+	workflowarchivepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflowarchive"
+	workflowtemplatepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflowtemplate"
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	headerauth "github.com/argoproj/argo-workflows/v4/server/auth/header"
 	headermocks "github.com/argoproj/argo-workflows/v4/server/auth/header/mocks"
@@ -628,12 +639,71 @@ func TestServer_GetWFClient(t *testing.T) {
 	})
 	t.Run("SSO+RBAC,denied", func(t *testing.T) {
 		ssoIf := &ssomocks.Interface{}
-		ssoIf.On("Authorize", mock.Anything, mock.Anything).Return(&authTypes.Claims{}, nil)
+		ssoIf.On("Authorize", mock.Anything, mock.Anything).Return(&authTypes.Claims{Claims: jwt.Claims{Subject: "my-sub"}, Email: "my@email", Groups: []string{"no-match"}}, nil)
 		ssoIf.On("IsRBACEnabled").Return(true)
 		g, err := NewGatekeeper(Modes{SSO: true}, clients, &rest.Config{Username: "my-username"}, ssoIf, nil, clientForAuthorization, "my-ns", "my-ns", "my-ns", true, resourceCache, time.Minute)
 		require.NoError(t, err)
-		_, err = g.Context(x(logging.TestContext(t.Context()), "Bearer v2:whatever"))
+		hook := logging.NewTestHook()
+		ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.Text, hook))
+		ctx = grpc.NewContextWithServerTransportStream(x(ctx, "Bearer v2:whatever"), mockServerTransportStream{method: "/workflow.WorkflowService/StopWorkflow"})
+		_, err = g.ContextWithRequest(ctx, &workflowpkg.WorkflowStopRequest{Namespace: "user1-ns", Name: "my-wf"})
 		require.EqualError(t, err, "rpc error: code = PermissionDenied desc = not allowed")
+		entry := hook.LastEntry()
+		require.NotNil(t, entry)
+		assert.Equal(t, "failed to perform RBAC authorization", entry.Msg)
+		assert.Equal(t, logging.Fields{"error": errors.New("no service account rule matches"), "subject": "my-sub", "email": "my@email", "grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"}, entry.Fields)
+	})
+	t.Run("SSO, audit entry names the call and its target", func(t *testing.T) {
+		tests := []struct {
+			name        string
+			rbacEnabled bool
+			method      string
+			req         any
+			wantMsg     string
+			wantFields  logging.Fields
+		}{
+			{
+				name:        "RBAC stop names the workflow",
+				rbacEnabled: true,
+				method:      "/workflow.WorkflowService/StopWorkflow",
+				req:         &workflowpkg.WorkflowStopRequest{Namespace: "user1-ns", Name: "my-wf"},
+				wantMsg:     "selected SSO RBAC service account for user",
+				wantFields:  logging.Fields{"serviceAccount": "my-sa", "loginServiceAccount": "my-sa", "subject": "my-sub", "email": "my@email", "rbacSource": "SSO", "delegationAllowed": false, "delegated": false, "grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"},
+			},
+			{
+				name:        "RBAC submit names the template",
+				rbacEnabled: true,
+				method:      "/workflow.WorkflowService/SubmitWorkflow",
+				req:         &workflowpkg.WorkflowSubmitRequest{Namespace: "user1-ns", ResourceKind: "WorkflowTemplate", ResourceName: "my-tmpl"},
+				wantMsg:     "selected SSO RBAC service account for user",
+				wantFields:  logging.Fields{"serviceAccount": "my-sa", "loginServiceAccount": "my-sa", "subject": "my-sub", "email": "my@email", "rbacSource": "SSO", "delegationAllowed": false, "delegated": false, "grpcMethod": "/workflow.WorkflowService/SubmitWorkflow", "namespace": "user1-ns", "resourceKind": "WorkflowTemplate", "resourceName": "my-tmpl"},
+			},
+			{
+				name:       "default service account stop names the workflow",
+				method:     "/workflow.WorkflowService/StopWorkflow",
+				req:        &workflowpkg.WorkflowStopRequest{Namespace: "user1-ns", Name: "my-wf"},
+				wantMsg:    "using the default service account for user",
+				wantFields: logging.Fields{"subject": "my-sub", "email": "my@email", "grpcMethod": "/workflow.WorkflowService/StopWorkflow", "namespace": "user1-ns", "name": "my-wf"},
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				ssoIf := &ssomocks.Interface{}
+				ssoIf.On("Authorize", mock.Anything, mock.Anything).Return(&authTypes.Claims{Claims: jwt.Claims{Subject: "my-sub"}, Email: "my@email", Groups: []string{"my-group"}}, nil)
+				ssoIf.On("IsRBACEnabled").Return(tt.rbacEnabled)
+				g, err := NewGatekeeper(Modes{SSO: true}, clients, &rest.Config{Username: "my-username"}, ssoIf, nil, clientForAuthorization, "my-ns", "my-ns", "my-ns", true, resourceCache, time.Minute)
+				require.NoError(t, err)
+				hook := logging.NewTestHook()
+				ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.Text, hook))
+				ctx = grpc.NewContextWithServerTransportStream(x(ctx, "Bearer v2:whatever"), mockServerTransportStream{method: tt.method})
+				_, err = g.ContextWithRequest(ctx, tt.req)
+				require.NoError(t, err)
+				entry := hook.LastEntry()
+				require.NotNil(t, entry)
+				assert.Equal(t, tt.wantMsg, entry.Msg)
+				assert.Equal(t, tt.wantFields, entry.Fields)
+			})
+		}
 	})
 	t.Run("Multiple cookies, unrecognised ones are skipped", func(t *testing.T) {
 		g, err := NewGatekeeper(Modes{Client: true}, clients, &rest.Config{Username: "my-username"}, nil, nil, clientForAuthorization, "my-ns", "my-ns", "my-ns", true, resourceCache, time.Minute)
@@ -706,6 +776,122 @@ func TestServer_GetWFClient(t *testing.T) {
 
 func x(ctx context.Context, authorization string) context.Context {
 	return metadata.NewIncomingContext(ctx, metadata.New(map[string]string{"authorization": authorization}))
+}
+
+type mockServerTransportStream struct {
+	grpc.ServerTransportStream
+	method string
+}
+
+func (m mockServerTransportStream) Method() string { return m.method }
+
+func TestAddRequestLogFields(t *testing.T) {
+	critical := metav1.ObjectMeta{Name: "critical"}
+	tests := []struct {
+		name       string
+		req        any
+		wantFields logging.Fields
+	}{
+		{
+			name:       "workflow template update names the body",
+			req:        &workflowtemplatepkg.WorkflowTemplateUpdateRequest{Namespace: "my-ns", Name: "harmless", Template: &wfv1.WorkflowTemplate{ObjectMeta: critical}}, //nolint:staticcheck // the deprecated name must not be logged
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "critical"},
+		},
+		{
+			name:       "cluster workflow template update names the body",
+			req:        &clusterworkflowtemplatepkg.ClusterWorkflowTemplateUpdateRequest{Name: "harmless", Template: &wfv1.ClusterWorkflowTemplate{ObjectMeta: critical}}, //nolint:staticcheck // the deprecated name must not be logged
+			wantFields: logging.Fields{"name": "critical"},
+		},
+		{
+			name:       "cron workflow update names the body",
+			req:        &cronworkflowpkg.UpdateCronWorkflowRequest{Namespace: "my-ns", Name: "harmless", CronWorkflow: &wfv1.CronWorkflow{ObjectMeta: critical}}, //nolint:staticcheck // the deprecated name must not be logged
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "critical"},
+		},
+		{
+			name:       "event source update names the body",
+			req:        &eventsourcepkg.UpdateEventSourceRequest{Namespace: "my-ns", Name: "harmless", EventSource: &eventsv1a1.EventSource{ObjectMeta: critical}},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "critical"},
+		},
+		{
+			name:       "sensor update names the body",
+			req:        &sensorpkg.UpdateSensorRequest{Namespace: "my-ns", Name: "harmless", Sensor: &eventsv1a1.Sensor{ObjectMeta: critical}},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "critical"},
+		},
+		{
+			name:       "update without a body logs no name",
+			req:        &workflowtemplatepkg.WorkflowTemplateUpdateRequest{Namespace: "my-ns", Name: "harmless"}, //nolint:staticcheck // the deprecated name must not be logged
+			wantFields: logging.Fields{"namespace": "my-ns"},
+		},
+		{
+			name: "workflow create names the workflow and its template",
+			req: &workflowpkg.WorkflowCreateRequest{Namespace: "my-ns", Workflow: &wfv1.Workflow{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-wf"},
+				Spec:       wfv1.WorkflowSpec{WorkflowTemplateRef: &wfv1.WorkflowTemplateRef{Name: "my-tmpl"}},
+			}},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "my-wf", "workflowTemplateRef": "my-tmpl", "clusterScope": false},
+		},
+		{
+			name: "workflow create says when its template is cluster scoped",
+			req: &workflowpkg.WorkflowCreateRequest{Namespace: "my-ns", Workflow: &wfv1.Workflow{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-wf"},
+				Spec:       wfv1.WorkflowSpec{WorkflowTemplateRef: &wfv1.WorkflowTemplateRef{Name: "my-tmpl", ClusterScope: true}},
+			}},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "my-wf", "workflowTemplateRef": "my-tmpl", "clusterScope": true},
+		},
+		{
+			name: "empty template reference is left out",
+			req: &workflowpkg.WorkflowCreateRequest{Namespace: "my-ns", Workflow: &wfv1.Workflow{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-wf"},
+				Spec:       wfv1.WorkflowSpec{WorkflowTemplateRef: &wfv1.WorkflowTemplateRef{}},
+			}},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "my-wf"},
+		},
+		{
+			name:       "workflow create falls back to generateName",
+			req:        &workflowpkg.WorkflowCreateRequest{Namespace: "my-ns", Workflow: &wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{GenerateName: "my-wf-"}}},
+			wantFields: logging.Fields{"namespace": "my-ns", "generateName": "my-wf-"},
+		},
+		{
+			name:       "workflow create without a body logs no name",
+			req:        &workflowpkg.WorkflowCreateRequest{Namespace: "my-ns"},
+			wantFields: logging.Fields{"namespace": "my-ns"},
+		},
+		{
+			name:       "archived workflow delete logs the uid",
+			req:        &workflowarchivepkg.DeleteArchivedWorkflowRequest{Uid: "my-uid"},
+			wantFields: logging.Fields{"uid": "my-uid"},
+		},
+		{
+			name:       "archived workflow delete by name logs no uid",
+			req:        &workflowarchivepkg.DeleteArchivedWorkflowRequest{Namespace: "my-ns", Name: "my-wf"},
+			wantFields: logging.Fields{"namespace": "my-ns", "name": "my-wf"},
+		},
+		{
+			name:       "config map sync limit delete names the config map and key",
+			req:        &syncpkg.DeleteSyncLimitRequest{Namespace: "my-ns", Type: syncpkg.SyncConfigType_CONFIGMAP, CmName: "my-cm", Key: "my-key"},
+			wantFields: logging.Fields{"namespace": "my-ns", "syncType": "CONFIGMAP", "cmName": "my-cm", "key": "my-key"},
+		},
+		{
+			name:       "database sync limit update names the key",
+			req:        &syncpkg.UpdateSyncLimitRequest{Namespace: "my-ns", Type: syncpkg.SyncConfigType_DATABASE, Key: "my-key"},
+			wantFields: logging.Fields{"namespace": "my-ns", "syncType": "DATABASE", "key": "my-key"},
+		},
+		{
+			name:       "empty namespace and name are left out",
+			req:        &workflowpkg.WorkflowStopRequest{},
+			wantFields: logging.Fields{},
+		},
+		{
+			name:       "empty resource is left out",
+			req:        &workflowpkg.WorkflowSubmitRequest{Namespace: "my-ns"},
+			wantFields: logging.Fields{"namespace": "my-ns"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.wantFields, addRequestLogFields(t.Context(), tt.req, logging.Fields{}))
+		})
+	}
 }
 
 func TestGetClaimSet(t *testing.T) {

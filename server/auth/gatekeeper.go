@@ -15,6 +15,7 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/util/secrets"
 
+	eventsv1a1 "github.com/argoproj/argo-events/pkg/apis/events/v1alpha1"
 	events "github.com/argoproj/argo-events/pkg/client/clientset/versioned"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -28,6 +29,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	syncpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/sync"
+	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	workflow "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	authcookie "github.com/argoproj/argo-workflows/v4/server/auth/cookie"
 	"github.com/argoproj/argo-workflows/v4/server/auth/header"
@@ -372,14 +375,14 @@ func (s *gatekeeper) authenticateClaims(
 	if rbacEnabled {
 		clients, err := s.rbacAuthorization(ctx, src, claims, req)
 		if err != nil {
-			logger.WithError(err).Error(ctx, "failed to perform RBAC authorization")
+			logger.WithFields(addRequestLogFields(ctx, req, addClaimsLogFields(claims, nil))).WithError(err).Error(ctx, "failed to perform RBAC authorization")
 			return nil, nil, status.Error(codes.PermissionDenied, "not allowed")
 		}
 		return clients, claims, nil
 	}
 
 	// important! write an audit entry (i.e. log entry) so we know which user performed an operation
-	logger.WithFields(addClaimsLogFields(claims, nil)).Info(ctx, "using the default service account for user")
+	logger.WithFields(addRequestLogFields(ctx, req, addClaimsLogFields(claims, nil))).Info(ctx, "using the default service account for user")
 	return s.clients, claims, nil
 }
 
@@ -486,7 +489,7 @@ func (s *gatekeeper) rbacAuthorization(ctx context.Context, src rbacSource, clai
 	if loginAccount != nil {
 		fields["loginServiceAccount"] = loginAccount.Name
 	}
-	logger.WithFields(fields).Info(ctx, fmt.Sprintf("selected %s RBAC service account for user", src.name))
+	logger.WithFields(addRequestLogFields(ctx, req, fields)).Info(ctx, fmt.Sprintf("selected %s RBAC service account for user", src.name))
 	return s.getClientsForServiceAccount(ctx, claims, delegatedAccount)
 }
 
@@ -508,6 +511,76 @@ func addClaimsLogFields(claims *authTypes.Claims, fields logging.Fields) logging
 		fields["email"] = claims.Email
 	}
 	return fields
+}
+
+func addRequestLogFields(ctx context.Context, req any, fields logging.Fields) logging.Fields {
+	if method, ok := grpc.Method(ctx); ok {
+		fields["grpcMethod"] = method
+	}
+	if namespace := getNamespace(req); namespace != "" {
+		fields["namespace"] = namespace
+	}
+	switch r := req.(type) {
+	case interface{ GetWorkflow() *wfv1.Workflow }:
+		wf := r.GetWorkflow()
+		addObjectLogFields(fields, wf)
+		if wf != nil && wf.Spec.WorkflowTemplateRef != nil && wf.Spec.WorkflowTemplateRef.Name != "" {
+			fields["workflowTemplateRef"] = wf.Spec.WorkflowTemplateRef.Name
+			fields["clusterScope"] = wf.Spec.WorkflowTemplateRef.ClusterScope
+		}
+	case interface{ GetTemplate() *wfv1.WorkflowTemplate }:
+		addObjectLogFields(fields, r.GetTemplate())
+	case interface {
+		GetTemplate() *wfv1.ClusterWorkflowTemplate
+	}:
+		addObjectLogFields(fields, r.GetTemplate())
+	case interface{ GetCronWorkflow() *wfv1.CronWorkflow }:
+		addObjectLogFields(fields, r.GetCronWorkflow())
+	case interface {
+		GetEventSource() *eventsv1a1.EventSource
+	}:
+		addObjectLogFields(fields, r.GetEventSource())
+	case interface{ GetSensor() *eventsv1a1.Sensor }:
+		addObjectLogFields(fields, r.GetSensor())
+	case interface {
+		GetType() syncpkg.SyncConfigType
+		GetCmName() string
+		GetKey() string
+	}:
+		fields["syncType"] = r.GetType().String()
+		if r.GetCmName() != "" {
+			fields["cmName"] = r.GetCmName()
+		}
+		if r.GetKey() != "" {
+			fields["key"] = r.GetKey()
+		}
+	case servertypes.NamedRequest:
+		if r.GetName() != "" {
+			fields["name"] = r.GetName()
+		}
+	}
+	if r, ok := req.(servertypes.UIDRequest); ok && r.GetUid() != "" {
+		fields["uid"] = r.GetUid()
+	}
+	if r, ok := req.(servertypes.ResourceRequest); ok && r.GetResourceName() != "" {
+		fields["resourceKind"] = r.GetResourceKind()
+		fields["resourceName"] = r.GetResourceName()
+	}
+	return fields
+}
+
+func addObjectLogFields[T any, P interface {
+	*T
+	metav1.Object
+}](fields logging.Fields, obj P) {
+	if obj == nil {
+		return
+	}
+	if name := obj.GetName(); name != "" {
+		fields["name"] = name
+	} else if generateName := obj.GetGenerateName(); generateName != "" {
+		fields["generateName"] = generateName
+	}
 }
 
 func DefaultClientForAuthorization(authorization string, config *rest.Config) (*rest.Config, *servertypes.Clients, error) {
