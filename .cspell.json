@@ -115,6 +115,7 @@
     "workflowtemplates",
     "workqueue",
     "zstd",
-    "pgsty"
+    "pgsty",
+    "Paymos"
   ]
 }

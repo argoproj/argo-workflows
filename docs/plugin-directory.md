@@ -17,3 +17,4 @@
 | [AWS Plugin](https://github.com/greenpau/argo-workflows-aws-plugin) | Argo Workflows Executor Plugin for AWS Services, e.g. SageMaker Pipelines, Glue, etc. |
 | [Pytorch Job Plugin](https://github.com/shuangkun/argo-workflows-pytorch-plugin) | Argo Workflows Executor Plugin for Pytorch Job |
 | [Ray Job Plugin](https://github.com/argoproj-labs/argo-workflows-ray-plugin) | Argo Workflows Executor Plugin for Ray Job |                                                  |
+| [Paymos](https://github.com/Paymos-labs/argo-workflows-paymos-plugin) | Argo Workflows Executor Plugin for [Paymos](https://paymos.io/) invoices, refunds, payment channels, and HMAC-SHA256 webhook verification |
