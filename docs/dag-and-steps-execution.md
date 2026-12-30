@@ -45,6 +45,7 @@ A task whose DAG or Steps template continues from where it failed has already st
 In an expanded step or task, the clause decides separately for each item.
 If the value becomes false while some items wait for `parallelism`, those items end `Skipped`, and the items that have started run to their end.
 If the clause can no longer be evaluated, the items that have not started end `Error`.
+If the clause refers to an output that is not available, those items wait for it instead.
 
 ## When a step or task fails before it runs
 

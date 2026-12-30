@@ -149,7 +149,6 @@ If the value of a step's `when` clause changes after the step has started:
 * A step that waits for a mutex or semaphore still runs when it gets the lock.
 * A step with a `retryStrategy` keeps retrying. To stop retries, use `limit`, `expression` or `backoff.maxDuration`.
 * The step's hooks run and its `continueOn` applies. Previously both were ignored.
-* A clause that becomes invalid no longer fails the step group.
 
 #### Step groups
 
