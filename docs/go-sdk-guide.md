@@ -12,17 +12,18 @@ go get github.com/argoproj/argo-workflows/v4@latest
 
 ### Minimum Requirements
 
-- Go 1.27.5 or later
+- The Go version in the `go.mod` of the Argo Workflows release you import, or later
 - A Kubernetes cluster at or between the [tested versions](releases.md#tested-versions)
 - Argo Workflows v4.0+ installed in your cluster
-- If you use the Argo Server client (`pkg/apiclient`) from v4.2 or later: Kubernetes client libraries (`k8s.io/*`) v0.37, as described in [Building programs that use the Argo Server client](#building-programs-that-use-the-argo-server-client)
+- The same minor version of `k8s.io/api`, `k8s.io/apimachinery` and `k8s.io/client-go` as in the `go.mod` of the Argo Workflows release you import, as described in [Building programs that use the Argo Server client](#building-programs-that-use-the-argo-server-client).
   With a lower version, `go build` stops with "updates to go.mod needed": run `go get` or `go mod tidy` to raise it.
   With a higher version, your program may not compile.
 
 ### Building programs that use the Argo Server client
 
-From v4.2, each Argo release's Argo Server client (`github.com/argoproj/argo-workflows/v4/pkg/apiclient`) compiles against exactly one minor version of `k8s.io/api` and `k8s.io/apimachinery`: v0.37 in v4.2.
-Keep them, and the `k8s.io/*` modules that require them such as `k8s.io/client-go`, at that version.
+Each Argo release's Argo Server client (`github.com/argoproj/argo-workflows/v4/pkg/apiclient`) compiles against the minor version of `k8s.io/api`, `k8s.io/apimachinery` and `k8s.io/client-go` in that release's `go.mod`.
+Keep yours, and any other `k8s.io/*` modules that share the Kubernetes version, at that minor version.
+Modules with their own versioning, such as `k8s.io/utils` and `k8s.io/kube-openapi`, don't need to match it.
 The `k8sproto` types described below have exactly the fields of the Kubernetes types of that version, so they don't compile against a version that adds or removes a field.
 
 Request and response fields that carry a Kubernetes type, such as `ListOptions`, use the type of the same name from `github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto`.
