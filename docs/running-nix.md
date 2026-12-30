@@ -14,7 +14,8 @@ Here are the steps to follow:
 
 The `toolVersions` set in `dev/nix/flake.nix` holds the version of each development tool.
 It is the single source of these versions.
-The Makefile and `.readthedocs.yml` read the versions from it.
+The Makefile runs inside the Nix shell.
+It reads the `code-generator` and `golangci-lint` versions from `toolVersions`, and `.readthedocs.yml` reads the `properdocs` version.
 The Go version comes from the `go` directive in `go.mod`.
 
 CI jobs get each tool from the `ci` shell in `dev/nix/flake.nix`, through `.github/actions/setup-nix`.
@@ -40,4 +41,3 @@ Renovate updates `dev/nix/flake.lock` each week.
 When `protobuf` changes, run `make codegen` in the `ci` shell, because `protoc` writes its version into the `*.pb.go` files.
 After a `flake.lock` update, also run `devenv update argo-flake`, because `devenv.lock` keeps its own copy of the `dev/nix` inputs.
 On Renovate branches, a workflow updates `devenv.lock`, and regenerates the `*.pb.go` files when `protoc`, `protoc-gen-go` or `protoc-gen-go-grpc` changes.
-The `tilt` and `cspell` entries in `toolVersions` are only for the Makefile's install without Nix.

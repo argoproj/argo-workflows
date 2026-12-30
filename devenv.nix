@@ -39,9 +39,7 @@ in
   ];
 
   # Set up environment
-  env = argoConfig.env // {
-    USE_NIX = "true";
-  };
+  env = argoConfig.env;
 
   # Create the k3d cluster Tilt deploys into (context k3d-k3s-default), using the
   # same script `make start` runs. Ordered before the tilt process so the cluster
