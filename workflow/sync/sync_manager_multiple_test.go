@@ -163,6 +163,25 @@ func testSyncManagersContendingForSemaphore(t *testing.T, dbType sqldb.DBType) {
 	maxLockCount := 0
 	testMtx := sync.Mutex{}
 
+	// Fail with a clear error instead of trying until the test binary times out
+	deadline := time.Now().Add(time.Minute)
+
+	// release releases the lock of wf. Release does not report an error such as a MySQL
+	// deadlock, so check that the lock is gone and try again if it is not.
+	release := func(sm *Manager, wf *wfv1.Workflow) bool {
+		for {
+			sm.Release(ctx, wf, wf.Name, wf.Spec.Synchronization)
+			holders, err := sm.syncLockMap["default/Database/my-db-semaphore"].getCurrentHolders(ctx)
+			if err == nil && !hasKeyFor(holders, wf.Name) {
+				return true
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("%s did not release the lock in time, holders: %v, error: %v", wf.Name, holders, err)
+				return false
+			}
+		}
+	}
+
 	// Function to run workflows for a sync manager
 	runWorkflows := func(sm *Manager, name string, count int) {
 		for testCounter := range count {
@@ -176,6 +195,14 @@ func testSyncManagersContendingForSemaphore(t *testing.T, dbType sqldb.DBType) {
 			for !acquired {
 				var err error
 				acquired, _, _, _, err = sm.TryAcquire(ctx, wfCopy, wfCopy.Name, wfCopy.Spec.Synchronization)
+				if !acquired && time.Now().After(deadline) {
+					t.Errorf("%s did not acquire the lock in time, last error: %v", wfName, err)
+					return
+				}
+				if IsRetryableSyncError(err) {
+					// The controller requeues the workflow on a conflict such as a MySQL deadlock
+					continue
+				}
 				if err != nil {
 					t.Errorf("Error acquiring lock: %v", err)
 					return
@@ -195,9 +222,12 @@ func testSyncManagersContendingForSemaphore(t *testing.T, dbType sqldb.DBType) {
 
 					// Release lock with a mutex to ensure we won't have lockCount at +1 after release
 					testMtx.Lock()
-					sm.Release(ctx, wfCopy, wfCopy.Name, wfCopy.Spec.Synchronization)
+					released := release(sm, wfCopy)
 					lockCount--
 					testMtx.Unlock()
+					if !released {
+						return
+					}
 				}
 			}
 		}
