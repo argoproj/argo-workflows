@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto"
+	"github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflow"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	tlsutil "github.com/argoproj/argo-workflows/v4/util/tls"
 )
@@ -32,6 +34,20 @@ func TestFacade_do(t *testing.T) {
 	u, err = f.url("DELETE", "/{namespace}/{name}", &metav1.ObjectMeta{Namespace: "my-ns", Labels: map[string]string{"foo": "1"}})
 	require.NoError(t, err)
 	assert.Equal(t, "http://my-url/my-ns/?labels.foo=1", u.String())
+}
+
+func TestFacade_url_LargeIntegers(t *testing.T) {
+	f := Facade{baseURL: "http://my-url"}
+	u, err := f.url("GET", "/api/v1/workflows/{namespace}", &workflow.WorkflowListRequest{
+		Namespace: "argo",
+		ListOptions: &k8sproto.ListOptions{
+			TimeoutSeconds: new(int64(1296000)),
+			Limit:          1000000,
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "1296000", u.Query().Get("listOptions.timeoutSeconds"))
+	assert.Equal(t, "1000000", u.Query().Get("listOptions.limit"))
 }
 
 func TestNewFacade(t *testing.T) {
