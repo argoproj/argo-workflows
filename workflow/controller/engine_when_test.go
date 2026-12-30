@@ -236,7 +236,8 @@ func TestEngine_WhenFalseBeforeResetItemsStart(t *testing.T) {
 // TestEngine_WhenUnresolvedWithItemsLeftToStart: the when of a fan-out can no
 // longer be resolved while its first item runs and the second waits for
 // parallelism. The first item runs to its end and releases its lock; the second
-// waits for a missing output, and ends Error if the when's expression fails.
+// waits for a missing output, and ends Error if the when's expression fails;
+// its exit hook then runs, as that of a task that ends Error unstarted does.
 func TestEngine_WhenUnresolvedWithItemsLeftToStart(t *testing.T) {
 	// The first item finishes with its pod, or, if retried, only when it is
 	// re-entered.
@@ -272,8 +273,12 @@ func TestEngine_WhenUnresolvedWithItemsLeftToStart(t *testing.T) {
 		assert.Equal(t, wfv1.NodeSucceeded, r.r4Phase("fan(1:b)"))
 	})
 	t.Run("error", func(t *testing.T) {
-		_, r := start(t, new("x"), true)
+		ctx, r := start(t, new("x"), true)
 		assert.Equal(t, wfv1.NodeError, r.r4Phase("fan(1:b)"))
+
+		r.drive(ctx, 5, whenSucceed)
+		assert.Equal(t, wfv1.NodeSucceeded, r.r4Phase("fan(0:a).onExit"))
+		assert.Equal(t, wfv1.NodeSucceeded, r.r4Phase("fan(1:b).onExit"))
 		assert.Equal(t, wfv1.NodeError, r.r4Phase("fan"))
 		assert.Equal(t, wfv1.WorkflowError, r.woc.wf.Status.Phase)
 	})

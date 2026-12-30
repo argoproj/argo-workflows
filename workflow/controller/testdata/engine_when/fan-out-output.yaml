@@ -20,6 +20,9 @@ spec:
         depends: gen
         when: "{{=asInt(tasks.gen.outputs.result) == 1}}"
         withItems: [a, b]
+        hooks:
+          exit:
+            template: number
   - name: number
     script:
       image: argoproj/argosay:v2
