@@ -47,6 +47,10 @@ func (h httpClient) NewSyncServiceClient(_ context.Context) (syncpkg.SyncService
 	return http1.SyncServiceClient(h), nil
 }
 
+func (h httpClient) NewInputArtifactUploader() (InputArtifactUploader, error) {
+	return http1.InputArtifactUploader(h), nil
+}
+
 // NewFacadeConfig maps ArgoServerOpts to a http1.FacadeConfig.
 func NewFacadeConfig(opts ArgoServerOpts, auth string, proxy func(*http.Request) (*url.URL, error)) http1.FacadeConfig {
 	return http1.FacadeConfig{

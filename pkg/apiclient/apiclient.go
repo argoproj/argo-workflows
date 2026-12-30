@@ -3,6 +3,7 @@ package apiclient
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 
@@ -27,6 +28,11 @@ type Client interface {
 	NewClusterWorkflowTemplateServiceClient() (clusterworkflowtmplpkg.ClusterWorkflowTemplateServiceClient, error)
 	NewInfoServiceClient() (infopkg.InfoServiceClient, error)
 	NewSyncServiceClient(ctx context.Context) (syncpkg.SyncServiceClient, error)
+	NewInputArtifactUploader() (InputArtifactUploader, error)
+}
+
+type InputArtifactUploader interface {
+	UploadInputArtifact(ctx context.Context, namespace, workflowTemplateName, artifactName, filename string, content io.Reader) (key string, err error)
 }
 
 type Opts struct {

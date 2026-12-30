@@ -519,6 +519,27 @@ func (s *CLISuite) TestSubmitClusterWorkflowTemplate() {
 		WaitForWorkflow(fixtures.ToBeSucceeded)
 }
 
+func (s *CLISuite) TestSubmitInputArtifactHTTP1() {
+	s.submitInputArtifact()
+}
+
+func (s *CLISuite) TestSubmitInputArtifactGRPC() {
+	s.setMode(GRPC)
+	s.submitInputArtifact()
+}
+
+// Succeeded proves the upload replaced the template's key: the key it names holds no object, so the pod could not load it otherwise.
+func (s *CLISuite) submitInputArtifact() {
+	file := filepath.Join(s.T().TempDir(), "input.txt")
+	s.CheckError(os.WriteFile(file, []byte("uploaded-by-the-cli\n"), 0o600))
+	s.Given().
+		WorkflowTemplate("@testdata/input-artifact-upload-workflowtemplate.yaml").
+		When().
+		CreateWorkflowTemplates().
+		RunCli([]string{"submit", "--from", "workflowtemplate/input-artifact-upload", "--input-artifact", "input-artifact=" + file, "-l", "workflows.argoproj.io/test=true"}, fixtures.NoError).
+		WaitForWorkflow(fixtures.ToBeSucceeded)
+}
+
 func (s *CLISuite) TestWorkflowSuspendResume() {
 	s.Given().
 		Workflow("@testdata/sleep-3s.yaml").

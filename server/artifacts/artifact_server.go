@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/google/uuid"
@@ -36,6 +37,8 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
+
+var consecutiveDots = regexp.MustCompile(`\.{2,}`)
 
 type ArtifactServer struct {
 	gatekeeper           auth.Gatekeeper
@@ -231,6 +234,8 @@ func (a *ArtifactServer) UploadInputArtifact(w http.ResponseWriter, r *http.Requ
 	// Sanitize filename to prevent path traversal attacks. path.Base only
 	// recognises '/' as a separator, so normalise Windows-style '\' first.
 	sanitizedFilename := path.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
+	// ValidateUploadedArtifactKey rejects ".." anywhere in the key, including inside a legitimate name such as "data..csv".
+	sanitizedFilename = consecutiveDots.ReplaceAllString(sanitizedFilename, ".")
 	if sanitizedFilename == "." || sanitizedFilename == "/" || sanitizedFilename == "" {
 		http.Error(w, "Invalid filename", http.StatusBadRequest)
 		return
