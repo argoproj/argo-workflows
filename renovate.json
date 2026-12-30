@@ -64,6 +64,15 @@
       "groupName": "go"
     },
     {
+      "description": "Offer Go patch releases on release branches on their own: by default Renovate folds the patch into the newer minor, which the next rule disables, so no Go update would ever be offered there",
+      "matchBaseBranches": [
+        "release-4.0",
+        "release-4.1"
+      ],
+      "matchDepNames": ["go", "golang", "docker.io/library/golang"],
+      "separateMinorPatch": true
+    },
+    {
       "description": "Only allow patch updates on release branches",
       "matchBaseBranches": [
         "release-4.0",
