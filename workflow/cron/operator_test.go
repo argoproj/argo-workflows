@@ -540,6 +540,35 @@ func TestEvaluateWhen(t *testing.T) {
 	assert.True(t, result)
 }
 
+func TestEvaluateWhenQuotedStrings(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	tests := []struct {
+		name     string
+		when     string
+		expected bool
+	}{
+		{"DoubleQuotedLiteral", `{{= cronworkflow.name == "hello-world" }}`, true},
+		{"DoubleQuotedLiteralMismatch", `{{= cronworkflow.name == "other" }}`, false},
+		{"SingleQuotedLiteral", `{{= cronworkflow.name == 'hello-world' }}`, true},
+		{"BothQuotes", `{{= cronworkflow.name == "hello-world" && cronworkflow.namespace == 'argo' }}`, true},
+		{"QuotedAroundTag", `"{{= cronworkflow.name }}" == "hello-world"`, true},
+		{"BackslashInLiteral", `{{= "a\\b" == 'a\\b' }}`, true},
+		{"GreaterThanOutsideTag", `{{= cronworkflow.failed }} > 3`, false},
+		{"GreaterThanInsideTag", `{{= cronworkflow.failed > 3 }}`, false},
+		{"ExpressionWithoutQuotes", `{{= cronworkflow.failed == 0 }}`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cronWf v1alpha1.CronWorkflow
+			v1alpha1.MustUnmarshal("@testdata/scheduled-wf.yaml", &cronWf)
+			cronWf.Spec.When = tt.when
+			result, err := evalWhen(ctx, &cronWf)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, result)
+		})
+	}
+}
+
 func TestEvaluateWhenUnresolvedOutside(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	var cronWf v1alpha1.CronWorkflow

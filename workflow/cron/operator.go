@@ -247,7 +247,7 @@ func evalWhen(ctx context.Context, cron *v1alpha1.CronWorkflow) (bool, error) {
 		return true, nil
 	}
 
-	t, err := template.NewTemplate(cron.Spec.When)
+	when, err := json.Marshal(cron.Spec.When)
 	if err != nil {
 		return false, err
 	}
@@ -261,8 +261,12 @@ func evalWhen(ctx context.Context, cron *v1alpha1.CronWorkflow) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	newWhenStr, err := t.Replace(ctx, env, false)
+	replaced, err := template.Replace(ctx, string(when), env, false)
 	if err != nil {
+		return false, err
+	}
+	var newWhenStr string
+	if err := json.Unmarshal([]byte(replaced), &newWhenStr); err != nil {
 		return false, err
 	}
 	newCron := cron.DeepCopy()
