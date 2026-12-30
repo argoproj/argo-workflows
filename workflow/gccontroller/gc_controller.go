@@ -21,6 +21,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	wfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	commonutil "github.com/argoproj/argo-workflows/v4/util"
+	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
@@ -89,7 +90,7 @@ func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInf
 
 	_, err = wfInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj any) bool {
-			un, ok := obj.(*unstructured.Unstructured)
+			un, ok := informerutil.Untombstone(obj).(*unstructured.Unstructured)
 			return ok && common.IsDone(un)
 		},
 		Handler: cache.ResourceEventHandlerFuncs{
@@ -99,6 +100,8 @@ func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInf
 			AddFunc: func(obj any) {
 				controller.retentionEnqueue(ctx, obj)
 			},
+			// also called when a completed workflow is retried, as it no longer passes the filter
+			DeleteFunc: controller.retentionDequeue,
 		},
 	})
 	if err != nil {
@@ -126,6 +129,16 @@ func (c *Controller) retentionEnqueue(ctx context.Context, obj any) {
 		heap.Push(c.orderedQueue[phase], un)
 		c.runGC(ctx, phase)
 		c.orderedQueueLock.Unlock()
+	}
+}
+
+// retentionDequeue stops counting a workflow towards the retention policy.
+func (c *Controller) retentionDequeue(obj any) {
+	key, _ := cache.DeletionHandlingMetaNamespaceKeyFunc(obj)
+	c.orderedQueueLock.Lock()
+	defer c.orderedQueueLock.Unlock()
+	for _, queue := range c.orderedQueue {
+		queue.Remove(key)
 	}
 }
 
