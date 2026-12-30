@@ -121,6 +121,23 @@ func TestTryAcquireSurfacesSerializationConflict(t *testing.T) {
 				assert.Equal(t, 1, semB.tryAcquireN, "a non-retryable error must fail fast")
 				assert.Empty(t, *requeued)
 			})
+
+			t.Run("FailedTransactionReleasesInMemoryLock", func(t *testing.T) {
+				syncManager, _, _, _ := newManagerWithStubs(errors.New("duplicate key value violates unique constraint"))
+				mem := newInternalMutex("default/ConfigMap/my-config/workflow", func(string) {})
+				syncManager.syncLockMap["default/ConfigMap/my-config/workflow"] = mem
+
+				wf := wfv1.MustUnmarshalWorkflow("@testdata/sync_manager_conflict/wf-with-mixed-semaphores.yaml")
+				acquired, _, _, _, err := syncManager.TryAcquire(ctx, wf, "", wf.Spec.Synchronization)
+
+				require.Error(t, err)
+				assert.False(t, acquired)
+				holderKey := getHolderKey(wf, "")
+				assert.NotContains(t, mem.lockHolder, holderKey, "a failed transaction must not keep the in-memory lock")
+				pending, err := mem.getCurrentPending(ctx)
+				require.NoError(t, err)
+				assert.NotContains(t, pending, holderKey, "a failed acquire must not leave an unrecorded queue entry")
+			})
 		})
 	}
 }

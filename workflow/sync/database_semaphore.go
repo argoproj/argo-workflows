@@ -237,6 +237,10 @@ func (s *databaseSemaphore) addToQueue(ctx context.Context, holderKey string, pr
 		Time:       creationTime,
 	}
 	err = s.queries.AddToQueue(ctx, record)
+	// A retry after a lost reply can hit the row the first attempt already inserted
+	if sqldb.IsDuplicateKey(err) {
+		return nil
+	}
 	return err
 }
 
