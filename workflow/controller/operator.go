@@ -916,16 +916,10 @@ func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 		}
 	}
 
-	// Remove completed taskset status before update workflow.
-	err = woc.removeCompletedTaskSetStatus(ctx, nodes)
-	if err != nil {
-		woc.log.WithError(err).Warn(ctx, "error updating taskset")
-	}
-
 	if wf, err := wfClient.Update(ctx, woc.wf, metav1.UpdateOptions{}); err != nil {
 		woc.log.WithField("error", err).WithField("reason", apierr.ReasonForError(err)).Info(ctx, "Error updating workflow")
 		if argokubeerr.IsRequestEntityTooLargeErr(err) {
-			woc.persistWorkflowSizeLimitErr(ctx, wfClient, err)
+			woc.persistWorkflowSizeLimitErr(ctx, wfClient, nodes, err)
 			return
 		}
 		if !apierr.IsConflict(err) {
@@ -987,6 +981,13 @@ func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 	woc.queuePodsForCleanup(ctx)
 	// Likewise a pooled node's TaskSet is deleted only once the node is persisted finished.
 	woc.ackPooledTasks(ctx)
+	// And likewise the agent TaskSet's finished entries are removed only now,
+	// after the update persisting their nodes' completions: the agent runs
+	// each node once, so an entry removed before the update, and lost with it,
+	// would never be re-merged and its node would stay pending forever.
+	if err := woc.removeCompletedTaskSetStatus(ctx, nodes); err != nil {
+		woc.log.WithError(err).Warn(ctx, "error updating taskset")
+	}
 }
 
 func (woc *wfOperationCtx) checkTaskResultsInProgress(ctx context.Context) bool {
@@ -1012,7 +1013,7 @@ func (woc *wfOperationCtx) deleteTaskResults(ctx context.Context) error {
 
 // persistWorkflowSizeLimitErr will fail a the workflow with an error when we hit the resource size limit
 // See https://github.com/argoproj/argo-workflows/issues/913
-func (woc *wfOperationCtx) persistWorkflowSizeLimitErr(ctx context.Context, wfClient v1alpha1.WorkflowInterface, err error) {
+func (woc *wfOperationCtx) persistWorkflowSizeLimitErr(ctx context.Context, wfClient v1alpha1.WorkflowInterface, nodes wfv1.Nodes, err error) {
 	// The ledgers this operation recorded are lost with its status, but the
 	// TaskSets it enqueued exist, and must be deleted before it completes.
 	woc.unpersistedPooledTaskSets = woc.pooledTaskSetRefs()
@@ -1028,9 +1029,19 @@ func (woc *wfOperationCtx) persistWorkflowSizeLimitErr(ctx context.Context, wfCl
 	if err != nil {
 		woc.markInMemoryReapplyFailed()
 		woc.log.WithError(err).Warn(ctx, "Error updating workflow with size error")
-	} else {
-		woc.recordPendingPhaseChanges(ctx)
-		woc.controller.recordWorkflowWrite(wf)
+		return
+	}
+	woc.recordPendingPhaseChanges(ctx)
+	woc.controller.recordWorkflowWrite(wf)
+	// markWorkflowPhase can refuse the completed transition while a task result
+	// is still syncing or a daemon or pooled task set remains; the workflow it
+	// persisted then keeps reconciling, and its next save removes the completed
+	// taskset entries. A terminal workflow is never reconciled again, so its
+	// entries are removed here.
+	if wf.Status.Phase.Completed() {
+		if err := woc.removeCompletedTaskSetStatus(ctx, nodes); err != nil {
+			woc.log.WithError(err).Warn(ctx, "error updating taskset")
+		}
 	}
 }
 

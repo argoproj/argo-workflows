@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apiv1 "k8s.io/api/core/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
@@ -351,14 +352,20 @@ func (t *Then) ExpectContainerLogs(container string, f func(t *testing.T, logs s
 	return t
 }
 
-func (t *Then) ExpectWorkflowTaskSet(block func(t *testing.T, wfts *wfv1.WorkflowTaskSet)) *Then {
+// ExpectWorkflowTaskSet retries the check until it passes: the controller
+// removes the finished entries only after the update persisting their nodes'
+// completions, so the task set can still hold them right after the workflow is
+// observed completed (#12832).
+func (t *Then) ExpectWorkflowTaskSet(block func(t *assert.CollectT, wfts *wfv1.WorkflowTaskSet)) *Then {
 	t.t.Helper()
 	ctx := logging.TestContext(t.t.Context())
-	wfts, err := t.wftsClient.Get(ctx, t.wf.Name, metav1.GetOptions{})
-	if err != nil {
-		t.t.Fatal(err)
-	}
-	block(t.t, wfts)
+	require.EventuallyWithT(t.t, func(c *assert.CollectT) {
+		wfts, err := t.wftsClient.Get(ctx, t.wf.Name, metav1.GetOptions{})
+		if !assert.NoError(c, err) {
+			return
+		}
+		block(c, wfts)
+	}, defaultTimeout, time.Second)
 	return t
 }
 
