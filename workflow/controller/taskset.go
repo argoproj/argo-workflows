@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 
 	apierr "k8s.io/apimachinery/pkg/api/errors"
@@ -226,8 +225,10 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 		// If any of the node's children need an HTTP reconciliation, the parent node will also need one
 		childNodeName, err := woc.wf.Status.Nodes.GetName(child)
 		if err != nil {
-			woc.log.WithField("nodeID", child).Error(ctx, "was unable to get child node name for nodeID")
-			os.Exit(1)
+			// An older controller could save a child ID without its node, e.g. for a DAG task
+			// held back by parallelism. A node that does not exist cannot be a TaskSet node.
+			woc.log.WithField("nodeID", child).Warn(ctx, "was unable to get child node name, skipping")
+			continue
 		}
 		if woc.nodeRequiresTaskSetReconciliation(ctx, childNodeName) {
 			return true

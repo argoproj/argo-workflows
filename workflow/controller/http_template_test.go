@@ -41,3 +41,26 @@ func TestNodeRequiresHttpReconciliation(t *testing.T) {
 	assert.True(t, woc.nodeRequiresTaskSetReconciliation(ctx, "child-http"))
 	assert.True(t, woc.nodeRequiresTaskSetReconciliation(ctx, "parent"))
 }
+
+// A workflow saved by an older controller can list a child ID whose node was
+// never created. This must not exit the controller.
+func TestNodeRequiresTaskSetReconciliationDanglingChild(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := &v1alpha1.Workflow{ObjectMeta: v1.ObjectMeta{Name: "test-wf"}}
+	onExitID := wf.NodeID("test-wf.onExit")
+	noHTTPID := wf.NodeID("no-http-parent")
+	httpID := wf.NodeID("child-http")
+	// referenced as a child but never created
+	missingID := wf.NodeID("test-wf.onExit.set-end-state")
+	wf.Status.Nodes = v1alpha1.Nodes{
+		onExitID: v1alpha1.NodeStatus{ID: onExitID, Name: "test-wf.onExit", Type: v1alpha1.NodeTypeDAG, Children: []string{missingID, httpID}},
+		noHTTPID: v1alpha1.NodeStatus{ID: noHTTPID, Name: "no-http-parent", Type: v1alpha1.NodeTypeDAG, Children: []string{missingID}},
+		httpID:   v1alpha1.NodeStatus{ID: httpID, Name: "child-http", Type: v1alpha1.NodeTypeHTTP},
+	}
+	woc := &wfOperationCtx{log: logging.RequireLoggerFromContext(ctx), wf: wf}
+
+	// the dangling child is skipped, and its HTTP sibling is still found
+	assert.True(t, woc.nodeRequiresTaskSetReconciliation(ctx, "test-wf.onExit"))
+	// only a dangling child: no reconciliation needed
+	assert.False(t, woc.nodeRequiresTaskSetReconciliation(ctx, "no-http-parent"))
+}
