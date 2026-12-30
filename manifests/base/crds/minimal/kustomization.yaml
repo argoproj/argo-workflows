@@ -11,3 +11,4 @@ resources:
 - argoproj.io_workflowtaskresults.yaml
 - argoproj.io_workflowartifactgctasks.yaml
 - argoproj.io_workflowactions.yaml
+- argoproj.io_workflowartifactrepositories.yaml

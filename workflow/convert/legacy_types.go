@@ -81,6 +81,9 @@ type LegacyWorkflowSpec struct {
 func (lws *LegacyWorkflowSpec) ToCurrent() wfv1.WorkflowSpec {
 	spec := lws.WorkflowSpec
 
+	// Convert artifact repository config map key to WorkflowArtifactRepository name
+	spec.ArtifactRepositoryRef, _ = ArtifactRepositoryRef(spec.ArtifactRepositoryRef)
+
 	// Convert synchronization
 	if lws.Synchronization != nil {
 		spec.Synchronization = lws.Synchronization.ToCurrent()

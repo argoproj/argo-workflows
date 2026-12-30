@@ -22,6 +22,7 @@ rules:
   - workflowtaskresults/finalizers
   - workflowactions
   - workflowactions/finalizers
+  - workflowartifactrepositories
   verbs:
   - get
   - list
@@ -52,6 +53,7 @@ rules:
   - workflowtaskresults/finalizers
   - workflowactions
   - workflowactions/finalizers
+  - workflowartifactrepositories
   verbs:
   - create
   - delete
@@ -89,6 +91,7 @@ rules:
   - workflowtaskresults/finalizers
   - workflowactions
   - workflowactions/finalizers
+  - workflowartifactrepositories
   verbs:
   - create
   - delete

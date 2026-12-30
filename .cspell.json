@@ -108,6 +108,7 @@
     "Triaging",
     "wftmpl",
     "workflowactions",
+    "workflowartifactrepositories",
     "workflowkey",
     "workflowtaskresults",
     "workflowtasksets",

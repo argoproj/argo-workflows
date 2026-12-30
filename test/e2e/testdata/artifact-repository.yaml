@@ -1,11 +1,9 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow
 metadata:
-  generateName: artifact-repository-ref-
+  generateName: artifact-repository-
 spec:
   entrypoint: main
-  artifactRepositoryRef:
-    key: my-key
   templates:
     - name: main
       dag:

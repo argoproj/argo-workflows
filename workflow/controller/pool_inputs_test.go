@@ -129,6 +129,7 @@ var poolControllerInputs = map[string]poolInput{
 	"Config.MainContainer":            poolInputVia("podBuilderInputs.mainContainerDefaults"),
 	"Config.KubeConfig":               poolInputVia("execContainerConfig.kubeConfig"),
 	"Config.ArtifactRepository":       poolInputVia("podBuilderInputs.artifactRepository"),
+	"Config.ArtifactRepositoryRef":    poolInputVia("podBuilderInputs.artifactRepository"),
 	"Config.Namespace":                notPool("the controller's watch"),
 	"Config.InstanceID":               poolInputVia("execContainerConfig.instanceID"),
 	"Config.MetricsConfig":            notPool("controller metrics"),

@@ -124,6 +124,10 @@ data:
     instanceID: i1
 ```
 
+Instances in the same namespace each have their own config map, set with `--configmap`.
+Give each its own default artifact repository by setting `artifactRepositoryRef.name` in that config map to a different [WorkflowArtifactRepository](artifact-repository-ref.md#default-artifact-repository).
+A WorkflowArtifactRepository named `default` is not shared: it is only the default for its own namespace.
+
 #### CLI Usage
 
 When you are using the CLI, set the `--instanceid` to interact with a specific instance.

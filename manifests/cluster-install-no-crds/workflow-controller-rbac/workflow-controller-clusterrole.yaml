@@ -63,6 +63,12 @@ rules:
   - list
   - watch
 - apiGroups:
+  - argoproj.io
+  resources:
+  - workflowartifactrepositories
+  verbs:
+  - get
+- apiGroups:
     - argoproj.io
   resources:
     - workflowtaskresults

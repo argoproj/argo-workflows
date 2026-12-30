@@ -203,8 +203,8 @@ func (a *ArtifactServer) UploadInputArtifact(w http.ResponseWriter, r *http.Requ
 	// If the artifact doesn't have a full location, try to resolve from default artifact repository.
 	// This handles cases where:
 	// 1. WorkflowTemplate specifies artifactRepositoryRef explicitly
-	// 2. Namespace has artifact-repositories ConfigMap
-	// 3. workflow-controller-configmap has default artifactRepository
+	// 2. Namespace has a WorkflowArtifactRepository named default, or an artifact-repositories ConfigMap with a default key
+	// 3. workflow-controller-configmap has artifactRepositoryRef or artifactRepository
 	// We don't use Relocate() because it requires an existing key, but for uploads we generate a new key anyway.
 	if !artifactCopy.HasLocation() {
 		archiveLocation, resolveErr := sutils.ResolveArtifactLocation(ctx, a.artifactRepositories, wfTemplate.Spec.ArtifactRepositoryRef, namespace)
@@ -712,7 +712,7 @@ func (a *ArtifactServer) getArtifactAndDriver(ctx context.Context, nodeID, artif
 	// Artifact Location can be defined in various places:
 	// 1. In the Artifact itself
 	// 2. Defined by Controller configmap
-	// 3. Workflow spec defines artifactRepositoryRef which is a ConfigMap which defines the location
+	// 3. Workflow spec defines artifactRepositoryRef which refers to a WorkflowArtifactRepository or ConfigMap which defines the location
 	// 4. Template defines ArchiveLocation
 	// 5. Inline Template
 
