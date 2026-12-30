@@ -12,6 +12,7 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/util/telemetry"
 )
 
 func TestBasicMetric(t *testing.T) {
@@ -326,4 +327,109 @@ func TestPodNameMetricRetried(t *testing.T) {
 		require.NoError(t, err, status)
 		assert.InDelta(t, 1.0, count, 0.001, status)
 	}
+}
+
+// Not parallel: newController resets the package-level testExporter.
+func TestPodPendingMetric(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := v1alpha1.MustUnmarshalWorkflow("@testdata/operator_metrics/pod-pending-metric.yaml")
+	controller, woc := operateWorkflow(ctx, t, wf)
+
+	podcs := controller.kubeclientset.CoreV1().Pods(wf.Namespace)
+	updatePendingPod := func(mutate func(*apiv1.Pod), wantMessage string) string {
+		t.Helper()
+		pods, err := podcs.List(ctx, metav1.ListOptions{})
+		require.NoError(t, err)
+		require.Len(t, pods.Items, 1)
+
+		pod := pods.Items[0].DeepCopy()
+		pod.Status.Phase = apiv1.PodPending
+		mutate(pod)
+
+		updatedPod, err := podcs.Update(ctx, pod, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		waitForInformer(ctx, controller.PodController.TestingPodInformer(), updatedPod, func(obj any) bool {
+			stored := obj.(*apiv1.Pod)
+			return stored.Status.Phase == apiv1.PodPending && getPendingReason(stored) == wantMessage
+		})
+		return woc.nodeID(updatedPod)
+	}
+
+	pendingAttrs := func(reason string) attribute.Set {
+		return attribute.NewSet(
+			attribute.String(telemetry.AttribPodPendingReason, reason),
+			attribute.String(telemetry.AttribPodNamespace, wf.Namespace),
+		)
+	}
+
+	// 1. Unschedulable condition with colon in message (cardinality bounded before ':').
+	const unschedulableMsg = "0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector."
+	const wantUnschedulable = "Unschedulable: " + unschedulableMsg
+	nodeID := updatePendingPod(func(pod *apiv1.Pod) {
+		pod.Status.Conditions = []apiv1.PodCondition{{
+			Type:    apiv1.PodScheduled,
+			Status:  apiv1.ConditionFalse,
+			Reason:  apiv1.PodReasonUnschedulable,
+			Message: unschedulableMsg,
+		}}
+	}, wantUnschedulable)
+	woc = operate(ctx, woc.wf, controller)
+	assert.Equal(t, v1alpha1.WorkflowRunning, woc.wf.Status.Phase)
+	assert.Equal(t, v1alpha1.NodePending, woc.wf.Status.Nodes[nodeID].Phase)
+	assert.Equal(t, wantUnschedulable, woc.wf.Status.Nodes[nodeID].Message)
+
+	unschedulableAttrs := pendingAttrs(apiv1.PodReasonUnschedulable)
+	count, err := testExporter.GetInt64CounterValue(ctx, telemetry.InstrumentPodPendingCount.Name(), &unschedulableAttrs)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
+
+	// 2. Repeated reconcile with unchanged pending status must not double-count.
+	woc = operate(ctx, woc.wf, controller)
+	count, err = testExporter.GetInt64CounterValue(ctx, telemetry.InstrumentPodPendingCount.Name(), &unschedulableAttrs)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
+
+	// 3. Container waiting reason (ImagePullBackOff with message).
+	const wantImagePull = "ImagePullBackOff: Back-off pulling image"
+	nodeID = updatePendingPod(func(pod *apiv1.Pod) {
+		pod.Status.Conditions = nil
+		pod.Status.ContainerStatuses = []apiv1.ContainerStatus{{
+			Name: "main",
+			State: apiv1.ContainerState{
+				Waiting: &apiv1.ContainerStateWaiting{
+					Reason:  "ImagePullBackOff",
+					Message: "Back-off pulling image",
+				},
+			},
+		}}
+	}, wantImagePull)
+	woc = operate(ctx, woc.wf, controller)
+	assert.Equal(t, wantImagePull, woc.wf.Status.Nodes[nodeID].Message)
+
+	imagePullAttrs := pendingAttrs("ImagePullBackOff")
+	count, err = testExporter.GetInt64CounterValue(ctx, telemetry.InstrumentPodPendingCount.Name(), &imagePullAttrs)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
+	count, err = testExporter.GetInt64CounterValue(ctx, telemetry.InstrumentPodPendingCount.Name(), &unschedulableAttrs)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
+
+	// 4. PodInitializing waiting reason is dropped from pod_pending_count.
+	const wantInitializing = "PodInitializing"
+	nodeID = updatePendingPod(func(pod *apiv1.Pod) {
+		pod.Status.ContainerStatuses = []apiv1.ContainerStatus{{
+			Name: "main",
+			State: apiv1.ContainerState{
+				Waiting: &apiv1.ContainerStateWaiting{
+					Reason: wantInitializing,
+				},
+			},
+		}}
+	}, wantInitializing)
+	woc = operate(ctx, woc.wf, controller)
+	assert.Equal(t, wantInitializing, woc.wf.Status.Nodes[nodeID].Message)
+
+	initializingAttrs := pendingAttrs(wantInitializing)
+	_, err = testExporter.GetInt64CounterValue(ctx, telemetry.InstrumentPodPendingCount.Name(), &initializingAttrs)
+	require.Error(t, err)
 }
