@@ -59,21 +59,24 @@ func (wts *Server) CreateWorkflowTemplate(ctx context.Context, req *workflowtemp
 }
 
 func (wts *Server) GetWorkflowTemplate(ctx context.Context, req *workflowtemplatepkg.WorkflowTemplateGetRequest) (*v1alpha1.WorkflowTemplate, error) {
-	allowed, err := auth.CanI(ctx, "get", "workflowtemplates", req.Namespace, req.Name)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-	if !allowed {
-		return nil, status.Error(codes.PermissionDenied, "permission denied")
-	}
-	wfTmpl, err := wts.getTemplateAndValidate(ctx, req.Namespace, req.Name)
+	wfTmpl, err := wts.getTemplateAndValidate(ctx, "get", req.Namespace, req.Name)
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
 	return wfTmpl, nil
 }
 
-func (wts *Server) getTemplateAndValidate(ctx context.Context, namespace string, name string) (*v1alpha1.WorkflowTemplate, error) {
+// getTemplateAndValidate checks the caller may perform verb before reading the
+// template from argo-server's store, so a caller without access gets the same
+// answer whether or not the template exists.
+func (wts *Server) getTemplateAndValidate(ctx context.Context, verb, namespace, name string) (*v1alpha1.WorkflowTemplate, error) {
+	allowed, err := auth.CanI(ctx, verb, "workflowtemplates", namespace, name)
+	if err != nil {
+		return nil, sutils.ToStatusError(err, codes.Internal)
+	}
+	if !allowed {
+		return nil, status.Error(codes.PermissionDenied, "permission denied")
+	}
 	wfTmpl, err := wts.wftmplStore.Getter(ctx, namespace).Get(ctx, name)
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
@@ -168,7 +171,7 @@ func (wts *Server) ListWorkflowTemplates(ctx context.Context, req *workflowtempl
 
 func (wts *Server) DeleteWorkflowTemplate(ctx context.Context, req *workflowtemplatepkg.WorkflowTemplateDeleteRequest) (*workflowtemplatepkg.WorkflowTemplateDeleteResponse, error) {
 	wfClient := auth.GetWfClient(ctx)
-	_, err := wts.getTemplateAndValidate(ctx, req.Namespace, req.Name)
+	_, err := wts.getTemplateAndValidate(ctx, "delete", req.Namespace, req.Name)
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}

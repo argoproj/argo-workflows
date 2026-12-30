@@ -53,21 +53,24 @@ func (cwts *Server) CreateClusterWorkflowTemplate(ctx context.Context, req *clus
 }
 
 func (cwts *Server) GetClusterWorkflowTemplate(ctx context.Context, req *clusterwftmplpkg.ClusterWorkflowTemplateGetRequest) (*v1alpha1.ClusterWorkflowTemplate, error) {
-	allowed, err := auth.CanI(ctx, "get", "clusterworkflowtemplates", "", req.Name)
-	if err != nil {
-		return nil, serverutils.ToStatusError(err, codes.Internal)
-	}
-	if !allowed {
-		return nil, status.Error(codes.PermissionDenied, "permission denied")
-	}
-	wfTmpl, err := cwts.getTemplateAndValidate(ctx, req.Name)
+	wfTmpl, err := cwts.getTemplateAndValidate(ctx, "get", req.Name)
 	if err != nil {
 		return nil, serverutils.ToStatusError(err, codes.Internal)
 	}
 	return wfTmpl, nil
 }
 
-func (cwts *Server) getTemplateAndValidate(ctx context.Context, name string) (*v1alpha1.ClusterWorkflowTemplate, error) {
+// getTemplateAndValidate checks the caller may perform verb before reading the
+// template from argo-server's store, so a caller without access gets the same
+// answer whether or not the template exists.
+func (cwts *Server) getTemplateAndValidate(ctx context.Context, verb, name string) (*v1alpha1.ClusterWorkflowTemplate, error) {
+	allowed, err := auth.CanI(ctx, verb, "clusterworkflowtemplates", "", name)
+	if err != nil {
+		return nil, serverutils.ToStatusError(err, codes.Internal)
+	}
+	if !allowed {
+		return nil, status.Error(codes.PermissionDenied, "permission denied")
+	}
 	wfTmpl, err := cwts.cwftmplStore.Getter(ctx).Get(ctx, name)
 	if err != nil {
 		return nil, serverutils.ToStatusError(err, codes.Internal)
@@ -95,7 +98,7 @@ func (cwts *Server) ListClusterWorkflowTemplates(ctx context.Context, req *clust
 
 func (cwts *Server) DeleteClusterWorkflowTemplate(ctx context.Context, req *clusterwftmplpkg.ClusterWorkflowTemplateDeleteRequest) (*clusterwftmplpkg.ClusterWorkflowTemplateDeleteResponse, error) {
 	wfClient := auth.GetWfClient(ctx)
-	_, err := cwts.getTemplateAndValidate(ctx, req.Name)
+	_, err := cwts.getTemplateAndValidate(ctx, "delete", req.Name)
 	if err != nil {
 		return nil, serverutils.ToStatusError(err, codes.InvalidArgument)
 	}
