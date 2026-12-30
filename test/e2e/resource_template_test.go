@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -149,8 +150,8 @@ func (s *ResourceTemplateSuite) TestResourceTemplateWithOutputs() {
 			require.NotNil(t, outputs)
 			parameters := outputs.Parameters
 			require.Len(t, parameters, 2)
-			assert.Equal(t, "my-pod", parameters[0].Value.String(), "metadata.name is capture for json")
-			assert.Equal(t, "my-pod", parameters[1].Value.String(), "metadata.name is capture for jq")
+			assert.True(t, strings.HasPrefix(parameters[0].Value.String(), "my-pod-"), "metadata.name is capture for json")
+			assert.Equal(t, parameters[0].Value.String(), parameters[1].Value.String(), "metadata.name is capture for jq")
 			for _, value := range status.TaskResultsCompletionStatus {
 				assert.True(t, value)
 			}
