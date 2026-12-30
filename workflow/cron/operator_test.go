@@ -540,6 +540,89 @@ func TestEvaluateWhen(t *testing.T) {
 	assert.True(t, result)
 }
 
+func cronWfWithMetadata(t *testing.T) *v1alpha1.CronWorkflow {
+	t.Helper()
+	var cronWf v1alpha1.CronWorkflow
+	v1alpha1.MustUnmarshal("@testdata/scheduled-wf.yaml", &cronWf)
+	cronWf.Labels = map[string]string{"env": "label-env", "team": "label-team", "app.kubernetes.io/name": "label-app"}
+	cronWf.Annotations = map[string]string{"env": "annotation-env", "owner": "annotation-owner"}
+	return &cronWf
+}
+
+var cronMetadataExpressions = []struct {
+	name       string
+	expression string
+	expected   bool
+}{
+	{"LabelByName", `cronworkflow.labels.team == 'label-team'`, true},
+	{"AnnotationByName", `cronworkflow.annotations.owner == 'annotation-owner'`, true},
+	{"AnnotationIsNotTheLabelOfTheSameName", `cronworkflow.annotations.env == 'annotation-env'`, true},
+	{"LabelIsNotTheAnnotationOfTheSameName", `cronworkflow.labels.env == 'label-env'`, true},
+	{"AnnotationNeverReadsLabels", `cronworkflow.annotations.env == 'label-env'`, false},
+	{"LabelsJSON", `fromJSON(cronworkflow.labels.json).team == 'label-team'`, true},
+	{"AnnotationsJSON", `fromJSON(cronworkflow.annotations.json).owner == 'annotation-owner'`, true},
+	{"LabelsJSONIsAString", `cronworkflow.labels.json startsWith '{'`, true},
+	{"NameStillResolves", `cronworkflow.name == 'hello-world'`, true},
+}
+
+func TestEvaluateWhenLabelsAndAnnotations(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	for _, tt := range cronMetadataExpressions {
+		t.Run(tt.name, func(t *testing.T) {
+			cronWf := cronWfWithMetadata(t)
+			cronWf.Spec.When = "{{= " + tt.expression + " }}"
+			result, err := evalWhen(ctx, cronWf)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, result)
+		})
+	}
+}
+
+func TestStopStrategyLabelsAndAnnotations(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	for _, tt := range cronMetadataExpressions {
+		t.Run(tt.name, func(t *testing.T) {
+			cronWf := cronWfWithMetadata(t)
+			cronWf.Spec.StopStrategy = &v1alpha1.StopStrategy{Expression: tt.expression}
+			woc := &cronWfOperationCtx{cronWf: cronWf, log: logging.RequireLoggerFromContext(ctx)}
+			stop, err := woc.checkStopingCondition()
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, stop)
+		})
+	}
+}
+
+func TestStopStrategyLabelWithDottedKey(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cronWf := cronWfWithMetadata(t)
+	cronWf.Spec.StopStrategy = &v1alpha1.StopStrategy{Expression: `cronworkflow.labels['app.kubernetes.io/name'] == 'label-app'`}
+	woc := &cronWfOperationCtx{cronWf: cronWf, log: logging.RequireLoggerFromContext(ctx)}
+	stop, err := woc.checkStopingCondition()
+	require.NoError(t, err)
+	assert.True(t, stop)
+}
+
+func TestCronMetadataJSONWithoutMetadata(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cronWf := cronWfWithMetadata(t)
+	cronWf.Labels = nil
+	cronWf.Annotations = nil
+	cronWf.Spec.When = `{{= cronworkflow.labels.json == '{}' && cronworkflow.annotations.json == '{}' }}`
+	result, err := evalWhen(ctx, cronWf)
+	require.NoError(t, err)
+	assert.True(t, result)
+}
+
+func TestCronMetadataLabelNamedJSON(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cronWf := cronWfWithMetadata(t)
+	cronWf.Labels = map[string]string{"json": "label-json"}
+	cronWf.Spec.When = `{{= cronworkflow.labels.json == 'label-json' }}`
+	result, err := evalWhen(ctx, cronWf)
+	require.NoError(t, err)
+	assert.True(t, result)
+}
+
 func TestEvaluateWhenUnresolvedOutside(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	var cronWf v1alpha1.CronWorkflow
