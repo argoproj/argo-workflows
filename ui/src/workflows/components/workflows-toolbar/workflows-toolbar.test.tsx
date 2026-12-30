@@ -60,8 +60,10 @@ describe('bulk workflow delete', () => {
         const request = mockDelete(status);
         const {show} = await deleteSelected(true);
         expect(request.mock.calls).toEqual([[liveURL], [archiveURL]]);
-        expect(show.mock.calls.filter(([notification]) => notification.type === NotificationType.Error)).toHaveLength(status === 403 || status === 500 ? 1 : 0);
-        expect(show).toHaveBeenCalledWith(expect.objectContaining({type: NotificationType.Success}));
+        const failed = status === 403 || status === 500;
+        expect(show.mock.calls.filter(([notification]) => notification.type === NotificationType.Error)).toHaveLength(failed ? 1 : 0);
+        // a failed live delete is reported as an error, not also as success
+        expect(show.mock.calls.some(([notification]) => notification.type === NotificationType.Success)).toBe(!failed);
     });
 
     it.each([404, 409])('ignores an absent live copy when retaining the archive (%s)', async status => {
