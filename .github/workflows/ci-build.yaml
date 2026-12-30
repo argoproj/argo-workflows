@@ -144,6 +144,24 @@ jobs:
               - *common
               - ui/**
 
+  nix:
+    name: Nix CI shell
+    # Builds the dev/nix ci shell once and saves the Nix store to the cache,
+    # so the jobs below restore it instead of each building it.
+    runs-on: ${{ github.repository_owner == 'argoproj' && 'cncf-ubuntu-26.04-8-32-x86' || 'ubuntu-26.04' }}
+    timeout-minutes: 120
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        if: ${{ vars.disable_harden_runner != 'true' }}
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-nix
+        with:
+          save-nix-store: "true"
+
   tests:
     name: Unit Tests
     needs: [ changed-files ]
@@ -529,8 +547,9 @@ jobs:
 
   codegen:
     name: Codegen
-    needs: [ changed-files ]
-    if: ${{ needs.changed-files.outputs.codegen == 'true' }}
+    needs: [ changed-files, nix ]
+    # !cancelled(): a failed nix job must fail this required check, not skip it
+    if: ${{ !cancelled() && (needs.changed-files.outputs.codegen == 'true') }}
     runs-on: ${{ github.repository_owner == 'argoproj' && 'cncf-ubuntu-26.04-4-16-x86' || 'ubuntu-26.04' }}
     timeout-minutes: 20
     steps:
@@ -541,24 +560,9 @@ jobs:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-nix
         with:
-          go-version-file: go.mod
-          cache: true
-      - name: Install protoc
-        run: |
-          set -eux -o pipefail
-          curl -OL https://github.com/protocolbuffers/protobuf/releases/download/v3.19.4/protoc-3.19.4-linux-x86_64.zip
-          sudo unzip -o protoc-3.19.4-linux-x86_64.zip -d /usr/local bin/protoc
-          sudo unzip -o protoc-3.19.4-linux-x86_64.zip -d /usr/local 'include/*'
-          sudo chmod +x /usr/local/bin/protoc
-          sudo find /usr/local/include -type f | xargs sudo chmod a+r
-          sudo find /usr/local/include -type d | xargs sudo chmod a+rx
-          ls /usr/local/include/google/protobuf/
-      - name: Pull OpenAPI Generator CLI Docker image
-        run: |
-          docker pull openapitools/openapi-generator-cli:v5.4.0 &
-          docker pull openapitools/openapi-generator-cli:v5.2.1 &
+          go-cache: codegen
       - name: Create symlinks
         run: |
           mkdir -p "$(go env GOPATH)/src/github.com/argoproj"
@@ -570,8 +574,9 @@ jobs:
 
   lint:
     name: Lint
-    needs: [ changed-files ]
-    if: ${{ needs.changed-files.outputs.lint == 'true' }}
+    needs: [ changed-files, nix ]
+    # !cancelled(): a failed nix job must fail this required check, not skip it
+    if: ${{ !cancelled() && (needs.changed-files.outputs.lint == 'true') }}
     runs-on: ${{ github.repository_owner == 'argoproj' && 'cncf-ubuntu-26.04-8-32-x86' || 'ubuntu-26.04' }}
     timeout-minutes: 15 # must be strictly greater than the timeout in .golangci.yml
     steps:
@@ -582,10 +587,9 @@ jobs:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-nix
         with:
-          go-version-file: go.mod
-          cache: true
+          go-cache: lint
       - run: make lint STATIC_FILES=false
       # if lint makes changes that are not in the PR, fail the build
       - name: Check if lint made changes not present in the PR

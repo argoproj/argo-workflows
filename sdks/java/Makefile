@@ -45,7 +45,7 @@ generate:
 ifeq ($(USE_NIX), true)
 	chmod -R 777 client || exit 0
 	rm -rf $(WD)
-	nix build
+	ARGO_JAVA_SDK_VERSION=$(VERSION) nix build --impure
 	cp -r result/data/client ./client
 	chmod -R u+w ./client
 else 

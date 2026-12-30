@@ -32,16 +32,10 @@ jobs:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: ./.github/actions/setup-nix
         with:
-          python-version: "3.15"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-      # This is mainly here so the dependencies get saved to the cache by "actions/setup-go"
+          go-cache: docs
+      # This is mainly here so the dependencies get saved to the Go module cache
       - name: Download go dependencies
         run: sh hack/retry-download.sh go mod download
       # Use the same make target both locally and on CI to make it easier to debug failures.
