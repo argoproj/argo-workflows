@@ -1334,8 +1334,8 @@ schema = 3
     hash = 'sha256-5A1iBkVz4oFQ7TCN2mLWIx0yCYkynLBMUcpBMmEWJQI='
 
   [mod.'k8s.io/utils']
-    version = 'v0.0.0-20261209134722-0fdc4ec4e9cd'
-    hash = 'sha256-DeG/RipeDuYgdFfNo6zg1vWjX54P552V/YTouASIZdM='
+    version = 'v0.0.0-20261228143213-df350c747765'
+    hash = 'sha256-qlsdO6c9bK8nYXYF9HEQeZcywBhqq8becKT7swMxd+c='
 
   [mod.'modernc.org/libc']
     version = 'v1.73.4'
