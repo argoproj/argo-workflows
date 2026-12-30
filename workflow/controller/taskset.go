@@ -178,18 +178,18 @@ func (woc *wfOperationCtx) checkAgentTaskSetName() error {
 	return nil
 }
 
-// taskSetResultReconciliation merges the agent's results for HTTP and plugin
-// nodes into the workflow. operate calls it only when pod reconciliation
-// succeeds, after the deadline and shutdown handling, and before
-// reconcileTemplate, so the
-// reconcile that sees a node complete also starts the nodes that depend on it.
+// taskSetResultReconciliation merges the agent's results for taskset nodes
+// into the workflow. operate calls it only when pod reconciliation succeeds,
+// after the deadline and shutdown handling, and before reconcileTemplate, so
+// the reconcile that sees a node complete also starts the nodes that depend on
+// it.
 func (woc *wfOperationCtx) taskSetResultReconciliation(ctx context.Context) {
 	if err := woc.mergeTaskSetResults(ctx); err != nil {
 		woc.log.WithError(err).Error(ctx, "error merging workflowtaskset results")
 	}
 }
 
-// taskSetReconciliation hands the unfinished HTTP and plugin nodes this
+// taskSetReconciliation hands the unfinished taskset nodes this
 // operation visited (woc.taskSet) to the agent: it writes them to the
 // WorkflowTaskSet and makes sure the agent pod exists. It runs after
 // reconcileTemplate, which creates the new ones.
@@ -218,12 +218,12 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 	if err != nil {
 		return false
 	}
-	// If this node is of type HTTP, it will need an HTTP reconciliation
+	// A taskset node (HTTP, plugin or actor) needs a taskset reconciliation
 	if node.IsTaskSetNode() {
 		return true
 	}
 	for _, child := range node.Children {
-		// If any of the node's children need an HTTP reconciliation, the parent node will also need one
+		// If any of the node's children need a taskset reconciliation, the parent node will also need one
 		childNodeName, err := woc.wf.Status.Nodes.GetName(child)
 		if err != nil {
 			woc.log.WithField("nodeID", child).Error(ctx, "was unable to get child node name for nodeID")
@@ -233,7 +233,7 @@ func (woc *wfOperationCtx) nodeRequiresTaskSetReconciliation(ctx context.Context
 			return true
 		}
 	}
-	// If neither of the children need one -- or if there are no children -- no HTTP reconciliation is needed.
+	// If neither of the children need one -- or if there are no children -- no taskset reconciliation is needed.
 	return false
 }
 

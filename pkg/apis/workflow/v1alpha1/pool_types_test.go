@@ -67,14 +67,12 @@ func TestUnpooledObjectsRoundTripUnchanged(t *testing.T) {
 	assert.Equal(t, spec, protoRoundTrip(t, spec))
 }
 
-// TestPoolFieldsAreTagged checks every field of the pool types has a JSON
-// and a protobuf tag. encoding/json falls back to the Go field name without
-// one, so a round trip alone wouldn't notice.
-func TestPoolFieldsAreTagged(t *testing.T) {
-	for _, typ := range []reflect.Type{
-		reflect.TypeFor[Pool](), reflect.TypeFor[PoolSpec](), reflect.TypeFor[PoolArtifactPlugin](),
-		reflect.TypeFor[PoolKubeConfig](), reflect.TypeFor[TaskDispatch](), reflect.TypeFor[PooledTaskStatus](),
-	} {
+// assertFieldsAreTagged checks every field of the types has a JSON and a
+// protobuf tag. encoding/json falls back to the Go field name without one, so
+// a round trip alone wouldn't notice.
+func assertFieldsAreTagged(t *testing.T, types ...reflect.Type) {
+	t.Helper()
+	for _, typ := range types {
 		for field := range typ.Fields() {
 			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 			assert.NotEmpty(t, name, "%s.%s has no json tag", typ.Name(), field.Name)
@@ -82,6 +80,13 @@ func TestPoolFieldsAreTagged(t *testing.T) {
 			assert.NotEmpty(t, field.Tag.Get("protobuf"), "%s.%s has no protobuf tag", typ.Name(), field.Name)
 		}
 	}
+}
+
+func TestPoolFieldsAreTagged(t *testing.T) {
+	assertFieldsAreTagged(t,
+		reflect.TypeFor[Pool](), reflect.TypeFor[PoolSpec](), reflect.TypeFor[PoolArtifactPlugin](),
+		reflect.TypeFor[PoolKubeConfig](), reflect.TypeFor[TaskDispatch](), reflect.TypeFor[PooledTaskStatus](),
+	)
 }
 
 // TestPooledObjectsRoundTrip checks every pool field, each set to a value,

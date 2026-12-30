@@ -146,6 +146,18 @@ func TestDagWithItemTemplateRefTmpl(t *testing.T) {
 }
 
 func BenchmarkValidateDAGChain(b *testing.B) {
+	benchmarkDAGChain(b, wfv1.Template{Name: "echo", Container: &corev1.Container{Image: "alpine"}})
+}
+
+// BenchmarkValidateDAGChainOneActorKey has every task use the actor of one
+// key, so each is checked to be ordered with all the others.
+func BenchmarkValidateDAGChainOneActorKey(b *testing.B) {
+	benchmarkDAGChain(b, wfv1.Template{Name: "echo", Actor: &wfv1.ActorTemplate{Key: "k", Image: actorImage, Command: []string{"true"}}})
+}
+
+// benchmarkDAGChain validates DAGs whose tasks, each depending on the one
+// before it, run echo.
+func benchmarkDAGChain(b *testing.B, echo wfv1.Template) {
 	for _, n := range []int{100, 1000} {
 		b.Run(fmt.Sprintf("tasks-%d", n), func(b *testing.B) {
 			ctx := logging.TestContext(b.Context())
@@ -162,7 +174,7 @@ func BenchmarkValidateDAGChain(b *testing.B) {
 					Entrypoint: "main",
 					Templates: []wfv1.Template{
 						{Name: "main", DAG: &wfv1.DAGTemplate{Tasks: tasks}},
-						{Name: "echo", Container: &corev1.Container{Image: "alpine"}},
+						echo,
 					},
 				},
 			}

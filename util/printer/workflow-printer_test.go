@@ -40,6 +40,10 @@ func TestPrintWorkflows(t *testing.T) {
 					"n3": {Phase: wfv1.NodeSucceeded, Type: wfv1.NodeTypePod, TemplateName: "t0"},
 					"n4": {Phase: wfv1.NodeFailed, Type: wfv1.NodeTypePod, TemplateName: "t0"},
 					"n5": {Phase: wfv1.NodeError, Type: wfv1.NodeTypePod, TemplateName: "t0"},
+					"n6": {Phase: wfv1.NodePending, Type: wfv1.NodeTypeActor, TemplateName: "t1"},
+					"n7": {Phase: wfv1.NodeRunning, Type: wfv1.NodeTypeActor, TemplateName: "t1"},
+					"n8": {Phase: wfv1.NodeSucceeded, Type: wfv1.NodeTypeActor, TemplateName: "t1"},
+					"n9": {Phase: wfv1.NodeRunning, Type: wfv1.NodeTypeHTTP, TemplateName: "t2"},
 				},
 				Message: "test-message",
 			},
@@ -89,7 +93,7 @@ my-ns       my-wf   Running   0s    3s         2          test-message
 		var b bytes.Buffer
 		require.NoError(t, PrintWorkflows(workflows, &b, PrintOpts{Output: "wide"}))
 		assert.Equal(t, `NAME    STATUS    AGE   DURATION   PRIORITY   MESSAGE        P/R/C   PARAMETERS
-my-wf   Running   0s    3s         2          test-message   1/2/3   my-param=my-value
+my-wf   Running   0s    3s         2          test-message   2/3/4   my-param=my-value
 `, b.String())
 	})
 	t.Run("Name", func(t *testing.T) {

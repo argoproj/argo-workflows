@@ -419,6 +419,11 @@ func GetTemplateHolderString(tmplHolder wfv1.TemplateReferenceHolder) string {
 	return fmt.Sprintf("%T invalid (https://argo-workflows.readthedocs.io/en/latest/templates/)", tmplHolder)
 }
 
+// HookTemplateHolder is the reference to the template that hook runs.
+func HookTemplateHolder(hook *wfv1.LifecycleHook) wfv1.TemplateReferenceHolder {
+	return &wfv1.WorkflowStep{Template: hook.Template, TemplateRef: hook.TemplateRef}
+}
+
 func GenerateOnExitNodeName(parentNodeName string) string {
 	return fmt.Sprintf("%s.onExit", parentNodeName)
 }

@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -463,6 +465,28 @@ func TestArtifactLocation_Get(t *testing.T) {
 
 	v, _ = (&ArtifactLocation{S3: &S3Artifact{}}).Get()
 	assert.IsType(t, &S3Artifact{}, v)
+}
+
+// TestArtifactLocation_Kind checks that Kind names every kind of location
+// by its JSON name, and agrees with Get.
+func TestArtifactLocation_Kind(t *testing.T) {
+	var nilLocation *ArtifactLocation
+	assert.Empty(t, nilLocation.Kind())
+	assert.Empty(t, (&ArtifactLocation{ArchiveLogs: new(true)}).Kind())
+	typ := reflect.TypeFor[ArtifactLocation]()
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		if f.Type.Kind() != reflect.Pointer || f.Type.Elem().Kind() != reflect.Struct {
+			continue
+		}
+		var l ArtifactLocation
+		reflect.ValueOf(&l).Elem().Field(i).Set(reflect.New(f.Type.Elem()))
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		assert.Equal(t, name, l.Kind(), f.Name)
+		v, err := l.Get()
+		require.NoError(t, err, f.Name)
+		assert.Equal(t, reflect.ValueOf(&l).Elem().Field(i).Interface(), v, f.Name)
+	}
 }
 
 func TestArtifactLocation_SetType(t *testing.T) {
@@ -1269,6 +1293,10 @@ func TestTemplate_HasOutputs(t *testing.T) {
 		x := &Template{Plugin: &Plugin{}}
 		assert.True(t, x.HasOutput())
 	})
+	t.Run("Actor", func(t *testing.T) {
+		x := &Template{Actor: &ActorTemplate{}}
+		assert.True(t, x.HasOutput())
+	})
 }
 
 func TestTemplate_SaveLogsAsArtifact(t *testing.T) {
@@ -1878,4 +1906,28 @@ func TestArtGCStatusPods(t *testing.T) {
 		gcStatus.RecordArtifactGCPod("pod-b")
 		assert.False(t, gcStatus.AllArtifactGCPodsRecouped())
 	})
+}
+
+// TestNodeStatus_IsExecutorNode_IsTaskSetNode checks which node types the
+// executor runs (pods and actors) and which are handed out through the
+// WorkflowTaskSet (HTTP, plugin and actor nodes).
+func TestNodeStatus_IsExecutorNode_IsTaskSetNode(t *testing.T) {
+	for _, tt := range []struct {
+		typ              NodeType
+		executor, tskset bool
+	}{
+		{NodeTypePod, true, false},
+		{NodeTypeActor, true, true},
+		{NodeTypeHTTP, false, true},
+		{NodeTypePlugin, false, true},
+		{NodeTypeContainer, false, false},
+		{NodeTypeSteps, false, false},
+		{NodeTypeDAG, false, false},
+		{NodeTypeSuspend, false, false},
+		{NodeTypeSkipped, false, false},
+	} {
+		n := &NodeStatus{Type: tt.typ}
+		assert.Equal(t, tt.executor, n.IsExecutorNode(), "IsExecutorNode %s", tt.typ)
+		assert.Equal(t, tt.tskset, n.IsTaskSetNode(), "IsTaskSetNode %s", tt.typ)
+	}
 }

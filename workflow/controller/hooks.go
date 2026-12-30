@@ -10,6 +10,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/expr/env"
 	"github.com/argoproj/argo-workflows/v4/util/template"
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/templateresolution"
 )
 
@@ -39,7 +40,7 @@ func (woc *wfOperationCtx) executeWfLifeCycleHook(ctx context.Context, tmplCtx *
 		// executeTemplated should be invoked when hookedNode != nil, because we should reexecute the function to check mutex condition, etc.
 		if execute || hookedNode != nil {
 			woc.log.WithField("lifeCycleHook", hookName).WithField("node", hookNodeName).Info(ctx, "Running workflow level hooks")
-			hookNode, err := woc.reconcileTemplate(ctx, hookNodeName, toTemplateReferenceHolder(&hook), tmplCtx, hook.Arguments,
+			hookNode, err := woc.reconcileTemplate(ctx, hookNodeName, common.HookTemplateHolder(&hook), tmplCtx, hook.Arguments,
 				&executeTemplateOpts{nodeFlag: &wfv1.NodeFlag{Hooked: true}},
 			)
 			// Linked whenever it exists, errored or not, as reconcileHookNode links.
@@ -118,7 +119,7 @@ func (woc *wfOperationCtx) reconcileHookNode(ctx context.Context, nodeName strin
 			return nil, woc.errorHookNode(ctx, nodeName, hook, parentNode, boundaryID, tmplCtx, err)
 		}
 	}
-	hookNode, err := woc.reconcileTemplate(ctx, nodeName, toTemplateReferenceHolder(hook), tmplCtx, args, &executeTemplateOpts{
+	hookNode, err := woc.reconcileTemplate(ctx, nodeName, common.HookTemplateHolder(hook), tmplCtx, args, &executeTemplateOpts{
 		boundaryID:     boundaryID,
 		onExitTemplate: onExit,
 		nodeFlag:       &wfv1.NodeFlag{Hooked: true},
@@ -134,13 +135,13 @@ func (woc *wfOperationCtx) reconcileHookNode(ctx context.Context, nodeName strin
 // finished hook node keeps its phase. It returns err.
 func (woc *wfOperationCtx) errorHookNode(ctx context.Context, nodeName string, hook *wfv1.LifecycleHook, parentNode *wfv1.NodeStatus, boundaryID string, tmplCtx *templateresolution.TemplateContext, err error) error {
 	if node, _ := woc.wf.GetNodeByName(nodeName); node == nil || !node.Fulfilled() {
-		woc.initializeNodeOrMarkError(ctx, node, nodeName, tmplCtx.GetTemplateScope(), toTemplateReferenceHolder(hook), boundaryID, &wfv1.NodeFlag{Hooked: true}, err)
+		woc.initializeNodeOrMarkError(ctx, node, nodeName, tmplCtx.GetTemplateScope(), common.HookTemplateHolder(hook), boundaryID, &wfv1.NodeFlag{Hooked: true}, err)
 		woc.addChildNode(ctx, parentNode.Name, nodeName)
 	}
 	return err
 }
 
-// reconcileTaskSetFor dispatches the HTTP/plugin nodes at or under node to
+// reconcileTaskSetFor dispatches the taskset nodes at or under node to
 // the agent now, for a hook node driven where operate's own task-set
 // reconciliation does not reach it.
 func (woc *wfOperationCtx) reconcileTaskSetFor(ctx context.Context, node *wfv1.NodeStatus) {

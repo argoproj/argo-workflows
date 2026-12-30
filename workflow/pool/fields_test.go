@@ -3,7 +3,6 @@ package pool
 import (
 	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -12,47 +11,26 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	"github.com/argoproj/argo-workflows/v4/workflow/fieldtable"
 )
 
 // fieldTableProblems lists what is wrong with table as the classification of
 // struct type typ, recursing into nested tables: fields without an entry,
 // entries without a field, and entries that can't do what they say.
 func fieldTableProblems(typ reflect.Type, table fieldTable) []string {
-	var problems []string
-	for sf := range typ.Fields() {
-		f, ok := table[sf.Name]
-		if !ok {
-			problems = append(problems, fmt.Sprintf("%s.%s is not classified", typ, sf.Name))
-			continue
-		}
+	return fieldtable.Problems(typ, table, func(typ reflect.Type, sf reflect.StructField, f field) string {
 		switch {
-		case f.fields != nil:
-			ft := sf.Type
-			if ft.Kind() == reflect.Pointer {
-				ft = ft.Elem()
-			}
-			if ft.Kind() != reflect.Struct {
-				problems = append(problems, fmt.Sprintf("%s.%s has nested fields but is not a struct", typ, sf.Name))
-				continue
-			}
-			problems = append(problems, fieldTableProblems(ft, f.fields)...)
 		case f.class == SplitEnv && sf.Type != reflect.TypeFor[[]apiv1.EnvVar]():
-			problems = append(problems, fmt.Sprintf("%s.%s is split but is not env", typ, sf.Name))
+			return fmt.Sprintf("%s.%s is split but is not env", typ, sf.Name)
 		case f.into != "" && !poolSpecHasField(f.into):
-			problems = append(problems, fmt.Sprintf("%s.%s resolves into %s, which PoolSpec doesn't have", typ, sf.Name, f.into))
+			return fmt.Sprintf("%s.%s resolves into %s, which PoolSpec doesn't have", typ, sf.Name, f.into)
 		case f.into != "" && f.class != Hashed:
-			problems = append(problems, fmt.Sprintf("%s.%s resolves into %s but isn't hashed", typ, sf.Name, f.into))
+			return fmt.Sprintf("%s.%s resolves into %s but isn't hashed", typ, sf.Name, f.into)
 		case f.class == 0:
-			problems = append(problems, fmt.Sprintf("%s.%s has no class", typ, sf.Name))
+			return fmt.Sprintf("%s.%s has no class", typ, sf.Name)
 		}
-	}
-	for name := range table {
-		if _, ok := typ.FieldByName(name); !ok {
-			problems = append(problems, fmt.Sprintf("%s has no field %s", typ, name))
-		}
-	}
-	slices.Sort(problems)
-	return problems
+		return ""
+	})
 }
 
 // poolSpecHasField reports whether a dotted Go field path exists in PoolSpec.
@@ -127,6 +105,15 @@ func TestCheck(t *testing.T) {
 	before := tmpl.DeepCopy()
 	require.EqualError(t, CheckTemplate("templates.t", tmpl), "templates.t.container.startupProbe can't be set on a pooled template")
 	assert.Equal(t, before, tmpl)
+	tmpl.Container.StartupProbe = nil
+
+	// A rejected field set to its empty value counts as unset.
+	tmpl.Daemon = new(false)
+	tmpl.InitContainers = []wfv1.UserContainer{}
+	require.NoError(t, CheckTemplate("templates.t", tmpl))
+	tmpl.Daemon = new(true)
+	require.EqualError(t, CheckTemplate("templates.t", tmpl), "templates.t.daemon can't be set on a pooled template")
+	tmpl.Daemon = nil
 
 	require.NoError(t, CheckWorkflowSpec(&wfv1.WorkflowSpec{Templates: []wfv1.Template{*tmpl}}))
 	assert.EqualError(t, CheckWorkflowSpec(&wfv1.WorkflowSpec{PodSpecPatch: "{}"}), "spec.podSpecPatch can't be set on a workflow that runs a pooled template")
