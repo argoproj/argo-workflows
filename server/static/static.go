@@ -22,7 +22,10 @@ type FilesServer struct {
 	staticAssets    embed.FS
 }
 
-var baseHRefRegex = regexp.MustCompile(`<base href="(.*?)">`)
+// baseHRefRegex matches the <base> tag of the built index.html, which is replaced when --base-href is set.
+// The build's minifier may drop the quotes, so both <base href="/"> and <base href=/> must match.
+// [^>]* keeps the match inside the tag.
+var baseHRefRegex = regexp.MustCompile(`<base href=[^>]*>`)
 
 func NewFilesServer(baseHRef string, hsts bool, xframeOpts string, corsAllowOrigin string, staticAssets embed.FS) *FilesServer {
 	return &FilesServer{baseHRef, hsts, xframeOpts, corsAllowOrigin, staticAssets}
