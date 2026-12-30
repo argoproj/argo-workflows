@@ -50,6 +50,7 @@ const (
 	AttribRequestKind              string = `kind`
 	AttribRequestVerb              string = `verb`
 	AttribRequeueTrigger           string = `trigger`
+	AttribRetryTerminationReason   string = `reason`
 	AttribTaskResultCompleted      string = `completed`
 	AttribTaskResultMarksCompleted string = `marks_completed`
 	AttribTaskResultName           string = `name`
