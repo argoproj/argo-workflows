@@ -319,7 +319,7 @@ func TestPoolWorkerMountsMatchSupervisor(t *testing.T) {
 	defer cancel()
 	controller.Config.InitlessPod = &config.InitlessPodConfig{Enabled: true}
 	controller.Config.ArtifactDrivers = []config.ArtifactDriver{{Name: "both-plugin", Image: "plugin:v1"}}
-	// The entrypoint index holds this map, so add to it rather than replace it.
+	// Add the plugin image and keep the images that newController lists.
 	controller.Config.Images["plugin:v1"] = config.Image{Entrypoint: []string{"/plugin-server"}}
 	// The key format has no workflow variables, which this woc hasn't set.
 	controller.Config.ArtifactRepository = wfv1.ArtifactRepository{S3: &wfv1.S3ArtifactRepository{

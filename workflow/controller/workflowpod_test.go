@@ -673,7 +673,7 @@ func Test_createWorkflowPod_emissary(t *testing.T) {
 		ctx := logging.TestContext(t.Context())
 		woc := newWoc(ctx)
 		_, err := woc.createWorkflowPod(ctx, "", []apiv1.Container{{Image: "docker/whalesay:nope"}}, &wfv1.Template{Name: "my-tmpl"}, &createWorkflowPodOpts{})
-		require.EqualError(t, err, "failed to look-up entrypoint/cmd for image \"docker/whalesay:nope\", you must either explicitly specify the command, or list the image's command in the index: https://argo-workflows.readthedocs.io/en/latest/workflow-executors/#emissary-emissary: GET https://index.docker.io/v2/docker/whalesay/manifests/nope: MANIFEST_UNKNOWN: manifest unknown; unknown tag=nope")
+		require.EqualError(t, err, "failed to look-up entrypoint/cmd for image \"docker/whalesay:nope\", you must either explicitly specify the command, or list the image's command in the index: https://argo-workflows.readthedocs.io/en/latest/workflow-executors/#emissary-emissary: image \"docker/whalesay:nope\" is not in the test controller's Config.Images")
 	})
 	t.Run("CommandNoArgs", func(t *testing.T) {
 		ctx := logging.TestContext(t.Context())
@@ -2369,7 +2369,7 @@ func TestArtifactPluginSidecar(t *testing.T) {
 					Image: "alpine",
 				},
 			},
-			// Avoid Docker Hub image lookup by providing entrypoint
+			// The plugin containers set no command, so list the entrypoint of each plugin image
 			Images: map[string]config.Image{
 				"busybox": {
 					Entrypoint: []string{"/plugin-server"},
