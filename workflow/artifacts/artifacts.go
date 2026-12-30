@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/oauth2"
+
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/workflow/artifacts/azure"
 	"github.com/argoproj/argo-workflows/v4/workflow/artifacts/common"
@@ -121,7 +123,6 @@ func newDriver(ctx context.Context, art *wfv1.Artifact, ri resource.Interface) (
 		return &driver, nil
 	}
 	if art.HTTP != nil {
-		var client *gohttp.Client
 		driver := http.ArtifactDriver{}
 		if art.HTTP.Auth != nil && art.HTTP.Auth.BasicAuth.UsernameSecret != nil {
 			usernameBytes, err := ri.GetSecret(ctx, art.HTTP.Auth.BasicAuth.UsernameSecret.Name, art.HTTP.Auth.BasicAuth.UsernameSecret.Key)
@@ -146,37 +147,9 @@ func newDriver(ctx context.Context, art *wfv1.Artifact, ri resource.Interface) (
 			// valid in a header value.
 			driver.BearerToken = strings.TrimSpace(token)
 		}
-		if art.HTTP.Auth != nil && art.HTTP.Auth.OAuth2.ClientIDSecret != nil && art.HTTP.Auth.OAuth2.ClientSecretSecret != nil && art.HTTP.Auth.OAuth2.TokenURLSecret != nil {
-			clientID, err := ri.GetSecret(ctx, art.HTTP.Auth.OAuth2.ClientIDSecret.Name, art.HTTP.Auth.OAuth2.ClientIDSecret.Key)
-			if err != nil {
-				return nil, err
-			}
-			clientSecret, err := ri.GetSecret(ctx, art.HTTP.Auth.OAuth2.ClientSecretSecret.Name, art.HTTP.Auth.OAuth2.ClientSecretSecret.Key)
-			if err != nil {
-				return nil, err
-			}
-			tokenURL, err := ri.GetSecret(ctx, art.HTTP.Auth.OAuth2.TokenURLSecret.Name, art.HTTP.Auth.OAuth2.TokenURLSecret.Key)
-			if err != nil {
-				return nil, err
-			}
-			client = http.CreateOauth2Client(ctx, clientID, clientSecret, tokenURL, art.HTTP.Auth.OAuth2.Scopes, art.HTTP.Auth.OAuth2.EndpointParams)
-		}
-		if art.HTTP.Auth != nil && art.HTTP.Auth.ClientCert.ClientCertSecret != nil && art.HTTP.Auth.ClientCert.ClientKeySecret != nil {
-			clientCert, err := ri.GetSecret(ctx, art.HTTP.Auth.ClientCert.ClientCertSecret.Name, art.HTTP.Auth.ClientCert.ClientCertSecret.Key)
-			if err != nil {
-				return nil, err
-			}
-			clientKey, err := ri.GetSecret(ctx, art.HTTP.Auth.ClientCert.ClientKeySecret.Name, art.HTTP.Auth.ClientCert.ClientKeySecret.Key)
-			if err != nil {
-				return nil, err
-			}
-			client, err = http.CreateClientWithCertificate([]byte(clientCert), []byte(clientKey))
-			if err != nil {
-				return nil, err
-			}
-		}
-		if client == nil {
-			client = &gohttp.Client{}
+		client, err := newHTTPClient(ctx, art.HTTP.Auth, ri)
+		if err != nil {
+			return nil, err
 		}
 		// Wrap HTTP client with OpenTelemetry tracing
 		driver.Client = tracing.WrapHTTPArtifactClient(client, "http")
@@ -306,4 +279,47 @@ func newDriver(ctx context.Context, art *wfv1.Artifact, ri resource.Interface) (
 	}
 
 	return nil, ErrUnsupportedDriver
+}
+
+func newHTTPClient(ctx context.Context, auth *wfv1.HTTPAuth, ri resource.Interface) (*gohttp.Client, error) {
+	var client *gohttp.Client
+	if auth != nil && auth.ClientCert.ClientCertSecret != nil && auth.ClientCert.ClientKeySecret != nil {
+		clientCert, err := ri.GetSecret(ctx, auth.ClientCert.ClientCertSecret.Name, auth.ClientCert.ClientCertSecret.Key)
+		if err != nil {
+			return nil, err
+		}
+		clientKey, err := ri.GetSecret(ctx, auth.ClientCert.ClientKeySecret.Name, auth.ClientCert.ClientKeySecret.Key)
+		if err != nil {
+			return nil, err
+		}
+		client, err = http.CreateClientWithCertificate([]byte(clientCert), []byte(clientKey))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if auth != nil && auth.OAuth2.ClientIDSecret != nil && auth.OAuth2.ClientSecretSecret != nil && auth.OAuth2.TokenURLSecret != nil {
+		clientID, err := ri.GetSecret(ctx, auth.OAuth2.ClientIDSecret.Name, auth.OAuth2.ClientIDSecret.Key)
+		if err != nil {
+			return nil, err
+		}
+		clientSecret, err := ri.GetSecret(ctx, auth.OAuth2.ClientSecretSecret.Name, auth.OAuth2.ClientSecretSecret.Key)
+		if err != nil {
+			return nil, err
+		}
+		tokenURL, err := ri.GetSecret(ctx, auth.OAuth2.TokenURLSecret.Name, auth.OAuth2.TokenURLSecret.Key)
+		if err != nil {
+			return nil, err
+		}
+		oauthCtx := ctx
+		if client != nil {
+			// Layer OAuth2 on top of the client-certificate client so both token
+			// requests and artifact requests carry the TLS client certificate.
+			oauthCtx = context.WithValue(ctx, oauth2.HTTPClient, client)
+		}
+		client = http.CreateOauth2Client(oauthCtx, clientID, clientSecret, tokenURL, auth.OAuth2.Scopes, auth.OAuth2.EndpointParams)
+	}
+	if client == nil {
+		client = &gohttp.Client{}
+	}
+	return client, nil
 }

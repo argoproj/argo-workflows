@@ -1,10 +1,17 @@
 package http
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
@@ -30,6 +37,69 @@ func TestCreateClientWithCertificateValidCert(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.NotNil(t, client)
+}
+
+func TestCreateOauth2ClientWithCertificate(t *testing.T) {
+	const accessToken = "mtls-oauth-token"
+
+	var tokenRequested atomic.Bool
+	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokenRequested.Store(true)
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.NoError(t, r.ParseForm())
+		assert.Equal(t, "client_credentials", r.Form.Get("grant_type"))
+		assert.Equal(t, "some scopes", r.Form.Get("scope"))
+		assert.Equal(t, "value", r.Form.Get("key"))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"access_token":"` + accessToken + `","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer tokenServer.Close()
+
+	clientCertPool := x509.NewCertPool()
+	require.True(t, clientCertPool.AppendCertsFromPEM([]byte(CertPem)))
+
+	var artifactRequested atomic.Bool
+	artifactServer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		artifactRequested.Store(true)
+		if assert.NotNil(t, r.TLS) {
+			assert.NotEmpty(t, r.TLS.PeerCertificates)
+		}
+		assert.Equal(t, "Bearer "+accessToken, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	artifactServer.TLS = &tls.Config{
+		ClientAuth: tls.RequireAndVerifyClientCert,
+		ClientCAs:  clientCertPool,
+	}
+	artifactServer.StartTLS()
+	defer artifactServer.Close()
+
+	certClient, err := CreateClientWithCertificate([]byte(CertPem), []byte(KeyPem))
+	require.NoError(t, err)
+
+	serverCertPool := x509.NewCertPool()
+	serverCertPool.AddCert(artifactServer.Certificate())
+	certTransport, ok := certClient.Transport.(*http.Transport)
+	require.True(t, ok)
+	certTransport.TLSClientConfig.RootCAs = serverCertPool
+
+	ctx := context.WithValue(logging.TestContext(t.Context()), oauth2.HTTPClient, certClient)
+	endpointParams := []wfv1.OAuth2EndpointParam{{Key: "key", Value: "value"}}
+	scopes := []string{"some", "scopes"}
+	client := CreateOauth2Client(ctx, "clientID", "clientSecret", tokenServer.URL, scopes, endpointParams)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, artifactServer.URL, nil)
+	require.NoError(t, err)
+	res, err := client.Do(req)
+	require.NoError(t, err)
+	defer func() {
+		_ = res.Body.Close()
+	}()
+
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	assert.True(t, tokenRequested.Load())
+	assert.True(t, artifactRequested.Load())
 }
 
 // test certificate pair

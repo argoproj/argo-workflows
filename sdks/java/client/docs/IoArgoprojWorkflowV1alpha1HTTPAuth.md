@@ -2,7 +2,7 @@
 
 # IoArgoprojWorkflowV1alpha1HTTPAuth
 
-HTTPAuth describes how to authenticate to an HTTP artifact server. When more than one method is set, the Authorization header comes from OAuth2 if set, otherwise from Bearer, otherwise from BasicAuth. ClientCert replaces the HTTP client, so setting it disables OAuth2; it combines with a Bearer or BasicAuth header.
+HTTPAuth describes how to authenticate to an HTTP artifact server. When more than one method is set, the Authorization header comes from OAuth2 if set, otherwise from Bearer, otherwise from BasicAuth. ClientCert configures TLS mutual authentication on the HTTP client and combines with OAuth2, Bearer, or BasicAuth.
 
 ## Properties
 
