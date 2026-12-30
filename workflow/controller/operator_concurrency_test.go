@@ -3,8 +3,10 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,8 +15,11 @@ import (
 	"github.com/stretchr/testify/require"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	argoErr "github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -994,30 +999,12 @@ func TestSynchronizationWithDAGWithSequenceCompletesAll(t *testing.T) {
 
 	allChildren := map[string]bool{"client(0:0)": true, "client(1:1)": true, "client(2:2)": true}
 
-	wfPrefix := fmt.Sprintf("%s/%s/", woc.wf.Namespace, woc.wf.Name)
-	idToDisplay := func() map[string]string {
-		m := make(map[string]string, len(woc.wf.Status.Nodes))
-		for _, n := range woc.wf.Status.Nodes {
-			m[n.ID] = n.DisplayName
-		}
-		return m
-	}
-	currentHolder := func(t *testing.T) (displayName string) {
-		t.Helper()
-		require.NotNil(t, woc.wf.Status.Synchronization)
-		require.NotNil(t, woc.wf.Status.Synchronization.Mutex)
-		require.Len(t, woc.wf.Status.Synchronization.Mutex.Holding, 1,
-			"exactly one child holds the mutex at a time")
-		raw := strings.TrimPrefix(woc.wf.Status.Synchronization.Mutex.Holding[0].Holder, wfPrefix)
-		return idToDisplay()[raw]
-	}
-
 	// Drive each child to completion in whatever order the engine picks them.
 	// After each cycle, the previous holder must be Succeeded and a different
 	// not-yet-completed sibling must hold the lock — until the last one.
 	completed := map[string]bool{}
 	for cycle := range 3 {
-		holderName := currentHolder(t)
+		holderName := mutexHolder(t, woc.wf)
 		assert.True(t, allChildren[holderName],
 			"holder must be one of the expanded children, got %q", holderName)
 		assert.False(t, completed[holderName],
@@ -1045,7 +1032,7 @@ func TestSynchronizationWithDAGWithSequenceCompletesAll(t *testing.T) {
 			continue
 		}
 		// Otherwise a sibling that hasn't completed yet must now hold the lock.
-		nextName := currentHolder(t)
+		nextName := mutexHolder(t, woc.wf)
 		assert.True(t, allChildren[nextName] && !completed[nextName],
 			"new holder must be an uncompleted sibling, got %q", nextName)
 	}
@@ -1309,4 +1296,208 @@ spec:
 	node, err = woc.wf.Status.Nodes.Get(woc.wf.NodeID(wf.Name))
 	require.NoError(t, err)
 	assert.Equal(t, "Pod failed", node.Message, "still, on the next reconcile")
+}
+
+// opDaemons moves the daemon pods of r to daemons and its other pods to
+// others, and reconciles.
+func opDaemons(ctx context.Context, r *r4Run, daemons, others apiv1.PodPhase, with ...with) {
+	r.t.Helper()
+	setPodPhases(ctx, r.woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if node.TemplateName == "daemon" {
+			return daemons
+		}
+		return others
+	}, with...)
+	r.op(ctx)
+}
+
+// neverCounted is what r4C65Counter returns for a counter without a value.
+const neverCounted = -1
+
+// assertDaemonsCounted checks the daemon_ready metric: want daemons, each
+// counted once, when it became ready, and not again when it ended. want is
+// neverCounted when none became ready.
+func assertDaemonsCounted(t *testing.T, want float64) {
+	t.Helper()
+	assert.InDelta(t, want, r4C65Counter(t, "daemon_ready", "status", string(wfv1.NodeRunning)), 0.001)
+	for _, ended := range []wfv1.NodePhase{wfv1.NodeSucceeded, wfv1.NodeFailed} {
+		assert.InDelta(t, neverCounted, r4C65Counter(t, "daemon_ready", "status", string(ended)), 0.001, "counted again as %s", ended)
+	}
+}
+
+// mutexHolder is the display name of the node that holds the only mutex of wf.
+func mutexHolder(t *testing.T, wf *wfv1.Workflow) string {
+	t.Helper()
+	require.NotNil(t, wf.Status.Synchronization)
+	require.NotNil(t, wf.Status.Synchronization.Mutex)
+	require.Len(t, wf.Status.Synchronization.Mutex.Holding, 1, "exactly one node holds the mutex")
+	return wf.Status.Nodes[path.Base(wf.Status.Synchronization.Mutex.Holding[0].Holder)].DisplayName
+}
+
+// retryDaemon is the retryStrategy that daemonManifest adds to a daemon.
+const retryDaemon = "      retryStrategy: {limit: 2}\n"
+
+// daemonManifest is the named manifest with extra added to its daemon template.
+func daemonManifest(t *testing.T, name, extra string) string {
+	t.Helper()
+	manifest, err := os.ReadFile("testdata/operator_concurrency/" + name + ".yaml")
+	require.NoError(t, err)
+	before, after, found := strings.Cut(string(manifest), "      daemon: true\n")
+	require.True(t, found)
+	return before + "      daemon: true\n" + extra + after
+}
+
+const daemonDAGMutex = "@testdata/operator_concurrency/daemon-dag-mutex.yaml"
+
+// TestDaemonReleasesLockWhenReady checks that a daemon keeps its lock until it
+// is ready, then hands it to the next task and does not take it back, without
+// running its exit hook.
+func TestDaemonReleasesLockWhenReady(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ready=%v", ready), func(t *testing.T) {
+			ctx, r := r4StartLocked(t, daemonDAGMutex)
+			require.Equal(t, "server", mutexHolder(t, r.woc.wf))
+			for range 3 {
+				opDaemons(ctx, r, apiv1.PodRunning, apiv1.PodRunning, func(pod *apiv1.Pod, _ *wfOperationCtx) {
+					pod.Status.ContainerStatuses = []apiv1.ContainerStatus{{Name: "main", Ready: ready}}
+				})
+				server := mustNode(t, r.woc, "daemon-dag-mutex.server")
+				assert.Equal(t, ready, server.IsDaemoned())
+				if !ready {
+					assert.Equal(t, "server", mutexHolder(t, r.woc.wf))
+					assertDaemonsCounted(t, neverCounted)
+					continue
+				}
+				assert.Equal(t, wfv1.NodeRunning, server.Phase)
+				assert.Equal(t, "client", mutexHolder(t, r.woc.wf))
+				assert.Empty(t, r4NodePhase(r.woc, "daemon-dag-mutex.server.onExit"), "the exit hook does not run while the daemon runs")
+				assertDaemonsCounted(t, 1)
+			}
+		})
+	}
+}
+
+// TestReadyDaemonReleasesHeldLock checks that a daemon that was ready before
+// the reconcile started, and still holds its lock, releases it.
+func TestReadyDaemonReleasesHeldLock(t *testing.T) {
+	ctx, r := r4StartLocked(t, daemonDAGMutex)
+	updateStoredNode(ctx, t, r.controller, r.woc.wf, mustNode(t, r.woc, "daemon-dag-mutex.server").ID, func(server *wfv1.NodeStatus) {
+		server.Phase, server.Daemoned = wfv1.NodeRunning, new(true)
+	})
+
+	opDaemons(ctx, r, apiv1.PodRunning, apiv1.PodRunning)
+	assert.Equal(t, "client", mutexHolder(t, r.woc.wf))
+}
+
+// TestReadyDaemonDoesNotQueueForLock checks that a ready daemon hands its lock
+// to a waiting workflow without queueing for it again.
+func TestReadyDaemonDoesNotQueueForLock(t *testing.T) {
+	ctx, r := r4StartLocked(t, daemonDAGMutex)
+	other := r.woc.wf.DeepCopy()
+	other.Name, other.Status = "other", wfv1.WorkflowStatus{}
+	other.Spec.Priority = new(int32(1)) // ahead of the daemon's own workflow
+	acquire := func() bool {
+		acquired, _, _, _, err := r.controller.syncManager.TryAcquire(ctx, other, "other-node", r.woc.wf.GetTemplateByName("daemon").Synchronization)
+		require.NoError(t, err)
+		return acquired
+	}
+	require.False(t, acquire(), "the daemon holds the lock until it is ready")
+
+	opDaemons(ctx, r, apiv1.PodRunning, apiv1.PodRunning)
+	server := mustNode(t, r.woc, "daemon-dag-mutex.server")
+	assert.True(t, server.IsDaemoned())
+	assert.Nil(t, server.SynchronizationStatus, "the daemon does not wait for the lock")
+	assert.True(t, acquire())
+}
+
+// TestDaemonDiesBeforeItsResult checks that a daemon that dies before its task
+// result is complete does not queue for its lock again and is not counted
+// again, also when it had to wait for its lock or is memoized.
+func TestDaemonDiesBeforeItsResult(t *testing.T) {
+	t.Setenv("TRANSIENT_ERROR_PATTERN", "lock backend down")
+	for name, tc := range map[string]struct {
+		down  bool
+		extra string
+	}{
+		"lock held":         {}, // for the second daemon
+		"lock backend down": {down: true},
+		"memoized":          {extra: "      memoize: {key: miss, cache: {configMap: {name: cache}}}\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			down := tc.down
+			ctx, r := r4StartLocked(t, daemonManifest(t, "daemon-dag-semaphore", tc.extra), func(_ context.Context, controller *WorkflowController) {
+				controller.kubeclientset.(*fake.Clientset).PrependReactor("get", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return down, nil, errors.New("lock backend down")
+				})
+			})
+			down = false
+			daemons := []string{"daemon-dag-semaphore.first", "daemon-dag-semaphore.second"}
+			for _, daemon := range daemons {
+				injectPlaceholderTaskResult(ctx, t, r.woc, r.woc.wf.NodeID(daemon))
+			}
+			for range 4 {
+				opDaemons(ctx, r, apiv1.PodRunning, apiv1.PodRunning)
+			}
+			assertDaemonsCounted(t, 2)
+
+			opDaemons(ctx, r, apiv1.PodFailed, apiv1.PodRunning)
+			for _, daemon := range daemons {
+				node := mustNode(t, r.woc, daemon)
+				assert.Equal(t, wfv1.NodeFailed, node.Phase)
+				assert.Equal(t, "Pod failed", node.Message)
+				assert.Nil(t, node.SynchronizationStatus, "the dead daemon does not wait for the lock")
+				r4CompleteTaskResult(ctx, t, r.woc, daemon)
+			}
+			opDaemons(ctx, r, apiv1.PodFailed, apiv1.PodRunning)
+			assertDaemonsCounted(t, 2)
+		})
+	}
+}
+
+// TestRetriedDaemonNeedsLockAgain checks that the next attempt of a daemon
+// that died after it became ready waits for the lock, then starts.
+func TestRetriedDaemonNeedsLockAgain(t *testing.T) {
+	ctx, r := r4StartLocked(t, daemonManifest(t, "daemon-dag-mutex", retryDaemon))
+	for range 2 {
+		opDaemons(ctx, r, apiv1.PodRunning, apiv1.PodRunning)
+	}
+	require.Equal(t, "client", mutexHolder(t, r.woc.wf))
+
+	for range 2 {
+		opDaemons(ctx, r, apiv1.PodFailed, apiv1.PodRunning)
+	}
+	assert.Equal(t, "client", mutexHolder(t, r.woc.wf))
+	server := mustNode(t, r.woc, "daemon-dag-mutex.server")
+	require.NotNil(t, server.SynchronizationStatus)
+	assert.NotEmpty(t, server.SynchronizationStatus.Waiting)
+	assert.Empty(t, r4NodePhase(r.woc, "daemon-dag-mutex.server(1)"), "the next attempt waits for the lock")
+
+	opDaemons(ctx, r, apiv1.PodFailed, apiv1.PodSucceeded)
+	assert.Equal(t, "server", mutexHolder(t, r.woc.wf))
+	assert.Equal(t, wfv1.NodePending, r4NodePhase(r.woc, "daemon-dag-mutex.server(1)"))
+
+	opDaemons(ctx, r, apiv1.PodRunning, apiv1.PodSucceeded)
+	assert.InDelta(t, 2, r4C65Counter(t, "daemon_ready", "status", string(wfv1.NodeRunning)), 0.001, "each attempt that became ready")
+	assert.InDelta(t, 1, r4C65Counter(t, "daemon_ready", "status", string(wfv1.NodeFailed)), 0.001, "the attempt that died")
+}
+
+// TestLockedDaemonsComplete checks that workflows whose later steps need a
+// daemon's lock complete, and count each daemon once.
+func TestLockedDaemonsComplete(t *testing.T) {
+	for name, daemons := range map[string]float64{
+		"daemon-dag-mutex":       1,
+		"daemon-steps-semaphore": 2, // the items of one step
+		"daemon-nested-mutex":    2, // one in each use of the nested template
+	} {
+		for suffix, extra := range map[string]string{"": "", "-retry": retryDaemon} {
+			t.Run(name+suffix, func(t *testing.T) {
+				ctx, r := r4StartLocked(t, daemonManifest(t, name, extra))
+				for i := 0; i < 10 && !r.woc.wf.Status.Fulfilled(); i++ {
+					opDaemons(ctx, r, apiv1.PodRunning, apiv1.PodSucceeded)
+				}
+				assert.Equal(t, wfv1.WorkflowSucceeded, r.woc.wf.Status.Phase)
+				assertDaemonsCounted(t, daemons)
+			})
+		}
+	}
 }

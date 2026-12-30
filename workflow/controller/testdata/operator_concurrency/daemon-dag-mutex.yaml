@@ -1,0 +1,47 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: daemon-dag-mutex
+  namespace: default
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - name: server
+            template: daemon
+            hooks:
+              exit:
+                template: hook
+          - name: client
+            template: client
+            dependencies: [server]
+    - name: daemon
+      daemon: true
+      synchronization:
+        mutexes:
+          - name: shared
+      metrics:
+        prometheus:
+          - name: daemon_ready
+            help: Counts the daemons that became ready
+            labels:
+              - key: status
+                value: "{{status}}"
+            counter:
+              value: "1"
+      container:
+        image: busybox
+        command: [sleep, "600"]
+    - name: client
+      synchronization:
+        mutexes:
+          - name: shared
+      container:
+        image: busybox
+        command: ["true"]
+    - name: hook
+      container:
+        image: busybox
+        command: ["true"]

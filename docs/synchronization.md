@@ -157,6 +157,13 @@ This applies even when multiple steps or tasks within a Workflow or different Wo
 A step or task releases its lock when it finishes, whether or not it was retried.
 It releases the lock even if its lifecycle hooks or exit hook are still running, so a hook can use the same lock.
 
+A [daemon](walk-through/daemon-containers.md) releases its lock when it becomes ready, and keeps running without it.
+Otherwise, a later step or task that needs the same lock would wait forever, because the daemon runs until those steps or tasks finish.
+So the lock limits how many daemons start at the same time, not how many run at the same time.
+To limit how many run at the same time, set the lock on the `steps` or `dag` template that contains the daemon.
+The templates inside it must not use the same lock.
+When a daemon with a `retryStrategy` dies after it became ready, its next attempt needs the lock again before it starts.
+
 Using a semaphore configured by a ConfigMap:
 
 ```yaml title="examples/synchronization-tmpl-level.yaml"

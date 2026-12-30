@@ -548,18 +548,20 @@ func (e *Engine) reconcileTask(ctx context.Context, task dag.Task, parents []str
 
 // reconcileFulfilledTasks finishes, before anything is dispatched, each
 // task node (each item, for an expanded task) that has run to completion
-// since the reconcile started, or that still holds a lock (toFinish): the
-// reconciler's handleNodeFulfilled releases its lock and, once per
-// completion, emits its completion metrics and exports its globalName
-// outputs. This is where a node that finished outside a dispatch (a pod, a
+// since the reconcile started, or that still holds a lock (toFinish):
+// handleNodeFulfilled releases its lock and, once per completion, emits its
+// completion metrics and exports its globalName outputs. This is where a node
+// that finished outside a dispatch (a pod, a daemon that became ready, a
 // resumed suspend, an HTTP task, a failFast or timeout mark) is finished. A
 // node that had already completed, and holds no lock, was finished when it
 // completed, so a finished fan-out is not resolved again on every reconcile.
-// Each node is reconciled with the template it was dispatched with: the task
-// resolved against its scope, items expanded, templateDefaults merged. A task
-// whose template has no lock and no metrics has nothing to finish
-// (mayNeedFinishing). Legacy items, which have no TaskGroup until dispatch
-// creates one, are finished when they are adopted (adoptItems).
+// Each node is finished with the template it was dispatched with: the task
+// resolved against its scope, items expanded, templateDefaults merged. The
+// node does not go through the reconciler, which would make a running daemon
+// queue for its lock again. A task whose template has no lock and no metrics
+// has nothing to finish (mayNeedFinishing). Legacy items, which have no
+// TaskGroup until dispatch creates one, are finished when they are adopted
+// (adoptItems).
 func (e *Engine) reconcileFulfilledTasks(ctx context.Context, tasks []dag.Task) {
 	holders := lockHolders(e.woc.wf)
 	for _, task := range tasks {
@@ -575,9 +577,9 @@ func (e *Engine) reconcileFulfilledTasks(ctx context.Context, tasks []dag.Task) 
 			log.WithError(err).Warn(ctx, "cannot finish a completed task")
 			continue
 		}
-		var desired []DesiredTask
 		for _, item := range items {
-			if !e.toFinish(e.getTaskNode(ctx, item.GetName()), holders) {
+			itemNode := e.getTaskNode(ctx, item.GetName())
+			if !e.toFinish(itemNode, holders) {
 				continue
 			}
 			dt, err := e.desiredTask(ctx, item)
@@ -585,10 +587,7 @@ func (e *Engine) reconcileFulfilledTasks(ctx context.Context, tasks []dag.Task) 
 				log.WithError(err).Warn(ctx, "cannot finish a completed task")
 				continue
 			}
-			desired = append(desired, dt)
-		}
-		if err := e.reconciler.Reconcile(ctx, desired); err != nil {
-			log.WithError(err).Warn(ctx, "failed to finish a completed task")
+			e.woc.handleNodeFulfilled(ctx, itemNode, dt.Template)
 		}
 	}
 }
@@ -611,9 +610,13 @@ func (e *Engine) resolveItems(ctx context.Context, task dag.Task, expand bool) (
 }
 
 // ranToCompletion reports whether node is a task node that has finished and
-// ran: a Skipped or Omitted node holds no lock and owes no metrics.
+// ran: a Skipped or Omitted node holds no lock and owes no metrics. A daemon
+// has run to completion, here and in toFinish, once it is ready: it is
+// finished then, and not again when it ends. With a retryStrategy, a daemon
+// that dies and is retried is finished again when a later attempt becomes
+// ready or the retries end.
 func ranToCompletion(node *wfv1.NodeStatus) bool {
-	return node != nil && node.Phase.Fulfilled(node.TaskResultSynced) && ran(node)
+	return node != nil && node.Fulfilled() && ran(node)
 }
 
 // toFinish reports whether node has run to completion and is still to be
@@ -672,8 +675,8 @@ func lockHolders(wf *wfv1.Workflow) map[string]bool {
 // mayNeedFinishing reports whether a fulfilled node of task can have
 // anything to finish: its template takes a lock or has metrics. A template
 // that resolves only with the task (a templateRef built from outputs) is
-// assumed to. Its globalName outputs need no re-entry: every path that
-// fulfils a node exports them (exportCompletedNodes, handleNodeFulfilled).
+// assumed to. Its globalName outputs need no finishing here: every path that
+// completes a node exports them (exportCompletedNodes, handleNodeFulfilled).
 func (e *Engine) mayNeedFinishing(ctx context.Context, task dag.Task) bool {
 	_, tmpl, stored, err := e.tmplCtx.ResolveTemplate(ctx, task.GetTemplateReferenceHolder())
 	if err != nil || e.woc.mergedTemplateDefaultsInto(tmpl) != nil {
@@ -1005,8 +1008,8 @@ func (e *Engine) createDesiredTask(ctx context.Context, task dag.Task, parents [
 // and processes its arguments into the DesiredTask the reconciler executes,
 // as reconcileTemplate does (prepareTemplate). task is resolved already (see
 // resolveTask), so its arguments are resolved in one place, and a node is
-// reconciled with the template it was created from, whether it is being
-// dispatched or finished (reconcileFulfilledTasks).
+// dispatched and finished (reconcileFulfilledTasks) with the template it was
+// created from.
 func (e *Engine) desiredTask(ctx context.Context, task dag.Task) (DesiredTask, error) {
 	taskNodeName := e.taskNodeName(task.GetName())
 	// The name variable follows the boundary's kind and carries the task's

@@ -49,7 +49,8 @@ type DesiredTask struct {
 // nodes and pods (K8sTaskReconciler, via executeProcessedTemplate), and is
 // what tests replace with a fake to observe dispatch. Only dispatch goes
 // through it. The Engine records omitted and errored nodes, group phases and
-// hooks on the workflow status directly.
+// hooks on the workflow status directly, and finishes completed nodes itself
+// (reconcileFulfilledTasks).
 type TaskReconciler interface {
 	// Reconcile ensures the cluster state matches the desired tasks.
 	Reconcile(ctx context.Context, desired []DesiredTask) error
