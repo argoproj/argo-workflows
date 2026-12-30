@@ -36,3 +36,13 @@ test('retries a failed workflow from the details page', async ({api, workflowDet
     // the UI instead would race this workflow's (immediate) second failure.
     await expect.poll(async () => (await api.getWorkflow(name)).status.finishedAt, {timeout: 20_000 * ENV_FACTOR}).not.toBe(failedAt);
 });
+
+test('describes an operation when its label is hovered on the details page', async ({api, workflowDetailsPage}) => {
+    const name = await api.submitWorkflow(failingWorkflow());
+    await api.waitForPhase(name, 'Failed');
+
+    await workflowDetailsPage.goto(name);
+    await workflowDetailsPage.operationLabel('Retry').hover();
+
+    await expect(workflowDetailsPage.tooltip).toHaveText('Rerun failed or errored steps on this workflow');
+});

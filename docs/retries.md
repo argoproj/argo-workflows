@@ -105,14 +105,19 @@ This is an [expr expression](variables.md#expression) with access to the followi
     expression: asInt(lastRetry.duration) < 60 # Retry unless duration >= 1 minute
     ```
 
-- `lastRetry.message`: The message output from the last retry
+- `lastRetry.message`: The message output from the last retry.
+  For a failed DAG template, the message is `child '<node ID>' failed`, where the node ID is the ID of the first failed task in the `tasks` list, whatever order the tasks failed in.
 
     ```yaml
     # Retry if message matches the regular expression
     expression: lastRetry.message matches 'imminent node shutdown|pod deleted'
     ```
 
-If `expression` evaluates to false, the step will not be retried.
+If `expression` evaluates to false, the controller does not retry the step or task.
+
+If the controller cannot evaluate `expression`, it does not retry the step or task.
+The retried node ends `Error`, and its message is the error from the expression.
+The last attempt keeps its own phase, for example `Failed`.
 
 The `expression` result will be logical *and* with the `retryPolicy`. Both must be true to retry.
 
@@ -121,3 +126,16 @@ Boolean operators can be used to combine multiple conditions. See [example](http
 ## Back-Off
 
 You can configure the delay between retries with `backoff`. See [example](https://raw.githubusercontent.com/argoproj/argo-workflows/main/examples/retry-backoff.yaml) for usage.
+
+### Maximum retry duration
+
+`backoff.maxDuration` limits the overall retry window.
+Argo calculates an absolute deadline from the time it initializes the first attempt's node, before Kubernetes schedules its Pod or starts any containers.
+For Pod templates, scheduling, image pulls, initialization, attempt execution, and back-off waits therefore consume the retry window.
+After an attempt fails or errors, Argo stops retrying if the deadline has passed (`Max duration limit exceeded`) or if the next back-off would end after it (`Backoff would exceed max duration limit`), even when `limit` permits more attempts.
+If a retry Pod is still running at the retry deadline or an earlier applicable workflow deadline, Argo normally stops its main containers and the attempt fails.
+Retry Pods without a `wait` or `supervisor` container can run past the retry deadline.
+For example, a `resource` Pod that does not archive logs can keep waiting for its `successCondition`.
+If a temporary error such as a quota rejection delays Pod creation until a later reconciliation, the Pod can start without the retry deadline.
+`maxDuration` is not a hard timeout for the first attempt, and Argo accepts a successful attempt even if the retry deadline has passed.
+On busy clusters, size `maxDuration` for worst-case wall-clock latency or omit it and bound retries with `limit` alone.

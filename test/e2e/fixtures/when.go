@@ -42,11 +42,13 @@ type When struct {
 	wftsClient        v1alpha1.WorkflowTaskSetInterface
 	cwfTemplateClient v1alpha1.ClusterWorkflowTemplateInterface
 	cronClient        v1alpha1.CronWorkflowInterface
+	actionClient      v1alpha1.WorkflowActionInterface
 	hydrator          hydrator.Interface
 	kubeClient        kubernetes.Interface
 	bearerToken       string
 	restConfig        *rest.Config
 	config            *config.Config
+	actionName        string
 }
 
 func (w *When) SubmitWorkflow() *When {
@@ -430,15 +432,26 @@ func (w *When) WaitForWorkflowListFailedCount(count int) *When {
 
 func (w *When) WaitForCronWorkflowCompleted(timeout time.Duration) *When {
 	w.t.Helper()
-	return w.waitForCronWorkflow(timeout+timeoutBias, Label+","+common.LabelKeyCronWorkflowCompleted+"=true", false)
+	return w.waitForCronWorkflow(timeout+timeoutBias, Label+","+common.LabelKeyCronWorkflowCompleted+"=true", anyActiveCount)
 }
 
 func (w *When) WaitForCronWorkflow() *When {
 	w.t.Helper()
-	return w.waitForCronWorkflow(defaultTimeout, Label, true)
+	return w.waitForCronWorkflow(defaultTimeout, Label, 1)
 }
 
-func (w *When) waitForCronWorkflow(timeout time.Duration, labelSelector string, onlyActive bool) *When {
+// WaitForCronWorkflowActiveCount waits until the cron workflow's status.active lists count workflows.
+// The controller creates a workflow before it records it in status.active, so wait for this
+// rather than for the workflow list before checking status.active.
+func (w *When) WaitForCronWorkflowActiveCount(timeout time.Duration, count int) *When {
+	w.t.Helper()
+	return w.waitForCronWorkflow(timeout+timeoutBias, Label, count)
+}
+
+// anyActiveCount tells waitForCronWorkflow not to check status.active.
+const anyActiveCount = -1
+
+func (w *When) waitForCronWorkflow(timeout time.Duration, labelSelector string, activeCount int) *When {
 	w.t.Helper()
 	if w.cronWf == nil {
 		w.t.Fatal("No cron workflow")
@@ -460,7 +473,7 @@ func (w *When) waitForCronWorkflow(timeout time.Duration, labelSelector string, 
 				w.t.Error(err)
 				return w
 			}
-			if len(cronWfList.Items) == 1 && (!onlyActive || len(cronWfList.Items[0].Status.Active) == 1) {
+			if len(cronWfList.Items) == 1 && (activeCount == anyActiveCount || len(cronWfList.Items[0].Status.Active) == activeCount) {
 				_, _ = fmt.Printf("Condition met after %s\n", time.Since(start).Truncate(time.Second))
 				return w
 			}
@@ -885,6 +898,55 @@ func (w *When) setCronWorkflowSuspend(suspend bool) *When {
 	return w
 }
 
+// CreateWorkflowAction creates a WorkflowAction. When spec.workflowRef.name is empty it targets
+// the workflow last submitted by this When. The created action's name is remembered for
+// WaitForWorkflowAction.
+func (w *When) CreateWorkflowAction(spec wfv1.WorkflowActionSpec) *When {
+	w.t.Helper()
+	ctx := logging.TestContext(w.t.Context())
+	if spec.WorkflowRef.Name == "" && w.wf != nil {
+		spec.WorkflowRef.Name = w.wf.Name
+	}
+	a := &wfv1.WorkflowAction{
+		ObjectMeta: metav1.ObjectMeta{
+			GenerateName: "e2e-action-",
+			Labels:       map[string]string{Label: "true", common.LabelKeyWorkflow: spec.WorkflowRef.Name},
+		},
+		Spec: spec,
+	}
+	created, err := w.actionClient.Create(ctx, a, metav1.CreateOptions{})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.actionName = created.Name
+	return w
+}
+
+// WaitForWorkflowAction polls the last created WorkflowAction until condition is met.
+func (w *When) WaitForWorkflowAction(timeout time.Duration, condition func(a *wfv1.WorkflowAction) bool) *When {
+	w.t.Helper()
+	ctx, cancel := context.WithTimeout(logging.TestContext(w.t.Context()), timeout)
+	defer cancel()
+	var last wfv1.WorkflowActionStatus
+	for {
+		a, err := w.actionClient.Get(ctx, w.actionName, metav1.GetOptions{})
+		if err != nil && ctx.Err() == nil {
+			w.t.Fatal(err)
+		}
+		if err == nil {
+			if condition(a) {
+				return w
+			}
+			last = a.Status
+		}
+		select {
+		case <-ctx.Done():
+			w.t.Fatalf("timed out after %v waiting for WorkflowAction %q to meet condition, last status: %+v", timeout, w.actionName, last)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
 func (w *When) ShutdownWorkflow(strategy wfv1.ShutdownStrategy) *When {
 	w.t.Helper()
 	ctx := logging.TestContext(w.t.Context())
@@ -928,6 +990,7 @@ func (w *When) Given() *Given {
 		wftsClient:        w.wftsClient,
 		cwfTemplateClient: w.cwfTemplateClient,
 		cronClient:        w.cronClient,
+		actionClient:      w.actionClient,
 		hydrator:          w.hydrator,
 		wf:                w.wf,
 		wfeb:              w.wfeb,

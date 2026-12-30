@@ -1,0 +1,16 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: test-custom-enforcer
+spec:
+  entrypoint: test-custom-enforcer
+  templates:
+  - name: test-custom-enforcer
+    steps:
+    - - name: crawl-tables
+        template: echo
+  - name: echo
+    container:
+      image: docker/whalesay:latest
+      command: [cowsay]
+      args: ["hello world"]

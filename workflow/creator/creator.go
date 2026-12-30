@@ -21,6 +21,7 @@ const (
 	ActionTerminate ActionType = "Terminate"
 	ActionResume    ActionType = "Resume"
 	ActionRetry     ActionType = "Retry"
+	ActionSet       ActionType = "Set"
 	ActionNone      ActionType = ""
 )
 

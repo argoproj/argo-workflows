@@ -470,6 +470,27 @@ func TestProcessArtifactGCStrategy(t *testing.T) {
 	assert.NotContains(t, wfat2.Spec.ArtifactsByNode["two-artgc-8tcvt-802059674"].Artifacts, "on-deletion")
 }
 
+func TestArtifactGCPodInstanceIDLabel(t *testing.T) {
+	wf := wfv1.MustUnmarshalWorkflow(artgcWorkflow)
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	controller.Config.InstanceID = "testID"
+
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.wf.Status.ArtifactGCStatus = &wfv1.ArtGCStatus{}
+
+	require.NoError(t, woc.processArtifactGCStrategy(ctx, wfv1.ArtifactGCOnWorkflowCompletion))
+
+	pods, err := controller.kubeclientset.CoreV1().Pods(woc.wf.GetNamespace()).List(ctx, metav1.ListOptions{})
+	require.NoError(t, err)
+	require.NotEmpty(t, pods.Items)
+	for _, pod := range pods.Items {
+		assert.Equal(t, "testID", pod.Labels[common.LabelKeyControllerInstanceID], pod.Name)
+		assert.NotContains(t, pod.Labels, common.EnvVarInstanceID, pod.Name)
+	}
+}
+
 var artgcTask = `apiVersion: argoproj.io/v1alpha1
 kind: WorkflowArtifactGCTask
 metadata:

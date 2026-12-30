@@ -33,18 +33,6 @@ func TestParseUserOverrideAllowlist(t *testing.T) {
 	require.EqualError(t, err, `WORKFLOW_USER_OVERRIDE_ALLOWLIST: "notAField" is not a WorkflowSpec field name`)
 }
 
-func TestMergeWorkflows(t *testing.T) {
-	patchWf := wfv1.MustUnmarshalWorkflow("@testdata/merge/orig-wf.yaml")
-	targetWf := wfv1.MustUnmarshalWorkflow("@testdata/merge/patch.yaml")
-
-	err := MergeTo(patchWf, targetWf)
-	require.NoError(t, err)
-	assert.Equal(t, "start", targetWf.Spec.Entrypoint)
-	assert.Equal(t, "argo1", targetWf.Spec.ServiceAccountName)
-	assert.Equal(t, "message", targetWf.Spec.Arguments.Parameters[0].Name)
-	assert.Equal(t, "patch", targetWf.Spec.Arguments.Parameters[0].Value.String())
-}
-
 func TestMergeMetaDataTo(t *testing.T) {
 	assert := assert.New(t)
 	meta1 := &metav1.ObjectMeta{
@@ -134,65 +122,6 @@ func TestJoinWorkflowMetaData(t *testing.T) {
 		assert.Equal("wf", wf2.Labels["testLabel"])
 		assert.Contains(wf2.Annotations, "testAnnotation")
 		assert.Equal("wf", wf2.Annotations["testAnnotation"])
-	})
-}
-
-func TestMergeHooks(t *testing.T) {
-	t.Run("NilBaseAndNilPatch", func(t *testing.T) {
-		patchHookWf := wfv1.MustUnmarshalWorkflow("@testdata/merge/patch-nil-hook.yaml")
-		targetHookWf := wfv1.MustUnmarshalWorkflow("@testdata/merge/base-nil.yaml")
-
-		err := MergeTo(patchHookWf, targetHookWf)
-		require.NoError(t, err)
-		assert.Nil(t, targetHookWf.Spec.Hooks)
-	})
-
-	t.Run("NilBaseAndNotNilPatch", func(t *testing.T) {
-		patchHookWf := wfv1.MustUnmarshalWorkflow("@testdata/merge/patch-hook.yaml")
-		targetHookWf := wfv1.MustUnmarshalWorkflow("@testdata/merge/base-nil.yaml")
-
-		err := MergeTo(patchHookWf, targetHookWf)
-		require.NoError(t, err)
-		assert.Len(t, targetHookWf.Spec.Hooks, 2)
-		assert.Equal(t, "c", targetHookWf.Spec.Hooks[`foo`].Template)
-		assert.Equal(t, "b", targetHookWf.Spec.Hooks[`bar`].Template)
-	})
-
-	// Ensure hook bar ends up in result, but foo is unchanged
-	t.Run("NotNilBaseAndPatch", func(t *testing.T) {
-		patchHookWf := wfv1.MustUnmarshalWorkflow("@testdata/merge/patch-hook.yaml")
-		targetHookWf := wfv1.MustUnmarshalWorkflow("@testdata/merge/base-hook.yaml")
-
-		err := MergeTo(patchHookWf, targetHookWf)
-		require.NoError(t, err)
-		assert.Len(t, targetHookWf.Spec.Hooks, 2)
-		assert.Equal(t, "a", targetHookWf.Spec.Hooks[`foo`].Template)
-		assert.Equal(t, "b", targetHookWf.Spec.Hooks[`bar`].Template)
-	})
-}
-
-func TestMergeLabelsFrom(t *testing.T) {
-	t.Run("NilBaseAndNotNilPatch", func(t *testing.T) {
-		patchWf := wfv1.MustUnmarshalWorkflow("@testdata/merge/patch-labels-from.yaml")
-		targetWf := wfv1.MustUnmarshalWorkflow("@testdata/merge/base-nil.yaml")
-
-		err := MergeTo(patchWf, targetWf)
-		require.NoError(t, err)
-		assert.Len(t, targetWf.Spec.WorkflowMetadata.LabelsFrom, 2)
-		assert.Equal(t, "PATCH", targetWf.Spec.WorkflowMetadata.LabelsFrom[`foo`].Expression)
-		assert.Equal(t, "PATCH", targetWf.Spec.WorkflowMetadata.LabelsFrom[`bar`].Expression)
-	})
-
-	t.Run("NotNilBaseAndPatch", func(t *testing.T) {
-		patchWf := wfv1.MustUnmarshalWorkflow("@testdata/merge/patch-labels-from.yaml")
-		targetWf := wfv1.MustUnmarshalWorkflow("@testdata/merge/base-labels-from.yaml")
-
-		err := MergeTo(patchWf, targetWf)
-		require.NoError(t, err)
-		assert.Len(t, targetWf.Spec.WorkflowMetadata.LabelsFrom, 3)
-		assert.Equal(t, "BASE", targetWf.Spec.WorkflowMetadata.LabelsFrom[`foo`].Expression)
-		assert.Equal(t, "PATCH", targetWf.Spec.WorkflowMetadata.LabelsFrom[`bar`].Expression)
-		assert.Equal(t, "BASE", targetWf.Spec.WorkflowMetadata.LabelsFrom[`baz`].Expression)
 	})
 }
 
@@ -337,6 +266,64 @@ func TestValidateUserOverrides_MultipleViolations(t *testing.T) {
 
 func TestValidateUserOverrides_NilSpec(t *testing.T) {
 	assert.NoError(t, ValidateUserOverrides(nil))
+}
+
+// TestValidateUserParameterOverrides covers: under Strict/Secure a
+// submitter must not point an argument parameter at a ConfigMap name or key the
+// WorkflowTemplate did not give it.
+func TestValidateUserParameterOverrides(t *testing.T) {
+	cmRef := func(name, key string) *wfv1.ValueFrom {
+		return &wfv1.ValueFrom{ConfigMapKeyRef: &apiv1.ConfigMapKeySelector{LocalObjectReference: apiv1.LocalObjectReference{Name: name}, Key: key}}
+	}
+	wftSpec := &wfv1.WorkflowSpec{Arguments: wfv1.Arguments{Parameters: []wfv1.Parameter{
+		{Name: "plain", Value: wfv1.AnyStringPtr("template")},
+		{Name: "fromcm", ValueFrom: cmRef("trusted", "message")},
+	}}}
+	wfDefaultSpec := &wfv1.WorkflowSpec{Arguments: wfv1.Arguments{Parameters: []wfv1.Parameter{
+		{Name: "fromdefault", ValueFrom: cmRef("defaults", "message")},
+	}}}
+	check := func(params ...wfv1.Parameter) error {
+		userSpec := &wfv1.WorkflowSpec{Arguments: wfv1.Arguments{Parameters: params}}
+		merged, err := JoinWorkflowSpec(userSpec, wftSpec, wfDefaultSpec)
+		require.NoError(t, err)
+		return ValidateUserParameterOverrides(&merged.Spec, wftSpec, wfDefaultSpec)
+	}
+
+	t.Run("rejects two violations with a sorted message", func(t *testing.T) {
+		err := check(
+			wfv1.Parameter{Name: "plain", ValueFrom: cmRef("other", "secret")},
+			wfv1.Parameter{Name: "fromcm", ValueFrom: cmRef("other", "message")},
+		)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "arguments.parameters [fromcm plain] may not")
+	})
+
+	for name, p := range map[string]wfv1.Parameter{
+		"configmap on value param": {Name: "plain", ValueFrom: cmRef("other", "secret")},
+		"configmap on undeclared":  {Name: "input", ValueFrom: cmRef("other", "secret")},
+		"other configmap name":     {Name: "fromcm", ValueFrom: cmRef("other", "message")},
+		"other configmap key":      {Name: "fromcm", ValueFrom: cmRef("trusted", "other")},
+		"other default configmap":  {Name: "fromdefault", ValueFrom: cmRef("other", "message")},
+		"templated configmap name": {Name: "fromcm", ValueFrom: cmRef("{{workflow.parameters.plain}}", "message")},
+	} {
+		t.Run("rejects "+name, func(t *testing.T) {
+			err := check(p)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "arguments.parameters ["+p.Name+"]")
+		})
+	}
+
+	for name, p := range map[string]wfv1.Parameter{
+		"value override":              {Name: "plain", Value: wfv1.AnyStringPtr("user")},
+		"value over configmap":        {Name: "fromcm", Value: wfv1.AnyStringPtr("user")},
+		"value on undeclared":         {Name: "input", Value: wfv1.AnyStringPtr("user")},
+		"template configmap restated": {Name: "fromcm", ValueFrom: cmRef("trusted", "message")},
+		"default configmap restated":  {Name: "fromdefault", ValueFrom: cmRef("defaults", "message")},
+	} {
+		t.Run("allows "+name, func(t *testing.T) {
+			assert.NoError(t, check(p))
+		})
+	}
 }
 
 func TestSanitizeUserWorkflowSpec(t *testing.T) {

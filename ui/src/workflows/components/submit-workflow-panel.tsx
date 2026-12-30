@@ -9,7 +9,7 @@ import {getValueFromParameter, ParametersInput} from '../../shared/components/pa
 import {TagsInput} from '../../shared/components/tags-input/tags-input';
 import {TextInput} from '../../shared/components/text-input';
 import {Context} from '../../shared/context';
-import {getWorkflowParametersFromQuery} from '../../shared/get_workflow_params';
+import {getEntrypointFromQuery, getInitialEntrypoint, getInitialEntrypointParameters, getLabelsFromQuery, getWorkflowParametersFromQuery} from '../../shared/get_workflow_params';
 import {Artifact, Parameter, Template} from '../../shared/models';
 import {services} from '../../shared/services';
 
@@ -64,23 +64,28 @@ function detectEditedEntrypointParameterNames(previous: Parameter[], next: Param
     return edited;
 }
 
+function initialEntrypointParameters(history: History, templates: Template[], workflowEntrypointName: string | undefined, workflowParameters: Parameter[]): Parameter[] {
+    const urlEntrypoint = getEntrypointFromQuery(history);
+    if (urlEntrypoint && templates.some(t => t.name === urlEntrypoint)) {
+        return getInitialEntrypointParameters(history, templates, workflowParameters);
+    }
+    const allTemplates = [defaultTemplate].concat(templates);
+    const entrypoint = getInitialEntrypoint(history, templates, workflowEntrypointName, workflowEntrypoint);
+    return parametersForEntrypoint(allTemplates, entrypoint, workflowParameters);
+}
+
 export function SubmitWorkflowPanel(props: Props) {
     const {navigation} = useContext(Context);
-    const templates = useMemo(() => {
-        return [defaultTemplate].concat(props.templates);
-    }, [props.templates]);
     const propsWorkflowParametersKey = useMemo(() => JSON.stringify(props.workflowParameters), [props.workflowParameters]);
-    const initialEntrypoint = props.entrypoint || workflowEntrypoint;
-    const [entrypoint, setEntrypoint] = useState(initialEntrypoint);
-    // The dropdown is pre-selected from spec.entrypoint, but its onChange is the only
-    // other writer of this list. Seed it (and refresh it when the template changes)
-    // so those inputs show up without re-selecting the same entrypoint.
+    const [entrypoint, setEntrypoint] = useState(() => getInitialEntrypoint(props.history, props.templates, props.entrypoint, workflowEntrypoint));
     const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(JSON.parse(JSON.stringify(props.workflowParameters)));
-    const [parameters, setParameters] = useState<Parameter[]>(() => parametersForEntrypoint(templates, initialEntrypoint, workflowParameters));
+    // Prefill URL entrypoint inputs when the query sets a known template; otherwise seed from
+    // spec.entrypoint so inputs appear without re-selecting the same entrypoint (#15068).
+    const [parameters, setParameters] = useState<Parameter[]>(() => initialEntrypointParameters(props.history, props.templates, props.entrypoint, props.workflowParameters));
     const [editedEntrypointParameterNames, setEditedEntrypointParameterNames] = useState<Set<string>>(() => new Set());
     const workflowParametersRef = useRef(workflowParameters);
     workflowParametersRef.current = workflowParameters;
-    const [labels, setLabels] = useState(['submit-from-ui=true']);
+    const [labels, setLabels] = useState(() => getLabelsFromQuery(props.history));
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [uploadedArtifacts, setUploadedArtifacts] = useState<Record<string, ArtifactUploadResponse>>({});
@@ -120,6 +125,10 @@ export function SubmitWorkflowPanel(props: Props) {
             }))
         );
     }, [propsWorkflowParametersKey, props.history]);
+
+    const templates = useMemo(() => {
+        return [defaultTemplate].concat(props.templates);
+    }, [props.templates]);
 
     const entrypointParameterFilterKey = useMemo(
         () =>
