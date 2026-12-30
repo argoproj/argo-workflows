@@ -90,6 +90,8 @@ func TestIsSameWorkflowNodeKeys(t *testing.T) {
 	assert.False(t, isSameWorkflowNodeKeys(nodeWf1key1, nodeWf2key1))
 	assert.False(t, isSameWorkflowNodeKeys(wfkey1, wfkey2))
 	assert.True(t, isSameWorkflowNodeKeys(nodeWf2key1, nodeWf2key2))
+	assert.False(t, isSameWorkflowNodeKeys("ns1/wf-1", "ns2/wf-1"))
+	assert.False(t, isSameWorkflowNodeKeys("ns1/wf-1/node-1", "ns2/wf-1/node-2"))
 }
 
 // testTryAcquireSemaphore tests the tryAcquire method for one semaphore implementation
