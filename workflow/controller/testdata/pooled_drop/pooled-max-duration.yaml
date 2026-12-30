@@ -1,0 +1,20 @@
+metadata:
+  name: pooled-max-duration
+  namespace: default
+  uid: wf-uid
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: r
+        template: retried
+  - name: retried
+    pool: {}
+    retryStrategy:
+      limit: 2
+      backoff:
+        duration: "0"
+        maxDuration: 1h
+    container:
+      image: my-image

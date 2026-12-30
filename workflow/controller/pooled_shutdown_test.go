@@ -19,31 +19,7 @@ import (
 
 // pooledStopWf runs a pooled step holding a mutex, with a pooled exit
 // handler.
-const pooledStopWf = `
-metadata:
-  name: pooled-stop
-  namespace: default
-  uid: wf-uid
-spec:
-  entrypoint: main
-  onExit: exit
-  templates:
-  - name: main
-    steps:
-    - - name: a
-        template: work
-  - name: work
-    pool: {}
-    synchronization:
-      mutexes:
-      - name: pooled
-    container:
-      image: my-image
-  - name: exit
-    pool: {}
-    container:
-      image: my-image
-`
+const pooledStopWf = "@testdata/pooled_shutdown/pooled-stop.yaml"
 
 const (
 	pooledStopStep = "pooled-stop[0].a"

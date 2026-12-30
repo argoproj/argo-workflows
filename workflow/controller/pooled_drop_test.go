@@ -15,35 +15,7 @@ import (
 
 // pooledTimeoutWf runs a pooled step with a timeout and a pendingTimeout
 // beside a retried one with the same.
-const pooledTimeoutWf = `
-metadata:
-  name: pooled-timeout
-  namespace: default
-  uid: wf-uid
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: a
-        template: work
-      - name: r
-        template: retried
-  - name: work
-    pool: {}
-    timeout: 2h
-    pendingTimeout: 1h
-    container:
-      image: my-image
-  - name: retried
-    pool: {}
-    timeout: 2h
-    pendingTimeout: 1h
-    retryStrategy:
-      limit: 1
-    container:
-      image: my-image
-`
+const pooledTimeoutWf = "@testdata/pooled_drop/pooled-timeout.yaml"
 
 const (
 	pooledTimeoutStep     = "pooled-timeout[0].a"
@@ -250,31 +222,7 @@ func TestPooledTimeoutDropRetried(t *testing.T) {
 
 // pooledHookTimeoutWf runs a pooled step with a pooled exit hook that has a
 // pendingTimeout.
-const pooledHookTimeoutWf = `
-metadata:
-  name: pooled-hook-timeout
-  namespace: default
-  uid: wf-uid
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: a
-        template: work
-        hooks:
-          exit:
-            template: hook
-  - name: work
-    pool: {}
-    container:
-      image: my-image
-  - name: hook
-    pool: {}
-    pendingTimeout: 1h
-    container:
-      image: my-image
-`
+const pooledHookTimeoutWf = "@testdata/pooled_drop/pooled-hook-timeout.yaml"
 
 // TestPooledTimeoutHook checks a queued pooled hook past its pendingTimeout
 // errors rather than fails, as a pending pod's hook does, its task dropped.
@@ -298,28 +246,7 @@ func TestPooledTimeoutHook(t *testing.T) {
 
 // pooledMaxDurationWf runs a pooled step whose retries are bounded by a
 // maxDuration, its execution deadline.
-const pooledMaxDurationWf = `
-metadata:
-  name: pooled-max-duration
-  namespace: default
-  uid: wf-uid
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: r
-        template: retried
-  - name: retried
-    pool: {}
-    retryStrategy:
-      limit: 2
-      backoff:
-        duration: "0"
-        maxDuration: 1h
-    container:
-      image: my-image
-`
+const pooledMaxDurationWf = "@testdata/pooled_drop/pooled-max-duration.yaml"
 
 // TestPooledExecutionDeadlineDropsQueuedTask is the drop of a queued retry
 // attempt past its execution deadline, from its retry strategy's

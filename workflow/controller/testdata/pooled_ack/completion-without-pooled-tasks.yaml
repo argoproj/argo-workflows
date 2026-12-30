@@ -1,0 +1,15 @@
+metadata:
+  name: plain
+  namespace: default
+  uid: wf-uid
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: skipped
+        template: plain
+        when: "false"
+  - name: plain
+    container:
+      image: my-image

@@ -1,0 +1,19 @@
+metadata:
+  name: pooled-ack
+  namespace: default
+  uid: wf-uid
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    steps:
+    - - name: a
+        template: work
+    - - name: b
+        template: wait
+  - name: work
+    pool: {}
+    container:
+      image: my-image
+  - name: wait
+    suspend: {}
