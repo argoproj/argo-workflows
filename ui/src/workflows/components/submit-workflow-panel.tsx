@@ -4,6 +4,7 @@ import React, {useContext, useEffect, useMemo, useState} from 'react';
 
 import {uiUrl} from '../../shared/base';
 import {ArtifactsInput, ArtifactUploadResponse} from '../../shared/components/artifacts-input';
+import {KeyValueEditor} from '../../shared/components/editors/key-value-editor';
 import {ErrorNotice} from '../../shared/components/error-notice';
 import {getValueFromParameter, ParametersInput} from '../../shared/components/parameters-input';
 import {TagsInput} from '../../shared/components/tags-input/tags-input';
@@ -39,6 +40,7 @@ export function SubmitWorkflowPanel(props: Props) {
     // Prefill the URL entrypoint's inputs once, when the panel opens. Later template changes must not replace values the user has set.
     const [parameters, setParameters] = useState<Parameter[]>(() => getInitialEntrypointParameters(props.history, props.templates, props.workflowParameters));
     const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(JSON.parse(JSON.stringify(props.workflowParameters)));
+    const [extraParameters, setExtraParameters] = useState<Record<string, string>>({});
     const [labels, setLabels] = useState(() => getLabelsFromQuery(props.history));
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -90,6 +92,9 @@ export function SubmitWorkflowPanel(props: Props) {
         }));
     }, [templates]);
 
+    const declaredNames = new Set([...workflowParameters, ...parameters].map(p => p.name));
+    const invalidName = Object.keys(extraParameters).find(name => name.includes('=') || declaredNames.has(name));
+
     async function submit() {
         setIsSubmitting(true);
         try {
@@ -103,7 +108,8 @@ export function SubmitWorkflowPanel(props: Props) {
                 entryPoint: entrypoint === workflowEntrypoint ? null : entrypoint,
                 parameters: [
                     ...workflowParameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p)),
-                    ...parameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p))
+                    ...parameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p)),
+                    ...Object.entries(extraParameters).map(([name, value]) => `${name}=${value}`)
                 ],
                 labels: labels.join(','),
                 artifacts: artifactOverrides.length > 0 ? artifactOverrides : undefined
@@ -135,23 +141,28 @@ export function SubmitWorkflowPanel(props: Props) {
                         value={entrypoint}
                         options={templateOptions}
                         onChange={selected => {
-                            const selectedTemp = templates.find(t => t.name === selected.value);
+                            const inputs = templates.find(t => t.name === selected.value)?.inputs?.parameters || [];
                             setEntrypoint(selected.value);
-                            setParameters(selectedTemp?.inputs?.parameters || []);
+                            setParameters(inputs.filter(input => !workflowParameters.some(p => p.name === input.name)));
                         }}
                     />
                 </div>
-                <div key='parameters' style={{marginBottom: 25}}>
-                    <label>Parameters</label>
-                    {workflowParameters.length > 0 && <ParametersInput parameters={workflowParameters} onChange={setWorkflowParameters} />}
-                    {parameters.length > 0 && <ParametersInput parameters={parameters} onChange={setParameters} />}
-                    {workflowParameters.length === 0 && parameters.length === 0 ? (
-                        <>
-                            <br />
-                            <label>No parameters</label>
-                        </>
-                    ) : (
-                        <></>
+                {(workflowParameters.length > 0 || parameters.length > 0) && (
+                    <div key='parameters' style={{marginBottom: 25}}>
+                        <label>Parameters</label>
+                        {workflowParameters.length > 0 && <ParametersInput parameters={workflowParameters} onChange={setWorkflowParameters} />}
+                        {parameters.length > 0 && <ParametersInput parameters={parameters} onChange={setParameters} />}
+                    </div>
+                )}
+                <div style={{marginBottom: 25}}>
+                    <label>Add a parameter</label>
+                    <KeyValueEditor keyValues={extraParameters} onChange={setExtraParameters} allowEmptyValue />
+                    {invalidName && (
+                        <div role='alert' className='argo-form-row__error-msg'>
+                            {declaredNames.has(invalidName)
+                                ? `Parameter "${invalidName}" is already declared. Use the field above.`
+                                : `Parameter name "${invalidName}" cannot contain "=".`}
+                        </div>
                     )}
                 </div>
                 {props.workflowArtifacts && props.workflowArtifacts.length > 0 && (
@@ -178,7 +189,7 @@ export function SubmitWorkflowPanel(props: Props) {
                     <TagsInput tags={labels} onChange={setLabels} />
                 </div>
                 <div key='submit'>
-                    <button onClick={submit} className='argo-button argo-button--base' disabled={isSubmitting || uploadingArtifacts.size > 0}>
+                    <button onClick={submit} className='argo-button argo-button--base' disabled={isSubmitting || uploadingArtifacts.size > 0 || !!invalidName}>
                         <i className='fa fa-plus' /> {isSubmitting ? 'Loading...' : uploadingArtifacts.size > 0 ? 'Uploading...' : 'Submit'}
                     </button>
                 </div>
