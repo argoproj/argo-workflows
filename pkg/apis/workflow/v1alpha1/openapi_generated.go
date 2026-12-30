@@ -4527,6 +4527,45 @@ func schema_pkg_apis_workflow_v1alpha1_NodeStatus(ref common.ReferenceCallback) 
 							Ref:         ref("github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1.PooledTaskStatus"),
 						},
 					},
+					"executionStartedAt": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ExecutionStartedAt records the earliest observed main-container start while measuring a retry attempt.",
+							Ref:         ref("k8s.io/apimachinery/pkg/apis/meta/v1.Time"),
+						},
+					},
+					"executionDuration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ExecutionDuration is the elapsed time from the first main-container start to the last main-container finish.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"executionContainerNames": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "ExecutionContainerNames identifies the main containers while measuring a retry attempt.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"retryMaxExecutionDuration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "RetryMaxExecutionDuration is the execution budget resolved when this retry sequence began.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
 				},
 				Required: []string{"id", "name", "type"},
 			},
@@ -5971,6 +6010,13 @@ func schema_pkg_apis_workflow_v1alpha1_RetryStrategy(ref common.ReferenceCallbac
 					"expression": {
 						SchemaProps: spec.SchemaProps{
 							Description: "Expression is a condition expression for when a node will be retried. If it evaluates to false, the node will not be retried and the retry strategy will be ignored",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"maxExecutionDuration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "MaxExecutionDuration limits cumulative main-container execution time across failed or errored Pod attempts. Argo checks this positive duration before retrying. It excludes scheduling, init containers and backoff and never stops a running attempt. A number without a unit means seconds. In init-less Pods, time the main container spends waiting for setup counts.",
 							Type:        []string{"string"},
 							Format:      "",
 						},

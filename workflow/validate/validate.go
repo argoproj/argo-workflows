@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"io"
 	"maps"
 	"reflect"
 	"regexp"
@@ -13,7 +14,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/expr-lang/expr/ast"
+	"github.com/expr-lang/expr/parser"
 	"github.com/robfig/cron/v3"
+	"github.com/valyala/fasttemplate"
 	apiv1 "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apivalidation "k8s.io/apimachinery/pkg/util/validation"
@@ -72,6 +76,10 @@ type templateValidationCtx struct {
 	// first needed.
 	workflowSpecLayers []*wfv1.WorkflowSpec
 	mergedWorkflowSpec *wfv1.WorkflowSpec
+	// Template defaults merge with a local retry strategy. The workflow
+	// strategy applies only when neither supplies a strategy.
+	inheritedBudget         *string
+	hasDefaultRetryStrategy bool
 }
 
 func newTemplateValidationCtx(wf *wfv1.Workflow, opts Opts) *templateValidationCtx {
@@ -198,6 +206,26 @@ func Workflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTempl
 	}
 	if wfDefaults != nil {
 		tctx.workflowSpecLayers = append(tctx.workflowSpecLayers, &wfDefaults.Spec)
+	}
+	var workflowBudget, templateBudget *string
+	for _, spec := range tctx.workflowSpecLayers {
+		if workflowBudget == nil && spec.RetryStrategy != nil {
+			workflowBudget = spec.RetryStrategy.MaxExecutionDuration
+		}
+		if d := spec.TemplateDefaults; templateBudget == nil && d != nil && d.RetryStrategy != nil {
+			tctx.hasDefaultRetryStrategy = true
+			templateBudget = d.RetryStrategy.MaxExecutionDuration
+		}
+	}
+	if err = validateMaxExecutionDuration(workflowBudget); err != nil {
+		return fmt.Errorf("spec.retryStrategy.%w", err)
+	}
+	if err = validateMaxExecutionDuration(templateBudget); err != nil {
+		return fmt.Errorf("spec.templateDefaults.retryStrategy.%w", err)
+	}
+	tctx.inheritedBudget = workflowBudget
+	if tctx.hasDefaultRetryStrategy {
+		tctx.inheritedBudget = templateBudget
 	}
 	err = validateWorkflowFieldNames(wf.Spec.Templates)
 
@@ -501,6 +529,61 @@ func (tctx *templateValidationCtx) validateInitContainers(containers []wfv1.User
 	return nil
 }
 
+func validateMaxExecutionDuration(value *string) error {
+	if value == nil {
+		return nil
+	}
+	if strings.Contains(*value, "{{") {
+		t, err := fasttemplate.NewTemplate(*value, "{{", "}}")
+		if err == nil {
+			_, err = t.ExecuteFunc(io.Discard, validateExecutionDurationTag)
+		}
+		if err != nil {
+			return fmt.Errorf("maxExecutionDuration: %w", err)
+		}
+		return nil
+	}
+	if strings.Contains(*value, template.PlaceholderPrefix) {
+		return nil
+	}
+	_, err := common.ParseMaxExecutionDuration(*value)
+	return err
+}
+
+// Inspect references without evaluating the expression. Substitution defers
+// the entire expression when it uses tasks.name or steps.name.
+func validateExecutionDurationTag(_ io.Writer, tag string) (int, error) {
+	attemptOnly := func(name string) bool {
+		return name == varkeys.Retries.Template() || name == "lastRetry" || strings.HasPrefix(name, "lastRetry.") ||
+			name == varkeys.PodName.Template() || name == varkeys.NodeTaskName.Template()
+	}
+	name := strings.TrimSpace(tag)
+	if expression, ok := strings.CutPrefix(name, "="); ok {
+		tree, err := parser.Parse(expression)
+		if err != nil {
+			return 0, err
+		}
+		ref := ast.Find(tree.Node, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.IdentifierNode:
+				return attemptOnly(n.Value)
+			case *ast.MemberNode:
+				root, direct := n.Node.(*ast.IdentifierNode)
+				key, named := n.Property.(*ast.StringNode)
+				return direct && named && attemptOnly(root.Value+"."+key.Value)
+			}
+			return false
+		})
+		if ref == nil {
+			return 0, nil
+		}
+		name = ref.String()
+	} else if !attemptOnly(name) {
+		return 0, nil
+	}
+	return 0, fmt.Errorf("cannot reference %s before the first attempt", name)
+}
+
 func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *wfv1.Template, tmplCtx *templateresolution.TemplateContext, args wfv1.ArgumentsProvider, workflowTemplateValidation bool) error {
 	if err := validateTemplateType(tmpl); err != nil {
 		return err
@@ -535,6 +618,19 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 		scope[varkeys.NodeTaskName.Template()] = placeholderGenerator.NextPlaceholder()
 	}
 	if tmpl.RetryStrategy != nil {
+		if budget := tmpl.RetryStrategy.MaxExecutionDuration; budget != nil {
+			if !tmpl.IsPodType() {
+				return fmt.Errorf("%s template doesn't support retryStrategy.maxExecutionDuration", tmpl.GetType())
+			}
+			if spec, poolErr := tctx.pooledWorkflowSpec(tmpl); poolErr != nil {
+				return poolErr
+			} else if spec != nil && (tmpl.Container != nil || tmpl.Script != nil) {
+				return fmt.Errorf("templates.%s.retryStrategy.maxExecutionDuration can't be set on a pooled template", tmpl.Name)
+			}
+			if err = validateMaxExecutionDuration(budget); err != nil {
+				return fmt.Errorf("templates.%s.retryStrategy.%w", tmpl.Name, err)
+			}
+		}
 		localParams[varkeys.Retries.Template()] = placeholderGenerator.NextPlaceholder()
 		localParams[varkeys.RetriesLastExitCode.Template()] = placeholderGenerator.NextPlaceholder()
 		localParams[varkeys.RetriesLastStatus.Template()] = placeholderGenerator.NextPlaceholder()
@@ -885,6 +981,19 @@ func validateNonLeaf(tmpl *wfv1.Template) error {
 }
 
 func (tctx *templateValidationCtx) validateLeaf(scope map[string]any, tmplCtx *templateresolution.TemplateContext, tmpl *wfv1.Template, workflowTemplateValidation bool) error {
+	rs := tmpl.RetryStrategy
+	inherits := rs == nil || tctx.hasDefaultRetryStrategy && rs.MaxExecutionDuration == nil
+	if budget := tctx.inheritedBudget; budget != nil && tmpl.IsPodType() && inherits {
+		spec, err := tctx.pooledWorkflowSpec(tmpl)
+		if err != nil {
+			return err
+		}
+		if spec == nil || (tmpl.Container == nil && tmpl.Script == nil) {
+			if err = resolveAllVariables(scope, tctx.globalParams, *budget, workflowTemplateValidation); err != nil {
+				return errors.Errorf(errors.CodeBadRequest, "templates.%s.retryStrategy.maxExecutionDuration: %s", tmpl.Name, err)
+			}
+		}
+	}
 	tmplBytes, err := json.Marshal(tmpl)
 	if err != nil {
 		return errors.InternalWrapError(err)

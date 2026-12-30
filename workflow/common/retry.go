@@ -3,11 +3,25 @@ package common
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"time"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/intstr"
 )
+
+// ParseMaxExecutionDuration accepts positive Go durations or whole seconds.
+func ParseMaxExecutionDuration(value string) (time.Duration, error) {
+	duration := value
+	if _, err := strconv.ParseInt(value, 10, 64); err == nil {
+		duration += "s"
+	}
+	d, err := time.ParseDuration(duration)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("maxExecutionDuration must be a positive duration, got %q", value)
+	}
+	return d, nil
+}
 
 // RetryBackoffWait returns how long to wait before the next retry attempt of
 // a retry node that has already made `attempts` attempts, per the strategy's

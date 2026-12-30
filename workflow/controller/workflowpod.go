@@ -372,7 +372,16 @@ func (woc *wfOperationCtx) createWorkflowPod(ctx context.Context, nodeName strin
 	}
 	if exists {
 		woc.log.WithFields(logging.Fields{"podPhase": existing.Status.Phase, "nodeName": nodeName, "nodeID": nodeID}).Debug(ctx, "Skipped pod creation: already exists")
+		if len(woc.wf.Status.Nodes[nodeID].ExecutionContainerNames) == 0 {
+			woc.recordExecutionContainers(ctx, nodeID, tmpl)
+		}
 		return existing, nil
+	}
+
+	// Once a measured attempt has run, let reconciliation report a lost Pod.
+	// Recreating it under the same attempt would lose the first execution.
+	if woc.wf.Status.Nodes[nodeID].ExecutionStartedAt != nil {
+		return nil, nil
 	}
 
 	// Re-root under the node span: on a re-entry (informer-lag re-creation, or a
@@ -412,7 +421,25 @@ func (woc *wfOperationCtx) createWorkflowPod(ctx context.Context, nodeName strin
 		// already passed). Nothing to submit.
 		return nil, nil
 	}
-	return woc.submitPod(ctx, result, pb.in.nodeName, pb.in.nodeID, pb.in.log)
+	pod, err := woc.submitPod(ctx, result, pb.in.nodeName, pb.in.nodeID, pb.in.log)
+	if err == nil {
+		woc.recordExecutionContainers(ctx, nodeID, tmpl)
+	}
+	return pod, err
+}
+
+// Record names only once a Pod exists. A quota rejection leaves the attempt
+// Pending and the next dispatch can resolve different ContainerSet names.
+func (woc *wfOperationCtx) recordExecutionContainers(ctx context.Context, nodeID string, tmpl *wfv1.Template) {
+	if rs := woc.retryStrategy(tmpl); rs == nil || rs.MaxExecutionDuration == nil {
+		return
+	}
+	node := woc.wf.Status.Nodes[nodeID]
+	if node.Type == wfv1.NodeTypePod && !node.Phase.Completed() && node.ExecutionStartedAt == nil {
+		node.ExecutionContainerNames = tmpl.GetMainContainerNames()
+		woc.wf.Status.Nodes.Set(ctx, nodeID, node)
+		woc.updated = true
+	}
 }
 
 func (pb *podBuilder) build(ctx context.Context) (*podBuildResult, error) {
