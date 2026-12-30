@@ -48,20 +48,15 @@ jobs:
           # Use the default ref (the branch that was pushed)
           token: ${{ steps.generate-token.outputs.token || secrets.GITHUB_TOKEN }}
       - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
-      - name: Refresh the Go source hash
-        # Renovate bumps the go directive in go.mod with each Go release but
-        # can't compute goSrcHash, which the flake needs whenever nixpkgs' Go is
-        # different from go.mod's Go. Record the hash for the pinned version before
-        # gomod2nix is built with it. A no-op when the hash is already right.
-        run: |
-          version=$(nix eval --raw -f dev/nix/conf.nix goVersion)
-          test -n "$version"
-          hash=$(nix store prefetch-file --json "https://go.dev/dl/go${version}.src.tar.gz" | jq -r .hash)
-          sed -i "s|^  goSrcHash = \".*\";$|  goSrcHash = \"${hash}\";|" dev/nix/conf.nix
-          git diff --stat -- dev/nix/conf.nix
+      - name: Refresh the Nix fetch hashes
+        # Renovate bumps versions in go.mod and dev/nix but can't compute their Nix hashes.
+        # A failure here (a network error, for example) must not stop the gomod2nix update: the last step fails the job.
+        id: hashes
+        continue-on-error: true
+        run: ./dev/nix/update-hashes.sh
       - name: Install gomod2nix
         # Install from the repo's own flake, not upstream `github:nix-community/gomod2nix`.
-        # The dev/nix overlay builds gomod2nix against the Go version in go.mod, so the
+        # The dev/nix flake builds gomod2nix with the Go version in go.mod, so the
         # `go mod download` it runs uses the right toolchain. Installing upstream would
         # pull gomod2nix's own stale nixpkgs and an older Go, failing on `go 1.27.4`.
         run: nix profile install ./dev/nix#gomod2nix
@@ -74,5 +69,10 @@ jobs:
         with:
           # Keep the "chore(nix): update gomod2nix.toml" prefix: the job's `if:`
           # uses it to skip the run this push triggers.
-          commit_message: "chore(nix): update gomod2nix.toml and Go source hash"
-          file_pattern: gomod2nix.toml dev/nix/conf.nix
+          commit_message: "chore(nix): update gomod2nix.toml and Nix hashes"
+          file_pattern: gomod2nix.toml dev/nix/conf.nix dev/nix/flake.nix
+      - name: Fail if the Nix fetch hashes were not refreshed
+        if: steps.hashes.outcome == 'failure'
+        run: |
+          echo "::error::dev/nix/update-hashes.sh failed. See the 'Refresh the Nix fetch hashes' step."
+          exit 1
