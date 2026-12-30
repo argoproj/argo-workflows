@@ -49,20 +49,19 @@ jobs:
           token: ${{ steps.generate-token.outputs.token || secrets.GITHUB_TOKEN }}
       - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
       - name: Refresh the Go source hash
-        # Renovate bumps goVersion in dev/nix/conf.nix with each Go release but
+        # Renovate bumps the go directive in go.mod with each Go release but
         # can't compute goSrcHash, which the flake needs whenever nixpkgs' Go is
-        # older than goVersion. Record the hash for the pinned version before
+        # different from go.mod's Go. Record the hash for the pinned version before
         # gomod2nix is built with it. A no-op when the hash is already right.
         run: |
-          version=$(sed -n 's/^  goVersion = "\(.*\)";$/\1/p' dev/nix/conf.nix)
+          version=$(nix eval --raw -f dev/nix/conf.nix goVersion)
           test -n "$version"
           hash=$(nix store prefetch-file --json "https://go.dev/dl/go${version}.src.tar.gz" | jq -r .hash)
           sed -i "s|^  goSrcHash = \".*\";$|  goSrcHash = \"${hash}\";|" dev/nix/conf.nix
           git diff --stat -- dev/nix/conf.nix
       - name: Install gomod2nix
         # Install from the repo's own flake, not upstream `github:nix-community/gomod2nix`.
-        # The dev/nix overlay builds gomod2nix against the Go version pinned in
-        # dev/nix/conf.nix (single source of truth, kept in sync with go.mod), so the
+        # The dev/nix overlay builds gomod2nix against the Go version in go.mod, so the
         # `go mod download` it runs uses the right toolchain. Installing upstream would
         # pull gomod2nix's own stale nixpkgs and an older Go, failing on `go 1.27.4`.
         run: nix profile install ./dev/nix#gomod2nix

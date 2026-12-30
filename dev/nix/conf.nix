@@ -4,12 +4,15 @@
 # At the moment, only the equivalent of "make start UI=true" is supported. 
 # Even then the buildFlags are not passed into Go, meaning you won't see the correct version info yet. 
 # This is only intended for quick developing at the moment, gradually more functionality will be pushed here. 
+let
+  goModLines = builtins.filter builtins.isString (builtins.split "\n" (builtins.readFile ../../go.mod));
+  goDirective = builtins.head (builtins.filter (m: m != null) (map (builtins.match "go ([0-9.]+)") goModLines));
+in
 rec {
-  # Keep in sync with go.mod
-  goVersion = "1.27.5";
+  goVersion = builtins.head goDirective;
   # Hash of https://go.dev/dl/go<goVersion>.src.tar.gz; update it with goVersion:
   #   nix store prefetch-file https://go.dev/dl/go<goVersion>.src.tar.gz
-  # Only used while nixpkgs' Go is older than goVersion and the flake builds Go itself.
+  # Only used while nixpkgs' Go differs from goVersion and the flake builds Go itself.
   goSrcHash = "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k=";
   version = "latest";
   env = {
