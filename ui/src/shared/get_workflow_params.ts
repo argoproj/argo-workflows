@@ -104,12 +104,11 @@ export function getInitialEntrypoint(history: History, templates: Template[], wo
 }
 
 /**
- * Returns the input parameters the submit panel starts with: the URL entrypoint's inputs, prefilled from the query,
- * or an empty list if the URL sets no known entrypoint or that template has no inputs.
+ * Returns the selected entrypoint's input parameters, prefilled from the query,
+ * or an empty list if the entrypoint has no matching template inputs.
  */
-export function getInitialEntrypointParameters(history: History, templates: Template[], workflowParameters: Parameter[]): Parameter[] {
-    const urlEntrypoint = getEntrypointFromQuery(history);
-    const selectedTemp = templates.find(t => t.name === urlEntrypoint);
+export function getInitialEntrypointParameters(history: History, templates: Template[], workflowParameters: Parameter[], entrypoint: string): Parameter[] {
+    const selectedTemp = templates.find(t => t.name === entrypoint);
     if (!selectedTemp?.inputs?.parameters) {
         return [];
     }

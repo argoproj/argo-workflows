@@ -164,19 +164,35 @@ describe('getInitialEntrypoint', () => {
 });
 
 describe('getInitialEntrypointParameters', () => {
-    const templates = [{name: 'main'}, {name: 'greet', inputs: {parameters: [{name: 'who', value: 'nobody'}]}}];
+    const templates = [
+        {name: 'main', inputs: {parameters: [{name: 'message', value: 'hello'}]}},
+        {name: 'greet', inputs: {parameters: [{name: 'who', value: 'nobody'}]}},
+        {name: 'empty'}
+    ];
+
+    it('should show the workflow entrypoint inputs without a URL override', () => {
+        const history = createBrowserHistory();
+        const entrypoint = getInitialEntrypoint(history, templates, 'main', '<default>');
+        expect(getInitialEntrypointParameters(history, templates, [], entrypoint)).toEqual([{name: 'message', value: 'hello'}]);
+    });
 
     it('should prefill the inputs of the URL entrypoint', () => {
         const history = createBrowserHistory();
         history.location.search = '?entrypoint=greet&parameters[who]=Mason';
-        expect(getInitialEntrypointParameters(history, templates, [])).toEqual([{name: 'who', value: 'Mason'}]);
+        const entrypoint = getInitialEntrypoint(history, templates, 'main', '<default>');
+        expect(getInitialEntrypointParameters(history, templates, [], entrypoint)).toEqual([{name: 'who', value: 'Mason'}]);
     });
 
-    it('should return no inputs when the URL sets no entrypoint, an unknown one, or one without inputs', () => {
+    it('should fall back to the workflow entrypoint when the URL entrypoint is unknown', () => {
         const history = createBrowserHistory();
-        for (const search of ['?parameters[who]=Mason', '?entrypoint=typo', '?entrypoint=main']) {
-            history.location.search = search;
-            expect(getInitialEntrypointParameters(history, templates, [])).toEqual([]);
-        }
+        history.location.search = '?entrypoint=typo';
+        const entrypoint = getInitialEntrypoint(history, templates, 'main', '<default>');
+        expect(getInitialEntrypointParameters(history, templates, [], entrypoint)).toEqual([{name: 'message', value: 'hello'}]);
+    });
+
+    it('should return no inputs when the selected entrypoint has none or does not match a template', () => {
+        const history = createBrowserHistory();
+        expect(getInitialEntrypointParameters(history, templates, [], 'empty')).toEqual([]);
+        expect(getInitialEntrypointParameters(history, templates, [], '<default>')).toEqual([]);
     });
 });
