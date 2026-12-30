@@ -30,6 +30,9 @@ When defining a `histogram`, `buckets` must also be provided (see below).
 [Argo variables](variables.md) can be included anywhere in the metric spec, such as in `labels`, `name`, `help`, `when`, etc.
 
 Metric names can only contain alphanumeric characters and `_` for compatibility with both Prometheus and OpenTelemetry, even if only one of these protocols is in use.
+Custom metric names must not match a [controller metric](metrics.md#default-controller-metrics) name.
+Give your custom metrics a prefix of your own, such as your organization's name, so a new controller metric is less likely to take a name you already use.
+A Workflow that uses a controller metric name still runs, but if Argo tries to emit that custom metric, it skips the metric and adds a `MetricsError` condition to the Workflow.
 
 ### Metric Spec
 

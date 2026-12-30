@@ -35,12 +35,14 @@ import (
 	intstrutil "github.com/argoproj/argo-workflows/v4/util/intstr"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/strftime"
+	"github.com/argoproj/argo-workflows/v4/util/telemetry"
 	"github.com/argoproj/argo-workflows/v4/util/variables"
 	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/cache"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/dag"
 	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
+	wfmetrics "github.com/argoproj/argo-workflows/v4/workflow/metrics"
 	"github.com/argoproj/argo-workflows/v4/workflow/sync"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
@@ -467,6 +469,275 @@ func TestProcessNodeRetries(t *testing.T) {
 	n, _, err = woc.processNodeRetries(ctx, n, retries, &executeTemplateOpts{})
 	require.NoError(t, err)
 	assert.Equal(t, wfv1.NodeFailed, n.Phase)
+}
+
+func TestProcessNodeRetriesRecordsTerminationMetrics(t *testing.T) {
+	testCases := []struct {
+		name           string
+		strategy       wfv1.RetryStrategy
+		childStartedAt time.Time
+		reason         wfmetrics.RetryStrategyTerminationReason
+	}{
+		{
+			name: "max duration exceeded",
+			strategy: wfv1.RetryStrategy{
+				Backoff: &wfv1.Backoff{Duration: "1s", MaxDuration: "1s"},
+			},
+			childStartedAt: time.Now().Add(-time.Hour),
+			reason:         wfmetrics.RetryStrategyTerminationReasonMaxDurationExceeded,
+		},
+		{
+			name: "max duration exceeded with invalid expression",
+			strategy: wfv1.RetryStrategy{
+				Expression: "invalid(",
+				Backoff:    &wfv1.Backoff{Duration: "1s", MaxDuration: "1s"},
+			},
+			childStartedAt: time.Now().Add(-time.Hour),
+			reason:         wfmetrics.RetryStrategyTerminationReasonMaxDurationExceeded,
+		},
+		{
+			name: "backoff would exceed max duration",
+			strategy: wfv1.RetryStrategy{
+				Backoff: &wfv1.Backoff{Duration: "2h", MaxDuration: "1h"},
+			},
+			childStartedAt: time.Now(),
+			reason:         wfmetrics.RetryStrategyTerminationReasonBackoffWouldExceedMaxDuration,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			wf := wfv1.MustUnmarshalWorkflow(helloWorldWf)
+			wf.Namespace = "argo"
+			cancel, controller := newController(ctx, wf)
+			exporter := testExporter
+			defer cancel()
+			require.NotNil(t, exporter)
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+
+			const nodeName = "test-node"
+			woc.initializeNode(ctx, nodeName, wfv1.NodeTypeRetry, "", &wfv1.WorkflowStep{}, "", wfv1.NodeRunning, &wfv1.NodeFlag{}, true)
+			_, childNode := woc.initializeNode(ctx, nodeName+"(0)", wfv1.NodeTypePod, "", &wfv1.WorkflowStep{}, "", wfv1.NodeFailed, &wfv1.NodeFlag{Retried: true}, true)
+			childNode.StartedAt = metav1.NewTime(testCase.childStartedAt)
+			childNode.FinishedAt = metav1.Now()
+			woc.wf.Status.Nodes.Set(ctx, childNode.ID, *childNode)
+			woc.addChildNode(ctx, nodeName, childNode.Name)
+
+			retryNode, err := woc.wf.GetNodeByName(nodeName)
+			require.NoError(t, err)
+			testCase.strategy.Limit = intstrutil.ParsePtr("10")
+			testCase.strategy.RetryPolicy = wfv1.RetryPolicyAlways
+			var warnings strings.Builder
+			woc.log = logging.NewSlogLoggerCustom(logging.Warn, logging.Text, &warnings)
+			_, _, err = woc.processNodeRetries(ctx, retryNode, testCase.strategy, &executeTemplateOpts{})
+			require.NoError(t, err)
+			if testCase.strategy.Expression != "" {
+				assert.Contains(t, warnings.String(), "Unable to determine whether retry would otherwise proceed")
+				assert.NotContains(t, warnings.String(), testCase.strategy.Expression)
+			}
+
+			attributes := attribute.NewSet(
+				attribute.String(telemetry.AttribRetryStrategyTerminationReason, string(testCase.reason)),
+				attribute.String(telemetry.AttribWorkflowNamespace, wf.Namespace),
+			)
+			value, err := exporter.GetInt64CounterValue(ctx, telemetry.InstrumentRetryStrategyTerminationsTotal.Name(), &attributes)
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), value)
+		})
+	}
+}
+
+func TestRetryTerminationMetricWithRunningHook(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(helloWorldWf)
+	wf.Namespace = "argo"
+	wf.Spec.Hooks = wfv1.LifecycleHooks{
+		"running": {Expression: `workflow.status == "Running"`, Template: "wait"},
+	}
+	wf.Spec.Templates = append(wf.Spec.Templates, wfv1.Template{Name: "wait", Suspend: &wfv1.SuspendTemplate{}})
+	wf.Spec.Templates[0].RetryStrategy = &wfv1.RetryStrategy{
+		RetryPolicy: wfv1.RetryPolicyAlways,
+		Limit:       intstrutil.ParsePtr("2"),
+		Backoff:     &wfv1.Backoff{Duration: "2h", MaxDuration: "1h"},
+	}
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	makePodsPhase(ctx, woc, apiv1.PodFailed, func(pod *apiv1.Pod, woc *wfOperationCtx) {
+		pod.Status.ContainerStatuses = []apiv1.ContainerStatus{{
+			Name: common.MainContainerName,
+			State: apiv1.ContainerState{Terminated: &apiv1.ContainerStateTerminated{
+				ExitCode: 1, FinishedAt: metav1.Now(),
+			}},
+		}}
+		woc.wf.Status.MarkTaskResultComplete(ctx, woc.nodeID(pod))
+	})
+
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	hook, err := woc.wf.GetNodeByName(wf.Name + ".hooks.running")
+	require.NoError(t, err)
+	require.Equal(t, wfv1.NodeRunning, hook.Phase)
+
+	// A running hook must not cause a retry that was counted as suppressed.
+	pods, err := listPods(ctx, woc)
+	require.NoError(t, err)
+	require.Len(t, pods.Items, 1)
+	attributes := attribute.NewSet(
+		attribute.String(telemetry.AttribRetryStrategyTerminationReason, string(wfmetrics.RetryStrategyTerminationReasonBackoffWouldExceedMaxDuration)),
+		attribute.String(telemetry.AttribWorkflowNamespace, wf.Namespace),
+	)
+	value, err := testExporter.GetInt64CounterValue(ctx, telemetry.InstrumentRetryStrategyTerminationsTotal.Name(), &attributes)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), value)
+}
+
+func TestProcessNodeRetriesPreservesExpressionErrors(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow(helloWorldWf)
+	cancel, controller := newController(ctx, wf)
+	defer cancel()
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+
+	const nodeName = "test-node"
+	woc.initializeNode(ctx, nodeName, wfv1.NodeTypeRetry, "", &wfv1.WorkflowStep{}, "", wfv1.NodeRunning, &wfv1.NodeFlag{}, true)
+	_, childNode := woc.initializeNode(ctx, nodeName+"(0)", wfv1.NodeTypePod, "", &wfv1.WorkflowStep{}, "", wfv1.NodeFailed, &wfv1.NodeFlag{Retried: true}, true)
+	childNode.StartedAt = metav1.NewTime(time.Now().Add(-time.Minute))
+	childNode.FinishedAt = metav1.Now()
+	woc.wf.Status.Nodes.Set(ctx, childNode.ID, *childNode)
+	woc.addChildNode(ctx, nodeName, childNode.Name)
+
+	retryNode, err := woc.wf.GetNodeByName(nodeName)
+	require.NoError(t, err)
+	strategy := wfv1.RetryStrategy{
+		Limit:       intstrutil.ParsePtr("10"),
+		RetryPolicy: wfv1.RetryPolicyAlways,
+		Expression:  "invalid(",
+	}
+	_, _, err = woc.processNodeRetries(ctx, retryNode, strategy, &executeTemplateOpts{})
+	require.Error(t, err)
+}
+
+func TestRetryEligibilityZeroValueIsNotEligible(t *testing.T) {
+	assert.False(t, (retryEligibility{}).eligible())
+}
+
+func TestRetryEligibilityMetricEvaluationDoesNotLogAttemptMessages(t *testing.T) {
+	t.Setenv("TRANSIENT_ERROR_PATTERN", "")
+	hook := logging.NewTestHook()
+	logger := logging.NewTestLogger(logging.Info, logging.Text, hook)
+	ctx := logging.WithLogger(t.Context(), logger)
+	woc := &wfOperationCtx{wf: &wfv1.Workflow{}}
+	node := &wfv1.NodeStatus{}
+	lastChildNode := &wfv1.NodeStatus{Phase: wfv1.NodeFailed, Message: "permanent failure"}
+	retryStrategy := wfv1.RetryStrategy{RetryPolicy: wfv1.RetryPolicyOnTransientError}
+
+	eligibility, err := woc.evaluateRetryEligibility(ctx, node, lastChildNode, []string{"child"}, retryStrategy, retryEligibilityForMetric)
+	require.NoError(t, err)
+	assert.False(t, eligibility.eligible())
+	assert.Empty(t, hook.AllEntries())
+
+	hook.Reset()
+	eligibility, err = woc.evaluateRetryEligibility(ctx, node, lastChildNode, []string{"child"}, retryStrategy, retryEligibilityForDecision)
+	require.NoError(t, err)
+	assert.False(t, eligibility.eligible())
+	require.Len(t, hook.AllEntries(), 1)
+	assert.Equal(t, logging.Warn, hook.LastEntry().Level)
+	assert.Equal(t, "Non-transient error", hook.LastEntry().Msg)
+
+	hook.Reset()
+	lastChildNode.Message = "private details: connection reset by peer"
+	eligibility, err = woc.evaluateRetryEligibility(ctx, node, lastChildNode, []string{"child"}, retryStrategy, retryEligibilityForMetric)
+	require.NoError(t, err)
+	assert.True(t, eligibility.eligible())
+	assert.Empty(t, hook.AllEntries())
+}
+
+func TestProcessNodeRetriesDoesNotRecordDurationTerminationWhenRetryIsIneligible(t *testing.T) {
+	testCases := []struct {
+		name           string
+		strategy       wfv1.RetryStrategy
+		childStartedAt time.Time
+	}{
+		{
+			name: "retry limit already exhausted",
+			strategy: wfv1.RetryStrategy{
+				Limit:       intstrutil.ParsePtr("0"),
+				RetryPolicy: wfv1.RetryPolicyAlways,
+				Backoff:     &wfv1.Backoff{Duration: "1s", MaxDuration: "1s"},
+			},
+			childStartedAt: time.Now().Add(-time.Hour),
+		},
+		{
+			name: "retry limit already exhausted before backoff would exceed max duration",
+			strategy: wfv1.RetryStrategy{
+				Limit:       intstrutil.ParsePtr("0"),
+				RetryPolicy: wfv1.RetryPolicyAlways,
+				Backoff:     &wfv1.Backoff{Duration: "2h", MaxDuration: "1h"},
+			},
+			childStartedAt: time.Now(),
+		},
+		{
+			name: "retry policy rejects failed attempt",
+			strategy: wfv1.RetryStrategy{
+				Limit:       intstrutil.ParsePtr("10"),
+				RetryPolicy: wfv1.RetryPolicyOnError,
+				Backoff:     &wfv1.Backoff{Duration: "1s", MaxDuration: "1s"},
+			},
+			childStartedAt: time.Now().Add(-time.Hour),
+		},
+		{
+			name: "retry expression rejects attempt",
+			strategy: wfv1.RetryStrategy{
+				Limit:       intstrutil.ParsePtr("10"),
+				RetryPolicy: wfv1.RetryPolicyAlways,
+				Expression:  "false",
+				Backoff:     &wfv1.Backoff{Duration: "1s", MaxDuration: "1s"},
+			},
+			childStartedAt: time.Now().Add(-time.Hour),
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			wf := wfv1.MustUnmarshalWorkflow(helloWorldWf)
+			wf.Namespace = strings.ReplaceAll(testCase.name, " ", "-")
+			cancel, controller := newController(ctx, wf)
+			exporter := testExporter
+			defer cancel()
+			require.NotNil(t, exporter)
+			require.NotNil(t, controller.metrics.GetInstrument(telemetry.InstrumentRetryStrategyTerminationsTotal.Name()))
+			woc := newWorkflowOperationCtx(ctx, wf, controller)
+
+			const nodeName = "test-node"
+			woc.initializeNode(ctx, nodeName, wfv1.NodeTypeRetry, "", &wfv1.WorkflowStep{}, "", wfv1.NodeRunning, &wfv1.NodeFlag{}, true)
+			_, childNode := woc.initializeNode(ctx, nodeName+"(0)", wfv1.NodeTypePod, "", &wfv1.WorkflowStep{}, "", wfv1.NodeFailed, &wfv1.NodeFlag{Retried: true}, true)
+			childNode.StartedAt = metav1.NewTime(testCase.childStartedAt)
+			childNode.FinishedAt = metav1.Now()
+			woc.wf.Status.Nodes.Set(ctx, childNode.ID, *childNode)
+			woc.addChildNode(ctx, nodeName, childNode.Name)
+
+			retryNode, err := woc.wf.GetNodeByName(nodeName)
+			require.NoError(t, err)
+			_, _, err = woc.processNodeRetries(ctx, retryNode, testCase.strategy, &executeTemplateOpts{})
+			require.NoError(t, err)
+
+			for _, reason := range []wfmetrics.RetryStrategyTerminationReason{
+				wfmetrics.RetryStrategyTerminationReasonMaxDurationExceeded,
+				wfmetrics.RetryStrategyTerminationReasonBackoffWouldExceedMaxDuration,
+			} {
+				attributes := attribute.NewSet(
+					attribute.String(telemetry.AttribRetryStrategyTerminationReason, string(reason)),
+					attribute.String(telemetry.AttribWorkflowNamespace, wf.Namespace),
+				)
+				_, err = exporter.GetInt64CounterValue(ctx, telemetry.InstrumentRetryStrategyTerminationsTotal.Name(), &attributes)
+				require.Error(t, err)
+			}
+		})
+	}
 }
 
 // TestProcessNodeRetriesClearsDaemonedFlag verifies that when a daemon child node

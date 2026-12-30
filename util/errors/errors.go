@@ -29,15 +29,15 @@ func IsTransientErr(ctx context.Context, err error) bool {
 
 // IsTransientErrQuiet reports whether the error is transient and logs only if it is.
 func IsTransientErrQuiet(ctx context.Context, err error) bool {
-	isTransient := isTransientErr(err)
+	isTransient := IsTransientErrWithoutLogging(err)
 	if isTransient {
 		logging.RequireLoggerFromContext(ctx).WithError(err).Info(ctx, "Transient error")
 	}
 	return isTransient
 }
 
-// isTransientErr reports whether the error is transient.
-func isTransientErr(err error) bool {
+// IsTransientErrWithoutLogging reports whether the error is transient without logging it.
+func IsTransientErrWithoutLogging(err error) bool {
 	if err == nil {
 		return false
 	}

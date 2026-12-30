@@ -116,6 +116,9 @@ attributes:
   - name: RequeueTrigger
     displayName: trigger
     description: "What requested the requeue: `completion` for a node completion, or `outdated_retry` for a reconcile skipped as outdated"
+  - name: RetryStrategyTerminationReason
+    displayName: reason
+    description: Why `backoff.maxDuration` stopped the retry
   - name: TaskResultCompleted
     displayName: completed
     description: "True if the task result is marked completed"
@@ -542,6 +545,22 @@ metrics:
     unit: s
     type: Float64Histogram
     defaultBuckets: [0.0, 0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 180.0]
+  - name: RetryStrategyTerminationsTotal
+    description: A counter of retries that would otherwise run but that `backoff.maxDuration` stops
+    notes: |
+      `reason` is one of:
+
+      - `MaxDurationExceeded` means the `backoff.maxDuration` deadline has passed.
+      - `BackoffWouldExceedMaxDuration` means the next back-off would pass the `backoff.maxDuration` deadline.
+
+      The counter is not incremented when retry policy, node state, `limit`, or `expression` would independently prevent another attempt.
+      If the controller can't determine whether the retry would otherwise run, it still counts the retry because `backoff.maxDuration` has already stopped it.
+      This counter is best effort: if Workflow status persistence fails after an increment, repeated reconciliation can count the same termination more than once.
+    attributes:
+      - name: RetryStrategyTerminationReason
+      - name: WorkflowNamespace
+    unit: "{retry_strategy}"
+    type: Int64Counter
   - name: TotalCount
     description: A counter of workflows that have entered each phase for tracking them through their life-cycle, by namespace
     attributes:
