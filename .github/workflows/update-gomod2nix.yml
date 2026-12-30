@@ -64,13 +64,40 @@ jobs:
       - name: Run gomod2nix
         run: gomod2nix
 
+      - name: Update devenv.lock
+        # devenv.lock keeps its own copy of the dev/nix inputs. devenv records the current branch as ref: drop it.
+        shell: bash
+        run: |
+          nix run --inputs-from ./dev/nix nixpkgs#devenv -- update argo-flake
+          jq --join-output 'del(.nodes["argo-flake"].locked.ref)' devenv.lock > devenv.lock.new
+          mv devenv.lock.new devenv.lock
+
+      - name: Check whether the *.pb.go generators changed
+        # protoc comes from flake.lock, protoc-gen-go and protoc-gen-go-grpc from toolVersions.
+        id: generators
+        shell: bash
+        run: |
+          git fetch --depth=1 origin main
+          if git diff --quiet FETCH_HEAD -- dev/nix/flake.lock &&
+            ! git diff --no-ext-diff FETCH_HEAD -- dev/nix/flake.nix | grep -qE '^[-+] *(protocGenGo|protocGenGoGrpc) = '; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Regenerate the *.pb.go files
+        # The generators write their versions into the *.pb.go headers. The ci shell builds only with correct hashes.
+        if: steps.hashes.outcome == 'success' && steps.generators.outputs.changed == 'true'
+        shell: bash
+        run: nix develop ./dev/nix#ci --command bash -c 'touch pkg/apiclient/*/*.proto && make $(ls pkg/apiclient/*/*.proto | sed "s/\.proto$/.swagger.json/")'
+
       - name: Commit and push changes
         uses: stefanzweifel/git-auto-commit-action@ba8f12b1ba51822476f48735ae8e6308bd9f8be6 # v7.3.1
         with:
           # Keep the "chore(nix): update gomod2nix.toml" prefix: the job's `if:`
           # uses it to skip the run this push triggers.
           commit_message: "chore(nix): update gomod2nix.toml and Nix hashes"
-          file_pattern: gomod2nix.toml dev/nix/conf.nix dev/nix/flake.nix
+          file_pattern: gomod2nix.toml devenv.lock dev/nix/conf.nix dev/nix/flake.nix pkg/apiclient
       - name: Fail if the Nix fetch hashes were not refreshed
         if: steps.hashes.outcome == 'failure'
         run: |
