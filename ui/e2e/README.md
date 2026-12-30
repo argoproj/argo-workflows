@@ -59,13 +59,20 @@ and point the tests at it with `ARGO_UI_BASE_URL`.
   started with `make start BASE_HREF=/argo/`): every path in the suite is
   relative to it.
 - **Backend state** (`e2e/fixtures/api.ts`): tests seed workflows, workflow
-  templates and cron workflows over the REST API, and wait for a workflow's
-  terminal phase *before* asserting on the rendered page, so rendering never
-  races the controller. The one exception is `workflow-live-update.spec.ts`,
-  which watches a workflow run to completion in the browser on purpose, to
-  cover the server-sent-events watch. Everything seeded is cleaned up on
-  teardown; resources the *browser* creates (submit, resubmit, the create
-  panels) are handed to `api.track()` so they are cleaned up too.
+  templates, cron workflows, event sources and sensors over the REST API, and
+  wait for a workflow's terminal phase *before* asserting on the rendered page,
+  so rendering never races the controller. The one exception is
+  `workflow-live-update.spec.ts`, which watches a workflow run to completion in
+  the browser on purpose, to cover the server-sent-events watch. argo-server
+  cannot create workflow event bindings, so those are created with `kubectl`,
+  which must reach the cluster even when `ARGO_TOKEN` is set. Everything seeded
+  is cleaned up on teardown; resources the *browser* creates (submit, resubmit,
+  the create panels) are handed to `api.track()` so they are cleaned up too.
+- **Argo Events**: the test profiles install the argo-events CRDs but not its
+  controller, so event sources and sensors are only resources for the UI to list
+  and draw (the event-flow page's graph); nothing runs them, and live event
+  activity is not covered. Triggering workflows from events is API behaviour
+  the Go e2e suite covers.
 - **The workflow archive** (`persistence.archive`, on in the `mysql` and
   `postgres` profiles): the suite runs with it on or off. With it on, the
   workflow list also serves archived workflows, a workflow is only settled once
