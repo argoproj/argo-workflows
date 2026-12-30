@@ -419,7 +419,8 @@ func (pb *podBuilder) pooledCommand(ctx context.Context, c apiv1.Container, tmpl
 	if len(c.Command) > 0 {
 		return nil, nil
 	}
-	image, err := lookupEntrypoint(ctx, pb.deps.lookupImage, c.Image, pb.in.namespace, pb.in.execWfSpec)
+	// Dispatch can reuse a running worker without pulling the image again.
+	image, err := lookupEntrypoint(ctx, pb.deps.lookupImage, c.Image, pb.in.namespace, pb.in.execWfSpec, "")
 	if err != nil {
 		return nil, err
 	}
@@ -437,7 +438,7 @@ func (pb *podBuilder) pooledCommand(ctx context.Context, c apiv1.Container, tmpl
 func (pb *podBuilder) lookupPoolPluginCommands(ctx context.Context, spec *wfv1.PoolSpec) error {
 	for i := range spec.ArtifactPlugins {
 		p := &spec.ArtifactPlugins[i]
-		image, err := lookupEntrypoint(ctx, pb.deps.lookupImage, p.Image, pb.in.namespace, pb.in.execWfSpec)
+		image, err := lookupEntrypoint(ctx, pb.deps.lookupImage, p.Image, pb.in.namespace, pb.in.execWfSpec, "")
 		if err != nil {
 			return err
 		}

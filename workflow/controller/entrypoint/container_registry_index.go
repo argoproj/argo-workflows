@@ -33,7 +33,7 @@ func (i *containerRegistryIndex) Lookup(ctx context.Context, image string, optio
 		Architecture: runtime.GOARCH,
 		OS:           runtime.GOOS,
 	}
-	img, err := remote.Image(ref, remote.WithAuthFromKeychain(kc), remote.WithPlatform(defaultPlatform))
+	img, err := remote.Image(ref, remote.WithContext(ctx), remote.WithAuthFromKeychain(kc), remote.WithPlatform(defaultPlatform))
 	if err != nil {
 		return nil, err
 	}

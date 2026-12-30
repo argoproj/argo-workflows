@@ -2,11 +2,13 @@ package controller
 
 import (
 	"context"
+	"errors"
 
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	errorsutil "github.com/argoproj/argo-workflows/v4/util/errors"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/entrypoint"
 
@@ -31,7 +33,19 @@ var _ podBuilderDeps = (*wfOperationCtx)(nil)
 // lookupImage performs the read-only entrypoint/image lookup used for emissary
 // command injection.
 func (woc *wfOperationCtx) lookupImage(ctx context.Context, image string, opts entrypoint.Options) (*entrypoint.Image, error) {
-	return woc.controller.entrypoint.Lookup(ctx, image, opts)
+	if opts.ImagePullPolicy != apiv1.PullAlways || woc.deadline.IsZero() {
+		return woc.controller.entrypoint.Lookup(ctx, image, opts)
+	}
+
+	// Explicit Always bypasses the cache on every pod build. Limit these
+	// lookups to the operation budget and let the next reconciliation retry.
+	ctx, cancel := context.WithDeadlineCause(ctx, woc.deadline, ErrDeadlineExceeded)
+	defer cancel()
+	result, err := woc.controller.entrypoint.Lookup(ctx, image, opts)
+	if err != nil && errors.Is(context.Cause(ctx), ErrDeadlineExceeded) {
+		return nil, errorsutil.NewErrTransient("operation deadline exceeded while looking up image entrypoint")
+	}
+	return result, err
 }
 
 // getNodeByName returns the node with the given name from live workflow status.

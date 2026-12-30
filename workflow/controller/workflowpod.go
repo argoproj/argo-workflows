@@ -690,7 +690,7 @@ func (pb *podBuilder) build(ctx context.Context) (*podBuildResult, error) {
 			// https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#notes
 			if len(c.Command) == 0 {
 				var x *entrypoint.Image
-				x, err = lookupEntrypoint(ctx, pb.deps.lookupImage, c.Image, pb.in.namespace, pb.in.execWfSpec)
+				x, err = lookupEntrypoint(ctx, pb.deps.lookupImage, c.Image, pb.in.namespace, pb.in.execWfSpec, c.ImagePullPolicy)
 				if err != nil {
 					return nil, err
 				}
@@ -948,7 +948,7 @@ func taskParams(globalParams common.Parameters, tmpl *wfv1.Template, taskName st
 // argoBinExecutorPath) since they run the plugin's own image and are skipped by
 // the main image-volume mount loop.
 func (woc *wfOperationCtx) artifactContainer(ctx context.Context, tmpl *wfv1.Template, execCfg execContainerConfig, driver config.ArtifactDriver, prefix, binaryPath string, execCmd []string) (*apiv1.Container, error) {
-	x, err := lookupEntrypoint(ctx, woc.lookupImage, driver.Image, woc.wf.Namespace, &woc.execWf.Spec)
+	x, err := lookupEntrypoint(ctx, woc.lookupImage, driver.Image, woc.wf.Namespace, &woc.execWf.Spec, "")
 	if err != nil {
 		return nil, err
 	}
@@ -958,9 +958,12 @@ func (woc *wfOperationCtx) artifactContainer(ctx context.Context, tmpl *wfv1.Tem
 // lookupEntrypoint looks image up with lookup, for a pod in namespace of the
 // workflow whose spec is wfSpec, for the entrypoint and cmd emissary runs
 // when a container has no command of its own.
-func lookupEntrypoint(ctx context.Context, lookup func(context.Context, string, entrypoint.Options) (*entrypoint.Image, error), image, namespace string, wfSpec *wfv1.WorkflowSpec) (*entrypoint.Image, error) {
+func lookupEntrypoint(ctx context.Context, lookup func(context.Context, string, entrypoint.Options) (*entrypoint.Image, error), image, namespace string, wfSpec *wfv1.WorkflowSpec, pullPolicy apiv1.PullPolicy) (*entrypoint.Image, error) {
 	x, err := lookup(ctx, image, entrypoint.Options{
-		Namespace: namespace, ServiceAccountName: wfSpec.ServiceAccountName, ImagePullSecrets: wfSpec.ImagePullSecrets,
+		Namespace:          namespace,
+		ServiceAccountName: wfSpec.ServiceAccountName,
+		ImagePullSecrets:   wfSpec.ImagePullSecrets,
+		ImagePullPolicy:    pullPolicy,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to look-up entrypoint/cmd for image %q, you must either explicitly specify the command, or list the image's command in the index: https://argo-workflows.readthedocs.io/en/latest/workflow-executors/#emissary-emissary: %w", image, err)
@@ -986,7 +989,7 @@ func (woc *wfOperationCtx) artifactSidecarGCContainer(ctx context.Context, tmpl 
 // image-volume mount loop, so buildPluginSidecars passes argoBinExecutorPath
 // (the argoexec-bin image volume, mounted in addArtifactPluginsInitless).
 func (woc *wfOperationCtx) artifactSidecarContainer(ctx context.Context, tmpl *wfv1.Template, execCfg execContainerConfig, driver config.ArtifactDriver, binaryPath string) (*apiv1.Container, error) {
-	x, err := lookupEntrypoint(ctx, woc.lookupImage, driver.Image, woc.wf.Namespace, &woc.execWf.Spec)
+	x, err := lookupEntrypoint(ctx, woc.lookupImage, driver.Image, woc.wf.Namespace, &woc.execWf.Spec, "")
 	if err != nil {
 		return nil, err
 	}
