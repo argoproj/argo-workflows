@@ -42,6 +42,11 @@ When both set the parameter, the WorkflowTemplate wins, so restating the ConfigM
 Any other `valueFrom.configMapKeyRef` puts the Workflow in `Error`.
 Overriding a parameter with a plain `value` is still allowed.
 
+!!! Warning "Parameters are substituted as raw text"
+    Submitters can still set `arguments` under `Strict` and `Secure`.
+    A parameter that a WorkflowTemplate interpolates into `podSpecPatch`, `serviceAccountName`, `script.source` or `resource.manifest` is substituted as raw text, so its value can change the pod, its service account, the script or the resource that the template creates.
+    As the template author, treat such parameters as untrusted input, or don't interpolate them into those fields.
+
 ### Extending the Allow-List
 
 You can add fields to the allow-list with the `WORKFLOW_USER_OVERRIDE_ALLOWLIST` [environment variable](environment-variables.md) on the Controller.
