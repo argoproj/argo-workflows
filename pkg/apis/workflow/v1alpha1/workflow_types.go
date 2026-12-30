@@ -1791,7 +1791,7 @@ func (out *Outputs) GetArtifacts() Artifacts {
 type WorkflowStep struct {
 	// Name of the step
 	// +kubebuilder:validation:MaxLength=128
-	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][-a-zA-Z0-9]*$`
+	// +kubebuilder:validation:Pattern=`^([a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})([-a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})*$`
 	Name string `json:"name,omitempty" protobuf:"bytes,1,opt,name=name"`
 
 	// Template is the name of the template to execute as the step
@@ -3710,7 +3710,7 @@ type DAGTemplate struct {
 type DAGTask struct {
 	// Name is the name of the target
 	// +kubebuilder:validation:MaxLength=128
-	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][-a-zA-Z0-9]*$`
+	// +kubebuilder:validation:Pattern=`^([a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})([-a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})*$`
 	Name string `json:"name" protobuf:"bytes,1,opt,name=name"`
 
 	// Name of template to execute

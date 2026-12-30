@@ -10443,7 +10443,7 @@ spec:
                               x-kubernetes-preserve-unknown-fields: true
                             name:
                               maxLength: 128
-                              pattern: ^[a-zA-Z0-9][-a-zA-Z0-9]*$
+                              pattern: ^([a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})([-a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})*$
                               type: string
                             onExit:
                               type: string
@@ -17296,7 +17296,7 @@ spec:
                             x-kubernetes-preserve-unknown-fields: true
                           name:
                             maxLength: 128
-                            pattern: ^[a-zA-Z0-9][-a-zA-Z0-9]*$
+                            pattern: ^([a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})([-a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})*$
                             type: string
                           onExit:
                             type: string
@@ -26749,7 +26749,7 @@ spec:
                               name:
                                 description: Name is the name of the target
                                 maxLength: 128
-                                pattern: ^[a-zA-Z0-9][-a-zA-Z0-9]*$
+                                pattern: ^([a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})([-a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})*$
                                 type: string
                               onExit:
                                 description: |-
@@ -40770,7 +40770,7 @@ spec:
                             name:
                               description: Name of the step
                               maxLength: 128
-                              pattern: ^[a-zA-Z0-9][-a-zA-Z0-9]*$
+                              pattern: ^([a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})([-a-zA-Z0-9]|\{\{\s*[^{}\s][^{}]*\}\})*$
                               type: string
                             onExit:
                               description: |-
