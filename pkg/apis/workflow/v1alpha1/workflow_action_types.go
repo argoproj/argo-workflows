@@ -86,13 +86,29 @@ type WorkflowActionSpec struct {
 	Retry *RetryAction `json:"retry,omitempty" protobuf:"bytes,6,opt,name=retry"`
 }
 
-// ResumeAction parameterizes a Resume action
+// ResumeAllNodesAcknowledgement is the only value ResumeAction.AllNodes accepts. Completing every
+// waiting suspend node also completes ones the requester never saw, so the value says so.
+const ResumeAllNodesAcknowledgement = "even-ones-i-have-not-seen"
+
+// ResumeAction parameterizes a Resume action. A Resume names what it resumes: the workflow's own
+// suspension (workflow), suspend nodes (nodeFieldSelector or allNodes), or both. With none of them
+// set, it lifts the workflow's suspension if no suspend node is waiting, and fails otherwise.
 // +kubebuilder:validation:XValidation:rule="!has(self.outputParameters) || (has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="outputParameters requires a nodeFieldSelector"
+// +kubebuilder:validation:XValidation:rule="!(has(self.allNodes) && size(self.allNodes) > 0 && has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="allNodes cannot be combined with nodeFieldSelector"
 type ResumeAction struct {
-	// NodeFieldSelector selects suspended nodes to resume. Empty resumes the whole workflow.
+	// NodeFieldSelector selects the waiting suspend nodes to complete. It leaves the workflow's own
+	// suspension in place unless workflow is also set.
 	NodeFieldSelector string `json:"nodeFieldSelector,omitempty" protobuf:"bytes,1,opt,name=nodeFieldSelector"`
 	// OutputParameters sets raw output parameters on the resumed suspend nodes
 	OutputParameters map[string]string `json:"outputParameters,omitempty" protobuf:"bytes,2,rep,name=outputParameters"`
+	// Workflow lifts the workflow's own suspension, from a Suspend action, startSuspended or
+	// spec.suspend. On its own it leaves suspend nodes waiting.
+	Workflow bool `json:"workflow,omitempty" protobuf:"varint,3,opt,name=workflow"`
+	// AllNodes completes every suspend node that is waiting when the controller applies the action,
+	// including any that started waiting after the action was requested. To ask for that, set it to
+	// "even-ones-i-have-not-seen". Prefer nodeFieldSelector, which names the nodes to complete.
+	// +kubebuilder:validation:Enum=even-ones-i-have-not-seen
+	AllNodes string `json:"allNodes,omitempty" protobuf:"bytes,4,opt,name=allNodes"`
 }
 
 // StopAction parameterizes a Stop action

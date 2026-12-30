@@ -56,12 +56,22 @@ message WorkflowRetryRequest {
   string nodeFieldSelector = 4;
   repeated string parameters = 5;
 }
+
+// A resume names what it resumes: the workflow's own suspension (workflow), suspend nodes
+// (nodeFieldSelector or allNodes), or both. With none of them set, it lifts the workflow's
+// suspension if no suspend node is waiting, and fails otherwise.
 message WorkflowResumeRequest {
   string name = 1;
   string namespace = 2;
+  // nodeFieldSelector selects the waiting suspend nodes to complete
   string nodeFieldSelector = 3;
   // outputParameters sets supplied output parameters of the resumed nodes; requires nodeFieldSelector
   map<string, string> outputParameters = 4;
+  // workflow lifts the workflow's own suspension; on its own it leaves suspend nodes waiting
+  bool workflow = 5;
+  // allNodes completes every suspend node that is waiting when the resume is applied, including
+  // any that started waiting after the request; to ask for that, set it to "even-ones-i-have-not-seen"
+  string allNodes = 6;
 }
 
 message WorkflowTerminateRequest {

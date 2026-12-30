@@ -802,6 +802,12 @@ export interface WorkflowStatus {
     storedWorkflowTemplateSpec?: WorkflowSpec;
 
     artifactRepositoryRef?: ArtifactRepositoryRefStatus;
+
+    /**
+     * Suspended is the workflow's own suspension, as the controller accepted it from
+     * spec.startSuspended or a Suspend WorkflowAction.
+     */
+    suspended?: boolean;
 }
 
 export interface Condition {

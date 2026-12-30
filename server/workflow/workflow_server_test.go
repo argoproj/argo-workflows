@@ -2009,6 +2009,40 @@ func TestActionCarriesRequestParameters(t *testing.T) {
 			want:       v1alpha1.WorkflowActionSpec{Action: v1alpha1.ActionTypeResume, Resume: &v1alpha1.ResumeAction{NodeFieldSelector: selector, OutputParameters: outputs}},
 			wantAction: creator.ActionResume,
 		},
+		"ResumeWorkflow": {
+			call: func(ctx context.Context, server workflowpkg.WorkflowServiceServer) error {
+				_, err := server.ResumeWorkflow(ctx, &workflowpkg.WorkflowResumeRequest{Name: name, Namespace: namespace, Workflow: true})
+				return err
+			},
+			want:       v1alpha1.WorkflowActionSpec{Action: v1alpha1.ActionTypeResume, Resume: &v1alpha1.ResumeAction{Workflow: true}},
+			wantAction: creator.ActionResume,
+		},
+		"ResumeNodeAndWorkflow": {
+			call: func(ctx context.Context, server workflowpkg.WorkflowServiceServer) error {
+				_, err := server.ResumeWorkflow(ctx, &workflowpkg.WorkflowResumeRequest{Name: name, Namespace: namespace, NodeFieldSelector: selector, Workflow: true})
+				return err
+			},
+			want:       v1alpha1.WorkflowActionSpec{Action: v1alpha1.ActionTypeResume, Resume: &v1alpha1.ResumeAction{NodeFieldSelector: selector, Workflow: true}},
+			wantAction: creator.ActionResume,
+		},
+		"ResumeAllNodes": {
+			call: func(ctx context.Context, server workflowpkg.WorkflowServiceServer) error {
+				_, err := server.ResumeWorkflow(ctx, &workflowpkg.WorkflowResumeRequest{Name: name, Namespace: namespace, AllNodes: v1alpha1.ResumeAllNodesAcknowledgement})
+				return err
+			},
+			want:       v1alpha1.WorkflowActionSpec{Action: v1alpha1.ActionTypeResume, Resume: &v1alpha1.ResumeAction{AllNodes: v1alpha1.ResumeAllNodesAcknowledgement}},
+			wantAction: creator.ActionResume,
+		},
+		"ResumeNamingNothing": {
+			call: func(ctx context.Context, server workflowpkg.WorkflowServiceServer) error {
+				_, err := server.ResumeWorkflow(ctx, &workflowpkg.WorkflowResumeRequest{Name: name, Namespace: namespace})
+				return err
+			},
+			// no resume block: the controller decides, when it applies the action, whether a
+			// suspend node is waiting
+			want:       v1alpha1.WorkflowActionSpec{Action: v1alpha1.ActionTypeResume},
+			wantAction: creator.ActionResume,
+		},
 		"Retry": {
 			workflow: "failed",
 			call: func(ctx context.Context, server workflowpkg.WorkflowServiceServer) error {
@@ -2068,17 +2102,35 @@ func TestSetWorkflowInvalidRequest(t *testing.T) {
 	}
 }
 
-func TestResumeOutputParametersRequireSelector(t *testing.T) {
-	shortActionTimeout(t)
-	server, ctx := newWorkflowServer(t, false)
+func TestInvalidResumeIsRejectedWithoutCreatingAnAction(t *testing.T) {
+	for name, tt := range map[string]struct {
+		req     *workflowpkg.WorkflowResumeRequest
+		wantErr string
+	}{
+		"OutputParametersWithoutASelector": {
+			&workflowpkg.WorkflowResumeRequest{OutputParameters: map[string]string{"approved": "true"}},
+			"outputParameters requires a nodeFieldSelector",
+		},
+		"AllNodesWithoutTheAcknowledgement": {
+			&workflowpkg.WorkflowResumeRequest{AllNodes: "true"},
+			`allNodes must be "even-ones-i-have-not-seen"`,
+		},
+		"AllNodesWithASelector": {
+			&workflowpkg.WorkflowResumeRequest{AllNodes: v1alpha1.ResumeAllNodesAcknowledgement, NodeFieldSelector: "displayName=approve"},
+			"allNodes cannot be combined with nodeFieldSelector",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shortActionTimeout(t)
+			server, ctx := newWorkflowServer(t, false)
+			tt.req.Name, tt.req.Namespace = "hello-world-9tql2-run", "workflows"
 
-	_, err := server.ResumeWorkflow(ctx, &workflowpkg.WorkflowResumeRequest{
-		Name:             "hello-world-9tql2-run",
-		Namespace:        "workflows",
-		OutputParameters: map[string]string{"approved": "true"},
-	})
-	require.Error(t, err)
-	assert.Equal(t, codes.InvalidArgument, status.Code(err))
-	assert.Contains(t, err.Error(), "outputParameters requires a nodeFieldSelector")
-	assert.Empty(t, listTestActions(ctx, t))
+			_, err := server.ResumeWorkflow(ctx, tt.req)
+
+			require.Error(t, err)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.Contains(t, err.Error(), tt.wantErr)
+			assert.Empty(t, listTestActions(ctx, t))
+		})
+	}
 }

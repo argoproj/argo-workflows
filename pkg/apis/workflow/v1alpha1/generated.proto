@@ -1721,14 +1721,28 @@ message ResourceTemplate {
   repeated string flags = 7;
 }
 
-// ResumeAction parameterizes a Resume action
+// ResumeAction parameterizes a Resume action. A Resume names what it resumes: the workflow's own
+// suspension (workflow), suspend nodes (nodeFieldSelector or allNodes), or both. With none of them
+// set, it lifts the workflow's suspension if no suspend node is waiting, and fails otherwise.
 // +kubebuilder:validation:XValidation:rule="!has(self.outputParameters) || (has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="outputParameters requires a nodeFieldSelector"
+// +kubebuilder:validation:XValidation:rule="!(has(self.allNodes) && size(self.allNodes) > 0 && has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="allNodes cannot be combined with nodeFieldSelector"
 message ResumeAction {
-  // NodeFieldSelector selects suspended nodes to resume. Empty resumes the whole workflow.
+  // NodeFieldSelector selects the waiting suspend nodes to complete. It leaves the workflow's own
+  // suspension in place unless workflow is also set.
   optional string nodeFieldSelector = 1;
 
   // OutputParameters sets raw output parameters on the resumed suspend nodes
   map<string, string> outputParameters = 2;
+
+  // Workflow lifts the workflow's own suspension, from a Suspend action, startSuspended or
+  // spec.suspend. On its own it leaves suspend nodes waiting.
+  optional bool workflow = 3;
+
+  // AllNodes completes every suspend node that is waiting when the controller applies the action,
+  // including any that started waiting after the action was requested. To ask for that, set it to
+  // "even-ones-i-have-not-seen". Prefer nodeFieldSelector, which names the nodes to complete.
+  // +kubebuilder:validation:Enum=even-ones-i-have-not-seen
+  optional string allNodes = 4;
 }
 
 // RetryAction parameterizes a Retry action, which re-runs the failed nodes of a completed Workflow

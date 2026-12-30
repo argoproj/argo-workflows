@@ -2458,12 +2458,12 @@ func editWorkflow(ctx context.Context, wfcset typedwfv1.WorkflowInterface, name 
 
 func resumeWorkflow(ctx context.Context, wfcset typedwfv1.WorkflowInterface, name, nodeFieldSelector string) error {
 	return editWorkflow(ctx, wfcset, name, func(wf *wfv1.Workflow) error {
-		var err error
-		if nodeFieldSelector != "" {
-			_, err = util.ApplySuspendedNodeSetOperation(ctx, wf, nodeFieldSelector, util.SetOperationValues{Phase: wfv1.NodeSucceeded})
-		} else {
-			_, err = util.ApplyResume(ctx, wf, "")
+		resume := &wfv1.ResumeAction{NodeFieldSelector: nodeFieldSelector}
+		if nodeFieldSelector == "" {
+			// the workflow and whatever is waiting
+			resume = &wfv1.ResumeAction{Workflow: true, AllNodes: wfv1.ResumeAllNodesAcknowledgement}
 		}
+		_, err := util.ApplyResume(ctx, wf, resume, "")
 		return err
 	})
 }

@@ -2,6 +2,15 @@
 
 resume zero or more workflows (opposite of suspend)
 
+### Synopsis
+
+Resume zero or more workflows.
+
+A workflow can be held by its own suspension (from "argo suspend", or because it was created
+suspended) and by suspend nodes that are waiting. A resume says which of them it resumes.
+Without --workflow, --node-field-selector or --all-nodes it resumes the workflow's own suspension,
+and fails while suspend nodes are waiting, listing the command that resumes each of them.
+
 ```
 argo resume WORKFLOW1 WORKFLOW2... [flags]
 ```
@@ -21,6 +30,18 @@ argo resume WORKFLOW1 WORKFLOW2... [flags]
 		
   argo resume @latest
 		
+# Resume one waiting suspend node:
+
+  argo resume my-wf --node-field-selector id=my-wf-1234567890
+
+# Resume a waiting suspend node and the suspended workflow it is in:
+
+  argo resume my-wf --workflow --node-field-selector displayName=approve
+
+# Resume only the workflow's own suspension, leaving its suspend nodes waiting:
+
+  argo resume my-wf --workflow
+
 # Resume multiple workflows by node field selector:
 		
   argo resume --node-field-selector inputs.parameters.myparam.value=abc		
@@ -30,8 +51,10 @@ argo resume WORKFLOW1 WORKFLOW2... [flags]
 ### Options
 
 ```
+      --all-nodes string             resume every waiting suspend node, including any you have not seen: to do that, pass --all-nodes=even-ones-i-have-not-seen. Prefer --node-field-selector
   -h, --help[=true|false]            help for resume
-      --node-field-selector string   selector of node to resume, eg: --node-field-selector inputs.parameters.myparam.value=abc
+      --node-field-selector string   selector of the waiting suspend nodes to resume, eg: --node-field-selector inputs.parameters.myparam.value=abc
+      --workflow[=true|false]        resume the workflow's own suspension; on its own this leaves suspend nodes waiting
 ```
 
 ### Options inherited from parent commands

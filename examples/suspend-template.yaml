@@ -4,7 +4,7 @@
 # manual judgment of a staging environment before deploying to production. To run this example,
 # submit the workflow and wait until the workflow reaches the second, "approve" step, at which point
 # the workflow will be suspended. To resume the workflow, run:
-# argo resume <workflowname>
+# argo resume <workflowname> --node-field-selector displayName=approve
 # A suspended template can also be specified with `duration` which will automatically resume the
 # suspended template after the specified amount of time in seconds. In this example it is used to delay
 # a release after an approval.

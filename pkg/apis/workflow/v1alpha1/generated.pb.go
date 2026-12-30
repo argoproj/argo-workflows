@@ -6502,6 +6502,19 @@ func (m *ResumeAction) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	i -= len(m.AllNodes)
+	copy(dAtA[i:], m.AllNodes)
+	i = encodeVarintGenerated(dAtA, i, uint64(len(m.AllNodes)))
+	i--
+	dAtA[i] = 0x22
+	i--
+	if m.Workflow {
+		dAtA[i] = 1
+	} else {
+		dAtA[i] = 0
+	}
+	i--
+	dAtA[i] = 0x18
 	if len(m.OutputParameters) > 0 {
 		keysForOutputParameters := make([]string, 0, len(m.OutputParameters))
 		for k := range m.OutputParameters {
@@ -13263,6 +13276,9 @@ func (m *ResumeAction) Size() (n int) {
 			n += mapEntrySize + 1 + sovGenerated(uint64(mapEntrySize))
 		}
 	}
+	n += 2
+	l = len(m.AllNodes)
+	n += 1 + l + sovGenerated(uint64(l))
 	return n
 }
 
@@ -16469,6 +16485,8 @@ func (this *ResumeAction) String() string {
 	s := strings.Join([]string{`&ResumeAction{`,
 		`NodeFieldSelector:` + fmt.Sprintf("%v", this.NodeFieldSelector) + `,`,
 		`OutputParameters:` + mapStringForOutputParameters + `,`,
+		`Workflow:` + fmt.Sprintf("%v", this.Workflow) + `,`,
+		`AllNodes:` + fmt.Sprintf("%v", this.AllNodes) + `,`,
 		`}`,
 	}, "")
 	return s
@@ -37103,6 +37121,58 @@ func (m *ResumeAction) Unmarshal(dAtA []byte) error {
 				}
 			}
 			m.OutputParameters[mapkey] = mapvalue
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Workflow", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenerated
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Workflow = bool(v != 0)
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field AllNodes", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenerated
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.AllNodes = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex

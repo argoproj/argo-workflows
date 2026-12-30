@@ -140,6 +140,37 @@ export class ApiClient {
         throw new Error(`workflow ${name} never reached ${[...wanted].join('/')} within ${timeoutMs * ENV_FACTOR}ms (last phase: ${phase})`);
     }
 
+    /** The ID of each suspend node the workflow is waiting at, by display name. */
+    async waitingSuspendNodes(name: string): Promise<Record<string, string>> {
+        const nodes: any[] = Object.values((await this.getWorkflow(name)).status?.nodes ?? {});
+        return Object.fromEntries(nodes.filter(n => n.type === 'Suspend' && n.phase === 'Running').map(n => [n.displayName, n.id]));
+    }
+
+    /** Polls until the workflow is waiting at exactly the suspend nodes `displayNames`, and returns their IDs by display name. */
+    async waitForSuspendNodes(name: string, displayNames: string[]): Promise<Record<string, string>> {
+        await expect
+            .poll(async () => Object.keys(await this.waitingSuspendNodes(name)).sort(), {message: `workflow ${name} never waited at ${displayNames.join(', ')}`})
+            .toEqual([...displayNames].sort());
+        return this.waitingSuspendNodes(name);
+    }
+
+    /** Whether the workflow's own suspension is in effect, whatever its suspend nodes are doing. */
+    async isSuspended(name: string): Promise<boolean> {
+        const wf = await this.getWorkflow(name);
+        return Boolean(wf.spec.suspend || wf.status?.suspended);
+    }
+
+    /**
+     * Suspends the workflow itself, as `argo suspend` does, and waits for the
+     * controller to record it in `spec.suspend`, which is all the workflows list
+     * loads to tell that a workflow is suspended.
+     */
+    async suspendWorkflow(name: string): Promise<void> {
+        const res = await this.request.put(`${this.path('workflow', name)}/suspend`, {headers: this.headers, data: {}});
+        expect(res.ok(), `suspend ${name} failed: ${res.status()} ${await res.text()}`).toBeTruthy();
+        await expect.poll(async () => (await this.getWorkflow(name)).spec.suspend ?? false, {message: `workflow ${name} was never suspended`}).toBe(true);
+    }
+
     /**
      * Whether the server has the workflow archive (`persistence.archive`, as the
      * mysql and postgres profiles enable). Asking for an archived workflow that
