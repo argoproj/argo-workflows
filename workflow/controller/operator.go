@@ -902,6 +902,10 @@ func (woc *wfOperationCtx) persistUpdates(ctx context.Context) {
 
 	nodes := woc.wf.Status.Nodes
 
+	if woc.wf.Status.Synchronization != nil && !woc.wf.Status.Fulfilled() {
+		woc.controller.syncManager.ReleaseEndedNodes(ctx, woc.wf)
+	}
+
 	// try and compress nodes if needed
 	err := woc.controller.hydrator.Dehydrate(ctx, woc.wf)
 	if err != nil {

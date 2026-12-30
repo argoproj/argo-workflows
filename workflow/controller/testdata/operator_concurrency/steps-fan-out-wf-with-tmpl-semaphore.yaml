@@ -1,0 +1,53 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: stopped-fan-out
+  namespace: default
+spec:
+  entrypoint: entrypoint
+  onExit: exit
+  templates:
+    - name: entrypoint
+      steps:
+        - - name: create-ids
+            template: create-ids
+        - - name: process-one
+            template: process-one
+            arguments:
+              parameters:
+                - name: id
+                  value: "{{item}}"
+            withParam: "{{steps.create-ids.outputs.result}}"
+    - name: process-one
+      inputs:
+        parameters:
+          - name: id
+      steps:
+        - - name: process-one-step-1
+            template: process-one-step-1
+            arguments:
+              parameters:
+                - name: id
+                  value: "{{inputs.parameters.id}}"
+    - name: create-ids
+      script:
+        image: python:alpine
+        command: [python]
+        source: print(list(range(1, 21)))
+    - name: process-one-step-1
+      inputs:
+        parameters:
+          - name: id
+      synchronization:
+        semaphores:
+          - configMapKeyRef:
+              name: scale-config
+              key: test-scale
+      script:
+        image: python:alpine
+        command: [python]
+        source: import time; time.sleep(60)
+    - name: exit
+      container:
+        image: busybox
+        command: ["true"]

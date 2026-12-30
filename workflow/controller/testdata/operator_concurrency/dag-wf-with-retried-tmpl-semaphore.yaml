@@ -1,0 +1,29 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: stopped-holder
+  namespace: default
+spec:
+  entrypoint: main
+  onExit: exit
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - name: build
+            template: build
+    - name: build
+      retryStrategy:
+        limit: 2
+      synchronization:
+        semaphores:
+          - configMapKeyRef:
+              name: my-config
+              key: template
+      container:
+        image: busybox
+        command: [sleep, "600"]
+    - name: exit
+      container:
+        image: busybox
+        command: ["true"]
