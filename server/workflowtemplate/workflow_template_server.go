@@ -110,7 +110,7 @@ func cursorPaginationByResourceVersion(items []v1alpha1.WorkflowTemplate, resour
 	}
 
 	// Indexing list by limit count
-	if limit != 0 {
+	if limit > 0 {
 		endIndex := int(limit)
 		if endIndex > len(items) || limit == 0 {
 			endIndex = len(items)
@@ -122,15 +122,20 @@ func cursorPaginationByResourceVersion(items []v1alpha1.WorkflowTemplate, resour
 
 	// Calculate new offset for next page
 	// For the next pagination, the resourceVersion of the last item is set in the Continue field.
-	if limit != 0 && len(wfList.Items) == int(limit) {
+	// Only set it when matches remain beyond this page: a full final page
+	// (matches == limit) would otherwise send the client to an empty page.
+	if limit > 0 && len(wfList.Items) < len(items) {
 		lastIndex := len(wfList.Items) - 1
 		wfList.Continue = wfList.Items[lastIndex].ResourceVersion
 	}
 }
 
 func (wts *Server) ListWorkflowTemplates(ctx context.Context, req *workflowtemplatepkg.WorkflowTemplateListRequest) (*v1alpha1.WorkflowTemplateList, error) {
-	wfClient := auth.GetWfClient(ctx)
 	k8sOptions := req.ListOptions.K8sOrZero()
+	if k8sOptions.Limit < 0 {
+		return nil, sutils.ToStatusError(fmt.Errorf("limit must not be negative"), codes.InvalidArgument)
+	}
+	wfClient := auth.GetWfClient(ctx)
 
 	// Save the original Continue and Limit for custom filtering.
 	resourceVersion := k8sOptions.Continue

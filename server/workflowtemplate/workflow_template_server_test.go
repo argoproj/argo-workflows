@@ -15,6 +15,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
+	"github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto"
 	workflowtemplatepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflowtemplate"
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	wftFake "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
@@ -129,6 +130,42 @@ func TestWorkflowTemplateServer_ListWorkflowTemplates(t *testing.T) {
 	wftRsp, err = server.ListWorkflowTemplates(ctx, &workflowtemplatepkg.WorkflowTemplateListRequest{Namespace: "test"})
 	require.NoError(t, err)
 	assert.Empty(t, wftRsp.Items)
+	_, err = server.ListWorkflowTemplates(ctx, &workflowtemplatepkg.WorkflowTemplateListRequest{
+		Namespace:   "default",
+		NamePattern: "workflow-template",
+		ListOptions: &k8sproto.ListOptions{Limit: -1},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "limit must not be negative")
+	// A name-pattern page holding every match sets no continuation, even
+	// when the page is exactly full; a partial page still does.
+	wftRsp, err = server.ListWorkflowTemplates(ctx, &workflowtemplatepkg.WorkflowTemplateListRequest{
+		Namespace:   "default",
+		NamePattern: "workflow-template",
+		ListOptions: &k8sproto.ListOptions{Limit: 2},
+	})
+	require.NoError(t, err)
+	assert.Len(t, wftRsp.Items, 2)
+	assert.Empty(t, wftRsp.Continue)
+}
+
+func TestCursorPaginationByResourceVersion(t *testing.T) {
+	items := []v1alpha1.WorkflowTemplate{
+		{ObjectMeta: metav1.ObjectMeta{Name: "a", ResourceVersion: "3"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "b", ResourceVersion: "2"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "c", ResourceVersion: "1"}},
+	}
+	// Matches remain beyond the page: continuation is the last item's RV.
+	var page v1alpha1.WorkflowTemplateList
+	cursorPaginationByResourceVersion(items, "", 2, &page)
+	assert.Len(t, page.Items, 2)
+	assert.Equal(t, "2", page.Continue)
+	// A page holding every match sets no continuation, even when exactly
+	// full, so the client is not sent to an empty next page.
+	page = v1alpha1.WorkflowTemplateList{}
+	cursorPaginationByResourceVersion(items, "", 3, &page)
+	assert.Len(t, page.Items, 3)
+	assert.Empty(t, page.Continue)
 }
 
 func TestWorkflowTemplateServer_DeleteWorkflowTemplate(t *testing.T) {

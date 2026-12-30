@@ -35,7 +35,15 @@ describe('cron workflow service', () => {
             const result = await CronWorkflowService.list('ns', ['foo', 'bar']);
 
             expect(result).toStrictEqual(items);
-            expect(requests.get).toHaveBeenCalledWith('api/v1/cron-workflows/ns?listOptions.labelSelector=foo,bar');
+            expect(requests.get).toHaveBeenCalledWith('api/v1/cron-workflows/ns?listOptions.labelSelector=foo%2Cbar');
+        });
+
+        test('label values cannot inject extra list options', async () => {
+            jest.spyOn(requests, 'get').mockResolvedValue({body: {}} as any);
+
+            await CronWorkflowService.list('ns', ['app=web&listOptions.limit=1']);
+
+            expect(requests.get).toHaveBeenCalledWith('api/v1/cron-workflows/ns?listOptions.labelSelector=app%3Dweb%26listOptions.limit%3D1');
         });
     });
 
