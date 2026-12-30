@@ -9,17 +9,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 )
 
-var sampleWorkflow = `
-metadata:
-  name: hello-world-qgpxz
-spec:
-  entrypoint: whalesay
-status:
-  nodes:
-    hello-world-qgpxz:
-      displayName: hello-world-qgpxz
-  phase: Succeeded
-`
+
 
 func TestCleaner_WillExclude(t *testing.T) {
 	t.Run("Noop", func(t *testing.T) {
@@ -54,7 +44,7 @@ func TestCleanNoop(t *testing.T) {
 
 func TestCleanFields(t *testing.T) {
 	var wf, cleanWf wfv1.Workflow
-	wfv1.MustUnmarshal([]byte(sampleWorkflow), &wf)
+	wf = *wfv1.MustUnmarshalWorkflow("@testdata/sample-workflow.yaml")
 	ok, err := NewCleaner("status.phase,metadata.name,spec.entrypoint").Clean(wf, &cleanWf)
 	require.NoError(t, err)
 	assert.True(t, ok)
@@ -66,7 +56,7 @@ func TestCleanFields(t *testing.T) {
 
 func TestCleanFieldsExclude(t *testing.T) {
 	var wf, cleanWf wfv1.Workflow
-	wfv1.MustUnmarshal([]byte(sampleWorkflow), &wf)
+	wf = *wfv1.MustUnmarshalWorkflow("@testdata/sample-workflow.yaml")
 	ok, err := NewCleaner("-status.phase,metadata.name,spec.entrypoint").Clean(wf, &cleanWf)
 	require.NoError(t, err)
 	assert.True(t, ok)

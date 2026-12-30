@@ -1,0 +1,9 @@
+metadata:
+  name: hello-world-qgpxz
+spec:
+  entrypoint: whalesay
+status:
+  nodes:
+    hello-world-qgpxz:
+      displayName: hello-world-qgpxz
+  phase: Succeeded
