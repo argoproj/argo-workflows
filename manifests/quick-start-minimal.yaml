@@ -204528,6 +204528,19 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
+  name: argo-server-role
+  namespace: argo
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
   annotations:
     workflows.argoproj.io/description: |
       This is the minimum recommended permissions needed if you want to use the agent, e.g. for HTTP or plugin templates.
@@ -204946,7 +204959,6 @@ rules:
   - secrets
   verbs:
   - get
-  - create
 - apiGroups:
   - ""
   resources:
@@ -205030,6 +205042,20 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: argo
+  namespace: argo
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-server-binding
+  namespace: argo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: argo-server-role
+subjects:
+- kind: ServiceAccount
+  name: argo-server
   namespace: argo
 ---
 apiVersion: rbac.authorization.k8s.io/v1

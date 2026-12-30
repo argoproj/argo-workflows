@@ -4,3 +4,5 @@ kind: Kustomization
 resources:
 - argo-server-clusterole.yaml
 - argo-server-clusterolebinding.yaml
+- argo-server-role.yaml
+- argo-server-rolebinding.yaml
