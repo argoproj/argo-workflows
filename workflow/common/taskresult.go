@@ -1,11 +1,15 @@
 package common
 
 import (
+	"context"
+	"time"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	envutil "github.com/argoproj/argo-workflows/v4/util/env"
 	"github.com/argoproj/argo-workflows/v4/util/labels"
 )
 
@@ -53,4 +57,9 @@ func NewTaskResult(namespace, name, workflowName string, workflowUID types.UID, 
 	}
 	labels.Label(result, LabelKeyControllerInstanceID, instanceID)
 	return result
+}
+
+// TaskResultTimeout is the wait shared by task result reconciliation and pod status capture.
+func TaskResultTimeout(ctx context.Context) time.Duration {
+	return envutil.LookupEnvDurationOr(ctx, "TASK_RESULT_TIMEOUT_DURATION", 10*time.Minute)
 }

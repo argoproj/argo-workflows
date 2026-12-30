@@ -29,6 +29,62 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
+type advancingPodInformer struct {
+	cache.SharedIndexInformer
+	store cache.Store
+}
+
+func (i advancingPodInformer) GetStore() cache.Store { return i.store }
+
+type advancingPodStore struct {
+	cache.Store
+	first *apiv1.Pod
+}
+
+func (s *advancingPodStore) GetByKey(key string) (any, bool, error) {
+	if s.first != nil {
+		pod := s.first
+		s.first = nil
+		return pod, true, nil
+	}
+	return s.Store.GetByKey(key)
+}
+
+func TestRecheckHeldPodUsesCheckedVersion(t *testing.T) {
+	t.Setenv(common.EnvVarPodStatusCaptureFinalizer, "true")
+	t.Setenv("TASK_RESULT_TIMEOUT_DURATION", "10m")
+	ctx := logging.TestContext(t.Context())
+	finished := deletingPod(apiv1.PodSucceeded, time.Now().Add(-3*time.Minute))
+	finished.ResourceVersion = "11"
+	c := newTestController(t, testWorkflow(nil), finished)
+	c.startedAt = time.Now().Add(-time.Hour)
+
+	// The unfinished pod can be released, but it finishes after the first
+	// cache read. The new version must wait for its result to be recorded.
+	running := finished.DeepCopy()
+	running.Status.Phase = apiv1.PodRunning
+	running.ResourceVersion = "10"
+	c.podInformer = advancingPodInformer{c.podInformer, &advancingPodStore{c.podInformer.GetStore(), running}}
+	patches := 0
+	c.kubeclientset.(*fake.Clientset).PrependReactor("patch", "pods", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		patches++
+		patch := a.(k8stesting.PatchAction).GetPatch()
+		assert.JSONEq(t, `{"metadata":{"finalizers":[],"resourceVersion":"10"}}`, string(patch))
+		return true, nil, apierr.NewConflict(apiv1.Resource("pods"), finished.Name, assert.AnError)
+	})
+
+	const key = "test/my-pod/recheckHeldPod/pod-uid"
+	c.addPodCleanup(key, 0)
+	require.True(t, c.processNextPodCleanupItem(ctx))
+	require.Equal(t, 1, patches)
+	require.True(t, c.TestingCleanupQueued(key))
+
+	before := time.Now()
+	require.True(t, c.processNextPodCleanupItem(ctx))
+	assert.Equal(t, 1, patches)
+	assertRecheckScheduled(t, c, before)
+}
+
 func TestPodCleanupQueueNormalEvents(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := logging.TestContext(t.Context())
@@ -481,4 +537,15 @@ func TestTerminatePendingPodByUID(t *testing.T) {
 	require.True(t, c.processNextPodCleanupItem(ctx))
 
 	assert.True(t, c.TestingCleanupQueued("ns/step/deletePodByUID/uid"))
+}
+
+func TestRemoveFinalizerByUIDIgnoresReplacementPod(t *testing.T) {
+	t.Setenv(common.EnvVarPodStatusCaptureFinalizer, "true")
+	replacement := deletingPod(apiv1.PodPending, time.Now())
+	replacement.DeletionTimestamp = nil
+	replacement.UID = "new-uid"
+	c := newTestController(t, nil, replacement)
+	c.RemoveFinalizerByUID("test", "my-pod", "pod-uid")
+	require.True(t, c.processNextPodCleanupItem(logging.TestContext(t.Context())))
+	assert.Empty(t, c.kubeclientset.(*fake.Clientset).Actions())
 }
