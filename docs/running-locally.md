@@ -13,7 +13,10 @@ Unless you're using GitHub Codespaces, the first step is cloning the Git repo in
 
 ### Development Container
 
-Prebuilt [development container](https://containers.dev/) images are provided for both `amd64` and `arm64` containing all you need to develop Argo Workflows, without installing tools on your local machine. Provisioning a dev container is fully automated and typically takes ~1 minute.
+Prebuilt [development container](https://containers.dev/) images are provided for both `amd64` and `arm64`.
+They contain Nix and Docker.
+Nix gives every other tool from `dev/nix/flake.nix`, so you do not install tools on your local machine.
+The first start downloads the tools into the Nix store.
 
 You can use the development container in a few different ways:
 

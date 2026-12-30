@@ -83,7 +83,7 @@ ifeq ($(DEVCONTAINER_PUSH),true)
 # Docs: https://docs.docker.com/build/exporters/image-registry/ and https://docs.docker.com/build/cache/backends/registry/
 DEVCONTAINER_EXPORTER_COMMON_FLAGS ?= type=registry,compression=zstd,force-compression=true,oci-mediatypes=true
 DEVCONTAINER_FLAGS    ?= --output $(DEVCONTAINER_EXPORTER_COMMON_FLAGS) \
-	--cache-to $(DEVCONTAINER_EXPORTER_COMMON_FLAGS),ref=$(DEVCONTAINER_IMAGE):cache,mode=max
+	--cache-to $(DEVCONTAINER_EXPORTER_COMMON_FLAGS),ref=$(DEVCONTAINER_IMAGE)-cache,mode=max
 else
 DEVCONTAINER_FLAGS    ?= --output type=cacheonly
 endif
@@ -1231,7 +1231,7 @@ devcontainer-build: $(TOOL_DEVCONTAINER)
 		--config .devcontainer/builder/devcontainer.json \
 		--platform $(TARGET_PLATFORM) \
 		--image-name $(DEVCONTAINER_IMAGE) \
-		--cache-from $(DEVCONTAINER_IMAGE):cache \
+		--cache-from $(DEVCONTAINER_IMAGE)-cache \
 		$(DEVCONTAINER_FLAGS)
 
 .PHONY: devcontainer-up

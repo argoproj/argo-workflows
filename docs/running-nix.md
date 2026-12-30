@@ -1,7 +1,7 @@
 # Try Argo using Nix
 
 Nix is a package manager / build tool which focuses on reproducible build environments.
-Argo Workflows has some basic support for Nix which is enough to get Argo Workflows up and running with minimal effort.
+Argo Workflows supports Nix, which is enough to get Argo Workflows up and running with minimal effort.
 Here are the steps to follow:
 
   1. Modify your hosts file and set up a Kubernetes cluster according to [Running Locally](running-locally.md). Don't worry about the other instructions.
@@ -9,12 +9,6 @@ Here are the steps to follow:
   3. Install [`devenv`](https://devenv.sh/getting-started/)
   4. Enable nix flakes add the line `experimental-features = nix-command flakes` in either `~/.config/nix/nix.conf` (local install) or `/etc/nix/nix.conf` (global install).
   5. Run `devenv up`.
-
-## Warning
-
-This is still bare-bones at the moment, any feature in the Makefile not mentioned here is excluded for now.
-In practice, this means that only a `make start` equivalent is supported at the moment.
-As an additional caveat, there are no LDFlags set in the build; as a result the UI will show `0.0.0-unknown` for the version.
 
 ## How do I upgrade a dependency?
 

@@ -12,14 +12,17 @@
     "args": { "BUILDKIT_INLINE_CACHE": "0" }
   },
 
+  // Every other tool comes from the dev/nix ci shell, at the versions in dev/nix/flake.nix.
   "features": {
-    "ghcr.io/devcontainers/features/go:1": {
-      "version": "1.27.5"
+    "ghcr.io/devcontainers/features/nix:1": {
+      "extraNixConfig": "experimental-features = nix-command flakes"
     },
-    "ghcr.io/devcontainers/features/node:2": {
-      "version": "26"
-    },
-    "ghcr.io/devcontainers/features/docker-in-docker:4": {},
-    "ghcr.io/devcontainers/features/python:1": {}
+    "ghcr.io/devcontainers/features/docker-in-docker:4": {}
+  },
+  // The removed Go feature added this extension. The launch configurations in .devcontainer/devcontainer.json need it.
+  "customizations": {
+    "vscode": {
+      "extensions": ["golang.Go"]
+    }
   }
 }

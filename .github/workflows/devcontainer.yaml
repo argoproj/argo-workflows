@@ -4,14 +4,14 @@ on:
   push:
     paths:
       - ".devcontainer/**"
-      - "hack/k8s-versions.sh"
+      - "dev/nix/**"
       - ".github/workflows/devcontainer.yaml"
     branches:
       - main
   pull_request:
     paths:
       - ".devcontainer/**"
-      - "hack/k8s-versions.sh"
+      - "dev/nix/**"
       - ".github/workflows/devcontainer.yaml"
     branches:
       - main
@@ -41,6 +41,7 @@ jobs:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-nix
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           # Pinned: qemu 9.2.0 segfaulted under arm64 (fixed in 9.2.2,
