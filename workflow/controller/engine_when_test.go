@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -44,12 +45,12 @@ func (r *r4Run) whenAgeWorkflow(ctx context.Context) {
 	})
 }
 
-// whenSetResult sets the result of the finished script task named display, in
-// its node and in the task result it is merged from on every reconcile.
-func (r *r4Run) whenSetResult(ctx context.Context, display string, result *string) {
+// whenSetResult sets the result of the finished script task gen, in its node
+// and in the task result it is merged from on every reconcile.
+func (r *r4Run) whenSetResult(ctx context.Context, result *string) {
 	r.t.Helper()
-	node := r.woc.wf.Status.Nodes.FindByDisplayName(display)
-	require.NotNil(r.t, node, display)
+	node := r.woc.wf.Status.Nodes.FindByDisplayName("gen")
+	require.NotNil(r.t, node)
 	updateStoredNode(ctx, r.t, r.controller, r.woc.wf, node.ID, func(n *wfv1.NodeStatus) {
 		n.Outputs = &wfv1.Outputs{Result: result}
 	})
@@ -253,7 +254,7 @@ func TestEngine_WhenUnresolvedWithItemsLeftToStart(t *testing.T) {
 		require.NotEmpty(t, r.r4Phase("fan(0:a)"))
 		require.Empty(t, r.r4Phase("fan(1:b)"))
 		require.NotEmpty(t, lockHolders(r.woc.wf))
-		r.whenSetResult(ctx, "gen", result)
+		r.whenSetResult(ctx, result)
 		r.r4SetPods(ctx, map[string]apiv1.PodPhase{pod: apiv1.PodSucceeded})
 		require.Equal(t, wfv1.NodeSucceeded, r.r4Phase("fan(0:a)"))
 		assert.Empty(t, lockHolders(r.woc.wf))
@@ -264,7 +265,7 @@ func TestEngine_WhenUnresolvedWithItemsLeftToStart(t *testing.T) {
 		assert.Empty(t, r.r4Phase("fan(1:b)"))
 		assert.Equal(t, wfv1.NodeRunning, r.r4Phase("fan"))
 
-		r.whenSetResult(ctx, "gen", new("1"))
+		r.whenSetResult(ctx, new("1"))
 		r.op(ctx)
 		r.drive(ctx, 5, whenSucceed)
 		assert.Equal(t, wfv1.WorkflowSucceeded, r.woc.wf.Status.Phase)
@@ -276,6 +277,59 @@ func TestEngine_WhenUnresolvedWithItemsLeftToStart(t *testing.T) {
 		assert.Equal(t, wfv1.NodeError, r.r4Phase("fan"))
 		assert.Equal(t, wfv1.WorkflowError, r.woc.wf.Status.Phase)
 	})
+}
+
+// TestEngine_WhenFalseWithUnresolvedArgument: the argument of a fan-out can no
+// longer be resolved while its first item runs and the second waits for
+// parallelism. If the when is false and the first item finishes, the second is
+// skipped. No pod starts with an unresolved argument: the fan-out ends Error if
+// the first item is to be retried, and the second item waits for a missing
+// output if the when is still true.
+func TestEngine_WhenFalseWithUnresolvedArgument(t *testing.T) {
+	for entrypoint, gen := range map[string]string{"dag": "when-fan-argument.gen", "steps": "when-fan-argument[0].gen"} {
+		start := func(t *testing.T, retry *wfv1.RetryStrategy) (context.Context, *r4Run) {
+			wf := wfv1.MustUnmarshalWorkflow(whenTestdata + "fan-out-argument.yaml")
+			wf.Spec.Entrypoint = entrypoint
+			i := slices.IndexFunc(wf.Spec.Templates, func(tmpl wfv1.Template) bool { return tmpl.Name == "work" })
+			wf.Spec.Templates[i].RetryStrategy = retry
+			ctx, r := whenStart(t, wf)
+			r4TaskResultOutputs(ctx, r.woc, gen, wfv1.Outputs{Result: new("1")})
+			r.r4SetPods(ctx, map[string]apiv1.PodPhase{"gen": apiv1.PodSucceeded})
+			require.NotEmpty(t, r.r4Phase("fan(0:a)"))
+			require.Empty(t, r.r4Phase("fan(1:b)"))
+			return ctx, r
+		}
+		t.Run(entrypoint+"/finished", func(t *testing.T) {
+			ctx, r := start(t, nil)
+			r.whenAgeWorkflow(ctx)
+			r.whenSetResult(ctx, new("none"))
+			r.r4SetPods(ctx, map[string]apiv1.PodPhase{"fan(0:a)": apiv1.PodSucceeded})
+			assert.Equal(t, wfv1.NodeSucceeded, r.r4Phase("fan(0:a)"))
+			assert.Equal(t, wfv1.NodeSkipped, r.r4Phase("fan(1:b)"))
+			assert.Equal(t, wfv1.WorkflowSucceeded, r.woc.wf.Status.Phase)
+		})
+		t.Run(entrypoint+"/to be retried", func(t *testing.T) {
+			ctx, r := start(t, &wfv1.RetryStrategy{Limit: new(intstr.FromInt32(2))})
+			r.whenAgeWorkflow(ctx)
+			r.whenSetResult(ctx, new("none"))
+			r.r4SetPods(ctx, map[string]apiv1.PodPhase{"fan(0:a)(0)": apiv1.PodFailed})
+			assert.Empty(t, r.r4Phase("fan(0:a)(1)"))
+			assert.Equal(t, wfv1.NodeError, r.r4Phase("fan"))
+		})
+		t.Run(entrypoint+"/when still true", func(t *testing.T) {
+			ctx, r := start(t, nil)
+			r.whenSetResult(ctx, nil)
+			r.r4SetPods(ctx, map[string]apiv1.PodPhase{"fan(0:a)": apiv1.PodSucceeded})
+			assert.Empty(t, r.r4Phase("fan(1:b)"))
+			assert.Equal(t, wfv1.NodeRunning, r.r4Phase("fan"))
+
+			r.whenSetResult(ctx, new("1"))
+			r.op(ctx)
+			r.drive(ctx, 5, whenSucceed)
+			assert.Equal(t, wfv1.WorkflowSucceeded, r.woc.wf.Status.Phase)
+			assert.Equal(t, wfv1.NodeSucceeded, r.r4Phase("fan(1:b)"))
+		})
+	}
 }
 
 // TestEngine_WhenFalseWhileHoldingOrAwaitingLock: the when of two tasks turns

@@ -1470,6 +1470,13 @@ func (e *Engine) hasStarted(ctx context.Context, taskName string) bool {
 	return slices.ContainsFunc(e.itemNodes(node), ran)
 }
 
+// hasUnfinishedItem reports whether an item of the expanded task has a node
+// that has not finished.
+func (e *Engine) hasUnfinishedItem(ctx context.Context, taskName string) bool {
+	node := e.getTaskNode(ctx, taskName)
+	return node != nil && slices.ContainsFunc(e.itemNodes(node), func(n *wfv1.NodeStatus) bool { return !n.Fulfilled() })
+}
+
 // resolveTask substitutes the task's references to other tasks' and steps'
 // outputs across its whole body except its hooks (arguments, including
 // artifact locations, templateRef, withItems/withParam/withSequence and
@@ -1488,7 +1495,9 @@ func (e *Engine) hasStarted(ctx context.Context, taskName string) bool {
 // changed since, no longer matters: the task is resolved in full and returned
 // without it. An expanded task keeps its resolved when, for the items that
 // have no node yet; one that cannot be resolved is left out and returned as
-// whenErr, so that it does not hold back the items that have started.
+// whenErr, so that it does not hold back the items that have started. If its
+// when is false and every item that has started has finished, its other
+// references need not resolve either.
 func (e *Engine) resolveTask(ctx context.Context, task dag.Task, scope *wfScope) (resolved dag.Task, whenErr, err error) {
 	// Globals were substituted into the volumes once at operate start.
 	if err = e.woc.substituteParamsInVolumes(ctx, scope.getParametersAny(nil)); err != nil {
@@ -1501,6 +1510,13 @@ func (e *Engine) resolveTask(ctx context.Context, task dag.Task, scope *wfScope)
 	if started && !task.ShouldExpand() {
 		when = ""
 	}
+	whenOnly := func() (dag.Task, error) {
+		return task.Resolve(func(body wfv1.DAGTask) (wfv1.DAGTask, error) {
+			body.When = when
+			return body, nil
+		})
+	}
+	whenFalse := false
 	if when != "" {
 		when, err = substituteJSON(ctx, when, params)
 		if err != nil {
@@ -1513,11 +1529,9 @@ func (e *Engine) resolveTask(ctx context.Context, task dag.Task, scope *wfScope)
 		if evalErr != nil && !task.ShouldExpand() {
 			return nil, nil, evalErr
 		}
-		if evalErr == nil && !proceed && !started {
-			resolved, err = task.Resolve(func(body wfv1.DAGTask) (wfv1.DAGTask, error) {
-				body.When = when
-				return body, nil
-			})
+		whenFalse = evalErr == nil && !proceed
+		if whenFalse && !started {
+			resolved, err = whenOnly()
 			return resolved, nil, err
 		}
 	}
@@ -1540,6 +1554,9 @@ func (e *Engine) resolveTask(ctx context.Context, task dag.Task, scope *wfScope)
 		body.When = when
 		return body, nil
 	})
+	if err != nil && whenFalse && !e.hasUnfinishedItem(ctx, task.GetName()) {
+		resolved, err = whenOnly()
+	}
 	return resolved, whenErr, err
 }
 
