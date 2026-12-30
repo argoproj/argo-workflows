@@ -1179,6 +1179,15 @@ func TestWorkflow_GetSemaphoreKeys(t *testing.T) {
 	assert.Contains(keys, "test/template")
 	assert.Contains(keys, "test/template-b")
 	assert.Contains(keys, "test/template1")
+
+	wf.Status.StoredWorkflowSpec.Synchronization.Semaphores[0].Namespace = "other"
+	wf.Status.StoredWorkflowSpec.Templates[0].Synchronization.Semaphores[1].Namespace = "other"
+	keys = wf.GetSemaphoreKeys()
+	assert.Len(keys, 4)
+	assert.Contains(keys, "other/test")
+	assert.Contains(keys, "test/template")
+	assert.Contains(keys, "other/template-b")
+	assert.Contains(keys, "test/template1")
 }
 
 func TestTemplate_IsMainContainerNamed(t *testing.T) {
