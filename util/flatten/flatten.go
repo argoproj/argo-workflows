@@ -1,15 +1,23 @@
 package flatten
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
-	"reflect"
-
-	jsonutil "github.com/argoproj/argo-workflows/v4/util/json"
 )
 
 func toMap(in any) map[string]any {
-	v, _ := jsonutil.Jsonify(in)
-	return v
+	data, err := json.Marshal(in)
+	if err != nil {
+		return nil
+	}
+	var out map[string]any
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&out); err != nil {
+		return nil
+	}
+	return out
 }
 
 func flattenWithPrefix(in map[string]any, out map[string]string, prefix string) {
@@ -17,12 +25,11 @@ func flattenWithPrefix(in map[string]any, out map[string]string, prefix string) 
 		if v == nil {
 			continue
 		}
-		switch reflect.TypeOf(v).Kind() {
-		case reflect.Map:
-			flattenWithPrefix(toMap(v), out, prefix+k+".")
-		default:
-			out[prefix+k] = fmt.Sprintf("%v", v)
+		if nested, ok := v.(map[string]any); ok {
+			flattenWithPrefix(nested, out, prefix+k+".")
+			continue
 		}
+		out[prefix+k] = fmt.Sprintf("%v", v)
 	}
 }
 

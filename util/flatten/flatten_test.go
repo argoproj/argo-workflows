@@ -1,6 +1,7 @@
 package flatten
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,6 +34,18 @@ func Test_flatten(t *testing.T) {
 			"listOptions.limit":               "33",
 			"listOptions.resourceVersion":     "11",
 			"listOptions.timeoutSeconds":      "22",
+		}},
+		{"LargeIntegers", workflowarchive.ListArchivedWorkflowsRequest{ListOptions: &k8sproto.ListOptions{
+			TimeoutSeconds: new(int64(1296000)),
+			Limit:          1000000,
+		}}, map[string]string{
+			"listOptions.limit":          "1000000",
+			"listOptions.timeoutSeconds": "1296000",
+		}},
+		{"MaxInt64", workflowarchive.ListArchivedWorkflowsRequest{ListOptions: &k8sproto.ListOptions{
+			TimeoutSeconds: new(int64(math.MaxInt64)),
+		}}, map[string]string{
+			"listOptions.timeoutSeconds": "9223372036854775807",
 		}},
 	}
 	for _, tt := range tests {
