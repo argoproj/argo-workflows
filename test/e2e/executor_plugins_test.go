@@ -50,6 +50,10 @@ func (s *ExecutorPluginsSuite) TestTemplateExecutor() {
 			assert.Contains(t, volumes, "var-run-argo")
 			assert.Contains(t, volumes, "argo-workflows-agent-ca-certificates")
 			assert.Len(t, namesWithPrefix(volumes, "kube-api-access-"), 2)
+			assert.Contains(t, volumes, common.AgentWorkspaceVolumeName)
+			assert.Contains(t, volumes, "tmp-dir-argo")
+			// the secret of the namespace's artifact repository
+			assert.Len(t, namesWithPrefix(volumes, "artifact-secret-"), 1)
 
 			require.Len(t, spec.Containers, 3)
 			{
@@ -60,6 +64,7 @@ func (s *ExecutorPluginsSuite) TestTemplateExecutor() {
 				assert.Contains(t, mounts, "var-run-argo")
 				assert.Len(t, namesWithPrefix(mounts, "kube-api-access-"), 1)
 				assert.NotContains(t, mounts, "argo-workflows-agent-ca-certificates")
+				assert.Contains(t, mounts, common.AgentWorkspaceVolumeName)
 			}
 			{
 				agent := requireFindContainerByName(t, spec.Containers, "main")
@@ -68,6 +73,10 @@ func (s *ExecutorPluginsSuite) TestTemplateExecutor() {
 				assert.Contains(t, mounts, "var-run-argo")
 				assert.Len(t, namesWithPrefix(mounts, "kube-api-access-"), 1)
 				assert.Contains(t, mounts, "argo-workflows-agent-ca-certificates")
+				assert.Contains(t, mounts, common.AgentWorkspaceVolumeName)
+				mountPaths := volumeMountPaths(agent.VolumeMounts)
+				assert.Contains(t, mountPaths, "/tmp")
+				assert.Contains(t, mountPaths, common.SecretVolMountPath+"/my-minio-cred")
 				assert.Equal(t, &apiv1.SecurityContext{
 					RunAsUser:                new(int64(8737)),
 					RunAsNonRoot:             new(true),
@@ -84,6 +93,28 @@ func (s *ExecutorPluginsSuite) TestTemplateExecutor() {
 			assert.Empty(t, wfts.Spec.Tasks)
 			assert.Empty(t, wfts.Status.Nodes)
 			assert.Equal(t, "true", wfts.Labels[common.LabelKeyCompleted])
+		})
+}
+
+func (s *ExecutorPluginsSuite) TestTemplateExecutorArtifacts() {
+	s.Given().
+		Workflow("@testdata/plugins/executor/artifacts-workflow.yaml").
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeSucceeded).
+		Then().
+		ExpectWorkflowNode(wfv1.NodeWithDisplayName("produce"), func(t *testing.T, n *wfv1.NodeStatus, _ *apiv1.Pod) {
+			require.NotNil(t, n.Outputs)
+			greeting := n.Outputs.GetArtifactByName("greeting")
+			require.NotNil(t, greeting)
+			key, err := greeting.GetKey()
+			require.NoError(t, err)
+			assert.Contains(t, key, "greeting.tgz")
+		}).
+		ExpectWorkflowNode(wfv1.NodeWithDisplayName("consume"), func(t *testing.T, n *wfv1.NodeStatus, _ *apiv1.Pod) {
+			require.NotNil(t, n.Outputs)
+			// the plugin echoes the content of its input artifacts as parameters
+			assert.Contains(t, n.Outputs.Parameters, wfv1.Parameter{Name: "greeting", Value: wfv1.AnyStringPtr("Hello greeting")})
 		})
 }
 
@@ -165,6 +196,14 @@ func volumeMountNames(mounts []apiv1.VolumeMount) []string {
 		names = append(names, m.Name)
 	}
 	return names
+}
+
+func volumeMountPaths(mounts []apiv1.VolumeMount) []string {
+	var paths []string
+	for _, m := range mounts {
+		paths = append(paths, m.MountPath)
+	}
+	return paths
 }
 
 func namesWithPrefix(names []string, prefix string) []string {
