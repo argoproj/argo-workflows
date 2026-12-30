@@ -204851,6 +204851,7 @@ rules:
   - patch
   - delete
   - deletecollection
+  - patch
 - apiGroups:
   - argoproj.io
   resources:
