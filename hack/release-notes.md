@@ -6,6 +6,10 @@ The [changelog](https://github.com/argoproj/argo-workflows/blob/main/CHANGELOG.m
 
 Check the [upgrading guide](https://argo-workflows.readthedocs.io/en/$docs_version/upgrading/) and search for [existing issues on GitHub](https://github.com/argoproj/argo-workflows/issues).
 
+## Signatures
+
+Argo Workflows signs the images and the CLI checksums with [cosign](https://docs.sigstore.dev/cosign/) in two formats: the Sigstore bundle format, and an older format that is deprecated. If you verify signatures, including with an admission controller, use the Sigstore bundle format. See [verify the signatures](https://argo-workflows.readthedocs.io/en/$docs_version/installation/#verify-the-signatures).
+
 ## Installation
 
 These commands install the CLI and the production manifest. To try Argo Workflows on a local cluster, follow the [quick start](https://argo-workflows.readthedocs.io/en/latest/quick-start/) instead.

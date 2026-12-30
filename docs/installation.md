@@ -81,6 +81,31 @@ If your installation tooling cannot perform server-side apply, you can install t
 
 You can install Argo Workflows using the community maintained [Helm charts](https://github.com/argoproj/argo-helm).
 
+### Verify the signatures
+
+Argo Workflows signs its release images and the CLI checksums with [cosign](https://docs.sigstore.dev/cosign/).
+The public key is the `argo-workflows-cosign.pub` asset of each release.
+
+These commands need cosign v3 or later.
+Replace `v4.2.0` with the release you chose:
+
+```bash
+ARGO_WORKFLOWS_VERSION="v4.2.0"
+RELEASE_URL="https://github.com/argoproj/argo-workflows/releases/download/${ARGO_WORKFLOWS_VERSION}"
+
+curl -fsSLO "${RELEASE_URL}/argo-workflows-cosign.pub"
+curl -fsSLO "${RELEASE_URL}/argo-workflows-cli-checksums.txt"
+curl -fsSLO "${RELEASE_URL}/argo-workflows-cli-checksums.txt.sigstore.json"
+
+# the CLI checksums
+cosign verify-blob --key argo-workflows-cosign.pub \
+  --bundle argo-workflows-cli-checksums.txt.sigstore.json \
+  argo-workflows-cli-checksums.txt
+
+# an image
+cosign verify --key argo-workflows-cosign.pub "quay.io/argoproj/workflow-controller:${ARGO_WORKFLOWS_VERSION}"
+```
+
 ## Installation options
 
 Determine your base installation option.
