@@ -4,3 +4,4 @@ bundle
 .vscode
 yarn-error.log
 coverage
+e2e-coverage

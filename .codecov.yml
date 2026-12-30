@@ -26,7 +26,7 @@ ignore:
 - "util/telemetry/builder/.*"
 # One flag per kind of test run, so each can be read on its own
 # (e.g. /api/v2/github/argoproj/repos/argo-workflows/flags/) and a new kind
-# doesn't shift the others. e2e and ui are declared ahead of their first upload.
+# doesn't shift the others. Flags are declared ahead of their first upload.
 flags:
   unit-tests:
     carryforward: true
@@ -35,6 +35,8 @@ flags:
   e2e:
     carryforward: true
   ui:
+    carryforward: true
+  ui-e2e:
     carryforward: true
 # Split by language across all flags, so UI TypeScript never mixes into the Go figures.
 component_management:

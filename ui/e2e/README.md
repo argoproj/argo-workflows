@@ -122,3 +122,29 @@ the base-href pass with it off (`minimal`), so the UI is covered both ways.
 
 `E2E_RUN` names each pass so results and reports land in their own
 sub-directory of `test-results/` and `playwright-report/`.
+
+## Coverage
+
+On pushes to `main`, CI measures the code coverage of the dev-server pass and
+uploads it to Codecov under the `ui-e2e` flag.
+
+The dev server adds Istanbul coverage counters to the app's TypeScript when it
+runs with `ARGO_UI_COVERAGE=true` (`e2e/instrument-loader.js`, before
+esbuild). A full page load starts the counters again, so with
+`E2E_UI_COVERAGE_DIR` set, each page adds its counters to `sessionStorage` as
+it unloads, and the `page` fixture collects those and the last page's at the
+end of each test. Each worker writes its merged
+coverage to that directory, and `global-teardown.ts` turns it into
+`lcov.info`. `global-setup.ts` first removes an earlier run's files from it. To measure it locally:
+
+```bash
+ARGO_UI_COVERAGE=true make start AUTH_MODE=client   # Tilt's dev server inherits it
+E2E_UI_COVERAGE_DIR=$PWD/ui/e2e-coverage yarn --cwd ui e2e
+```
+
+It doesn't cover the production bundle: the counters are only in the dev
+server's build.
+
+Its line counting is close to, but not the same as, the Jest coverage under the
+`ui` flag. Jest compiles the TypeScript to CommonJS first, so it counts
+`import` and `export` lines as code, and this doesn't.

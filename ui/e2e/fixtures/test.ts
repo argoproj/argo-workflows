@@ -8,6 +8,7 @@ import {WorkflowListPage} from '../pages/workflow-list-page';
 import {WorkflowLogsPanel} from '../pages/workflow-logs-panel';
 import {WorkflowTemplatePage} from '../pages/workflow-template-page';
 import {ApiClient} from './api';
+import {trackCoverage, writeWorkerCoverage} from './coverage';
 
 interface Fixtures {
     api: ApiClient;
@@ -22,7 +23,12 @@ interface Fixtures {
     clusterScopedTemplates: boolean;
 }
 
-export const test = base.extend<Fixtures>({
+interface WorkerFixtures {
+    /** Writes this worker's e2e coverage when it finishes; see coverage.ts. */
+    coverage: void;
+}
+
+export const test = base.extend<Fixtures, WorkerFixtures>({
     // Playwright ignores uncaught exceptions in the page unless they happen to
     // interrupt an action, so bugs like argoproj/argo-workflows#16491 (userinfo
     // 401 throwing on the login page) pass silently. Collect them and fail the
@@ -30,7 +36,9 @@ export const test = base.extend<Fixtures>({
     page: async ({page}, use) => {
         const errors: Error[] = [];
         page.on('pageerror', err => errors.push(err));
+        const collectCoverage = await trackCoverage(page);
         await use(page);
+        await collectCoverage();
         if (errors.length > 0) {
             throw new Error(`uncaught exception(s) in page:\n\n${errors.map(err => err.stack ?? String(err)).join('\n\n')}`);
         }
@@ -61,7 +69,15 @@ export const test = base.extend<Fixtures>({
     workflowTemplatePage: async ({page, clusterScopedTemplates}, use) => {
         await use(new WorkflowTemplatePage(page, clusterScopedTemplates));
     },
-    clusterScopedTemplates: [false, {option: true}]
+    clusterScopedTemplates: [false, {option: true}],
+    coverage: [
+        // eslint-disable-next-line no-empty-pattern
+        async ({}, use) => {
+            await use();
+            writeWorkerCoverage();
+        },
+        {scope: 'worker', auto: true}
+    ]
 });
 
 export {expect} from '@playwright/test';

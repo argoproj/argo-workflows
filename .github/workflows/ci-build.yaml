@@ -670,6 +670,8 @@ jobs:
     env:
       E2E_ENV_FACTOR: 2
       NODE_OPTIONS: --max-old-space-size=4096
+      # Playwright coverage: on pushes to main, from the root entry's dev-server pass
+      UI_E2E_COVERAGE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.name == 'root' && 'true' || 'false' }}
     steps:
       - name: Harden the runner (Audit all outbound calls)
         if: ${{ vars.disable_harden_runner != 'true' }}
@@ -724,6 +726,8 @@ jobs:
         # compiled, so this wait also covers the compile.
         env:
           ARGO_BASE_HREF: ${{ matrix.base-href }}
+          # adds Istanbul coverage counters to the app (ui/e2e/README.md)
+          ARGO_UI_COVERAGE: ${{ env.UI_E2E_COVERAGE }}
         run: |
           yarn --cwd ui start > /tmp/webpack-dev-server.log 2>&1 &
           until curl -fs http://localhost:8080${{ matrix.base-href }} > /dev/null ; do sleep 5s ; done
@@ -732,7 +736,21 @@ jobs:
         env:
           E2E_RUN: dev-server
           ARGO_UI_BASE_URL: http://localhost:8080${{ matrix.base-href }}
+          E2E_UI_COVERAGE_DIR: ${{ env.UI_E2E_COVERAGE == 'true' && format('{0}/ui/e2e-coverage', github.workspace) || '' }}
         run: make test-ui-e2e
+      - name: Upload UI E2E coverage
+        # informational for now: a problem uploading it shouldn't fail the job,
+        # and a failed run's coverage is still real coverage
+        if: ${{ !cancelled() && env.UI_E2E_COVERAGE == 'true' && github.repository == 'argoproj/argo-workflows' }}
+        continue-on-error: true
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: ui/e2e-coverage/lcov.info
+          disable_search: true
+          flags: ui-e2e
+          fail_ci_if_error: false
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
       - name: Upload Playwright report
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
