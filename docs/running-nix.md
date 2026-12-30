@@ -23,7 +23,9 @@ It is the single source of these versions.
 The Makefile and `.readthedocs.yml` read the versions from it.
 The Go version comes from the `go` directive in `go.mod`.
 
-The code generation, lint and docs CI jobs get their tools from the `ci` shell in `dev/nix/flake.nix`, through `.github/actions/setup-nix`.
+CI jobs get each tool from the `ci` shell in `dev/nix/flake.nix`, through `.github/actions/setup-nix`.
+The Windows unit tests are the exception.
+Nix does not run on Windows, so that job gets Go from `actions/setup-go`, with the version in `go.mod`.
 
 To change the version of a tool:
 

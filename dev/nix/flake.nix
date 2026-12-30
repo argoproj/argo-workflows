@@ -531,7 +531,7 @@
             # tilt and cspell follow flake.lock: nixpkgs builds them with version-specific patches and lockfiles.
             inherit (pkgs) tilt cspell;
 
-            inherit (pkgs) jq protobuf diffutils kustomize gotools kubectl docker gettext lsof;
+            inherit (pkgs) jq protobuf diffutils kustomize gotools kubectl docker gettext lsof jdk11 maven;
             inherit go;
             gomod2nix = pkgs.gomod2nix.override { inherit go; };
             inherit nodejs;
@@ -583,7 +583,7 @@
             };
             ci = pkgs.mkShell {
               USE_NIX = "true";
-              packages = tools;
+              packages = tools ++ [ pkgs.jdk11 pkgs.maven ];
             };
 
             default = config.devShells.controller;

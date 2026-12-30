@@ -16,11 +16,10 @@ import (
 
 func TestSimpleStartCloser(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	shell := "sh"
+	cmd := exec.CommandContext(ctx, "sh", "-c", `printf A123456789B123456789C123456789D123456789E123456789`)
 	if runtime.GOOS == "windows" {
-		shell = "pwsh.exe"
+		cmd = exec.CommandContext(ctx, "pwsh.exe", "-c", `echo "A123456789B123456789C123456789D123456789E123456789\c"`)
 	}
-	cmd := exec.CommandContext(ctx, shell, "-c", `echo "A123456789B123456789C123456789D123456789E123456789\c"`)
 	var stdoutWriter bytes.Buffer
 	slowWriter := SlowWriter{
 		&stdoutWriter,

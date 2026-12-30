@@ -58,10 +58,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Fetch the base commit
         run: git fetch --no-tags --depth=1 origin "$BASE"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-nix
         with:
-          go-version-file: go.mod
-          cache: true
+          go-cache: benchmarks
 
       - name: Compare benchmarks
         id: compare
