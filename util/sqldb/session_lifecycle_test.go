@@ -7,8 +7,10 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lib/pq"
@@ -300,6 +302,45 @@ func TestSessionProxyStaleReconnectFailureDoesNotLimitReplacement(t *testing.T) 
 
 	require.Error(t, <-reconnectErr)
 	assert.True(t, proxy.shouldReconnect(&pq.Error{Code: pqerror.InvalidPassword}))
+}
+
+// pausedLoginError is a rejected login that pauses the first check of what kind
+// of error it is, until resume is closed.
+type pausedLoginError struct {
+	checking, resume chan struct{}
+	once             sync.Once
+}
+
+func (e *pausedLoginError) Error() string { return "rejected login" }
+
+func (e *pausedLoginError) Unwrap() error {
+	e.once.Do(func() {
+		close(e.checking)
+		<-e.resume
+	})
+	return &pq.Error{Code: pqerror.InvalidPassword}
+}
+
+// A reconnect refused because of a rejected login must not fail a caller with a
+// network error that was waiting for it: that caller may still reconnect.
+func TestSessionProxyRefusedLoginReconnectDoesNotFailNetworkCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := logging.TestContext(t.Context())
+		// Without credentials, a dial fails with an error of its own.
+		stale := &liveSession{sess: &lifecycleSessionStub{}}
+		proxy := &SessionProxy{sess: stale, reconnectFailedAt: time.Now()}
+
+		loginError := &pausedLoginError{checking: make(chan struct{}), resume: make(chan struct{})}
+		loginResult, networkResult := make(chan error, 1), make(chan error, 1)
+		go func() { loginResult <- proxy.reconnectIfStale(ctx, stale, loginError) }()
+		<-loginError.checking
+		go func() { networkResult <- proxy.reconnectIfStale(ctx, stale, io.EOF) }()
+		synctest.Wait() // The network caller now waits for the login caller's reconnect.
+		close(loginError.resume)
+
+		require.ErrorIs(t, <-loginResult, loginError)
+		require.ErrorContains(t, <-networkResult, "insufficient authentication information provided")
+	})
 }
 
 func TestSessionProxyFailedExplicitReconnectPreservesClose(t *testing.T) {
