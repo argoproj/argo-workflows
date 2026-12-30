@@ -169,7 +169,7 @@ func TestMemoizationChangedConfigReplacesBackend(t *testing.T) {
 	c.Config.Memoization = nil
 	require.NoError(t, c.updateConfig(ctx))
 	assert.False(t, memoBackend(t, c).IsEnabled())
-	require.NoError(t, c.cacheFactory.GetCache("after-disable").Save(ctx, "key", "node", nil, ""))
+	require.NoError(t, c.cacheFactory.GetCache("default", "after-disable").Save(ctx, "key", "node", nil, ""))
 }
 
 type closeErrorSession struct {
@@ -195,5 +195,5 @@ func TestMemoizationCloseFailureStillDisablesBackend(t *testing.T) {
 		t.Fatal("retired session was not closed")
 	}
 	assert.False(t, memoBackend(t, c).IsEnabled())
-	require.NoError(t, c.cacheFactory.GetCache("after-disable").Save(ctx, "key", "node", nil, ""))
+	require.NoError(t, c.cacheFactory.GetCache("default", "after-disable").Save(ctx, "key", "node", nil, ""))
 }

@@ -337,6 +337,19 @@ The same applies from v4.1.9 and v4.0.18, the next patch releases.
 To fix an affected Workflow, move the `configMapKeyRef` into the WorkflowTemplate, or pass a plain `value`.
 [Workflow Restrictions](workflow-restrictions.md) describes the rule.
 
+## Upgrading to v4.1.9 and v4.0.18
+
+### Memoization caches are stored in the workflow's namespace
+
+The controller now reads and writes a memoization cache ConfigMap in the namespace of the workflow that uses it.
+Previously it stored every cache in its own namespace, and workflows in different namespaces that used the same cache name shared one cache.
+
+Workflows in the controller's namespace keep their cache entries.
+Those caches also hold any entries that workflows in other namespaces saved, so delete the cache ConfigMaps if you run workflows in the controller's namespace and want a clean cache.
+In other namespaces, the controller no longer finds existing entries, so memoized templates run once more and the controller caches their outputs in the workflow's namespace.
+You can then delete the old cache ConfigMaps from the controller's namespace.
+Without the `create` and `update` verbs on `configmaps` in a workflow's namespace, the controller cannot save to the cache, and the memoized template's node ends `Error`.
+
 ## Upgrading to v4.1.2
 
 ### SSO users are logged out once on upgrade

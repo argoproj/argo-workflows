@@ -12,6 +12,6 @@ func (woc *wfOperationCtx) saveMemoizationCache(ctx context.Context, node *wfv1.
 	if status == nil {
 		return nil
 	}
-	c := woc.controller.cacheFactory.GetCache(status.CacheName)
+	c := woc.controller.cacheFactory.GetCache(woc.wf.Namespace, status.CacheName)
 	return c.Save(ctx, status.Key, node.ID, node.Outputs, status.MaxAge)
 }

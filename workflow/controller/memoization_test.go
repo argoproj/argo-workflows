@@ -45,7 +45,7 @@ func TestSQLMemoizationOperate(t *testing.T) {
 			calls := 0
 			controller.cacheFactory.SetQueries(ctx, &recordingMemoizationDB{load: func(ns, name, key string) (*memodb.CacheRecord, error) {
 				calls++
-				assert.Equal(t, "default", ns, "cache stays in the controller namespace")
+				assert.Equal(t, "workflow-namespace", ns, "cache is in the workflow's namespace")
 				assert.Equal(t, "whalesay-cache", name)
 				assert.Equal(t, "hi-there-world", key)
 				switch result {

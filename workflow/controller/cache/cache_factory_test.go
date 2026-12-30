@@ -17,20 +17,21 @@ import (
 	memodb "github.com/argoproj/argo-workflows/v4/util/memo/db"
 )
 
-func TestCacheFactoryUsesControllerNamespace(t *testing.T) {
+func TestCacheFactoryUsesWorkflowNamespace(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	client := fake.NewSimpleClientset()
-	factory := NewCacheFactory(client, "controller")
-	cache := factory.GetCache("shared-cache")
-	assert.Same(t, cache, factory.GetCache("shared-cache"))
+	factory := NewCacheFactory(client)
+	cache := factory.GetCache("workflows", "shared-cache")
+	assert.Same(t, cache, factory.GetCache("workflows", "shared-cache"))
+	assert.NotSame(t, cache, factory.GetCache("other", "shared-cache"))
 	require.NoError(t, cache.Save(ctx, "key", "node", &wfv1.Outputs{}, ""))
-	_, err := client.CoreV1().ConfigMaps("controller").Get(ctx, "shared-cache", metav1.GetOptions{})
+	_, err := client.CoreV1().ConfigMaps("workflows").Get(ctx, "shared-cache", metav1.GetOptions{})
 	require.NoError(t, err)
 	queries := &testMemoizationDB{enabled: true}
 	factory.SetQueries(ctx, queries)
-	sqlCache := factory.GetCache("shared-cache")
+	sqlCache := factory.GetCache("workflows", "shared-cache")
 	require.NoError(t, sqlCache.Save(ctx, "key", "node", &wfv1.Outputs{}, "1h"))
-	assert.Equal(t, "controller", queries.namespace)
+	assert.Equal(t, "workflows", queries.namespace)
 	assert.Equal(t, "shared-cache", queries.cacheName)
 	assert.NotSame(t, cache, sqlCache)
 }
@@ -74,10 +75,10 @@ func (q *testMemoizationDB) Close() error {
 
 func TestCacheFactoryStaleSQLCacheNoopsAfterDisable(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	factory := NewCacheFactory(fake.NewSimpleClientset(), "controller")
+	factory := NewCacheFactory(fake.NewSimpleClientset())
 	queries := &testMemoizationDB{enabled: true}
 	factory.SetQueries(ctx, queries)
-	cache := factory.GetCache("shared-cache")
+	cache := factory.GetCache("workflows", "shared-cache")
 	factory.SetQueries(ctx, nil)
 	require.NoError(t, cache.Save(ctx, "key", "node", nil, "1h"))
 	entry, err := cache.Load(ctx, "key")
@@ -90,10 +91,10 @@ func TestCacheFactoryReconfigureDrainsQueriesWithoutHoldingLock(t *testing.T) {
 	for _, operation := range []string{"load", "save", "prune"} {
 		t.Run(operation, func(t *testing.T) {
 			ctx := logging.TestContext(t.Context())
-			factory := NewCacheFactory(fake.NewSimpleClientset(), "controller")
+			factory := NewCacheFactory(fake.NewSimpleClientset())
 			old := &testMemoizationDB{enabled: true, start: make(chan struct{}), block: make(chan struct{}), closed: make(chan struct{})}
 			factory.SetQueries(ctx, old)
-			cache := factory.GetCache("shared-cache")
+			cache := factory.GetCache("workflows", "shared-cache")
 			release := sync.OnceFunc(func() { close(old.block) })
 			t.Cleanup(release)
 			done := make(chan error, 1)
@@ -126,7 +127,7 @@ func TestCacheFactoryReconfigureDrainsQueriesWithoutHoldingLock(t *testing.T) {
 				t.Fatal("closed a backend with an in-flight query")
 			default:
 			}
-			require.NoError(t, factory.GetCache("shared-cache").Save(ctx, "new-key", "new-node", nil, ""))
+			require.NoError(t, factory.GetCache("workflows", "shared-cache").Save(ctx, "new-key", "new-node", nil, ""))
 			assert.EqualValues(t, 1, replacement.saveCalls.Load())
 			release()
 			require.NoError(t, <-done)

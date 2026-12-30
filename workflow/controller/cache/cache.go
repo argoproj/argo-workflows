@@ -64,7 +64,6 @@ func (e *Entry) GetOutputsWithMaxAge(maxAge time.Duration) (*wfv1.Outputs, bool)
 type cacheFactory struct {
 	caches     map[string]MemoizationCache
 	kubeclient kubernetes.Interface
-	namespace  string
 	lock       sync.RWMutex
 	backend    *queryBackend
 }
@@ -75,7 +74,7 @@ type queryBackend struct {
 }
 
 type Factory interface {
-	GetCache(name string) MemoizationCache
+	GetCache(namespace, name string) MemoizationCache
 	// SetQueries takes ownership of a new SQL backend, or selects ConfigMap caching when nil.
 	// Replaced backends close after their in-flight operations finish, without blocking reconfiguration.
 	SetQueries(ctx context.Context, q memodb.MemoizationDB)
@@ -83,11 +82,10 @@ type Factory interface {
 	WithQueries(fn func(memodb.MemoizationDB) error) error
 }
 
-func NewCacheFactory(ki kubernetes.Interface, namespace string) Factory {
+func NewCacheFactory(ki kubernetes.Interface) Factory {
 	return &cacheFactory{
 		caches:     make(map[string]MemoizationCache),
 		kubeclient: ki,
-		namespace:  namespace,
 	}
 }
 
@@ -116,10 +114,12 @@ func (cf *cacheFactory) SetQueries(ctx context.Context, q memodb.MemoizationDB) 
 	}
 }
 
-// GetCache returns a cache in the controller's namespace, shared by its workflows.
-func (cf *cacheFactory) GetCache(name string) MemoizationCache {
+// GetCache returns a cache in the namespace of the workflow using it, so
+// workflows only share caches with their own namespace.
+func (cf *cacheFactory) GetCache(namespace, name string) MemoizationCache {
+	idx := namespace + "/" + name
 	cf.lock.RLock()
-	c := cf.caches[name]
+	c := cf.caches[idx]
 	cf.lock.RUnlock()
 	if c != nil {
 		return c
@@ -127,17 +127,17 @@ func (cf *cacheFactory) GetCache(name string) MemoizationCache {
 
 	cf.lock.Lock()
 	defer cf.lock.Unlock()
-	c = cf.caches[name]
+	c = cf.caches[idx]
 	if c != nil {
 		return c
 	}
 
 	if cf.backend != nil {
-		c = newSQLDBCache(cf.namespace, name, cf.WithQueries)
+		c = newSQLDBCache(namespace, name, cf.WithQueries)
 	} else {
-		c = NewConfigMapCache(cf.namespace, cf.kubeclient, name)
+		c = NewConfigMapCache(namespace, cf.kubeclient, name)
 	}
-	cf.caches[name] = c
+	cf.caches[idx] = c
 	return c
 }
 

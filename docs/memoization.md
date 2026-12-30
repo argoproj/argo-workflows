@@ -11,7 +11,7 @@ You can memoize any step, whether or not it has outputs.
 ## Cache Backends
 
 Argo Workflows supports two backends for storing memoization cache entries.
-Both backends scope caches to the controller's namespace, so workflows that the controller manages can share a cache across workflow namespaces.
+Both backends store each cache in the namespace of the workflow that uses it, so workflows in different namespaces do not share a cache, even when they use the same cache name.
 
 ### ConfigMap (default)
 
@@ -96,8 +96,8 @@ If you later enable automatic migrations, the history table must contain the hig
 
 #### Sharing a database
 
-The SQL cache key contains the controller namespace, cache name and cache key; it does not contain a cluster identifier.
-Controllers in different clusters with the same namespace and table read and overwrite each other's entries.
+The SQL cache key contains the workflow's namespace, cache name and cache key; it does not contain a cluster identifier.
+Workflows in namespaces of the same name in different clusters, using the same table, read and overwrite each other's entries.
 Garbage collection applies to all expired entries in the table, across namespaces.
 Use a separate database or a distinct `memoization.tableName` for each cluster when you need isolation.
 

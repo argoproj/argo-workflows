@@ -186,7 +186,7 @@ func (woc *wfOperationCtx) handleMemoization(ctx context.Context, nodeName strin
 			err := fmt.Errorf("memoize.cache.configMap.name is required")
 			return true, woc.initializeNodeOrMarkError(ctx, node, nodeName, templateScope, orgTmpl, boundaryID, nodeFlag, err), err
 		}
-		memoizationCache := woc.controller.cacheFactory.GetCache(processedTmpl.Memoize.Cache.ConfigMap.Name)
+		memoizationCache := woc.controller.cacheFactory.GetCache(woc.wf.Namespace, processedTmpl.Memoize.Cache.ConfigMap.Name)
 		if memoizationCache == nil {
 			err := fmt.Errorf("cache could not be found or created")
 			woc.log.WithFields(logging.Fields{"cacheName": processedTmpl.Memoize.Cache.ConfigMap.Name}).WithError(err).Error(ctx, "memoization cache could not be found or created")

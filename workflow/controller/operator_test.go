@@ -4693,6 +4693,66 @@ func TestConfigMapCacheSaveOperate(t *testing.T) {
 	assert.Equal(t, sampleOutputs, *entry.Outputs)
 }
 
+func TestConfigMapCacheIsPerNamespace(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	cancel, controller := newController(ctx)
+	defer cancel()
+	cacheInDefault := apiv1.ConfigMap{
+		Data: map[string]string{
+			"hi-there-world": `{"nodeID":"memoized-simple-workflow-5wj2p","outputs":{"parameters":[{"name":"hello","value":"default"}]},"creationTimestamp":"2020-09-21T18:12:56Z"}`,
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "whalesay-cache",
+			Labels: map[string]string{common.LabelKeyConfigMapType: common.LabelValueTypeConfigMapCache},
+		},
+	}
+	_, err := controller.kubeclientset.CoreV1().ConfigMaps("default").Create(ctx, &cacheInDefault, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	// a workflow in the cache's namespace gets the entry
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/operator/workflow-cached.yaml")
+	wf, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
+	require.NoError(t, err)
+	woc := newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	require.Len(t, woc.wf.Status.Nodes, 1)
+	for _, node := range woc.wf.Status.Nodes {
+		require.NotNil(t, node.MemoizationStatus)
+		assert.True(t, node.MemoizationStatus.Hit)
+	}
+
+	// the same workflow in another namespace does not
+	wf = wfv1.MustUnmarshalWorkflow("@testdata/operator/workflow-cached.yaml")
+	wf.Namespace = "other"
+	wf, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
+	require.NoError(t, err)
+	woc = newWorkflowOperationCtx(ctx, wf, controller)
+	woc.operate(ctx)
+	require.Len(t, woc.wf.Status.Nodes, 1)
+	for _, node := range woc.wf.Status.Nodes {
+		require.NotNil(t, node.MemoizationStatus)
+		assert.False(t, node.MemoizationStatus.Hit)
+		assert.Nil(t, node.Outputs)
+	}
+
+	// and saves its own outputs in its own namespace
+	outputs := wfv1.Outputs{Parameters: []wfv1.Parameter{{Name: "hello", Value: wfv1.AnyStringPtr("other")}}, ExitCode: new("0")}
+	makePodsPhase(ctx, woc, apiv1.PodSucceeded, withExitCode(0), withOutputs(ctx, outputs))
+	woc = newWorkflowOperationCtx(ctx, woc.wf, controller)
+	woc.operate(ctx)
+	cm, err := controller.kubeclientset.CoreV1().ConfigMaps("other").Get(ctx, "whalesay-cache", metav1.GetOptions{})
+	require.NoError(t, err)
+	var entry cache.Entry
+	wfv1.MustUnmarshal(cm.Data["hi-there-world"], &entry)
+	require.NotNil(t, entry.Outputs)
+	assert.Equal(t, outputs, *entry.Outputs)
+	cm, err = controller.kubeclientset.CoreV1().ConfigMaps("default").Get(ctx, "whalesay-cache", metav1.GetOptions{})
+	require.NoError(t, err)
+	wfv1.MustUnmarshal(cm.Data["hi-there-world"], &entry)
+	require.NotNil(t, entry.Outputs)
+	assert.Equal(t, "default", entry.Outputs.Parameters[0].Value.String())
+}
+
 func TestPropagateMaxDurationProcess(t *testing.T) {
 	cancel, controller := newController(logging.TestContext(t.Context()))
 	defer cancel()
