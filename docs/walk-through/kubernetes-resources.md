@@ -2,6 +2,8 @@
 
 In many cases, you will want to manage Kubernetes resources from Argo workflows. The resource template allows you to create, delete or updated any type of Kubernetes resource.
 
+[![Video: Argo Workflows: Kubernetes Resources (3 minutes)](../assets/videos/kubernetes-resources.jpg)](https://youtu.be/cwWTIrsXEqc)
+
 ```yaml
 # in a workflow. The resource template type accepts any k8s manifest
 # (including CRDs) and can perform any `kubectl` action against it (e.g. create,
@@ -49,6 +51,11 @@ Currently only a single resource can be managed by a resource template so either
 Resources created in this way are independent of the workflow. If you want the resource to be deleted when the workflow is deleted then you can use [Kubernetes garbage collection](https://kubernetes.io/docs/concepts/workloads/controllers/garbage-collection/) with the workflow resource as an owner reference ([example](https://github.com/argoproj/argo-workflows/tree/main/examples/k8s-owner-reference.yaml)).
 
 You can also collect data about the resource in output parameters (see more at [k8s-jobs.yaml](https://github.com/argoproj/argo-workflows/tree/main/examples/k8s-jobs.yaml))
+
+To see the logs of pods that a resource creates, label them with `workflows.argoproj.io/workflow: "{{workflow.name}}"`, as in [this example](https://github.com/argoproj/argo-workflows/blob/main/examples/k8s-resource-log-selector.yaml).
+`argo logs` then includes those pods if they are in the workflow's namespace; it reads the same container from every pod, `main` by default, so pass the pods' container name with `-c`, for example `argo logs my-wf -c tensorflow`.
+
+[![Video: Argo Workflows: K8s Resource Logs (2 minutes)](../assets/videos/kubernetes-resource-logs.jpg)](https://youtu.be/uHXu-aCnrK0)
 
 **Note:**
 When patching, the resource will accept another attribute, `mergeStrategy`, which can either be `strategic`, `merge`, or `json`. If this attribute is not supplied, it will default to `strategic`. Keep in mind that Custom Resources cannot be patched with `strategic`, so a different strategy must be chosen. For example, suppose you have the [`CronTab` CRD](https://kubernetes.io/docs/tasks/access-kubernetes-api/custom-resources/custom-resource-definitions/#create-a-customresourcedefinition) defined, and the following instance of a `CronTab`:
