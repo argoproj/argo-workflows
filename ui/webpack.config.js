@@ -49,7 +49,18 @@ const config = {
             },
             {
                 test: /\.scss$/,
-                use: ['style-loader', 'raw-loader', 'sass-loader']
+                use: [
+                    'style-loader',
+                    'raw-loader',
+                    {
+                        loader: 'sass-loader',
+                        options: {
+                            // Font Awesome 7 ignores the $fa-font-path that argo-ui sets: its font path has to be configured
+                            // before argo-ui's styles import it. Keep it relative, so that it resolves against the base href.
+                            additionalData: "@use 'node_modules/@fortawesome/fontawesome-free/scss/variables' with ($font-path: 'assets/fonts');"
+                        }
+                    }
+                ]
             },
             {
                 test: /\.css$/,

@@ -30,9 +30,21 @@ export const test = base.extend<Fixtures>({
     page: async ({page}, use) => {
         const errors: Error[] = [];
         page.on('pageerror', err => errors.push(err));
+        // The server answers unknown paths with index.html, so a wrong asset URL
+        // is a 200 and at most a console warning (argoproj/argo-workflows#17986).
+        const htmlAssets: string[] = [];
+        page.on('response', response => {
+            const isAsset = ['font', 'script', 'stylesheet'].includes(response.request().resourceType());
+            if (isAsset && response.headers()['content-type']?.toLowerCase().startsWith('text/html')) {
+                htmlAssets.push(response.url());
+            }
+        });
         await use(page);
         if (errors.length > 0) {
             throw new Error(`uncaught exception(s) in page:\n\n${errors.map(err => err.stack ?? String(err)).join('\n\n')}`);
+        }
+        if (htmlAssets.length > 0) {
+            throw new Error(`asset(s) answered with HTML:\n\n${htmlAssets.join('\n')}`);
         }
     },
     api: async ({request}, use) => {
