@@ -27,10 +27,8 @@ func TestBuildPluginSidecarsDedup(t *testing.T) {
 		{Name: "only-input", Image: "alpine"},
 		{Name: "only-output", Image: "alpine"},
 	}
-	controller.Config.Images = map[string]config.Image{
-		"busybox": {Entrypoint: []string{"/plugin-server"}},
-		"alpine":  {Entrypoint: []string{"/plugin-server"}},
-	}
+	controller.Config.Images["busybox"] = config.Image{Entrypoint: []string{"/plugin-server"}}
+	controller.Config.Images["alpine"] = config.Image{Entrypoint: []string{"/plugin-server"}}
 
 	tmpl := &wfv1.Template{
 		Name: "t",
@@ -593,9 +591,7 @@ func TestAddArtifactPluginsInitless_SupervisorWiring(t *testing.T) {
 		{Name: "in-driver", Image: "alpine"},
 		{Name: "out-driver", Image: "alpine"},
 	}
-	controller.Config.Images = map[string]config.Image{
-		"alpine": {Entrypoint: []string{"/plugin-server"}},
-	}
+	controller.Config.Images["alpine"] = config.Image{Entrypoint: []string{"/plugin-server"}}
 
 	tmpl := &wfv1.Template{
 		Name: "t",
@@ -694,9 +690,7 @@ func TestAddArtifactPluginsInitless_NoSupervisor(t *testing.T) {
 	controller.Config.ArtifactDrivers = []config.ArtifactDriver{
 		{Name: "in-driver", Image: "alpine"},
 	}
-	controller.Config.Images = map[string]config.Image{
-		"alpine": {Entrypoint: []string{"/plugin-server"}},
-	}
+	controller.Config.Images["alpine"] = config.Image{Entrypoint: []string{"/plugin-server"}}
 
 	// Template references a plugin input artifact, so buildPluginSidecars would
 	// produce a sidecar — but the pod has no supervisor (as for a data template).
@@ -750,9 +744,7 @@ func TestAddArtifactPluginsInitless_NoDuplicateSupervisorMounts(t *testing.T) {
 	controller.Config.ArtifactDrivers = []config.ArtifactDriver{
 		{Name: "in-driver", Image: "alpine"},
 	}
-	controller.Config.Images = map[string]config.Image{
-		"alpine": {Entrypoint: []string{"/plugin-server"}},
-	}
+	controller.Config.Images["alpine"] = config.Image{Entrypoint: []string{"/plugin-server"}}
 
 	tmpl := &wfv1.Template{
 		Name: "t",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"slices"
@@ -2383,7 +2384,7 @@ func TestArtifactPluginSidecar(t *testing.T) {
 		cancel, controller := newController(ctx)
 		defer cancel()
 		controller.Config.ArtifactDrivers = cfg.ArtifactDrivers
-		controller.Config.Images = cfg.Images
+		maps.Copy(controller.Config.Images, cfg.Images)
 
 		wf := &wfv1.Workflow{
 			ObjectMeta: metav1.ObjectMeta{
@@ -2509,7 +2510,7 @@ func TestArtifactPluginSidecar(t *testing.T) {
 		cancel, controller := newController(ctx)
 		defer cancel()
 		controller.Config.ArtifactDrivers = cfg.ArtifactDrivers
-		controller.Config.Images = cfg.Images
+		maps.Copy(controller.Config.Images, cfg.Images)
 
 		wf := &wfv1.Workflow{
 			ObjectMeta: metav1.ObjectMeta{
