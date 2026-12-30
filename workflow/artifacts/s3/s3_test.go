@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 const transientEnvVarKey = "TRANSIENT_ERROR_PATTERN"
@@ -957,4 +960,53 @@ func TestNewClientInvalidTrustedCA(t *testing.T) {
 	driver.TrustedCA = ""
 	_, err = driver.newClient(ctx)
 	require.NoError(t, err)
+}
+
+func TestPutFilePartSizeWithinUploadLimit(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	const mib = 1 << 20
+	const size = int64(5*mib)*10000 + mib
+	const configuredPartSizeMiB = 5
+	_, expectedPartSize, _, err := minio.OptimalPartInfo(size, 0)
+	require.NoError(t, err)
+
+	var once sync.Once
+	var uploadedPartSize int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case r.Method == http.MethodPost && q.Has("uploads"):
+			fmt.Fprint(w, `<InitiateMultipartUploadResult><Bucket>b</Bucket><Key>k</Key><UploadId>u1</UploadId></InitiateMultipartUploadResult>`)
+		case r.Method == http.MethodPut && q.Has("partNumber"):
+			n, _ := io.Copy(io.Discard, r.Body)
+			if d := r.Header.Get("X-Amz-Decoded-Content-Length"); d != "" {
+				n, _ = strconv.ParseInt(d, 10, 64)
+			}
+			once.Do(func() { uploadedPartSize = n })
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `<Error><Code>AccessDenied</Code><Message>stop</Message></Error>`)
+		case r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	f, err := os.CreateTemp(t.TempDir(), "sparse")
+	require.NoError(t, err)
+	require.NoError(t, f.Truncate(size))
+	require.NoError(t, f.Close())
+
+	t.Setenv(common.EnvVarS3UploadPartSizeMiB, fmt.Sprint(configuredPartSizeMiB))
+	s3cli, err := NewClient(ctx, ClientOpts{
+		Endpoint:  strings.TrimPrefix(srv.URL, "http://"),
+		Region:    "us-east-1",
+		AccessKey: "a",
+		SecretKey: "b",
+	})
+	require.NoError(t, err)
+	// The fake server rejects the first part after recording its size.
+	_ = s3cli.PutFile("bucket", "key", f.Name())
+	assert.Equal(t, expectedPartSize, uploadedPartSize)
 }
