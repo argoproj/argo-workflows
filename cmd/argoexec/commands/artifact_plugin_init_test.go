@@ -43,3 +43,21 @@ func TestStartPluginServer_ForwardsSIGTERM(t *testing.T) {
 	assert.Eventually(t, exists(terminated), 5*time.Second, 10*time.Millisecond, "the plugin server did not get SIGTERM")
 	assert.ErrorIs(t, ctx.Err(), context.Canceled)
 }
+
+func TestStartPluginServer_StopKeepsOtherHandlers(t *testing.T) {
+	// Like the SIGTERM handler of main: stop must not drop handlers it did not register.
+	own := make(chan os.Signal, 1)
+	signal.Notify(own, syscall.SIGWINCH)
+	defer signal.Stop(own)
+
+	stop, err := startPluginServer(logging.TestContext(t.Context()), "sh", []string{"-c", "exit 0"}, "init-artifact-test", false)
+	require.NoError(t, err)
+	stop()
+
+	require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGWINCH))
+	select {
+	case <-own:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop dropped a signal handler that it did not register")
+	}
+}
