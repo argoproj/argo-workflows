@@ -198,8 +198,8 @@ func (w *Watches) Sources() WatchSources {
 
 // Run starts the informers, which stop when ctx ends.
 func (w *Watches) Run(ctx context.Context) {
-	go w.taskSets.Run(ctx.Done())
-	go w.results.Run(ctx.Done())
+	go w.taskSets.RunWithContext(ctx)
+	go w.results.RunWithContext(ctx)
 }
 
 // Candidates implements CandidateSource. It waits for the caches to sync

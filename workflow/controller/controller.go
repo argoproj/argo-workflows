@@ -453,7 +453,7 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 		var handlerSynced cache.InformerSynced
 		wfc.controllerConfigMapInformer, handlerSynced = wfc.newControllerConfigMapInformer(ctx)
 		if wfc.controllerConfigMapInformer != nil {
-			go wfc.controllerConfigMapInformer.Run(ctx.Done())
+			go wfc.controllerConfigMapInformer.RunWithContext(ctx)
 			if !cache.WaitForCacheSync(ctx.Done(), handlerSynced) {
 				logger.Error(ctx, "Timed out waiting for controller config map to sync")
 				os.Exit(1) //nolint:gocritic // preserves the previous WithFatal behavior, which also skipped defers
@@ -540,15 +540,15 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 	nsInformerHasSynced := startOptionalInformer(ctx, wfc.nsInformer)
 	semaphoreConfigMapInformerHasSynced := startOptionalInformer(ctx, wfc.semaphoreConfigMapInformer)
 
-	go wfc.wfInformer.Run(ctx.Done())
-	go wfc.wftmplInformer.Informer().Run(ctx.Done())
-	go wfc.typedConfigMapInformer.Run(ctx.Done())
-	go wfc.wfTaskSetInformer.Informer().Run(ctx.Done())
-	go wfc.artGCTaskInformer.Informer().Run(ctx.Done())
-	go wfc.taskResultInformer.Run(ctx.Done())
-	go wfc.pooledTaskSetInformer.Run(ctx.Done())
-	go wfc.poolPodInformer.Run(ctx.Done())
-	go wfc.wfActionInformer.Run(ctx.Done())
+	go wfc.wfInformer.RunWithContext(ctx)
+	go wfc.wftmplInformer.Informer().RunWithContext(ctx)
+	go wfc.typedConfigMapInformer.RunWithContext(ctx)
+	go wfc.wfTaskSetInformer.Informer().RunWithContext(ctx)
+	go wfc.artGCTaskInformer.Informer().RunWithContext(ctx)
+	go wfc.taskResultInformer.RunWithContext(ctx)
+	go wfc.pooledTaskSetInformer.RunWithContext(ctx)
+	go wfc.poolPodInformer.RunWithContext(ctx)
+	go wfc.wfActionInformer.RunWithContext(ctx)
 	wfc.createClusterWorkflowTemplateInformer(ctx)
 	go wfc.runPodController(ctx, podCleanupWorkers)
 
@@ -764,7 +764,7 @@ func startOptionalInformer(ctx context.Context, informer cache.SharedIndexInform
 	if informer == nil {
 		return func() bool { return true }
 	}
-	go informer.Run(ctx.Done())
+	go informer.RunWithContext(ctx)
 	return informer.HasSynced
 }
 
@@ -869,7 +869,7 @@ func (wfc *WorkflowController) createClusterWorkflowTemplateInformer(ctx context
 		// Controller's copy only; see the comment on wftmplInformer above.
 		//nolint:errcheck // only errors once the informer has started, and it hasn't
 		wfc.cwftmplInformer.Informer().SetTransform(informerutil.StripTemplateCacheFields)
-		go wfc.cwftmplInformer.Informer().Run(ctx.Done())
+		go wfc.cwftmplInformer.Informer().RunWithContext(ctx)
 
 		// since the above call is asynchronous, make sure we populate our cache before we try to use it later
 		if !cache.WaitForCacheSync(

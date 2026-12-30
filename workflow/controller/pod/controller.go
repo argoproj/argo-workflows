@@ -126,7 +126,7 @@ func (c *Controller) Run(ctx context.Context, workers int) {
 	if !cache.WaitForCacheSync(ctx.Done(), c.wfInformer.HasSynced) {
 		return
 	}
-	go c.podInformer.Run(ctx.Done())
+	go c.podInformer.RunWithContext(ctx)
 	if !cache.WaitForCacheSync(ctx.Done(), c.HasSynced()) {
 		return
 	}

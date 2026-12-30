@@ -537,7 +537,7 @@ func TestTaskResultInformerIgnoresOtherInstances(t *testing.T) {
 			wfc := newInformerTestController(tt.instanceID)
 			wfc.wfclientset = client
 			informer := wfc.newWorkflowTaskResultInformer(logging.TestContext(t.Context()))
-			runInformer(t, informer)
+			runInformer(t.Context(), t, informer)
 			waitForWatch(t, started)
 
 			// The matching ones last, so once they are cached the others
@@ -568,7 +568,7 @@ func TestPooledResultDeleteRequeuesWorkflow(t *testing.T) {
 	wfc := newInformerTestController("")
 	wfc.wfclientset = client
 	informer := wfc.newWorkflowTaskResultInformer(logging.TestContext(t.Context()))
-	runInformer(t, informer)
+	runInformer(t.Context(), t, informer)
 	waitForWatch(t, started)
 	assert.ElementsMatch(t, []string{"ns/pooled-wf", "ns/pod-wf"}, queued(t, wfc.wfQueue), "initial adds")
 

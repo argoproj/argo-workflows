@@ -39,7 +39,7 @@ func cachedTemplate(t *testing.T, informer cache.SharedIndexInformer) *unstructu
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	go informer.Run(ctx.Done())
+	go informer.RunWithContext(ctx)
 	require.True(t, cache.WaitForCacheSync(ctx.Done(), informer.HasSynced), "informer cache did not sync")
 	objects := informer.GetStore().List()
 	require.Len(t, objects, 1)

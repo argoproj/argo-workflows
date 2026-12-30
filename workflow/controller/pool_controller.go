@@ -100,7 +100,7 @@ func (wfc *WorkflowController) runPoolController(ctx context.Context, workers in
 	if wfc.poolController == nil {
 		return
 	}
-	go wfc.poolDeploymentInformer.Run(ctx.Done())
+	go wfc.poolDeploymentInformer.RunWithContext(ctx)
 	go wfc.poolController.Run(ctx, workers)
 }
 

@@ -75,7 +75,7 @@ func TestServer_K8sUtilsCache(t *testing.T) {
 		})
 	cache := NewResourceCache(kubeClient, v1.NamespaceAll)
 	ctx := logging.TestContext(t.Context())
-	cache.Run(ctx.Done())
+	cache.Run(ctx)
 
 	t.Run("List Service Accounts in different namespaces", func(t *testing.T) {
 		sa, _ := cache.ServiceAccountLister.ServiceAccounts("ns1").List(labels.Everything())

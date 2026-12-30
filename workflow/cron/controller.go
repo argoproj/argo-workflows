@@ -122,14 +122,14 @@ func (cc *Controller) Run(ctx context.Context) {
 		func(options *v1.ListOptions) { wfInformerListOptionsFunc(options, cc.instanceID) },
 		func(options *v1.ListOptions) { wfInformerListOptionsFunc(options, cc.instanceID) },
 		cache.Indexers{})
-	go wfInformer.Run(ctx.Done())
+	go wfInformer.RunWithContext(ctx)
 
 	cc.wfLister = util.NewWorkflowLister(ctx, wfInformer)
 
 	cc.cron.Start()
 	defer cc.cron.Stop()
 
-	go cc.cronWfInformer.Informer().Run(ctx.Done())
+	go cc.cronWfInformer.Informer().RunWithContext(ctx)
 
 	go wait.UntilWithContext(ctx, cc.syncAll, cc.syncPeriod)
 
