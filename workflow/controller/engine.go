@@ -1454,26 +1454,33 @@ func (e *Engine) updateOutboundNodesForTargetTasks(ctx context.Context, targetTa
 
 // hasStarted reports whether the task has started: its node exists or, for an
 // expanded task, one of its items ran. A node can exist before the task runs,
-// as that of a task waiting for a lock does. The items of a step that an older
-// controller expanded have no TaskGroup yet (see adoptItems): they are looked
-// for under its StepGroup.
+// as that of a task waiting for a lock does.
 func (e *Engine) hasStarted(ctx context.Context, taskName string) bool {
-	node := e.getTaskNode(ctx, taskName)
-	if node == nil && e.tmpl.GetType() == wfv1.TemplateTypeSteps {
-		if group, err := e.woc.wf.GetNodeByName(e.stepGroupNodeName(taskName)); err == nil {
-			node = &wfv1.NodeStatus{Name: e.taskNodeName(taskName), Type: wfv1.NodeTypeTaskGroup, Children: group.Children}
-		}
-	}
+	node := e.taskNodeOrStepItems(ctx, taskName)
 	if node == nil || node.Type != wfv1.NodeTypeTaskGroup {
 		return node != nil
 	}
 	return slices.ContainsFunc(e.itemNodes(node), ran)
 }
 
+// taskNodeOrStepItems returns the task's node. The items of a step that an
+// older controller expanded have no TaskGroup yet (see adoptItems): a TaskGroup
+// node holding the children of its StepGroup, which is not stored, stands in
+// for it.
+func (e *Engine) taskNodeOrStepItems(ctx context.Context, taskName string) *wfv1.NodeStatus {
+	node := e.getTaskNode(ctx, taskName)
+	if node == nil && e.tmpl.GetType() == wfv1.TemplateTypeSteps {
+		if group, err := e.woc.wf.GetNodeByName(e.stepGroupNodeName(taskName)); err == nil {
+			return &wfv1.NodeStatus{Name: e.taskNodeName(taskName), Type: wfv1.NodeTypeTaskGroup, Children: group.Children}
+		}
+	}
+	return node
+}
+
 // hasUnfinishedItem reports whether an item of the expanded task has a node
 // that has not finished.
 func (e *Engine) hasUnfinishedItem(ctx context.Context, taskName string) bool {
-	node := e.getTaskNode(ctx, taskName)
+	node := e.taskNodeOrStepItems(ctx, taskName)
 	return node != nil && slices.ContainsFunc(e.itemNodes(node), func(n *wfv1.NodeStatus) bool { return !n.Fulfilled() })
 }
 
@@ -1496,8 +1503,9 @@ func (e *Engine) hasUnfinishedItem(ctx context.Context, taskName string) bool {
 // without it. An expanded task keeps its resolved when, for the items that
 // have no node yet; one that cannot be resolved is left out and returned as
 // whenErr, so that it does not hold back the items that have started. If its
-// when is false and every item that has started has finished, its other
-// references need not resolve either.
+// when is false and every item that has started has finished, only its list of
+// items must resolve too: the finished items are still assessed and their hooks
+// run, and the others are skipped.
 func (e *Engine) resolveTask(ctx context.Context, task dag.Task, scope *wfScope) (resolved dag.Task, whenErr, err error) {
 	// Globals were substituted into the volumes once at operate start.
 	if err = e.woc.substituteParamsInVolumes(ctx, scope.getParametersAny(nil)); err != nil {
@@ -1509,12 +1517,6 @@ func (e *Engine) resolveTask(ctx context.Context, task dag.Task, scope *wfScope)
 	when := task.GetWhen()
 	if started && !task.ShouldExpand() {
 		when = ""
-	}
-	whenOnly := func() (dag.Task, error) {
-		return task.Resolve(func(body wfv1.DAGTask) (wfv1.DAGTask, error) {
-			body.When = when
-			return body, nil
-		})
 	}
 	whenFalse := false
 	if when != "" {
@@ -1531,7 +1533,10 @@ func (e *Engine) resolveTask(ctx context.Context, task dag.Task, scope *wfScope)
 		}
 		whenFalse = evalErr == nil && !proceed
 		if whenFalse && !started {
-			resolved, err = whenOnly()
+			resolved, err = task.Resolve(func(body wfv1.DAGTask) (wfv1.DAGTask, error) {
+				body.When = when
+				return body, nil
+			})
 			return resolved, nil, err
 		}
 	}
@@ -1555,7 +1560,12 @@ func (e *Engine) resolveTask(ctx context.Context, task dag.Task, scope *wfScope)
 		return body, nil
 	})
 	if err != nil && whenFalse && !e.hasUnfinishedItem(ctx, task.GetName()) {
-		resolved, err = whenOnly()
+		resolved, err = task.Resolve(func(body wfv1.DAGTask) (wfv1.DAGTask, error) {
+			list, listErr := substituteJSON(ctx, wfv1.DAGTask{WithItems: body.WithItems, WithParam: body.WithParam, WithSequence: body.WithSequence}, params)
+			body.WithItems, body.WithParam, body.WithSequence = list.WithItems, list.WithParam, list.WithSequence
+			body.When = when
+			return body, listErr
+		})
 	}
 	return resolved, whenErr, err
 }
