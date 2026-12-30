@@ -72,6 +72,12 @@
             devcontainer = "0.75.0";
             # renovate: datasource=pypi depName=properdocs
             properdocs = "1.6.7";
+            # renovate: datasource=github-releases depName=sigstore/cosign
+            cosign = "3.1.7";
+            # renovate: datasource=go depName=sigs.k8s.io/bom
+            bom = "0.2.0";
+            # renovate: datasource=go depName=github.com/spdx/spdx-sbom-generator
+            spdxSbomGenerator = "0.0.13";
             # Only the Makefile's non-Nix install reads these two: the Nix shells take tilt and cspell from flake.lock.
             # renovate: datasource=github-releases depName=tilt-dev/tilt
             tilt = "0.37.7";
@@ -177,9 +183,9 @@
           ]);
 
           # Pin a nixpkgs Go package to another release.
-          overrideGoVersion = package: { version, hash, vendorHash }: package.overrideAttrs (old: {
+          overrideGoVersion = package: { version, hash, vendorHash, revAttr ? "tag" }: package.overrideAttrs (old: {
             inherit version vendorHash;
-            src = old.src.override { name = "${old.pname}-${version}-source"; tag = "v${version}"; inherit hash; };
+            src = old.src.override { name = "${old.pname}-${version}-source"; ${revAttr} = "v${version}"; inherit hash; };
           });
           # Pin a nixpkgs npm package to another release.
           overrideNpmVersion = package: { version, hash, npmDepsHash }: package.overrideAttrs (old: rec {
@@ -528,6 +534,33 @@
             });
 
             inherit properdocs;
+
+            cosign = overrideGoVersion pkgs.cosign {
+              version = toolVersions.cosign;
+              revAttr = "rev";
+              hash = "sha256-gPLw5hK7pTiUG4ABwvHwR37IcOqkANyhvsYdclxVMzU=";
+              vendorHash = "sha256-ZxQRUdMcmX9Km2MBGOinZ7MuQSmJVBdcYBv8jYhUYs4=";
+            };
+
+            bom = (overrideGoVersion pkgs.bom {
+              version = toolVersions.bom;
+              hash = "sha256-6z8kzWc97O+hqRZAjSjigmP7mJoWqPv40fnnuo5Fcew=";
+              vendorHash = "sha256-Y4PtvJ656l1K823Ub/IML+Oj29WvGbFfMjI97XejLKQ=";
+            }).overrideAttrs { doInstallCheck = false; };
+
+            spdx-sbom-generator = buildGoModule rec {
+              pname = "spdx-sbom-generator";
+              version = toolVersions.spdxSbomGenerator;
+              src = fetchFromGitHub {
+                owner = "spdx";
+                repo = "spdx-sbom-generator";
+                rev = "v${version}";
+                hash = "sha256-vi7GGmX8KFeJmGR5un7F9keW4C+Xy2rWjSCJ+ec7CiU=";
+              };
+              subPackages = [ "cmd/generator" ];
+              vendorHash = "sha256-Br805MrtRU4EBvoC0V7Nh/DPppbIJlYCBfJq5ijJNr0=";
+              doCheck = false;
+            };
             # tilt and cspell follow flake.lock: nixpkgs builds them with version-specific patches and lockfiles.
             inherit (pkgs) tilt cspell;
 
@@ -583,7 +616,13 @@
             };
             ci = pkgs.mkShell {
               USE_NIX = "true";
-              packages = tools ++ [ pkgs.jdk11 pkgs.maven ];
+              packages = tools ++ [
+                pkgs.jdk11
+                pkgs.maven
+                config.packages.cosign
+                config.packages.bom
+                config.packages.spdx-sbom-generator
+              ];
             };
 
             default = config.devShells.controller;
