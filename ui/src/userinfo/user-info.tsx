@@ -68,7 +68,7 @@ export function UserInfo() {
                         {userInfo.emailVerified && (
                             <dl>
                                 <dt>Email Verified:</dt>
-                                <dd>{userInfo.emailVerified}</dd>
+                                <dd>{String(userInfo.emailVerified)}</dd>
                             </dl>
                         )}
                         {userInfo.serviceAccountName && (
