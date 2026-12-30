@@ -128,7 +128,8 @@ func assertReadyAfter(t *testing.T, queue workqueue.TypedRateLimitingInterface[s
 
 // TestPodCompletionDelay checks that a pod reaching Failed takes the completion
 // delay at once, and a pod reaching Succeeded only when its TaskResult is cached
-// with its final outputs, matching when the operator completes the node.
+// with its final outputs. A Failed pod's node may still wait for its TaskResult
+// (TestFailedPodNodeWaitsForPlaceholderTaskResult), which then takes the delay again.
 func TestPodCompletionDelay(t *testing.T) {
 	for _, tt := range []struct {
 		name                 string
