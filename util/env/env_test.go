@@ -1,6 +1,7 @@
 package env
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"testing"
@@ -139,6 +140,46 @@ func TestLookupEnvFloatOr(t *testing.T) {
 	assert.InEpsilon(t, 2., LookupEnvFloatOr(ctx, "FOO", 1.), 0.001, "env var value")
 	t.Setenv("FOO", "")
 	assert.InEpsilon(t, 1., LookupEnvFloatOr(ctx, "FOO", 1.), 0.001, "empty var value; default value")
+}
+
+func TestLookupEnvOrWithoutLoggerInContext(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("duration", func(t *testing.T) {
+		t.Setenv("TEST_DURATION", "")
+		require.NoError(t, os.Unsetenv("TEST_DURATION"))
+		assert.Equal(t, time.Second, LookupEnvDurationOr(ctx, "TEST_DURATION", time.Second), "unset uses default")
+		t.Setenv("TEST_DURATION", "2m")
+		assert.Equal(t, 2*time.Minute, LookupEnvDurationOr(ctx, "TEST_DURATION", time.Second), "valid value")
+		t.Setenv("TEST_DURATION", "nope")
+		assert.PanicsWithValue(t, `failed to parse: TEST_DURATION="nope": time: invalid duration "nope"`, func() {
+			LookupEnvDurationOr(ctx, "TEST_DURATION", time.Second)
+		}, "invalid value reports the parse error")
+	})
+
+	t.Run("int", func(t *testing.T) {
+		t.Setenv("TEST_INT", "")
+		require.NoError(t, os.Unsetenv("TEST_INT"))
+		assert.Equal(t, 7, LookupEnvIntOr(ctx, "TEST_INT", 7), "unset uses default")
+		t.Setenv("TEST_INT", "42")
+		assert.Equal(t, 42, LookupEnvIntOr(ctx, "TEST_INT", 7), "valid value")
+		t.Setenv("TEST_INT", "nope")
+		assert.PanicsWithValue(t, `failed to convert to int: TEST_INT="nope": strconv.Atoi: parsing "nope": invalid syntax`, func() {
+			LookupEnvIntOr(ctx, "TEST_INT", 7)
+		}, "invalid value reports the parse error")
+	})
+
+	t.Run("float", func(t *testing.T) {
+		t.Setenv("TEST_FLOAT", "")
+		require.NoError(t, os.Unsetenv("TEST_FLOAT"))
+		assert.InEpsilon(t, 1.5, LookupEnvFloatOr(ctx, "TEST_FLOAT", 1.5), 0.001, "unset uses default")
+		t.Setenv("TEST_FLOAT", "2.5")
+		assert.InEpsilon(t, 2.5, LookupEnvFloatOr(ctx, "TEST_FLOAT", 1.5), 0.001, "valid value")
+		t.Setenv("TEST_FLOAT", "nope")
+		assert.PanicsWithValue(t, `failed to convert to float: TEST_FLOAT="nope": strconv.ParseFloat: parsing "nope": invalid syntax`, func() {
+			LookupEnvFloatOr(ctx, "TEST_FLOAT", 1.5)
+		}, "invalid value reports the parse error")
+	})
 }
 
 func TestLookupEnvStringOr(t *testing.T) {
