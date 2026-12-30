@@ -34,6 +34,10 @@ func TestDuration(t *testing.T) {
 	assert.Equal(t, "2 hours 0 minutes", Duration(2*time.Hour))
 	assert.Equal(t, "10 hours 0 minutes", Duration(10*time.Hour))
 	assert.Equal(t, "1 day 0 hours", Duration(24*time.Hour))
+	assert.Equal(t, "6 days 23 hours", Duration(7*24*time.Hour-time.Hour))
+	assert.Equal(t, "7 days 0 hours", Duration(7*24*time.Hour))
+	assert.Equal(t, "13 days 5 hours", Duration((13*24+5)*time.Hour))
+	assert.Equal(t, "32 days 0 hours", Duration(32*24*time.Hour))
 }
 
 // TestDuration tests Duration
