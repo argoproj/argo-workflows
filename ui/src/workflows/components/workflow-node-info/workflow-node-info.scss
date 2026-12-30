@@ -18,6 +18,12 @@
         overflow-x: auto !important; // override `.workflow-details__atribute-grid pre` selector
     }
 
+    &__env-from {
+        line-height: 24px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
     &__artifact-details span {
         padding-right: 0.5em;
         padding-left: 0.5em;

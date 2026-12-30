@@ -348,6 +348,16 @@ function EnvVar(props: {env: models.kubernetes.EnvVar}) {
     );
 }
 
+function formatEnvFrom(source: models.kubernetes.EnvFromSource): string {
+    const ref = source?.configMapRef ?? source?.secretRef;
+    if (!ref?.name) {
+        return '';
+    }
+    const kind = source.configMapRef ? 'ConfigMap' : 'Secret';
+    const prefix = source.prefix ? ` (prefix ${source.prefix})` : '';
+    return `${kind}/${ref.name}${prefix}${ref.optional ? ' (optional)' : ''}`;
+}
+
 function WorkflowNodeContainer(props: {
     nodeId: string;
     container: models.kubernetes.Container | models.UserContainer | models.Script;
@@ -382,6 +392,13 @@ function WorkflowNodeContainer(props: {
               }
             : {title: 'ENV', value: <pre className='workflow-node-info__multi-line' />}
     ];
+    const envFrom = 'envFrom' in container ? container.envFrom?.map(formatEnvFrom).filter(Boolean) : undefined;
+    if (envFrom?.length) {
+        attributes.push({
+            title: 'ENV FROM',
+            value: <pre className='workflow-node-info__env-from'>{envFrom.join('\n')}</pre>
+        });
+    }
     return (
         <div className='white-box'>
             <div className='white-box__details'>{<AttributeRows attributes={attributes} />}</div>

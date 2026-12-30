@@ -2,6 +2,10 @@
 
 Argo supports the same secrets syntax and mechanisms as Kubernetes Pod specs, which allows access to secrets as environment variables or volume mounts. See the [Kubernetes documentation](https://kubernetes.io/docs/concepts/configuration/secret/) for more information.
 
+If your container uses `envFrom`, select the node in the workflow graph and open the **Containers** tab.
+The **ENV FROM** row lists the referenced ConfigMaps and Secrets in declaration order, including any prefixes and optional references.
+The UI shows the names of these sources without retrieving their contents.
+
 ```yaml
 # To run this example, first create the secret by running:
 # kubectl create secret generic my-secret --from-literal=mypassword=S00perS3cretPa55word

@@ -63,7 +63,16 @@ export function dagWorkflow(generateName = 'e2e-dag-'): TestResource {
                         tasks: [{name: generate, template: 'echo'}, ...processors.map(name => ({name, template: 'echo', dependencies: [generate]}))]
                     }
                 },
-                {name: 'echo', container: {image: ARGOSAY, args: ['echo', 'hello e2e']}}
+                {
+                    name: 'echo',
+                    container: {
+                        image: ARGOSAY,
+                        args: ['echo', 'hello e2e'],
+                        env: [{name: 'MODE', value: 'test'}],
+                        // Optional references keep the test independent of resources in the namespace.
+                        envFrom: [{prefix: 'APP_', configMapRef: {name: 'e2e-settings', optional: true}}, {secretRef: {name: 'e2e-credentials', optional: true}}]
+                    }
+                }
             ]
         }
     };
