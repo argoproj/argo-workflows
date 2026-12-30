@@ -6,13 +6,13 @@ import (
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/tools/cache"
 
 	"k8s.io/apimachinery/pkg/selection"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	wfinformers "github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions/internalinterfaces"
 	wfextvv1alpha1 "github.com/argoproj/argo-workflows/v4/pkg/client/informers/externalversions/workflow/v1alpha1"
 	envutil "github.com/argoproj/argo-workflows/v4/util/env"
 	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
@@ -30,15 +30,15 @@ func (wfc *WorkflowController) newWorkflowTaskResultInformer(ctx context.Context
 		Add(*workflowReq).
 		Add(wfc.instanceIDReq()).
 		String()
-	informer := wfc.newFilteredInformer(ctx, "task results", labelSelector,
+	informer := wfc.newFilteredInformer(ctx, "task results", informerutil.NameWorkflowTaskResults, labelSelector,
 		// This is a generated function, so we can't change the context.
 		//nolint:contextcheck
-		func(namespace string, resync time.Duration, tweak func(*metav1.ListOptions)) cache.SharedIndexInformer {
-			return wfextvv1alpha1.NewFilteredWorkflowTaskResultInformer(wfc.wfclientset, namespace, resync,
-				cache.Indexers{
-					indexes.WorkflowIndex:     indexes.MetaWorkflowIndexFunc,
-					indexes.WorkerPodUIDIndex: indexes.MetaNamespaceLabelIndexFunc(common.LabelKeyWorkerPodUID),
-				}, tweak)
+		func(namespace string, options wfinformers.InformerOptions) cache.SharedIndexInformer {
+			options.Indexers = cache.Indexers{
+				indexes.WorkflowIndex:     indexes.MetaWorkflowIndexFunc,
+				indexes.WorkerPodUIDIndex: indexes.MetaNamespaceLabelIndexFunc(common.LabelKeyWorkerPodUID),
+			}
+			return wfextvv1alpha1.NewWorkflowTaskResultInformerWithOptions(wfc.wfclientset, namespace, options)
 		})
 	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
 	informer.AddEventHandler(wfc.taskResultEventHandlers(ctx))

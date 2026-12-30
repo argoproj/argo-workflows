@@ -26,6 +26,7 @@ const (
 	AttribCronWFNamespace          string = `namespace`
 	AttribDeprecatedFeature        string = `feature`
 	AttribErrorCause               string = `cause`
+	AttribInformerName             string = `informer_name`
 	AttribLockAcquired             string = `acquired`
 	AttribLockName                 string = `lock_name`
 	AttribLockNamespace            string = `namespace`

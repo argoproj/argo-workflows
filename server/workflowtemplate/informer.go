@@ -35,7 +35,9 @@ func NewInformer(restConfig *rest.Config, managedNamespace string) (*Informer, e
 	informer := informer.NewTolerantWorkflowTemplateInformer(
 		dynamicInterface,
 		workflowTemplateResyncPeriod,
-		managedNamespace)
+		managedNamespace,
+		nil, // argo-server's informers publish no informer metrics
+	)
 	return &Informer{
 		informer:         informer,
 		managedNamespace: managedNamespace,

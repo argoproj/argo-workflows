@@ -9,7 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
 	v1 "k8s.io/client-go/informers/core/v1"
-	"k8s.io/client-go/metadata/metadatainformer"
+	k8sinformers "k8s.io/client-go/informers/internalinterfaces"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/apis/workflow"
@@ -61,7 +61,7 @@ func (wfc *WorkflowController) newPooledTaskSetInformer(ctx context.Context) cac
 	logging.RequireLoggerFromContext(ctx).WithField("labelSelector", selector).Info(ctx, "Watching pooled task sets")
 	// resyncPeriod 0: only a deletion is news, and a resync replays no
 	// deletions. The workflow informer's resync is the sweep for pooled work.
-	informer := metadatainformer.NewFilteredMetadataInformer(
+	informer := informerutil.NewFilteredMetadataInformer(
 		wfc.metadataInterface,
 		wfv1.SchemeGroupVersion.WithResource(workflow.WorkflowTaskSetPlural),
 		wfc.GetManagedNamespace(),
@@ -70,7 +70,8 @@ func (wfc *WorkflowController) newPooledTaskSetInformer(ctx context.Context) cac
 		func(options *metav1.ListOptions) {
 			options.LabelSelector = selector
 		},
-	).Informer()
+		wfc.informerNames.Reserve(ctx, informerutil.NamePooledTaskSets),
+	)
 	wfc.configurePooledTaskSetInformer(informer)
 	return informer
 }
@@ -107,15 +108,17 @@ func (wfc *WorkflowController) newPoolPodInformer(ctx context.Context) cache.Sha
 	// resyncPeriod 0: resyncs replay the store as same-resource-version
 	// updates, which poolPodHandlers drops. The workflow informer's resync is
 	// the sweep for pooled work.
-	informer := v1.NewFilteredPodInformer(
+	informer := v1.NewPodInformerWithOptions(
 		wfc.kubeclientset,
 		wfc.GetManagedNamespace(),
-		0,
-		cache.Indexers{
-			indexes.PoolIndex: indexes.MetaNamespaceLabelIndexFunc(common.LabelKeyPoolHash),
-		},
-		func(options *metav1.ListOptions) {
-			options.LabelSelector = selector
+		k8sinformers.InformerOptions{
+			Indexers: cache.Indexers{
+				indexes.PoolIndex: indexes.MetaNamespaceLabelIndexFunc(common.LabelKeyPoolHash),
+			},
+			TweakListOptions: func(options *metav1.ListOptions) {
+				options.LabelSelector = selector
+			},
+			InformerName: wfc.informerNames.Reserve(ctx, informerutil.NamePoolPods),
 		},
 	)
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been

@@ -91,6 +91,27 @@ func (m *Metrics) ObserveGauge(ctx context.Context, o metric.Observer, val int64
 	inst.ObserveInt(ctx, o, val, attribs)
 }
 
+// RecordInformerProcessingLatency records a value to the informer_processing_latency histogram
+func (m *Metrics) RecordInformerProcessingLatency(ctx context.Context, val float64, informerName string) {
+	attribs := Attributes{
+		{Name: AttribInformerName, Value: informerName},
+	}
+	m.Record(ctx, InstrumentInformerProcessingLatency.Name(), val, attribs)
+}
+
+// ObserveInformerQueuedItems observes a value for the informer_queued_items gauge
+// This is a helper method for use inside RegisterCallback functions
+func (m *Metrics) ObserveInformerQueuedItems(ctx context.Context, o metric.Observer, val int64, informerName string) {
+	inst := m.GetInstrument(InstrumentInformerQueuedItems.Name())
+	if inst == nil {
+		return
+	}
+	attribs := Attributes{
+		{Name: AttribInformerName, Value: informerName},
+	}
+	inst.ObserveInt(ctx, o, val, attribs)
+}
+
 // ObserveIsLeader observes a value for the is_leader gauge
 // This is a helper method for use inside RegisterCallback functions
 func (m *Metrics) ObserveIsLeader(ctx context.Context, o metric.Observer, val int64) {

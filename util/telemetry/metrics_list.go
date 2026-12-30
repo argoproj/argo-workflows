@@ -94,6 +94,44 @@ var InstrumentGauge = BuiltinInstrument{
 	},
 }
 
+var InstrumentInformerProcessingLatency = BuiltinInstrument{
+	name:        "informer_processing_latency",
+	description: "A histogram of the time the controller's informers take to process each batch of changes from their queues",
+	unit:        "s",
+	instType:    Float64Histogram,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribInformerName,
+		},
+	},
+	defaultBuckets: []float64{
+		0.001000,
+		0.005000,
+		0.010000,
+		0.025000,
+		0.050000,
+		0.100000,
+		0.250000,
+		0.500000,
+		1.000000,
+		2.500000,
+		5.000000,
+		10.000000,
+	},
+}
+
+var InstrumentInformerQueuedItems = BuiltinInstrument{
+	name:        "informer_queued_items",
+	description: "A gauge of the number of items waiting in each of the controller's informer queues",
+	unit:        "{item}",
+	instType:    Int64ObservableGauge,
+	attributes: []BuiltinAttribute{
+		{
+			name: AttribInformerName,
+		},
+	},
+}
+
 var InstrumentIsLeader = BuiltinInstrument{
 	name:        "is_leader",
 	description: "Emits 1 if leader, 0 otherwise. Always 1 if leader election is disabled",

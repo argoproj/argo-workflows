@@ -17,7 +17,11 @@ type Metrics struct {
 	realtimeMutex      sync.Mutex
 	customMetricsMutex sync.Mutex
 	realtimeWorkflows  map[string][]realtimeTracker
-	fallbackLogger     logging.Logger // use a logger from context if available
+	// The latest values of the observable gauges client-go sets.
+	queueUnfinishedWork observableGauge
+	queueLongestRunning observableGauge
+	informerQueuedItems observableGauge
+	fallbackLogger      logging.Logger // use a logger from context if available
 }
 
 // New initializes telemetry and the controller's built-in instruments, returning
@@ -68,6 +72,7 @@ func New(ctx context.Context, serviceName, prometheusName string, config *teleme
 		addClientRateLimiterLatency,
 		addWorkflowConditionGauge,
 		addWorkQueueMetrics,
+		addInformerMetrics,
 		addResourceRateLimiterLatency,
 	)
 	if err != nil {

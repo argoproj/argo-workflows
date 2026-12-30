@@ -3,7 +3,6 @@ package metrics
 import (
 	"context"
 
-	"go.opentelemetry.io/otel/metric"
 	"k8s.io/client-go/util/workqueue"
 
 	"github.com/argoproj/argo-workflows/v4/util/telemetry"
@@ -43,18 +42,10 @@ func addWorkQueueMetrics(_ context.Context, m *Metrics) error {
 		}
 	}
 
-	// Setup observable gauge callbacks
-	for _, inst := range []telemetry.BuiltinInstrument{
-		telemetry.InstrumentQueueUnfinishedWork,
-		telemetry.InstrumentQueueLongestRunning,
-	} {
-		ud := queueUserdata{gauge: m.GetInstrument(inst.Name())}
-		ud.gauge.SetUserdata(&ud)
-		if err := ud.gauge.RegisterCallback(m.Metrics, ud.update); err != nil {
-			return err
-		}
+	if err := m.queueUnfinishedWork.register(m, telemetry.InstrumentQueueUnfinishedWork, m.ObserveQueueUnfinishedWork); err != nil {
+		return err
 	}
-	return nil
+	return m.queueLongestRunning.register(m, telemetry.InstrumentQueueLongestRunning, m.ObserveQueueLongestRunning)
 }
 
 func (m *Metrics) RateLimiterWithBusyWorkers(ctx context.Context, workQueue workqueue.TypedRateLimiter[string], name string) workqueue.TypedRateLimitingInterface[string] {
@@ -80,17 +71,9 @@ func (w workersBusyRateLimiterWorkQueue) Done(item string) {
 
 // Shim between kubernetes queue interface and otel
 type queueMetric struct {
-	inc             func()
-	dec             func()
-	observe         func(val float64)
-	set             func(val float64)
-	value           *float64
-	observeCallback func(ctx context.Context, o metric.Observer)
-}
-
-type queueUserdata struct {
-	gauge   *telemetry.Instrument
-	metrics []queueMetric
+	inc     func()
+	dec     func()
+	observe func(val float64)
 }
 
 func (q queueMetric) Inc() {
@@ -111,31 +94,8 @@ func (q queueMetric) Observe(val float64) {
 	}
 }
 
-// Observable gauge stores in the shim
-func (q queueMetric) Set(val float64) {
-	if q.set != nil {
-		q.set(val)
-	}
-}
-
-func (m *Metrics) getQueueUserdata(ctx context.Context, i *telemetry.Instrument) *queueUserdata {
-	switch val := i.GetUserdata().(type) {
-	case *queueUserdata:
-		return val
-	default:
-		m.fallbackLogger.WithField("metric", i.GetName()).Error(ctx, "internal error: unexpected userdata on queue metric")
-		return &queueUserdata{}
-	}
-}
-
-func (q *queueUserdata) update(ctx context.Context, o metric.Observer) error {
-	for _, metric := range q.metrics {
-		if metric.observeCallback != nil {
-			metric.observeCallback(ctx, o)
-		}
-	}
-	return nil
-}
+// Set does nothing: the observable gauges are observableGauge series.
+func (q queueMetric) Set(float64) {}
 
 func (m *Metrics) NewDepthMetric(name string) workqueue.GaugeMetric {
 	return queueMetric{
@@ -171,21 +131,9 @@ func (m *Metrics) NewRetriesMetric(name string) workqueue.CounterMetric {
 }
 
 func (m *Metrics) NewUnfinishedWorkSecondsMetric(name string) workqueue.SettableGaugeMetric {
-	return m.newObservableGaugeMetric(name, telemetry.InstrumentQueueUnfinishedWork, m.ObserveQueueUnfinishedWork)
+	return m.queueUnfinishedWork.add(name)
 }
 
 func (m *Metrics) NewLongestRunningProcessorSecondsMetric(name string) workqueue.SettableGaugeMetric {
-	return m.newObservableGaugeMetric(name, telemetry.InstrumentQueueLongestRunning, m.ObserveQueueLongestRunning)
-}
-
-func (m *Metrics) newObservableGaugeMetric(name string, inst telemetry.BuiltinInstrument, observe func(context.Context, metric.Observer, float64, string)) queueMetric {
-	valuePtr := new(float64(0.0))
-	metric := queueMetric{
-		value:           valuePtr,
-		set:             func(val float64) { *valuePtr = val },
-		observeCallback: func(ctx context.Context, o metric.Observer) { observe(ctx, o, *valuePtr, name) },
-	}
-	ud := m.getQueueUserdata(context.Background(), m.GetInstrument(inst.Name()))
-	ud.metrics = append(ud.metrics, metric)
-	return metric
+	return m.queueLongestRunning.add(name)
 }

@@ -56,7 +56,11 @@ func (wfc *WorkflowController) newNamespaceInformer(ctx context.Context, kubecli
 	}
 
 	source := &cache.ListWatch{ListWithContextFunc: listFunc, WatchFuncWithContext: watchFunc}
-	informer := cache.NewSharedIndexInformer(cache.ToListWatcherWithWatchListSemantics(source, kubeclientset), &apiv1.Namespace{}, nsResyncPeriod, cache.Indexers{})
+	informer := cache.NewSharedIndexInformerWithOptions(cache.ToListWatcherWithWatchListSemantics(source, kubeclientset), &apiv1.Namespace{}, cache.SharedIndexInformerOptions{
+		ResyncPeriod: nsResyncPeriod,
+		Indexers:     cache.Indexers{},
+		Identifier:   wfc.informerNames.Reserve(ctx, informerutil.NameNamespaces).WithResource(apiv1.SchemeGroupVersion.WithResource("namespaces")),
+	})
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
 	informer.SetTransform(informerutil.StripManagedFields)
 

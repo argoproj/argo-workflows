@@ -8,10 +8,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	appsinformers "k8s.io/client-go/informers/apps/v1"
+	k8sinformers "k8s.io/client-go/informers/internalinterfaces"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/argoproj/argo-workflows/v4"
 	authutil "github.com/argoproj/argo-workflows/v4/util/auth"
+	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/controller/indexes"
@@ -131,15 +133,17 @@ func (wfc *WorkflowController) newPoolDeploymentInformer(ctx context.Context) ca
 	logging.RequireLoggerFromContext(ctx).WithField("labelSelector", selector).Info(ctx, "Watching pool deployments")
 	// resyncPeriod 0: the pool controller requeues an idle pool for the end of
 	// its retention itself.
-	informer := appsinformers.NewFilteredDeploymentInformer(
+	informer := appsinformers.NewDeploymentInformerWithOptions(
 		wfc.kubeclientset,
 		wfc.GetManagedNamespace(),
-		0,
-		cache.Indexers{
-			indexes.PoolIndex: indexes.MetaNamespaceLabelIndexFunc(common.LabelKeyPoolHash),
-		},
-		func(options *metav1.ListOptions) {
-			options.LabelSelector = selector
+		k8sinformers.InformerOptions{
+			Indexers: cache.Indexers{
+				indexes.PoolIndex: indexes.MetaNamespaceLabelIndexFunc(common.LabelKeyPoolHash),
+			},
+			TweakListOptions: func(options *metav1.ListOptions) {
+				options.LabelSelector = selector
+			},
+			InformerName: wfc.informerNames.Reserve(ctx, informerutil.NamePoolDeployments),
 		},
 	)
 	//nolint:errcheck // the error only happens if the informer was already started, and it hasn't been
