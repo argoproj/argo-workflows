@@ -3573,6 +3573,19 @@ func (woc *wfOperationCtx) getOutboundNodes(ctx context.Context, nodeID string) 
 
 // getTemplateOutputsFromScope resolves a template's outputs from the scope of the template
 func (woc *wfOperationCtx) getTemplateOutputsFromScope(ctx context.Context, tmpl *wfv1.Template, scope *wfScope) (*wfv1.Outputs, error) {
+	return woc.resolveTemplateOutputsFromScope(ctx, tmpl, scope, false)
+}
+
+// getFailedTemplateOutputsFromScope resolves whichever outputs of a failed or
+// errored Steps/DAG boundary can be satisfied (for example via valueFrom.default
+// or outputs already produced by an inner node), skipping unresolved entries
+// without turning the boundary failure into a template output error.
+func (woc *wfOperationCtx) getFailedTemplateOutputsFromScope(ctx context.Context, tmpl *wfv1.Template, scope *wfScope) *wfv1.Outputs {
+	outputs, _ := woc.resolveTemplateOutputsFromScope(ctx, tmpl, scope, true)
+	return outputs
+}
+
+func (woc *wfOperationCtx) resolveTemplateOutputsFromScope(ctx context.Context, tmpl *wfv1.Template, scope *wfScope, bestEffort bool) (*wfv1.Outputs, error) {
 	if !tmpl.Outputs.HasOutputs() {
 		return nil, nil
 	}
@@ -3581,12 +3594,18 @@ func (woc *wfOperationCtx) getTemplateOutputsFromScope(ctx context.Context, tmpl
 		outputs.Parameters = make([]wfv1.Parameter, 0)
 		for _, param := range tmpl.Outputs.Parameters {
 			if param.ValueFrom == nil {
+				if bestEffort {
+					continue
+				}
 				return nil, fmt.Errorf("output parameters must have a valueFrom specified")
 			}
 			val, skipped, err := scope.resolveParameter(param.ValueFrom)
 			if err != nil {
 				// We have a default value to use instead of returning an error
 				if param.ValueFrom.Default == nil {
+					if bestEffort {
+						continue
+					}
 					return nil, err
 				}
 				val = param.ValueFrom.Default.String()
@@ -3595,6 +3614,9 @@ func (woc *wfOperationCtx) getTemplateOutputsFromScope(ctx context.Context, tmpl
 				val = param.ValueFrom.Default.String()
 			}
 			if val == nil {
+				if bestEffort {
+					continue
+				}
 				// Skipped/omitted output with no default anywhere — neither the producer's
 				// valueFrom.default nor this aggregating parameter's own — is an unhandled absent
 				// optional: fail terminally, mirroring simple-tag substitution semantics.
@@ -3610,6 +3632,9 @@ func (woc *wfOperationCtx) getTemplateOutputsFromScope(ctx context.Context, tmpl
 		for _, art := range tmpl.Outputs.Artifacts {
 			resolvedArt, err := scope.resolveArtifact(ctx, &art)
 			if err != nil {
+				if bestEffort {
+					continue
+				}
 				// If the artifact was not found and is optional, don't mark an error
 				if strings.Contains(err.Error(), "Unable to resolve") && art.Optional {
 					woc.log.WithField("artifactName", art.Name).Warn(ctx, "Optional artifact was not found; it won't be available as an output")
@@ -3623,6 +3648,9 @@ func (woc *wfOperationCtx) getTemplateOutputsFromScope(ctx context.Context, tmpl
 			resolvedArt.Name = art.Name
 			outputs.Artifacts = append(outputs.Artifacts, *resolvedArt)
 		}
+	}
+	if bestEffort && !outputs.HasOutputs() {
+		return nil, nil
 	}
 	return &outputs, nil
 }

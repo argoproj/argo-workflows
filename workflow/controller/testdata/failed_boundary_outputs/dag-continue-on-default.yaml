@@ -1,0 +1,49 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: dag-continue-on-default
+  namespace: default
+spec:
+  entrypoint: consume
+  templates:
+    - name: consume
+      dag:
+        tasks:
+          - name: run-dag-template
+            template: dag-template-with-output-default
+          - name: print-output
+            depends: "run-dag-template.Failed || run-dag-template.Succeeded"
+            template: print-value
+            arguments:
+              parameters:
+                - name: value
+                  value: "{{tasks.run-dag-template.outputs.parameters.message}}"
+
+    - name: dag-template-with-output-default
+      outputs:
+        parameters:
+          - name: message
+            valueFrom:
+              parameter: "{{tasks.run-failing-container.outputs.parameters.message}}"
+              default: "dag-template-default"
+      dag:
+        tasks:
+          - name: run-failing-container
+            template: failing-container
+
+    - name: failing-container
+      outputs:
+        parameters:
+          - name: message
+            valueFrom:
+              path: /tmp/message
+      container:
+        image: argoproj/argosay:v2
+
+    - name: print-value
+      inputs:
+        parameters:
+          - name: value
+      container:
+        image: argoproj/argosay:v2
+        command: [echo, "{{inputs.parameters.value}}"]

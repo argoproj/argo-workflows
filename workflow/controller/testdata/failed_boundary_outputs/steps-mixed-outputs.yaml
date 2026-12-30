@@ -1,0 +1,39 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: steps-mixed-outputs
+  namespace: default
+spec:
+  entrypoint: consume
+  templates:
+    - name: consume
+      steps:
+        - - name: run-steps-template
+            continueOn:
+              failed: true
+            template: steps-with-mixed-outputs
+
+    - name: steps-with-mixed-outputs
+      outputs:
+        parameters:
+          - name: defaulted
+            valueFrom:
+              parameter: "{{steps.step-a.outputs.parameters.msg}}"
+              default: "fallback"
+          - name: missing
+            valueFrom:
+              parameter: "{{steps.step-b.outputs.parameters.msg}}"
+      steps:
+        - - name: step-a
+            template: failing-container
+        - - name: step-b
+            template: failing-container
+
+    - name: failing-container
+      outputs:
+        parameters:
+          - name: msg
+            valueFrom:
+              path: /tmp/msg
+      container:
+        image: argoproj/argosay:v2

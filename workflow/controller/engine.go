@@ -726,6 +726,9 @@ func (e *Engine) finalize(ctx context.Context, tasks []dag.Task, onExitCompleted
 		return err
 	}
 	if phase.FailedOrError() {
+		if e.hookErr == nil {
+			e.setFailedBoundaryOutputs(ctx)
+		}
 		// Surface the failure message on the boundary. This message bubbles
 		// up to the workflow status (operator.go uses entry node.Message for
 		// workflow.status.Message), and callers / tests rely on it to identify
@@ -1372,12 +1375,7 @@ func (e *Engine) addTaskToScope(ctx context.Context, scope *wfScope, taskName st
 	return e.addTaskNodeToScope(ctx, scope, ref, agg, refName, taskName, node, steps)
 }
 
-// setDAGOutputs sets the outputs of the DAG.
-func (e *Engine) setDAGOutputs(ctx context.Context) error {
-	node, err := e.woc.wf.GetNodeByName(e.nodeName)
-	if err != nil {
-		return err
-	}
+func (e *Engine) buildTemplateOutputsScope(ctx context.Context, bestEffort bool) (*wfScope, error) {
 	scope := createScope(e.tmpl)
 	// Seed the scope with the workflow's own outputs so that a DAG or Steps
 	// template's own output params/artifacts can read {{workflow.outputs.*}}.
@@ -1386,17 +1384,64 @@ func (e *Engine) setDAGOutputs(ctx context.Context) error {
 	if e.tmpl.GetType() == wfv1.TemplateTypeSteps {
 		for i, stepGroup := range e.tmpl.Steps {
 			for _, step := range stepGroup.Steps {
-				if err = e.addTaskToScope(ctx, scope, stepTaskNameFor(i, step.Name)); err != nil {
-					return err
+				if err := e.addTaskToScope(ctx, scope, stepTaskNameFor(i, step.Name)); err != nil {
+					if bestEffort {
+						e.log.WithError(err).WithField("step", step.Name).Debug(ctx, "skipping failed step output scope entry")
+						continue
+					}
+					return nil, err
 				}
 			}
 		}
 	} else if e.tmpl.DAG != nil {
 		for _, task := range e.tmpl.DAG.Tasks {
-			if err = e.addTaskToScope(ctx, scope, task.Name); err != nil {
-				return err
+			if err := e.addTaskToScope(ctx, scope, task.Name); err != nil {
+				if bestEffort {
+					e.log.WithError(err).WithField("task", task.Name).Debug(ctx, "skipping failed task output scope entry")
+					continue
+				}
+				return nil, err
 			}
 		}
+	}
+	return scope, nil
+}
+
+// setFailedBoundaryOutputs resolves any outputs available on a failed or
+// errored Steps/DAG boundary (such as valueFrom.default or outputs emitted by
+// a failing inner node) so downstream continueOn/depends consumers do not
+// requeue forever.
+func (e *Engine) setFailedBoundaryOutputs(ctx context.Context) {
+	if !e.tmpl.Outputs.HasOutputs() {
+		return
+	}
+	node, err := e.woc.wf.GetNodeByName(e.nodeName)
+	if err != nil {
+		e.log.WithError(err).Debug(ctx, "failed to get boundary node for failed template outputs")
+		return
+	}
+	scope, err := e.buildTemplateOutputsScope(ctx, true)
+	if err != nil {
+		e.log.WithError(err).Debug(ctx, "failed to build output scope for failed template")
+		return
+	}
+	outputs := e.woc.getFailedTemplateOutputsFromScope(ctx, e.tmpl, scope)
+	if outputs != nil {
+		// Exported when the node is fulfilled (handleNodeFulfilled).
+		node.Outputs = outputs
+		e.woc.wf.Status.Nodes.Set(ctx, node.ID, *node)
+	}
+}
+
+// setDAGOutputs sets the outputs of the DAG.
+func (e *Engine) setDAGOutputs(ctx context.Context) error {
+	node, err := e.woc.wf.GetNodeByName(e.nodeName)
+	if err != nil {
+		return err
+	}
+	scope, err := e.buildTemplateOutputsScope(ctx, false)
+	if err != nil {
+		return err
 	}
 
 	outputs, err := e.woc.getTemplateOutputsFromScope(ctx, e.tmpl, scope)
