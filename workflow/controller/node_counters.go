@@ -63,6 +63,15 @@ func isPooled(node *wfv1.NodeStatus) bool {
 	return node.PooledTask != nil
 }
 
+// pooledPodName is the pod a pooled node ran in: the worker pod holding its
+// task, or "" if no worker holds it (never claimed, or released).
+func pooledPodName(node *wfv1.NodeStatus) string {
+	if node.PooledTask.State() == wfv1.PooledTaskEnqueued {
+		return ""
+	}
+	return node.PooledTask.WorkerPodName
+}
+
 // nodeHasExecution reports whether node's task has been handed to something
 // that runs it: its pod has been created, or it has been enqueued for a pool.
 func (woc *wfOperationCtx) nodeHasExecution(node wfv1.NodeStatus) bool {

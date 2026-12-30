@@ -439,6 +439,7 @@ Artifacts and logs are stored under the key they would have as a pod: the defaul
 ### Other differences
 
 * `{{steps.<name>.ip}}`, `{{tasks.<name>.ip}}`, the node's host node name and `fieldRef` environment variables refer to the worker pod.
+* `{{steps.<name>.podName}}` and `{{tasks.<name>.podName}}` are the worker pod, or empty for a pooled node no worker holds, as for `{{workflow.failures}}` below.
 * Each `{{workflow.failures}}` entry has a `taskName`, the node's `{{node.taskName}}`, and its `podName` is the worker pod, or empty for a pooled node no worker holds: one never claimed, or one a worker released.
 * A pooled node's `resourcesDuration` stays zero.
 * A pooled task's WorkflowTaskSet is named `<node ID>-task`.
