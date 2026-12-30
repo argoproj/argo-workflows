@@ -20,10 +20,10 @@ export function CronWorkflowStatusViewer({spec, status}: {spec: CronWorkflowSpec
                     {
                         title: 'Schedules',
                         value: spec.schedules.map(schedule => (
-                            <>
+                            <React.Fragment key={schedule}>
                                 <code>{schedule}</code> <PrettySchedule schedule={schedule} />
                                 <br />
-                            </>
+                            </React.Fragment>
                         ))
                     },
                     {title: 'Last Scheduled Time', value: <Timestamp date={status.lastScheduledTime} timestampKey={TIMESTAMP_KEYS.CRON_WORKFLOW_STATUS_LAST_SCHEDULED} />},
