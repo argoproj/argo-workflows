@@ -170,7 +170,7 @@ func TestClearPool(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(pool, "old-task"))
 	assert.NoDirExists(t, filepath.Join(vol, "empty", "dir"))
 	assert.DirExists(t, filepath.Join(vol, "empty"), "a mount point stays")
-	for _, dir := range we.paths.poolDirs() {
+	for _, dir := range we.paths.dirs() {
 		assert.DirExists(t, dir)
 	}
 	for _, dir := range []string{we.paths.VarRunArgo, we.paths.InputArtifacts, we.paths.Staging} {
@@ -183,7 +183,7 @@ func TestClearPool(t *testing.T) {
 	writeFile(t, filepath.Join(vol, "empty", "after"))
 	require.NoError(t, removePoolTask.Run(ctx, we))
 	require.NoError(t, wipeEmptyDirs.Run(ctx, we))
-	for _, dir := range we.paths.poolDirs() {
+	for _, dir := range we.paths.dirs() {
 		assert.NoDirExists(t, dir)
 	}
 	assert.NoFileExists(t, filepath.Join(vol, "empty", "after"))
@@ -392,7 +392,7 @@ func TestPoolFinally_LeavesABusyTask(t *testing.T) {
 
 	assert.Zero(t, sink.finalized, "the worker's restart fails the claim once main has stopped the task")
 	assert.Len(t, stopped, 1)
-	for _, dir := range we.paths.poolDirs() {
+	for _, dir := range we.paths.dirs() {
 		assert.DirExists(t, dir)
 	}
 	assert.FileExists(t, filepath.Join(vol, "file"))

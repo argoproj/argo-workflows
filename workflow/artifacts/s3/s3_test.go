@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -752,6 +753,54 @@ func TestKeysTrimmed(t *testing.T) {
 	creds, err := client.(*s3client).minioClient.GetCreds()
 	require.NoError(t, err)
 	assert.Equal(t, []string{"key", "secret", "token"}, []string{creds.AccessKeyID, creds.SecretAccessKey, creds.SessionToken})
+}
+
+// TestPresign checks that a URL is signed only with long-lived access keys,
+// for the method asked for: a URL signed with a session token expires with
+// the token, whatever lifetime it was signed for.
+func TestPresign(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	driver := &ArtifactDriver{Endpoint: "minio:9000", AccessKey: "key", SecretKey: "secret", Region: "us-east-1"}
+	u, err := driver.Presign(ctx, http.MethodPut, "my-bucket", "my-key", time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, "/my-bucket/my-key", u.Path)
+	assert.Equal(t, "3600", u.Query().Get("X-Amz-Expires"))
+
+	driver.SessionToken = "token"
+	_, err = driver.Presign(ctx, http.MethodPut, "my-bucket", "my-key", time.Hour)
+	require.EqualError(t, err, "a URL signed with a session token expires with the token, not after the lifetime it was signed for")
+
+	driver.SessionToken, driver.SecretKey = "", " "
+	_, err = driver.Presign(ctx, http.MethodPut, "my-bucket", "my-key", time.Hour)
+	require.EqualError(t, err, "the S3 access key or secret key is empty")
+}
+
+// TestPresignRetries checks that signing without a region, for which minio-go
+// asks the store for the bucket's, retries a failure to ask, and that an empty
+// key is refused.
+func TestPresignRetries(t *testing.T) {
+	t.Setenv("EXECUTOR_RETRY_BACKOFF_DURATION", "1ms")
+	ctx := logging.TestContext(t.Context())
+	var asked atomic.Int32
+	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if asked.Add(1) == 1 {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if assert.NoError(t, err) {
+				_ = conn.Close()
+			}
+			return
+		}
+		_, _ = w.Write([]byte(`<LocationConstraint>eu-west-1</LocationConstraint>`))
+	}))
+	defer svr.Close()
+	driver := &ArtifactDriver{Endpoint: strings.TrimPrefix(svr.URL, "http://"), AccessKey: "key", SecretKey: "secret"}
+	u, err := driver.Presign(ctx, http.MethodGet, "my-bucket", "my-key", time.Hour)
+	require.NoError(t, err)
+	assert.Contains(t, u.Query().Get("X-Amz-Credential"), "/eu-west-1/")
+	assert.Equal(t, int32(2), asked.Load())
+
+	_, err = driver.Presign(ctx, http.MethodGet, "my-bucket", "", time.Hour)
+	require.ErrorContains(t, err, "Object name cannot be empty")
 }
 
 func TestDisallowedComboOptions(t *testing.T) {

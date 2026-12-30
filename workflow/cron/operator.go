@@ -44,10 +44,18 @@ const (
 
 type cronWfOperationCtx struct {
 	// CronWorkflow is the CronWorkflow to be run
-	cronWf          *v1alpha1.CronWorkflow
-	wfClientset     versioned.Interface
-	wfClient        typed.WorkflowInterface
-	wfDefaults      namespacedefaults.Func
+	cronWf      *v1alpha1.CronWorkflow
+	wfClientset versioned.Interface
+	wfClient    typed.WorkflowInterface
+	wfDefaults  namespacedefaults.Func
+	// validateOpts returns the options with which the workflow controller
+	// validates a workflow, which are also for validating a run: one it would
+	// refuse must not be started, as concurrencyPolicy Replace terminates the
+	// active runs for it. The submission validates it again, against the
+	// templates as they are then: a run refused there may already have replaced
+	// the active ones, but it isn't counted as scheduled, so it stays due if the
+	// CronWorkflow has run before and sets startingDeadlineSeconds.
+	validateOpts    func() validate.Opts
 	cronWfIf        typed.CronWorkflowInterface
 	wftmplInformer  wfextvv1alpha1.WorkflowTemplateInformer
 	cwftmplInformer wfextvv1alpha1.ClusterWorkflowTemplateInformer
@@ -61,7 +69,7 @@ type cronWfOperationCtx struct {
 
 func newCronWfOperationCtx(ctx context.Context, cronWorkflow *v1alpha1.CronWorkflow, wfClientset versioned.Interface,
 	metrics *metrics.Metrics, wftmplInformer wfextvv1alpha1.WorkflowTemplateInformer,
-	cwftmplInformer wfextvv1alpha1.ClusterWorkflowTemplateInformer, wfDefaults namespacedefaults.Func,
+	cwftmplInformer wfextvv1alpha1.ClusterWorkflowTemplateInformer, wfDefaults namespacedefaults.Func, validateOpts func() validate.Opts,
 ) *cronWfOperationCtx {
 	log := logging.RequireLoggerFromContext(ctx)
 	return &cronWfOperationCtx{
@@ -69,6 +77,7 @@ func newCronWfOperationCtx(ctx context.Context, cronWorkflow *v1alpha1.CronWorkf
 		wfClientset:     wfClientset,
 		wfClient:        wfClientset.ArgoprojV1alpha1().Workflows(cronWorkflow.Namespace),
 		wfDefaults:      wfDefaults,
+		validateOpts:    validateOpts,
 		cronWfIf:        wfClientset.ArgoprojV1alpha1().CronWorkflows(cronWorkflow.Namespace),
 		wftmplInformer:  wftmplInformer,
 		cwftmplInformer: cwftmplInformer,
@@ -134,7 +143,7 @@ func (woc *cronWfOperationCtx) run(ctx context.Context, scheduledRuntime time.Ti
 		return
 	}
 
-	runWf, err := util.SubmitWorkflow(ctx, woc.wfClient, woc.wfClientset, woc.cronWf.Namespace, wf, wfDefaults, &v1alpha1.SubmitOpts{})
+	runWf, err := util.SubmitWorkflow(ctx, woc.wfClient, woc.wfClientset, woc.cronWf.Namespace, wf, wfDefaults, &v1alpha1.SubmitOpts{}, woc.validateOpts())
 	if err != nil {
 		// If the workflow already exists (i.e. this is a duplicate submission), do not report an error.
 		// The name is derived from the scheduled time, so the run happened and only the status update
@@ -170,7 +179,7 @@ func (woc *cronWfOperationCtx) validateCronWorkflow(ctx context.Context) error {
 	}
 	wftmplGetter := informer.NewWorkflowTemplateFromInformerGetter(woc.wftmplInformer, woc.cronWf.Namespace)
 	cwftmplGetter := informer.NewClusterWorkflowTemplateFromInformerGetter(woc.cwftmplInformer)
-	err = validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, woc.cronWf, wfDefaults)
+	err = validate.CronWorkflow(ctx, wftmplGetter, cwftmplGetter, woc.cronWf, wfDefaults, woc.validateOpts())
 	if err != nil {
 		woc.reportCronWorkflowError(ctx, v1alpha1.ConditionTypeSpecError, fmt.Sprint(err))
 	} else {

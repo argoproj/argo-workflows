@@ -28,6 +28,10 @@ type WorkflowTaskSetSpec struct {
 	// settings a pod would get from its spec and environment.
 	// +optional
 	Dispatch *TaskDispatch `json:"dispatch,omitempty" protobuf:"bytes,3,opt,name=dispatch"`
+
+	// ActorDispatch holds, for each actor step offered to `argo-agent` and keyed by its node ID, what `argo-agent` needs to hand it to its actor.
+	// +optional
+	ActorDispatch map[string]ActorTask `json:"actorDispatch,omitempty" protobuf:"bytes,4,rep,name=actorDispatch"`
 }
 
 type WorkflowTaskSetStatus struct {

@@ -53,10 +53,12 @@ func (woc *wfOperationCtx) prepareMetricScope(node *wfv1.NodeStatus) (map[string
 			}
 		}
 	}
-	if podNode.Type == wfv1.NodeTypePod {
-		podName := woc.getPodName(podNode.Name, wfutil.GetTemplateFromNode(*podNode))
-		localScope[varkeys.PodName.Template()] = podName
-		localScope[varkeys.NodeTaskName.Template()] = podName
+	if podNode.Type == wfv1.NodeTypePod || isActorNode(podNode) {
+		taskName := woc.getPodName(podNode.Name, wfutil.GetTemplateFromNode(*podNode))
+		localScope[varkeys.NodeTaskName.Template()] = taskName
+		if podNode.Type == wfv1.NodeTypePod {
+			localScope[varkeys.PodName.Template()] = taskName
+		}
 	}
 
 	if len(node.Children) != 0 {

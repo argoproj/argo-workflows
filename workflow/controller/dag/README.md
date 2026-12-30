@@ -11,7 +11,7 @@ Both template types use it — Steps tasks are adapted to the same `Task` interf
 | `doc.go` | Package comment |
 | `argo.go` | `DAGEvaluator` — readiness evaluation, retry and task-group assessment, public API |
 | `topology.go` | `WorkflowTasks` — task collection, dependency resolution, leaf tasks; `PullOrder` |
-| `store.go` | `workflowStore` — maps task names to workflow nodes; `TaskNodeName` naming convention |
+| `store.go` | `workflowStore` — maps task names to workflow nodes with the `common.TaskNodeName` naming convention |
 | `task.go` | `Task` interface and the `DAGTask` adapter for `wfv1.DAGTask` (`StepAdapter` lives in `workflow/controller/steps.go`) |
 | `types.go` | `EvaluationResult`, `Action`, and the `taskResult` scope struct |
 | `expansion.go` | `withItems` / `withParam` / `withSequence` expansion and expanded task naming |
@@ -73,7 +73,7 @@ evaluator.GetAncestors(ctx, taskName)    // transitive dependencies (unordered)
 evaluator.GetDependencies(ctx, taskName) // direct dependencies
 evaluator.GetTask(name)                  // the Task by name
 task.Expand / task.ShouldExpand          // withItems/withParam/withSequence expansion
-dag.TaskNodeName                         // task → node name convention
+common.TaskNodeName                      // task → node name convention (workflow/common)
 dag.TaskNodeID / dag.TaskNode            // a task's node ID and node
 dag.TaskGroupPhase                       // a TaskGroup's phase from its items
 dag.WorsePhase                           // the worse of two phases for an outcome (Error over Failed)
@@ -99,7 +99,7 @@ Engine (workflow/controller/engine.go)
   │     │     ├── hex-encoded identifiers
   │     │     └── PullOrder (walk order)
   │     └── workflowStore (store.go)
-  │           ├── node lookup by task name (TaskNodeName)
+  │           ├── node lookup by task name (common.TaskNodeName)
   │           └── hook-fulfilment checks
   │
   └── Task interface (task.go)

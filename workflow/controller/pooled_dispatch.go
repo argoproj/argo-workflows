@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/argoproj/argo-workflows/v4"
+	"github.com/argoproj/argo-workflows/v4/config"
 	argoerrors "github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/intstr"
@@ -323,18 +324,9 @@ func (pb *podBuilder) buildPooledTask(ctx context.Context, workflowTemplateName 
 		return nil, err
 	}
 
-	// The template carries its archive location, with whether to archive its
-	// logs, as a pod's executor gets it.
-	addArchiveLocation(ctx, tmpl, in.artifactRepository, isArchiveLogs(in.artifactRepository, wfSpec, tmpl))
-	populateAllPluginArtifactTimeouts(tmpl, in.config)
 	taskName := util.GeneratePodName(in.wfName, in.nodeName, tmpl.Name, in.nodeID, in.podNameVersion)
-	tmpl, err = substituteTaskParams(ctx, tmpl, in.globalParams, taskName)
+	tmpl, err = podlessTaskTemplate(ctx, tmpl, in.artifactRepository, wfSpec, in.config, in.globalParams, taskName)
 	if err != nil {
-		return nil, err
-	}
-	// As build checks the archive location, whose key format comes from the
-	// repository and is resolved only now.
-	if err = validate.VerifyResolvedVariables(tmpl.ArchiveLocation); err != nil {
 		return nil, err
 	}
 
@@ -446,12 +438,33 @@ func (pb *podBuilder) lookupPoolPluginCommands(ctx context.Context, spec *wfv1.P
 	return nil
 }
 
-// substituteTaskParams substitutes a pooled task's template as
-// substitutePodParams substitutes a pod, with taskName as its task name. A
-// pooled task has no pod of its own, so its template is substituted without
+// podlessTaskTemplate prepares tmpl, the template of a task that runs
+// without a pod of its own, a pooled or an actor task, as its executor runs
+// it: it carries its archive location, with whether to archive its logs, as a
+// pod's executor gets it, and is substituted with taskName as its task name
+// (substituteTaskParams). As a pod's build does, it checks the archive
+// location, whose key format comes from the repository and is resolved only
+// now.
+func podlessTaskTemplate(ctx context.Context, tmpl *wfv1.Template, repo *wfv1.ArtifactRepository, wfSpec *wfv1.WorkflowSpec, cfg *config.Config, globalParams common.Parameters, taskName string) (*wfv1.Template, error) {
+	addArchiveLocation(ctx, tmpl, repo, isArchiveLogs(repo, wfSpec, tmpl))
+	populateAllPluginArtifactTimeouts(tmpl, cfg)
+	tmpl, err := substituteTaskParams(ctx, tmpl, globalParams, taskName)
+	if err != nil {
+		return nil, err
+	}
+	if err = validate.VerifyResolvedVariables(tmpl.ArchiveLocation); err != nil {
+		return nil, err
+	}
+	return tmpl, nil
+}
+
+// substituteTaskParams substitutes the template of a pooled or actor task as
+// substitutePodParams substitutes a pod, with taskName as its task name. Such
+// a task has no pod of its own, so its template is substituted without
 // pod.name, and an expression that needs it fails rather than reaching the
-// worker unresolved. Its archive location, whose key format comes from the
-// artifact repository, resolves pod.name as the task name, as a pod's does.
+// worker or the actor unresolved. Its archive location, whose key format comes
+// from the artifact repository, resolves pod.name as the task name, as a
+// pod's does.
 // The template is the executor's (common.ExecutorTemplate), as a pod's
 // ARGO_TEMPLATE is: its inputs.parameters, already substituted into it, are
 // data, and a value that holds a {{pod...}} tag must not fail the task.
@@ -476,9 +489,9 @@ func substituteTaskParams(ctx context.Context, tmpl *wfv1.Template, globalParams
 	return substituted, nil
 }
 
-// pooledTaskDeadline is a pooled task's absolute deadline: the earlier of
-// the deadline a pod's executor enforces itself (taskDeadline, zero for none)
-// and the template timeout's, which a pod gets through its
+// pooledTaskDeadline is the absolute deadline of a pooled or actor task: the
+// earlier of the deadline a pod's executor enforces itself (taskDeadline, zero
+// for none) and the template timeout's, which a pod gets through its
 // activeDeadlineSeconds. Nil means none.
 func pooledTaskDeadline(executorDeadline time.Time, timeoutDeadline *time.Time) *metav1.Time {
 	var executor *time.Time

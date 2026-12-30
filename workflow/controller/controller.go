@@ -82,7 +82,8 @@ import (
 const maxAllowedStackDepth = 100
 
 // lastWrittenVersion records the most recent resourceVersion of a workflow
-// that this controller has written, or has seen complete or be deleted.
+// that this controller has written, or has seen complete or be deleted, or,
+// for one with actors, has read from the API server (actorsCopyOutdated).
 type lastWrittenVersion struct {
 	resourceVersion string
 	// completedAt is set when the workflow completed or was deleted. The
@@ -90,6 +91,8 @@ type lastWrittenVersion struct {
 	// stale copies of the workflow re-entering the informer can still be
 	// rejected, and is then expired.
 	completedAt time.Time
+	// actors is set when that version has actors to delete or release.
+	actors bool
 }
 
 type lastWrittenVersions struct {
@@ -239,8 +242,15 @@ type WorkflowController struct {
 	reconcileTimings map[types.UID]workflowReconcileTiming
 	// outdatedRetries remembers reconciles that were skipped because the workflow
 	// informer had not yet seen the controller's last write, so they run again
-	// after the duty-cycled completion delay once it catches up.
+	// after the duty-cycled completion delay once it catches up, or, with
+	// actors, soon after the skip (retryOutdatedActors).
 	outdatedRetries outdatedRetries
+
+	// actorRuntime runs actor steps; see SetActorRuntime.
+	actorRuntime actorRuntimeHolder
+	// actorsConfig is the actors configuration last applied; see
+	// configureActors.
+	actorsConfig actorsConfigState
 }
 
 const (
@@ -408,7 +418,7 @@ func (wfc *WorkflowController) runPodController(ctx context.Context, podGCWorker
 func (wfc *WorkflowController) runCronController(ctx context.Context, cronWorkflowWorkers int) {
 	defer runtimeutil.HandleCrashWithContext(ctx, runtimeutil.PanicHandlers...)
 
-	cronController := cron.NewCronController(ctx, wfc.wfclientset, wfc.dynamicInterface, wfc.namespace, wfc.GetManagedNamespace(), wfc.Config.InstanceID, wfc.metrics, wfc.eventRecorderManager, cronWorkflowWorkers, wfc.wftmplInformer, wfc.cwftmplInformer, wfc.mergedWorkflowDefaults)
+	cronController := cron.NewCronController(ctx, wfc.wfclientset, wfc.dynamicInterface, wfc.namespace, wfc.GetManagedNamespace(), wfc.Config.InstanceID, wfc.metrics, wfc.eventRecorderManager, cronWorkflowWorkers, wfc.wftmplInformer, wfc.cwftmplInformer, wfc.mergedWorkflowDefaults, wfc.validateOpts)
 	cronController.Run(ctx)
 }
 
@@ -469,6 +479,11 @@ func (wfc *WorkflowController) Run(ctx context.Context, wfWorkers, workflowTTLWo
 
 	defer wfc.cacheFactory.SetQueries(ctx, nil)
 	defer wfc.wfQueue.ShutDown()
+	// A pool that has stopped makes no more calls, so leading again starts a new one.
+	// Its calls in flight are cancelled as it stops, and asked for again by whichever
+	// controller leads next.
+	wfc.actorRuntime.startPool(ctx)
+	defer wfc.actorRuntime.stopPool()
 	// The archive workers block in Get() until the queue shuts down, so
 	// cancelling their context alone does not release them.
 	defer wfc.wfArchiveQueue.ShutDown()
@@ -1125,6 +1140,16 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 		return true
 	}
 
+	if outdated, err := wfc.actorsCopyOutdated(ctx, un); outdated || err != nil {
+		logger.WithField("key", key).WithError(err).Info(ctx, "Skipping a copy of a workflow with actors that is not known to be the latest")
+		wfc.wfQueue.AddRateLimited(key)
+		if err == nil {
+			// The informer is about to deliver the latest version.
+			wfc.wfQueue.AddAfter(key, wfc.shortActorRequeueDelay())
+		}
+		return true
+	}
+
 	if outdated, completed := wfc.isOutdated(ctx, un); outdated {
 		if completed {
 			logger.WithField("key", key).Warn(ctx, "Rejecting stale copy of a completed workflow")
@@ -1137,12 +1162,13 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 		logger.WithField("key", key).Debug(ctx, "Skipping outdated workflow event")
 		// The rate-limited retry is the fallback if the informer never delivers the update.
 		wfc.wfQueue.AddRateLimited(key)
+		wfc.retryOutdatedActors(key, un.GetUID())
 		wfc.skipOutdated(ctx, key)
 		return true
 	}
 
 	// The action binder enqueues a workflow it saw as incomplete, or that has a Retry pending. A
-	// completed workflow either never reaches operate(), or does so only for artifact GC, so its
+	// completed workflow either never reaches operate(), or does so only for artifact GC or its actors, so its
 	// actions are settled here.
 	if common.UnstructuredHasCompletedLabel(un) && wfc.completedActionReconciliation(ctx, key, un) {
 		return true
@@ -1180,7 +1206,7 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 	// A Running workflow must never be postponed, even if the throttler no longer admits
 	// it (e.g. it was removed when an archive attempt failed mid-flight): skipping
 	// reconciliation would orphan its pods (#14123).
-	if !terminating && !wfc.throttler.Admit(key) && wf.Status.Phase != wfv1.WorkflowRunning {
+	if !terminating && !wfc.throttler.Admit(key) && wf.Status.Phase != wfv1.WorkflowRunning && !onlyActorsLeft(wf) {
 		logger.WithFields(logging.Fields{"workflow": wf.Name, "namespace": wf.Namespace, "key": key}).
 			Info(ctx, "Workflow processing has been postponed due to max parallelism limit")
 		if wf.Status.Phase == wfv1.WorkflowUnknown || len(pendingActions) > 0 {
@@ -1200,6 +1226,9 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 				woc.persistUpdates(ctx)
 				return true
 			}
+			// Here too: the phase tells a workflow argo retry has just reset,
+			// and operate won't see it.
+			woc.disownRetriedActors()
 			// Resolve execWf as operate() does: startSuspended may come from a
 			// workflowTemplateRef or the controller's workflowDefaults, and this may be the
 			// reconcile that moves the workflow out of Unknown, so the one-time validation and
@@ -1230,7 +1259,7 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 		// must be done with woc
 		// woc.reapplyFailed (set in memory when Update failed) also blocks Remove so we do not free
 		// parallelism while woc.wf may not match the API object (e.g. connection reset before persist).
-		if !reconciliationNeeded(woc.wf) && !woc.reapplyFailed {
+		if (!reconciliationNeeded(woc.wf) || onlyActorsLeft(woc.wf)) && !woc.reapplyFailed {
 			wfc.throttler.Remove(key)
 		}
 	}()
@@ -1360,8 +1389,22 @@ func workflowFromInformerObj(obj any) (*unstructured.Unstructured, bool) {
 	return nil, false
 }
 
+// reconciliationNeeded reports whether the workflow must be reconciled: it
+// hasn't completed, or it still holds a finalizer a reconcile removes, the
+// artifact GC one or the actors one.
 func reconciliationNeeded(wf metav1.Object) bool {
-	return wf.GetLabels()[common.LabelKeyCompleted] != "true" || slices.Contains(wf.GetFinalizers(), common.FinalizerArtifactGC)
+	return wf.GetLabels()[common.LabelKeyCompleted] != "true" ||
+		slices.Contains(wf.GetFinalizers(), common.FinalizerArtifactGC) ||
+		hasActorsFinalizer(wf)
+}
+
+// onlyActorsLeft reports whether the completed workflow is reconciled only
+// for its actors to be deleted. It holds no place in the controller's or
+// the namespace's parallelism: that may take until the actor runtime is back.
+func onlyActorsLeft(wf metav1.Object) bool {
+	return wf.GetLabels()[common.LabelKeyCompleted] == "true" &&
+		!slices.Contains(wf.GetFinalizers(), common.FinalizerArtifactGC) &&
+		hasActorsFinalizer(wf)
 }
 
 // enqueueWfFromPodLabel will extract the workflow name from pod label and
@@ -1495,7 +1538,7 @@ func (wfc *WorkflowController) recordWorkflowWrite(wf metav1.Object) {
 	wfc.lastWrittenVersions.mutex.Lock()
 	defer wfc.lastWrittenVersions.mutex.Unlock()
 	wfc.expireCompletedVersions()
-	wfc.lastWrittenVersions.versions[wf.GetUID()] = lastWrittenVersion{resourceVersion: wf.GetResourceVersion()}
+	wfc.lastWrittenVersions.versions[wf.GetUID()] = lastWrittenVersion{resourceVersion: wf.GetResourceVersion(), actors: hasActorsFinalizer(wf)}
 }
 
 // recordWorkflowCompleted marks a workflow as completed or deleted, retaining
@@ -1561,6 +1604,9 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 					if err == nil {
 						// for a new workflow, we do not want to rate limit its execution using AddRateLimited
 						wfc.wfQueue.AddAfter(key, wfc.Config.InitialDelay.Duration)
+						if un, ok := workflowFromInformerObj(obj); ok && onlyActorsLeft(un) {
+							return
+						}
 						priority, creation := getWfPriority(obj)
 						wfc.throttler.Add(key, priority, creation)
 					}
@@ -1576,6 +1622,10 @@ func (wfc *WorkflowController) addWorkflowInformerHandlers(ctx context.Context) 
 					key, err := cache.MetaNamespaceKeyFunc(newObj)
 					if err == nil {
 						wfc.enqueueWorkflowUpdate(ctx, key, newWf)
+						if onlyActorsLeft(newWf) {
+							wfc.throttler.Remove(key)
+							return
+						}
 						priority, creation := getWfPriority(newObj)
 						wfc.throttler.Add(key, priority, creation)
 					}
@@ -1811,7 +1861,11 @@ func (wfc *WorkflowController) updateEstimatorFactory(ctx context.Context) {
 // by more than one route: setWorkflowDefaults for ordinary workflows, setStoredWfSpec for
 // workflowTemplateRef ones, and validate.Workflow for both.
 func (wfc *WorkflowController) mergedWorkflowDefaults(ctx context.Context, namespace string) (*wfv1.Workflow, error) {
-	return namespacedefaults.Merged(ctx, wfc.namespaceDefaults, wfc.Config.WorkflowDefaults, namespace)
+	defaults, err := namespacedefaults.Merged(ctx, wfc.namespaceDefaults, wfc.Config.WorkflowDefaults, namespace)
+	if err != nil {
+		return nil, err
+	}
+	return withoutActorTemplateDefaults(defaults), nil
 }
 
 // setWorkflowDefaults sets values in the workflow.Spec with defaults from the namespace the

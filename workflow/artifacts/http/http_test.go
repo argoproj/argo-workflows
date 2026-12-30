@@ -428,3 +428,94 @@ func TestSaveRetry(t *testing.T) {
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 }
+
+// TestErrorsRedactSignedURLs checks that no operation's error has the query of a
+// pre-signed URL, which grants access to the object.
+func TestErrorsRedactSignedURLs(t *testing.T) {
+	t.Setenv("EXECUTOR_RETRY_BACKOFF_STEPS", "1")
+	ctx := logging.TestContext(t.Context())
+	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			w.Header().Set("Location", "https://s3.example.com/b/%zz?X-Amz-Signature=secret")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer svr.Close()
+	driver := &ArtifactDriver{Client: &http.Client{}}
+	file := filepath.Join(t.TempDir(), "out")
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
+
+	for _, tt := range []struct{ name, url, want string }{
+		{"error response", svr.URL + "/b/k?X-Amz-Expires=60&X-Amz-Signature=secret", svr.URL + "/b/k?REDACTED failed"},
+		{"no response", "http://127.0.0.1:1/b/k?X-Goog-Signature=secret", "http://127.0.0.1:1/b/k?REDACTED"},
+		{"unparsable URL", "https://example.com/b/%zz?sv=1&sig=secret", "https://example.com/b/%zz?REDACTED"},
+		{"unparsable redirect", svr.URL + "/redirect", "https://s3.example.com/b/%zz?REDACTED"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for kind, loc := range map[string]wfv1.ArtifactLocation{
+				"http":        {HTTP: &wfv1.HTTPArtifact{URL: tt.url}},
+				"artifactory": {Artifactory: &wfv1.ArtifactoryArtifact{URL: tt.url}},
+			} {
+				art := &wfv1.Artifact{ArtifactLocation: loc}
+				for op, err := range map[string]error{
+					"load":        driver.Load(ctx, art, filepath.Join(t.TempDir(), "in")),
+					"save":        driver.Save(ctx, file, art),
+					"save stream": driver.SaveStream(ctx, strings.NewReader("x"), art),
+				} {
+					require.ErrorContains(t, err, tt.want, "%s %s", kind, op)
+					assert.NotContains(t, err.Error(), "secret", "%s %s", kind, op)
+				}
+			}
+		})
+	}
+}
+
+// TestLoadRetry checks that Load retries transient failures, and that each
+// attempt replaces what the one before wrote.
+func TestLoadRetry(t *testing.T) {
+	t.Setenv("EXECUTOR_RETRY_BACKOFF_DURATION", "1ms")
+	t.Setenv("EXECUTOR_RETRY_BACKOFF_STEPS", "3")
+	t.Setenv("TRANSIENT_ERROR_PATTERN", "")
+	const cutShort = -1
+	for name, tc := range map[string]struct {
+		answers      []int // status per attempt, the last one repeats
+		wantAttempts int32
+		wantErr      string
+	}{
+		"5xx, then found":       {[]int{http.StatusServiceUnavailable, http.StatusOK}, 2, ""},
+		"429, then found":       {[]int{http.StatusTooManyRequests, http.StatusOK}, 2, ""},
+		"cut short, then found": {[]int{cutShort, http.StatusOK}, 2, ""},
+		"always 5xx":            {[]int{http.StatusServiceUnavailable}, 3, "503 Service Unavailable"},
+		"not found":             {[]int{http.StatusNotFound}, 1, "404 Not Found"},
+		"forbidden":             {[]int{http.StatusForbidden}, 1, "403 Forbidden"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var attempts atomic.Int32
+			svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				answer := tc.answers[min(int(attempts.Add(1)), len(tc.answers))-1]
+				if answer == cutShort {
+					w.Header().Set("Content-Length", "1000")
+					_, _ = w.Write([]byte("longer than the whole artifact"))
+					return
+				}
+				w.WriteHeader(answer)
+				_, _ = w.Write([]byte("artifact"))
+			}))
+			defer svr.Close()
+			path := filepath.Join(t.TempDir(), "in")
+			driver := &ArtifactDriver{Client: &http.Client{}}
+			err := driver.Load(logging.TestContext(t.Context()), &wfv1.Artifact{ArtifactLocation: wfv1.ArtifactLocation{HTTP: &wfv1.HTTPArtifact{URL: svr.URL}}}, path)
+			assert.Equal(t, tc.wantAttempts, attempts.Load())
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, "artifact", string(data))
+		})
+	}
+}

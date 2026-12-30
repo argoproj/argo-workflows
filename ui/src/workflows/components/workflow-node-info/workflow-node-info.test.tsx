@@ -121,4 +121,20 @@ describe('WorkflowNodeInfo', () => {
         expect(screen.queryByRole('button', {name: /EVENTS/})).not.toBeInTheDocument();
         expect(services.info.getInfo).not.toHaveBeenCalled();
     });
+
+    it('offers the archived logs of a finished actor step, which runs in no pod', () => {
+        const {onShowContainerLogs} = renderNode(podNode({type: 'Actor', phase: 'Failed', ...archivedLogs} as Partial<NodeStatus>));
+
+        fireEvent.click(screen.getByRole('button', {name: /ARCHIVED LOGS/}));
+        expect(onShowContainerLogs).toHaveBeenCalledWith('my-wf-123', 'main');
+        expect(screen.queryByRole('button', {name: /EVENTS/})).not.toBeInTheDocument();
+        expect(screen.queryByText('POD NAME')).not.toBeInTheDocument();
+        expect(services.info.getInfo).not.toHaveBeenCalled();
+    });
+
+    it('offers no logs for an actor step without archived logs', () => {
+        renderNode(podNode({type: 'Actor', phase: 'Succeeded'}));
+
+        expect(screen.queryByRole('button', {name: /LOGS/})).not.toBeInTheDocument();
+    });
 });

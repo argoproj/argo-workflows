@@ -1,0 +1,20 @@
+# minimal profile + actor templates on the real Agent Substrate that `make
+# substrate-up` installs: the `actors` configuration, Agent Substrate's CA and
+# a projected token for the controller, the namespace prepared for actor steps
+# with the actors component, and an artifact repository actors can reach. Used by the nightly Actors Substrate E2E workflow. See "Running The
+# Actor Tests Against Agent Substrate" in docs/running-locally.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../minimal
+
+components:
+  - ../../../../manifests/components/actors
+
+patches:
+  - path: workflow-controller-configmap.yaml
+  - path: workflow-controller-deployment.yaml
+  - path: artifact-repositories.yaml
+
+namespace: argo

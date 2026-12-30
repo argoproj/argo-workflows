@@ -144,6 +144,7 @@ type Config struct {
 	// DisableAgentPodCreation disables the creation of agent pods for HTTP and Plugin templates.
 	// This is useful when external agents are responsible for executing these templates and the controller should not create agent pods.
 	// Note: when this is set to true, HTTP templates will not be reconciled and the controller will not attempt to create agent pods for them.
+	// Actor templates need the agent pod the controller creates, so their steps fail while this is true.
 	DisableAgentPodCreation bool `json:"disableAgentPodCreation,omitempty"`
 
 	// InitlessPod configures an opt-in pod layout that omits the argoexec init container.
@@ -159,6 +160,13 @@ type Config struct {
 	// EXPERIMENTAL: may change in incompatible ways.
 	// See [Hot Workers](https://argo-workflows.readthedocs.io/en/latest/hot-workers/) for more details.
 	HotWorkers *HotWorkersConfig `json:"hotWorkers,omitempty"`
+
+	// Actors runs the steps of actor templates in long-lived Agent Substrate actors, which keep their memory, processes and files between steps, instead of in pods.
+	// Off by default: actor templates are available only while `actors.substrate` is set.
+	// The workflow controller does not start, and exits on a reload, with an `actors` configuration it cannot use.
+	// BETA: may change in incompatible ways in future minor releases.
+	// See [Actor Templates](https://argo-workflows.readthedocs.io/en/latest/actor-template/) for more details.
+	Actors *ActorsConfig `json:"actors,omitempty"`
 }
 
 // InitlessPodConfig configures the init-less pod layout.

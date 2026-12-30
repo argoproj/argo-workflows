@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: workflow-controller-configmap
+data:
+  # Actor templates on the Agent Substrate `make substrate-up` installs, whose
+  # atespace argo holds the actors of the argo namespace. The Tiltfile
+  # replaces ACTOR_EXECUTOR_IMAGE with --actor-executor-image, the argoexec
+  # `make substrate-executor-image` pushed: Agent Substrate pulls it itself,
+  # so it comes from a registry, pinned by digest.
+  actors: |
+    substrate:
+      address: api.ate-system.svc:443
+      caFile: /var/run/ate/trust-bundle.pem
+      tokenFile: /var/run/secrets/ate/token
+      issuer:
+        url: https://idp.ate-system.svc
+        trustBundle:
+          signerName: servicedns.podcert.ate.dev/identity
+      executorImage: ACTOR_EXECUTOR_IMAGE
+      # The hosts that the examples/actor-*.yaml workflows reach.
+      egress:
+      - host: github.com
+      - host: proxy.golang.org
+      - host: sum.golang.org
+      - host: pypi.org
+  # As in components/base, without activeDeadlineSeconds, which would end a
+  # workflow that waits for an approval, such as
+  # examples/actor-plan-approve-implement.yaml, after five minutes.
+  workflowDefaults: |
+    spec:
+      podSpecPatch: |
+        terminationGracePeriodSeconds: 10
+      workflowMetadata:
+        labels:
+          default-label: thisLabelIsFromWorkflowDefaults

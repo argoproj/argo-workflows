@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: workflow-controller-configmap
+data:
+  # Actor templates on the fake Agent Substrate (fake-substrate.yaml), which
+  # serves the atespace argo, the workflows' namespace.
+  actors: |
+    substrate:
+      address: fake-substrate.argo.svc:443
+      caFile: /var/run/ate/trust-bundle.pem
+      tokenFile: /var/run/secrets/ate/token
+      issuer:
+        url: https://fake-substrate.argo.svc:8443
+        trustBundle:
+          signerName: fake.ate.dev/issuer
+      # Placeholder digest: the fake mounts quay.io/argoproj/argoexec:latest,
+      # which Tilt imports, instead.
+      executorImage: quay.io/argoproj/argoexec:latest@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      # The fake has no worker pools: it shows an actor's worker selector to
+      # the actor, in /argo-actor/info/worker-selector.
+      workerSelector:
+        workload: argo-e2e
+    # The largest actor a template may ask for, which TestActorSizeLimit
+    # exceeds.
+    limits:
+      max:
+        cpu: "2"
+        memory: 2Gi

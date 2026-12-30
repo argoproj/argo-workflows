@@ -49,4 +49,5 @@ func Test_executes(t *testing.T) {
 	assert.True(t, executable(wfv1.NodeTypeSuspend))
 	assert.True(t, executable(wfv1.NodeTypeHTTP))
 	assert.True(t, executable(wfv1.NodeTypePlugin))
+	assert.True(t, executable(wfv1.NodeTypeActor))
 }

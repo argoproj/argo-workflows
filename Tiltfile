@@ -21,6 +21,8 @@
 #                                       init-less pod layout (requires K8s image volumes —
 #                                       Beta in 1.33 behind a feature gate, GA in 1.36)
 #   --pod-status-capture-finalizer=...  controller pod-status-capture finalizer toggle
+#   --actor-executor-image=<ref>        PROFILE=actors-substrate: the argoexec image actors
+#                                       mount, by digest (`make substrate-executor-image`)
 #   --coverage=true                     build argoexec with -cover and give workflow pods a
 #                                       GOCOVERDIR (needs a cluster from `make k3d-up` with
 #                                       E2E_COVERAGE_DIR set, and K8s 1.36+). See
@@ -42,6 +44,7 @@ config.define_string('api')
 config.define_string('base-href')
 config.define_string('pod-status-capture-finalizer')
 config.define_string('coverage')
+config.define_string('actor-executor-image')
 # --debug=controller,server runs the named components under headless Delve. See
 # the "Debugging under Tilt" section of docs/running-locally.md.
 config.define_string_list('debug')
@@ -100,6 +103,17 @@ EXEC_BUILD_ARGS = BUILD_ARGS + (' --build-arg COVER=true' if coverage else '')
 install_profile = profile + '-initless' if initless else profile
 full_yaml = kustomize('test/e2e/manifests/' + install_profile)
 crds, rest = filter_yaml(full_yaml, kind='CustomResourceDefinition')
+
+# The actors-substrate profile runs actor templates on the real Agent Substrate
+# that `make substrate-up` installs, and Agent Substrate pulls the executor
+# image itself, from the registry `make substrate-executor-image` pushes to.
+if install_profile == 'actors-substrate':
+    if not str(local('kubectl get namespace ate-system -o name 2>/dev/null || true', quiet=True)).strip():
+        fail("The actors-substrate profile needs Agent Substrate. Run 'make substrate-up', then 'make start PROFILE=actors-substrate K3D_CLUSTER_NAME=argo-substrate ACTOR_EXECUTOR_IMAGE=...'.")
+    actor_executor_image = cfg.get('actor-executor-image', '')
+    if not actor_executor_image:
+        fail("The actors-substrate profile needs --actor-executor-image (ACTOR_EXECUTOR_IMAGE for make start), which 'make substrate-executor-image' prints.")
+    rest = blob(str(rest).replace('ACTOR_EXECUTOR_IMAGE', actor_executor_image))
 local('mkdir -p .tilt && cat > .tilt/crds.yaml', stdin=crds, quiet=True, echo_off=True)
 
 if not api:
@@ -302,6 +316,26 @@ exec_cmd = ' && '.join(([exec_prebuild] if exec_prebuild else []) + [
     k3d_import('%s/argoexec:latest' % IMAGE_NS),
 ])
 local_resource('argoexec-image', cmd=exec_cmd, deps=exec_src, labels=['images'])
+
+# The actors profile runs actor templates on a fake Agent Substrate
+# (test/e2e/fakesubstrate), compiled on the host and built like the
+# controller: Tilt tracks it with custom_build and rewrites the Deployment's
+# image to each build's ref, so a rebuilt fake is rolled out.
+if install_profile == 'actors':
+    # Kubernetes before v1.37 does not serve this API by default, and the
+    # fake could not write the ClusterTrustBundle of its CA.
+    served = str(local('kubectl api-resources --api-group=certificates.k8s.io -o name 2>/dev/null || true', quiet=True))
+    if 'clustertrustbundles.certificates.k8s.io' not in served.split():
+        fail("The actors profile needs a cluster that serves the ClusterTrustBundle API, as Kubernetes v1.37 does. Recreate the cluster with 'make k3d-down' then 'K8S_VERSION=max make k3d-up'.")
+    fake_cmd = ' && '.join([
+        'mkdir -p dist/fakesubstrate',
+        'CGO_ENABLED=0 GOOS=linux go build -o dist/fakesubstrate/fakesubstrate ./test/e2e/fakesubstrate',
+        'docker build -f test/e2e/fakesubstrate/Dockerfile -t $EXPECTED_REF dist/fakesubstrate',
+        k3d_import('$EXPECTED_REF'),
+    ])
+    custom_build('argoproj/fakesubstrate', fake_cmd,
+        deps=['test/e2e/fakesubstrate', 'workflow/actors/substrate'], skips_local_docker=True)
+    k8s_resource('fake-substrate', labels=['services'])
 
 # Bind the forwards to 0.0.0.0 (not Tilt's default 127.0.0.1) so they are
 # reachable via the container's IP — e.g. when running in a devcontainer via the

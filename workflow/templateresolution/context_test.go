@@ -327,6 +327,44 @@ func TestGetTemplateFromRefWithPodMetadataAndMissingTemplate(t *testing.T) {
 	require.Contains(t, err.Error(), "template nonexistent-template not found in workflow template template-with-podmetadata")
 }
 
+// TestActorTemplateGetsNoPodMetadata checks that spec.podMetadata, which is
+// for pods, is not merged into an actor template, found by name or by ref.
+func TestActorTemplateGetsNoPodMetadata(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wfClientset := fakewfclientset.NewClientset()
+	wftmpl := wfv1.MustUnmarshalWorkflowTemplate(`
+metadata: {name: actors, namespace: default}
+spec:
+  podMetadata: {labels: {a: b}, annotations: {c: d}}
+  templates:
+  - name: actor
+    actor: {command: ["true"]}
+  - name: pod
+    container: {image: alpine}
+  - name: both # invalid, but if it is stored anyway it runs as a pod
+    container: {image: alpine}
+    actor: {command: ["true"]}
+`)
+	_, err := wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault).Create(ctx, wftmpl, metav1.CreateOptions{})
+	require.NoError(t, err)
+	tplCtx := NewContextFromClientSet(
+		wfClientset.ArgoprojV1alpha1().WorkflowTemplates(metav1.NamespaceDefault),
+		wfClientset.ArgoprojV1alpha1().ClusterWorkflowTemplates(),
+		wftmpl,
+		nil,
+		logging.RequireLoggerFromContext(ctx),
+	)
+	podMetadata := wfv1.Metadata{Labels: map[string]string{"a": "b"}, Annotations: map[string]string{"c": "d"}}
+	for name, want := range map[string]wfv1.Metadata{"actor": {}, "pod": podMetadata, "both": podMetadata} {
+		byName, err := tplCtx.GetTemplateByName(ctx, name)
+		require.NoError(t, err)
+		assert.Equal(t, want, byName.Metadata, name)
+		byRef, err := tplCtx.GetTemplateFromRef(ctx, &wfv1.TemplateRef{Name: "actors", Template: name})
+		require.NoError(t, err)
+		assert.Equal(t, want, byRef.Metadata, name)
+	}
+}
+
 func TestGetTemplateFromRefWithTemplateMetadataAndPodMetadata(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	wfClientset := fakewfclientset.NewClientset()

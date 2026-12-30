@@ -492,3 +492,21 @@ func TestCheckAccess(t *testing.T) {
 		})
 	}
 }
+
+// TestChangesWaitDuringCheck checks that a change made while Wait checks is
+// not missed: it checks again at once.
+func TestChangesWaitDuringCheck(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var changes Changes
+	checks := 0
+	done, err := changes.Wait(ctx, func() (bool, error) {
+		checks++
+		if checks == 1 {
+			changes.Wake()
+		}
+		return checks == 2, nil
+	})
+	require.NoError(t, err)
+	assert.True(t, done)
+}

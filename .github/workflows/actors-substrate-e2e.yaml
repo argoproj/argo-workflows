@@ -1,0 +1,99 @@
+# Runs the real Agent Substrate e2e tests (`make test-substrate`, the
+# `substrate` build tag) nightly and on demand only. It is not a required
+# check, and nothing in ci-build.yaml runs these tests or depends on this
+# workflow. It installs the Agent Substrate release pinned in
+# hack/substrate/env.sh, from its release images with the installer from its
+# source, on a k3d cluster of its own, and tests HEAD's executor, which it
+# pushes to the cluster's registry. gVisor runs inside Agent Substrate's worker
+# pods (atelet fetches runsc), so the runner needs no runtime installed;
+# microVMs are not used. It needs no secrets.
+name: Actors Substrate E2E
+
+on:
+  schedule:
+    - cron: '0 3 * * *' # nightly
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # a workaround to disable harden runner
+  STEP_SECURITY_HARDEN_RUNNER: ${{ vars.disable_harden_runner }}
+
+jobs:
+  actors-substrate-e2e:
+    name: Actors E2E on Agent Substrate
+    # forks may run it by hand, but not every night
+    if: ${{ github.event_name != 'schedule' || github.repository == 'argoproj/argo-workflows' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        if: ${{ vars.disable_harden_runner != 'true' }}
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Set up k3d cluster and E2E tooling
+        uses: ./.github/actions/e2e-cluster-up
+        with:
+          cluster-name: argo-substrate
+          k3d-config: hack/substrate/k3d.yaml
+          build-tools: "true"
+      - name: Install Agent Substrate
+        run: make substrate-up
+        timeout-minutes: 20
+      - name: Push HEAD's executor to the cluster's registry
+        id: executor
+        run: |
+          image=$(make --no-print-directory substrate-executor-image)
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+        timeout-minutes: 10
+      - name: Build images and start Argo in-cluster
+        env:
+          ACTOR_EXECUTOR_IMAGE: ${{ steps.executor.outputs.image }}
+        run: |
+          tilt up --stream -- --mode=ci --profile=actors-substrate --api=false \
+            --actor-executor-image="${ACTOR_EXECUTOR_IMAGE}" \
+            --pod-status-capture-finalizer=true > /tmp/tilt.log 2>&1 &
+          # fails at once on a build error; gives up before the step timeout
+          hack/tilt/wait-ready.sh 840
+        timeout-minutes: 15
+      - name: Run the real Agent Substrate e2e tests
+        run: make test-substrate E2E_SUITE_TIMEOUT=30m STATIC_FILES=false
+      - name: Upload test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-substrate
+          path: test/reports/json/test-substrate.json
+          if-no-files-found: warn
+          retention-days: 10
+
+      - name: Failure debug - logs
+        if: ${{ failure() }}
+        uses: ./.github/actions/e2e-failure-debug
+        with:
+          cluster-name: argo-substrate
+      - name: Failure debug - Agent Substrate
+        if: ${{ failure() }}
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl get workerpools -A || true
+          for d in deploy/ate-api-server deploy/ate-controller deploy/atenet-egress ds/atelet; do
+            echo "::group::${d}"
+            kubectl -n ate-system logs "${d}" --all-containers --prefix --tail=500 || true
+            echo "::endgroup::"
+          done
+          kubectl ate get actors -A || true
+          kubectl ate get actor-templates -A || true

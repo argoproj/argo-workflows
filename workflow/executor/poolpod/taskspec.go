@@ -22,7 +22,8 @@ const TaskFile = "task"
 // needs to run the task's command as a pod's main container would run it.
 // What a pool pod's main container has whatever the task (the env from
 // valueFrom and envFrom, the image's working directory, the volume mounts)
-// is main's own and isn't repeated here.
+// is main's own and isn't repeated here. An actor's executor, which runs the
+// command itself, uses it only to resolve the command and env.
 type TaskSpec struct {
 	// NodeID is the task's node ID.
 	NodeID string `json:"nodeID"`

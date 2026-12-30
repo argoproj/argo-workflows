@@ -1,0 +1,20 @@
+# An actor reaches the artifact repository through Agent Substrate's egress
+# gateway, which resolves only names it can look up from outside the
+# namespace: the default repository names MinIO by its full Service name.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: artifact-repositories
+data:
+  default-v1: |
+    archiveLogs: true
+    s3:
+      bucket: my-bucket
+      endpoint: minio.argo.svc.cluster.local:9000
+      insecure: true
+      accessKeySecret:
+        name: my-minio-cred
+        key: accesskey
+      secretKeySecret:
+        name: my-minio-cred
+        key: secretkey

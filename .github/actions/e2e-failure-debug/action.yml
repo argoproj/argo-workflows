@@ -5,12 +5,19 @@ description: >-
   guarded with `|| true` so one failing diagnostic doesn't skip the rest — a
   composite step otherwise aborts the whole action on the first failure.
 
+inputs:
+  cluster-name:
+    description: Name of the k3d cluster.
+    default: k3s-default
+
 runs:
   using: composite
   steps:
     - name: Failure debug - k3d server logs
       shell: bash
-      run: docker logs k3d-k3s-default-server-0 || true
+      env:
+        CLUSTER_NAME: ${{ inputs.cluster-name }}
+      run: docker logs "k3d-${CLUSTER_NAME}-server-0" || true
     - name: Failure debug - Controller/API logs
       shell: bash
       run: |

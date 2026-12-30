@@ -91,13 +91,12 @@ func (h *Harness) Run(ctx context.Context) error {
 // marked complete without it. Each Finally stage runs even if an earlier
 // one panicked. A Finally stage's failure is reported, if nothing failed
 // before it, before the next stage runs, so it reaches the result only if
-// the stage completing the result comes after it: a pod's roles complete
-// it last, while PoolRole completes its claim first (PoolRole). A panic
-// anywhere returns exit code
-// 1 with the panic as its message, which is what a pod reported before
-// tasks had a harness. Otherwise it returns the error Run returned or, if
-// Run returned nil, the failure reported to the sink, so a task never
-// fails without its process failing too.
+// the stage completing the result comes after it: every role that
+// completes the result does so last, except PoolRole, which completes its
+// claim first. A panic anywhere returns exit code 1 with the panic as its
+// message. Otherwise it returns the error Run returned or, if Run returned
+// nil, the failure reported to the sink, so a task never fails without its
+// process failing too.
 //
 //nolint:contextcheck
 func (h *Harness) runTask(ctx context.Context, task Task) (err error) {

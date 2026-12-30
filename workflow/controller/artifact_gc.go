@@ -698,7 +698,7 @@ func (woc *wfOperationCtx) artifactGCAwaitingDeletion() bool {
 
 func (woc *wfOperationCtx) allArtifactsDeleted() bool {
 	for _, n := range woc.wf.Status.Nodes {
-		if n.Type != wfv1.NodeTypePod {
+		if !n.IsExecutorNode() {
 			continue
 		}
 		for _, a := range n.GetOutputs().GetArtifacts() {
@@ -714,7 +714,7 @@ func (woc *wfOperationCtx) findArtifactsToGC(strategy wfv1.ArtifactGCStrategy) w
 	var results wfv1.ArtifactSearchResults
 
 	for _, n := range woc.wf.Status.Nodes {
-		if n.Type != wfv1.NodeTypePod {
+		if !n.IsExecutorNode() {
 			continue
 		}
 		for _, a := range n.GetOutputs().GetArtifacts() {

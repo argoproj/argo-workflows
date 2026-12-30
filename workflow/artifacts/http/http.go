@@ -2,11 +2,14 @@ package http
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/argoproj/argo-workflows/v4/errors"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -39,6 +42,8 @@ func (h *ArtifactDriver) setAuth(req *http.Request) {
 	}
 }
 
+// retrieveContent requests the artifact. On failure the response holds only
+// the status code, 0 if there was no response.
 func (h *ArtifactDriver) retrieveContent(ctx context.Context, inputArtifact *wfv1.Artifact) (http.Response, error) {
 	var req *http.Request
 	var url string
@@ -48,14 +53,14 @@ func (h *ArtifactDriver) retrieveContent(ctx context.Context, inputArtifact *wfv
 		url = inputArtifact.Artifactory.URL
 		req, err = http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
-			return http.Response{}, err
+			return http.Response{}, redactErr(err)
 		}
 		req.SetBasicAuth(h.Username, h.Password)
 	case inputArtifact.Artifactory == nil && inputArtifact.HTTP != nil:
 		url = inputArtifact.HTTP.URL
 		req, err = http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
-			return http.Response{}, err
+			return http.Response{}, redactErr(err)
 		}
 		for _, h := range inputArtifact.HTTP.Headers {
 			req.Header.Add(h.Name, h.Value)
@@ -70,37 +75,47 @@ func (h *ArtifactDriver) retrieveContent(ctx context.Context, inputArtifact *wfv
 	// `OpenStream()`. On failure we close it here.
 	res, err := h.Client.Do(req)
 	if err != nil {
-		return http.Response{}, err
+		return http.Response{}, redactErr(err)
 	}
 	if res.StatusCode == http.StatusNotFound {
 		_ = res.Body.Close()
-		return http.Response{}, errors.New(errors.CodeNotFound, res.Status)
+		return http.Response{StatusCode: res.StatusCode}, errors.New(errors.CodeNotFound, res.Status)
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		_ = res.Body.Close()
-		return http.Response{}, errors.InternalErrorf("loading content from %s failed with reason: %s", url, res.Status)
+		return http.Response{StatusCode: res.StatusCode}, errors.InternalErrorf("loading content from %s failed with reason: %s", redact(url), res.Status)
 	}
 	return *res, nil
 }
 
-// Load reads the artifact from the HTTP URL
+// Load reads the artifact from the URL, retrying transient failures with the
+// EXECUTOR_RETRY_BACKOFF_* backoff.
 func (h *ArtifactDriver) Load(ctx context.Context, inputArtifact *wfv1.Artifact, path string) error {
+	return waitutil.Backoff(retry.ExecutorRetry(ctx), func() (bool, error) {
+		statusCode, err := h.load(ctx, inputArtifact, path)
+		return err == nil || !isTransientErr(ctx, statusCode, err), err
+	})
+}
+
+// load reads the artifact once, into a new file at path. The returned status
+// code is 0 if no response was received.
+func (h *ArtifactDriver) load(ctx context.Context, inputArtifact *wfv1.Artifact, path string) (int, error) {
 	lf, err := os.Create(path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() {
 		_ = lf.Close()
 	}()
 	res, err := h.retrieveContent(ctx, inputArtifact)
 	if err != nil {
-		return err
+		return res.StatusCode, err
 	}
 	defer func() {
 		_ = res.Body.Close()
 	}()
 	_, err = io.Copy(lf, res.Body)
-	return err
+	return res.StatusCode, err
 }
 
 func (h *ArtifactDriver) OpenStream(ctx context.Context, inputArtifact *wfv1.Artifact) (io.ReadCloser, error) {
@@ -120,7 +135,7 @@ func (h *ArtifactDriver) buildPutRequest(ctx context.Context, body io.Reader, ou
 		url := outputArtifact.Artifactory.URL
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, body)
 		if err != nil {
-			return nil, "", err
+			return nil, "", redactErr(err)
 		}
 		req.SetBasicAuth(h.Username, h.Password)
 		return req, url, nil
@@ -128,7 +143,7 @@ func (h *ArtifactDriver) buildPutRequest(ctx context.Context, body io.Reader, ou
 		url := outputArtifact.HTTP.URL
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, body)
 		if err != nil {
-			return nil, "", err
+			return nil, "", redactErr(err)
 		}
 		for _, header := range outputArtifact.HTTP.Headers {
 			req.Header.Add(header.Name, header.Value)
@@ -146,21 +161,21 @@ func (h *ArtifactDriver) buildPutRequest(ctx context.Context, body io.Reader, ou
 func (h *ArtifactDriver) doPutRequest(req *http.Request, url, what string) (int, error) {
 	res, err := h.Client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, redactErr(err)
 	}
 	defer func() {
 		_ = res.Body.Close()
 	}()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return res.StatusCode, errors.InternalErrorf("%s to %s failed with reason: %s", what, url, res.Status)
+		return res.StatusCode, errors.InternalErrorf("%s to %s failed with reason: %s", what, redact(url), res.Status)
 	}
 	return res.StatusCode, nil
 }
 
-// isTransientSaveErr reports whether a failed upload is worth retrying: a 408,
+// isTransientErr reports whether a failed request is worth retrying: a 408,
 // 429 or 5xx response, or an error util/errors classifies as transient (network
 // errors and TRANSIENT_ERROR_PATTERN matches).
-func isTransientSaveErr(ctx context.Context, statusCode int, err error) bool {
+func isTransientErr(ctx context.Context, statusCode int, err error) bool {
 	if statusCode == http.StatusRequestTimeout || statusCode == http.StatusTooManyRequests || (statusCode >= 500 && statusCode < 600) {
 		logging.RequireLoggerFromContext(ctx).WithError(err).Info(ctx, "Transient error")
 		return true
@@ -213,7 +228,7 @@ func (h *ArtifactDriver) Save(ctx context.Context, path string, outputArtifact *
 			}
 		}
 		statusCode, err := h.doPutRequest(req, url, fmt.Sprintf("saving file %s", path))
-		return err == nil || !isTransientSaveErr(ctx, statusCode, err), err
+		return err == nil || !isTransientErr(ctx, statusCode, err), err
 	})
 	if err != nil {
 		return fmt.Errorf("failed after %d attempt(s): %w", attempts, err)
@@ -253,4 +268,29 @@ func (h *ArtifactDriver) ListObjects(ctx context.Context, artifact *wfv1.Artifac
 
 func (h *ArtifactDriver) IsDirectory(ctx context.Context, artifact *wfv1.Artifact) (bool, error) {
 	return false, errors.New(errors.CodeNotImplemented, "IsDirectory currently unimplemented for http")
+}
+
+// redact replaces everything after the first "?" in s, a URL or a message that
+// quotes one. The query of a pre-signed URL grants access to the object, so it
+// must not reach an error, which ends up in logs and node messages. Any query is
+// dropped, since each storage provider names its signature parameter differently.
+func redact(s string) string {
+	if before, _, found := strings.Cut(s, "?"); found {
+		return before + "?REDACTED"
+	}
+	return s
+}
+
+// redactErr redacts the URL that net/http puts in the error from building or
+// sending a request.
+func redactErr(err error) error {
+	if urlErr, ok := stderrors.AsType[*neturl.Error](err); ok {
+		urlErr.URL = redact(urlErr.URL)
+		// A redirect to a URL that can't be parsed is quoted in the cause. Other
+		// causes keep their type, which decides whether the request is retried.
+		if cause := urlErr.Err.Error(); strings.Contains(cause, "?") {
+			urlErr.Err = stderrors.New(redact(cause))
+		}
+	}
+	return err
 }

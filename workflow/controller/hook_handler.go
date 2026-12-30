@@ -91,9 +91,9 @@ func (h *hookHandler) driveExitHook(ctx context.Context, task dag.Task, refName 
 		return false, err
 	}
 	if shutdown := h.woc.GetShutdownStrategy(); shutdown.Enabled() && shutdown.ShouldExecute(true) && !onExitNode.Fulfilled() {
-		// operate does not hand HTTP/plugin nodes to the agent
+		// operate does not hand taskset nodes to the agent
 		// (taskSetReconciliation) while shutting down, but under Stop an exit
-		// hook still runs: hand its HTTP/plugin nodes to the agent here, as the workflow's onExit does. Under Terminate
+		// hook still runs: hand its taskset nodes to the agent here, as the workflow's onExit does. Under Terminate
 		// nothing new is handed to the agent.
 		h.woc.reconcileTaskSetFor(ctx, onExitNode)
 	}
@@ -154,11 +154,4 @@ func (h *hookHandler) ignoreThrottle(ctx context.Context, node *wfv1.NodeStatus,
 		return nil
 	}
 	return err
-}
-
-func toTemplateReferenceHolder(lifecycleHook *wfv1.LifecycleHook) wfv1.TemplateReferenceHolder {
-	return &wfv1.WorkflowStep{
-		Template:    lifecycleHook.Template,
-		TemplateRef: lifecycleHook.TemplateRef,
-	}
 }

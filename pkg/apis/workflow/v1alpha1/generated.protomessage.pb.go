@@ -2,6 +2,26 @@
 
 package v1alpha1
 
+func (*ActorCheckpoint) ProtoMessage() {}
+
+func (*ActorEnvVar) ProtoMessage() {}
+
+func (*ActorGC) ProtoMessage() {}
+
+func (*ActorResourceLimits) ProtoMessage() {}
+
+func (*ActorResourceRequirements) ProtoMessage() {}
+
+func (*ActorResources) ProtoMessage() {}
+
+func (*ActorStatus) ProtoMessage() {}
+
+func (*ActorTask) ProtoMessage() {}
+
+func (*ActorTaskStatus) ProtoMessage() {}
+
+func (*ActorTemplate) ProtoMessage() {}
+
 func (*Amount) ProtoMessage() {}
 
 func (*ArchiveStrategy) ProtoMessage() {}

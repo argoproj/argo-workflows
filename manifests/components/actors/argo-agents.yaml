@@ -1,0 +1,52 @@
+# Prepares a namespace for actor steps (actor templates): the headless Service
+# through which actors reach the workflow's argo-agent, and the workflow
+# controller's permission to check that it exists. Apply it to each namespace
+# whose workflows run actor steps:
+#
+#   kubectl apply -n <namespace> -f argo-agents.yaml
+#
+# If the workflow controller's ServiceAccount is not `argo` in the namespace
+# `argo`, change the RoleBinding's subject. See
+# https://argo-workflows.readthedocs.io/en/latest/configure-actor-templates/#preparing-a-namespace
+apiVersion: v1
+kind: Service
+metadata:
+  name: argo-agents
+  labels:
+    workflows.argoproj.io/component: agent
+spec:
+  clusterIP: None
+  selector:
+    workflows.argoproj.io/actor-agent: "true"
+  ports:
+    - name: actors
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argo-agents
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - services
+    resourceNames:
+      - argo-agents
+    verbs:
+      - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: argo-agents
+subjects:
+  - kind: ServiceAccount
+    name: argo
+    namespace: argo
