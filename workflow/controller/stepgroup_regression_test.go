@@ -12,31 +12,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
-var stepsSequentialGroupsWithFailure = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: steps-sequential-groups
-  namespace: argo
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: step-a
-        template: echo
-    - - name: step-b
-        template: echo
-    - - name: step-c
-        template: echo
-
-  - name: echo
-    container:
-      image: alpine:3.23
-      command: [sh, -c]
-      args: ["echo hello"]
-`
-
 // TestStepsNoRunningNodesAfterEarlyFailure asserts that a completed workflow contains no
 // node still in a running phase. When an early step group fails, the step groups after it
 // must either not be created at all or be recorded as fulfilled; leaving them Running
@@ -47,7 +22,7 @@ func TestStepsNoRunningNodesAfterEarlyFailure(t *testing.T) {
 	cancel, controller := newController(ctx)
 	defer cancel()
 
-	wf := wfv1.MustUnmarshalWorkflow(stepsSequentialGroupsWithFailure)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/stepgroup_regression/sequential-groups-with-failure.yaml")
 	wf, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
 	require.NoError(t, err)
 
