@@ -3,7 +3,7 @@ import * as React from 'react';
 import {Arguments, Parameter, WorkflowSpec} from '../../models';
 import {KeyValueEditor} from './key-value-editor';
 
-export function WorkflowParametersEditor<T extends WorkflowSpec>(props: {value: T; onChange: (value: T) => void; onError: (error: Error) => void}) {
+export function WorkflowParametersEditor<T extends WorkflowSpec>(props: {value?: T; onChange: (value: T) => void; onError: (error: Error) => void}) {
     const originalParameters = props.value?.arguments?.parameters || [];
     const parameterKeyValues =
         props.value &&
@@ -26,10 +26,11 @@ export function WorkflowParametersEditor<T extends WorkflowSpec>(props: {value: 
                 <KeyValueEditor
                     keyValues={parameterKeyValues}
                     onChange={parameters => {
-                        if (!props.value.arguments) {
-                            props.value.arguments = {parameters: []} as Arguments;
+                        const value = props.value ?? ({} as T); // a cleared manifest has no spec yet
+                        if (!value.arguments) {
+                            value.arguments = {parameters: []} as Arguments;
                         }
-                        props.value.arguments.parameters = Object.entries(parameters).map(([k, v]) => {
+                        value.arguments.parameters = Object.entries(parameters).map(([k, v]) => {
                             const originalParam = originalParameters.find(param => param.name == k);
                             const newParam: Parameter = {
                                 name: k,
@@ -41,7 +42,7 @@ export function WorkflowParametersEditor<T extends WorkflowSpec>(props: {value: 
                             }
                             return newParam;
                         });
-                        props.onChange(props.value);
+                        props.onChange(value);
                     }}
                     source={'parameters'}
                 />

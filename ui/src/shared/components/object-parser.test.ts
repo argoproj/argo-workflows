@@ -1,5 +1,5 @@
 import {exampleWorkflowTemplate} from '../examples';
-import {parse, stringify} from './object-parser';
+import {asObject, parse, stringify} from './object-parser';
 
 describe('parse and stringify are inverses', () => {
     it('handles creationTimestamp', () => {
@@ -132,5 +132,15 @@ spec:
     }
   }
 }`);
+    });
+});
+
+describe('asObject', () => {
+    it('keeps a mapping', () => {
+        expect(asObject({a: 1})).toEqual({a: 1});
+    });
+
+    it.each([null, undefined, 'x', ['a'], 0])('drops a draft that is not a mapping (%p)', value => {
+        expect(asObject(value)).toBeNull();
     });
 });

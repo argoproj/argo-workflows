@@ -4,13 +4,15 @@ import {useEffect, useState} from 'react';
 import {genres} from '../../../workflows/components/workflow-dag/genres';
 import {WorkflowDagRenderOptions} from '../../../workflows/components/workflow-dag/workflow-dag';
 import {WorkflowDagRenderOptionsPanel} from '../../../workflows/components/workflow-dag/workflow-dag-render-options-panel';
-import {ClusterWorkflowTemplate, CronWorkflow, DAGTask, Template, Workflow, WorkflowStep, WorkflowTemplate} from '../../models';
+import {ClusterWorkflowTemplate, CronWorkflow, DAGTask, Template, Workflow, WorkflowStep, WorkflowTemplate, WorkflowTemplateRef} from '../../models';
 import {services} from '../../services';
 import {ErrorNotice} from '../error-notice';
 import {GraphPanel} from '../graph/graph-panel';
 import {Graph} from '../graph/types';
 import {Icon} from '../icon';
 import {Loading} from '../loading';
+import {Notice} from '../notice';
+import {asObject} from '../object-parser';
 
 export function GraphViewer({workflowDefinition}: {workflowDefinition: Workflow | WorkflowTemplate | ClusterWorkflowTemplate | CronWorkflow}) {
     const [workflow, setWorkflow] = useState<Workflow | WorkflowTemplate | ClusterWorkflowTemplate>();
@@ -22,7 +24,12 @@ export function GraphViewer({workflowDefinition}: {workflowDefinition: Workflow 
         showTemplateRefsGrouping: false
     });
 
+    const canPreview = canPreviewGraph(workflowDefinition);
+
     useEffect(() => {
+        if (!canPreview) {
+            return;
+        }
         (async () => {
             try {
                 let convertedWorkflow = workflowDefinition;
@@ -39,6 +46,10 @@ export function GraphViewer({workflowDefinition}: {workflowDefinition: Workflow 
             }
         })();
     }, [workflowDefinition]);
+
+    if (!canPreview) {
+        return <Notice>Enter workflow metadata and spec in the Manifest tab to view the graph.</Notice>;
+    }
 
     return (
         <>
@@ -64,6 +75,14 @@ export function GraphViewer({workflowDefinition}: {workflowDefinition: Workflow 
             )}
         </>
     );
+}
+
+/** A draft needs a spec, and metadata unless it only references a cluster workflow template, before it can be drawn. */
+function canPreviewGraph(definition: Workflow | WorkflowTemplate | ClusterWorkflowTemplate | CronWorkflow) {
+    const spec = asObject(definition?.spec) as {workflowSpec?: {workflowTemplateRef?: WorkflowTemplateRef}; workflowTemplateRef?: WorkflowTemplateRef};
+    // A CronWorkflow keeps its reference in its workflowSpec.
+    const templateRef = (spec?.workflowSpec ?? spec)?.workflowTemplateRef;
+    return !!spec && !!(definition.metadata || (templateRef?.clusterScope && templateRef.name));
 }
 
 export function convertWorkflowFromReference(workflowDefinition: Workflow | WorkflowTemplate | ClusterWorkflowTemplate): Promise<WorkflowTemplate | ClusterWorkflowTemplate> {

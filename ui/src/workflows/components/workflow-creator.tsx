@@ -6,6 +6,7 @@ import {useEffect, useState} from 'react';
 import {Button} from '../../shared/components/button';
 import {ErrorNotice} from '../../shared/components/error-notice';
 import {ExampleManifests} from '../../shared/components/example-manifests';
+import {asObject} from '../../shared/components/object-parser';
 import {UploadButton} from '../../shared/components/upload-button';
 import {exampleWorkflow} from '../../shared/examples';
 import {Workflow, WorkflowTemplate} from '../../shared/models';
@@ -21,7 +22,9 @@ export function WorkflowCreator({namespace, onCreate, history}: {namespace: stri
     const [workflowTemplates, setWorkflowTemplates] = useState<WorkflowTemplate[]>();
     const [workflowTemplate, setWorkflowTemplate] = useState<WorkflowTemplate>();
     const [stage, setStage] = useState<Stage>('choose-method');
-    const {object: workflow, setObject: setWorkflow, serialization, lang, setLang} = useEditableObject<Workflow>();
+    const {object, setObject: setWorkflow, serialization, lang, setLang} = useEditableObject<Workflow>();
+    // A cleared or unfinished draft can parse to null, a string or an array.
+    const workflow = asObject(object);
     const [error, setError] = useState<Error>();
 
     useEffect(() => {

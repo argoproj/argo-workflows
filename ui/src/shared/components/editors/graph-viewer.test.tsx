@@ -275,6 +275,19 @@ describe('GraphViewer component', () => {
         expect(services.clusterWorkflowTemplate.get).toHaveBeenCalledWith(cwft.metadata.name);
     });
 
+    it('resolves a CronWorkflow clusterScope workflowTemplateRef without metadata', async () => {
+        const cwft = exampleClusterWorkflowTemplate();
+        jest.spyOn(services.clusterWorkflowTemplate, 'get').mockResolvedValue(cwft);
+
+        const cronWorkflow = {spec: {workflowSpec: {workflowTemplateRef: {name: cwft.metadata.name, clusterScope: true}}}} as any;
+
+        const {getByTestId} = render(<GraphViewer workflowDefinition={cronWorkflow} />);
+        await waitFor(() => {
+            expect(getByTestId('graph-panel')).toBeInTheDocument();
+        });
+        expect(services.clusterWorkflowTemplate.get).toHaveBeenCalledWith(cwft.metadata.name);
+    });
+
     it('shows an error message when workflowTemplateRef resolution fails', async () => {
         jest.spyOn(services.workflowTemplate, 'get').mockRejectedValue(new Error('not found'));
 

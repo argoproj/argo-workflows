@@ -14,7 +14,7 @@ export function CronWorkflowSpecEditor({onChange, spec}: {spec: CronWorkflowSpec
                 <div className='row white-box__details-row'>
                     <div className='columns small-3'>Schedules</div>
                     <div className='columns small-9'>
-                        {spec.schedules.map((schedule, index) => (
+                        {spec.schedules?.map((schedule, index) => (
                             <>
                                 <TextInput value={schedule} onChange={newSchedule => onChange({...spec, schedules: updateScheduleAtIndex(spec.schedules, index, newSchedule)})} />
                                 <ScheduleValidator schedule={schedule} />
