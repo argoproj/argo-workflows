@@ -71,7 +71,7 @@ func TestDAGSkippedOutputExprDefaultAggregate(t *testing.T) {
 // when the dynamic templateRef has been resolved.
 func TestDAGSkippedRefDynamicTemplateName(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wfv1.MustUnmarshalWorkflow("@testdata/dag/dag-skipped-ref-dynamic-template-name.yaml"), wfv1.MustUnmarshalWorkflowTemplate(skippedRefConsumeWorkflowTemplate))
+	cancel, controller := newController(ctx, wfv1.MustUnmarshalWorkflow("@testdata/dag/dag-skipped-ref-dynamic-template-name.yaml"), wfv1.MustUnmarshalWorkflowTemplate("@testdata/skipped_defaults_regression/skipped-ref-consume-workflow-template.yaml"))
 	defer cancel()
 
 	woc := newWorkflowOperationCtx(ctx, wfv1.MustUnmarshalWorkflow("@testdata/dag/dag-skipped-ref-dynamic-template-name.yaml"), controller)
@@ -139,51 +139,12 @@ func TestDAGSkippedInlineExpressionFallback(t *testing.T) {
 	assert.Equal(t, "inline-fallback", in.Value.String())
 }
 
-var stepsSkippedOutputDefault = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  generateName: steps-skipped-output-default-
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: producer
-        template: produce
-        when: "false"
-    - - name: consumer
-        template: consume
-        arguments:
-          parameters:
-          - name: in
-            value: "{{steps.producer.outputs.parameters.msg}}"
-  - name: produce
-    outputs:
-      parameters:
-      - name: msg
-        valueFrom:
-          path: /tmp/out.txt
-          default: "default-from-producer"
-    container:
-      image: alpine:3.23
-      command: [sh, -c]
-      args: ["echo hello > /tmp/out.txt"]
-  - name: consume
-    inputs:
-      parameters:
-      - name: in
-    container:
-      image: alpine:3.23
-      command: [echo, "{{inputs.parameters.in}}"]
-`
-
 // TestStepsSkippedOutputDefault verifies that when a step is skipped and its template declares an
 // output parameter with a valueFrom.default, a downstream step referencing that output in its INPUT
 // receives the producer's declared default instead of an empty string.
 func TestStepsSkippedOutputDefault(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	_, woc := createAndOperateWorkflow(ctx, t, wfv1.MustUnmarshalWorkflow(stepsSkippedOutputDefault))
+	_, woc := createAndOperateWorkflow(ctx, t, wfv1.MustUnmarshalWorkflow("@testdata/skipped_defaults_regression/steps-skipped-output-default.yaml"))
 
 	producer := woc.wf.Status.Nodes.FindByDisplayName("producer")
 	require.NotNil(t, producer)
@@ -198,42 +159,6 @@ func TestStepsSkippedOutputDefault(t *testing.T) {
 	assert.Equal(t, "default-from-producer", in.Value.String())
 }
 
-var stepsSkippedRefDynamicTemplateName = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: steps-skipped-ref-dynamic-template
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: producer
-        template: produce
-        when: "false"
-    - - name: consumer
-        templateRef:
-          name: "{{item.wftmpl}}"
-          template: "{{item.tmpl}}"
-        withItems:
-        - { wftmpl: "skipped-ref-consume", tmpl: "consume" }
-        arguments:
-          parameters:
-          - name: in
-            value: "{{steps.producer.outputs.parameters.msg}}"
-  - name: produce
-    outputs:
-      parameters:
-      - name: msg
-        valueFrom:
-          path: /tmp/out.txt
-    container:
-      image: alpine:3.23
-      command: [sh, -c]
-      args: ["echo hello > /tmp/out.txt"]
-`
-
 // TestStepsSkippedRefDynamicTemplateName verifies that a step whose templateRef is itself templated
 // ("{{item.*}}", resolved only at expansion) is still rescued by the consumed template's input
 // default when an argument references a skipped defaultless output: the argument is marked with the
@@ -241,10 +166,10 @@ spec:
 // when the dynamic templateRef has been resolved.
 func TestStepsSkippedRefDynamicTemplateName(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wfv1.MustUnmarshalWorkflow(stepsSkippedRefDynamicTemplateName), wfv1.MustUnmarshalWorkflowTemplate(skippedRefConsumeWorkflowTemplate))
+	cancel, controller := newController(ctx, wfv1.MustUnmarshalWorkflow("@testdata/skipped_defaults_regression/steps-skipped-ref-dynamic-template-name.yaml"), wfv1.MustUnmarshalWorkflowTemplate("@testdata/skipped_defaults_regression/skipped-ref-consume-workflow-template.yaml"))
 	defer cancel()
 
-	woc := newWorkflowOperationCtx(ctx, wfv1.MustUnmarshalWorkflow(stepsSkippedRefDynamicTemplateName), controller)
+	woc := newWorkflowOperationCtx(ctx, wfv1.MustUnmarshalWorkflow("@testdata/skipped_defaults_regression/steps-skipped-ref-dynamic-template-name.yaml"), controller)
 	woc.operate(ctx)
 
 	producer := woc.wf.Status.Nodes.FindByDisplayName("producer")
@@ -267,53 +192,16 @@ func TestStepsSkippedRefDynamicTemplateName(t *testing.T) {
 	assert.Equal(t, "FALLBACK", in.Value.String())
 }
 
-var stepsWhenFalseSkippedRefDrop = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: steps-when-false-skipped-ref-drop
-  namespace: default
-spec:
-  entrypoint: main
-  templates:
-  - name: main
-    steps:
-    - - name: producer
-        template: produce
-        when: "false"
-    - - name: consumer
-        templateRef:
-          name: "{{item.wftmpl}}"
-          template: "{{item.tmpl}}"
-        withItems:
-        - { wftmpl: "skipped-ref-consume", tmpl: "consume" }
-        when: "false"
-        arguments:
-          parameters:
-          - name: in
-            value: "{{steps.producer.outputs.parameters.msg}}"
-  - name: produce
-    outputs:
-      parameters:
-      - name: msg
-        valueFrom:
-          path: /tmp/out.txt
-    container:
-      image: alpine:3.23
-      command: [sh, -c]
-      args: ["echo hello > /tmp/out.txt"]
-`
-
 // TestStepsWhenFalseSkipsDropPass verifies that a step whose when-clause evaluates to false does
 // not fail on an absent-optional argument: a when-false step never substitutes its body (and item
 // expansion strips nils for never-executing steps), so the absent optional is never hit and the
 // step group proceeds with the step Skipped.
 func TestStepsWhenFalseSkipsDropPass(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	cancel, controller := newController(ctx, wfv1.MustUnmarshalWorkflow(stepsWhenFalseSkippedRefDrop), wfv1.MustUnmarshalWorkflowTemplate(skippedRefConsumeWorkflowTemplate))
+	cancel, controller := newController(ctx, wfv1.MustUnmarshalWorkflow("@testdata/skipped_defaults_regression/steps-when-false-skipped-ref-drop.yaml"), wfv1.MustUnmarshalWorkflowTemplate("@testdata/skipped_defaults_regression/skipped-ref-consume-workflow-template.yaml"))
 	defer cancel()
 
-	woc := newWorkflowOperationCtx(ctx, wfv1.MustUnmarshalWorkflow(stepsWhenFalseSkippedRefDrop), controller)
+	woc := newWorkflowOperationCtx(ctx, wfv1.MustUnmarshalWorkflow("@testdata/skipped_defaults_regression/steps-when-false-skipped-ref-drop.yaml"), controller)
 	woc.operate(ctx)
 
 	producer := woc.wf.Status.Nodes.FindByDisplayName("producer")
@@ -334,21 +222,3 @@ func TestStepsWhenFalseSkipsDropPass(t *testing.T) {
 	}
 	assert.Equal(t, 1, skippedItems, "the consumer item is Skipped")
 }
-
-var skippedRefConsumeWorkflowTemplate = `
-apiVersion: argoproj.io/v1alpha1
-kind: WorkflowTemplate
-metadata:
-  name: skipped-ref-consume
-  namespace: default
-spec:
-  templates:
-  - name: consume
-    inputs:
-      parameters:
-      - name: in
-        default: "FALLBACK"
-    container:
-      image: alpine:3.23
-      command: [echo, "{{inputs.parameters.in}}"]
-`
