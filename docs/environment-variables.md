@@ -117,6 +117,7 @@ Use it for short nodes that spend longer waiting for reconciliation than running
 Specify a positive integer number of milliseconds: for example, `250` for 250 milliseconds or `1000` for one second.
 `DEFAULT_REQUEUE_TIME` caps the completion delay and remains the delay for all other updates, such as pods starting or progress reported before outputs are complete.
 The exception is a reconcile retried after it was skipped as outdated.
+For a completion that arrives while the workflow is reconciling, the delay [starts when that reconciliation ends](#completed_requeue_duty_cycle_percent), so its total wait can be longer than `DEFAULT_REQUEUE_TIME`.
 Leave the setting unset or empty to keep normal rate limiting.
 The controller fails to start if the value is zero, negative, not an integer, or too large to represent as an internal duration.
 
@@ -135,7 +136,7 @@ env:
 This is a completion scheduling delay, not a minimum interval between all reconciliations: other events may enqueue a workflow sooner.
 The [per-workflow duty cycle](#completed_requeue_duty_cycle_percent) increases the delay for workflows with expensive reconciliations.
 If the workflow informer has not yet seen the controller's last write, the controller skips the reconcile as outdated.
-When the informer catches up, the controller schedules the reconcile again after the same duty-cycled completion delay; the `DEFAULT_REQUEUE_TIME` retry queued at the skip still runs it if that comes first.
+When the informer catches up, the controller requests the reconcile again after the same duty-cycled completion delay, or joins a request already made; the `DEFAULT_REQUEUE_TIME` retry queued at the skip still runs it if that comes first.
 This applies to every reconcile skipped as outdated, not only one that follows a node completion.
 
 ### COMPLETED_REQUEUE_DUTY_CYCLE_PERCENT
@@ -160,14 +161,23 @@ delay = clamp(lastReconcileEnd + gap − now, COMPLETED_REQUEUE_TIME_MS, DEFAULT
 
 For example, a one-second reconciliation at `20` percent needs a four-second gap after it ends.
 If the completion event arrives one second into that gap, the requested delay is three seconds, bounded by `COMPLETED_REQUEUE_TIME_MS` and `DEFAULT_REQUEUE_TIME`.
-A workflow without a timing measurement uses `COMPLETED_REQUEUE_TIME_MS`, capped at `DEFAULT_REQUEUE_TIME`.
+Only the first completion, or retry of a reconcile skipped as outdated, since the controller last started or skipped a reconciliation of the workflow requests this delay.
+Later ones join that request instead of making their own.
+If the first one arrives while a reconciliation is running, the controller requests the delay when the reconciliation ends, so the gap counts from that end.
+That completion can therefore wait longer than `DEFAULT_REQUEUE_TIME`, by up to the time the reconciliation still had to run.
+Skipping a reconcile as outdated does not restart the gap, which still counts from the end of the last finished reconciliation.
+While the controller has no timing record for a workflow, completions between reconciliations each use `COMPLETED_REQUEUE_TIME_MS`, capped at `DEFAULT_REQUEUE_TIME`.
+So does every completion of a pod that is not owned by the workflow named in its `workflows.argoproj.io/workflow` label, even during a reconciliation.
 If `COMPLETED_REQUEUE_TIME_MS` exceeds `DEFAULT_REQUEUE_TIME`, `DEFAULT_REQUEUE_TIME` takes precedence and the controller logs a warning at startup.
 The controller tracks timing by workflow UID, clears it on completion or deletion, and sweeps timing records idle for more than 40 minutes at most once per minute during reconciliation or workflow-version bookkeeping.
 
 This is a per-workflow scheduling target, not a strict worker quota or a cluster-wide rate limit.
 An earlier queued event can reconcile sooner, and `DEFAULT_REQUEUE_TIME` limits how far an expensive workflow can back off.
-Timing includes only finished reconciliations.
-If a completion arrives during a reconciliation, the controller counts the running time since the previous reconciliation ended toward the idle gap, so the requested wait can be shorter than the target requires.
+For example, with `DEFAULT_REQUEUE_TIME` at its default of 10 seconds, a workflow whose reconciliations take eight seconds can use about 44% of a worker, whatever lower duty cycle you set.
+If a reconciliation started by another event is still running when a waiting requeue becomes due, the next reconciliation follows without a gap.
+This can repeat for as long as completions keep arriving and each reconciliation outlasts the delay requested at the end of the one before it.
+That is possible if reconciliations take longer than `DEFAULT_REQUEUE_TIME`, or if the duty cycle is above `50` percent and they take longer than `COMPLETED_REQUEUE_TIME_MS`.
+The smoothed duration includes only finished reconciliations.
 The number of workflow workers and the client `--qps` and `--burst` settings still bound overall throughput.
 Use the `workflow_completion_requeue_delay` and `workflow_reconcile_utilization` [metrics](metrics.md#default-controller-metrics) alongside `queue_latency`, `client_rate_limiter_latency` and `resource_rate_limiter_latency` to assess the effect.
 The utilization histogram aggregates per-workflow samples without workflow-name or UID labels.

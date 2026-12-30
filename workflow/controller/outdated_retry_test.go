@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -138,14 +139,46 @@ func TestOutdatedRetry(t *testing.T) {
 			assertReadyAfter(t, controller.wfQueue, outdatedRetryFloor)
 		})
 	})
-	t.Run("caught up while skipping", func(t *testing.T) {
+	// The update arrives after the worker read the old copy but before it recorded the
+	// skip. The handler finds no skip and rate-limits the key, so only the worker can
+	// request the retry. These are the calls processNextItem makes around a skip. The
+	// retry arrives while it runs, so it is paced when it returns. The skip is not a
+	// reconcile: one second of the 4s gap has already passed.
+	for _, completes := range []bool{false, true} {
+		t.Run(fmt.Sprintf("caught up while skipping, completion=%v", completes), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := logging.TestContext(t.Context())
+				controller, exporter := newOutdatedRetryController(t, new(outdatedRetryFloor))
+				controller.reconcileTimings = map[types.UID]workflowReconcileTiming{
+					"uid": {duration: time.Second, lastEnd: time.Now().Add(-time.Second)},
+				}
+				controller.beginWorkflowReconcile("uid")
+				first, joined := requeueTriggerOutdatedRetry, requeueTriggerCompletion
+				if completes {
+					// The retry joins the completion's request and records nothing.
+					controller.enqueueNodeCompletion(ctx, outdatedRetryKey, podCompletionOwners)
+					first, joined = joined, first
+				}
+				informerDelivers(t, controller, outdatedRetryWritten)
+				controller.skipOutdated(ctx, outdatedRetryKey)
+				controller.endWorkflowReconcile(ctx, outdatedRetryKey, "uid")
+				assertCompletionDelayRecorded(t, exporter, first, 3*time.Second)
+				assertNoCompletionDelayRecorded(t, exporter, joined)
+				assertReadyAfter(t, controller.wfQueue, 3*time.Second)
+			})
+		})
+	}
+	t.Run("skip serves the completion that requested it", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			controller, _ := newOutdatedRetryController(t, new(outdatedRetryFloor))
-			// The update arrived after the worker read the old copy but before it
-			// recorded the skip. The handler found no skip and rate-limited the key,
-			// so only the worker can re-enqueue it at the floor.
+			controller.reconcileTimings = map[types.UID]workflowReconcileTiming{
+				"uid": {duration: time.Second, lastEnd: time.Now()},
+			}
+			controller.enqueueNodeCompletion(logging.TestContext(t.Context()), outdatedRetryKey, podCompletionOwners)
+			processWhenReady(t, controller, 4*time.Second)
+			// The retry is the first request since that dequeue, so it is paced
+			// rather than joining the completion, and the gap has passed.
 			informerDelivers(t, controller, outdatedRetryWritten)
-			controller.skipOutdated(logging.TestContext(t.Context()), outdatedRetryKey)
 			assertReadyAfter(t, controller.wfQueue, outdatedRetryFloor)
 		})
 	})
