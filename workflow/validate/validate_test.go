@@ -451,6 +451,34 @@ spec:
       args: ["exit 0"]
 `
 
+func TestTemplateTimeoutValidation(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wfYAML := func(field, value string) string {
+		return fmt.Sprintf(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: timeout-validation-
+spec:
+  entrypoint: main
+  templates:
+  - name: main
+    %s: %s
+    container:
+      image: alpine:3.8
+      command: [echo, hello]
+`, field, value)
+	}
+	for _, field := range []string{"timeout", "pendingTimeout"} {
+		for _, value := range []string{"abc", "-5s", "0s", "10"} {
+			err := validate(ctx, wfYAML(field, value))
+			require.ErrorContains(t, err, "invalid duration format in "+field, "%s=%s", field, value)
+		}
+		require.NoError(t, validate(ctx, wfYAML(field, "30s")), field)
+		require.NoError(t, validateTimeoutDuration("main", field, "{{inputs.parameters.timeout}}"), field)
+	}
+}
+
 func TestValidActiveDeadlineSeconds(t *testing.T) {
 	err := validate(logging.TestContext(t.Context()), activeDeadlineSeconds)
 	require.ErrorContains(t, err, "activeDeadlineSeconds must be a positive integer > 0")
