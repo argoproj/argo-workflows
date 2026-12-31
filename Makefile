@@ -1126,11 +1126,11 @@ endif
 
 MARKDOWNLINT_RULES := --rules hack/docs/markdownlint/one-sentence-per-line.js
 
-.PHONY: docs-lint
+.PHONY: docs-lint-rules
 ifneq ($(USE_NIX), true)
-docs-lint: $(TOOL_MARKDOWNLINT)
+docs-lint-rules: $(TOOL_MARKDOWNLINT)
 endif
-docs-lint: $(QUICK_GENERATED_DOCS)
+docs-lint-rules:
 	# test the custom markdownlint rule: it splits lines in page.md, and skips README.md because docs/README.md is generated
 	# after an intended change to the rule: cp dist/docs/page.md hack/docs/markdownlint/testdata/want.md
 	mkdir -p dist/docs
@@ -1139,6 +1139,12 @@ docs-lint: $(QUICK_GENERATED_DOCS)
 	$(TOOL_MARKDOWNLINT) $(MARKDOWNLINT_RULES) --fix dist/docs
 	diff -u hack/docs/markdownlint/testdata/want.md dist/docs/page.md
 	diff -u hack/docs/markdownlint/testdata/input.md dist/docs/README.md
+
+.PHONY: docs-lint
+ifneq ($(USE_NIX), true)
+docs-lint: $(TOOL_MARKDOWNLINT)
+endif
+docs-lint: docs-lint-rules $(QUICK_GENERATED_DOCS)
 	# lint docs
 	$(TOOL_MARKDOWNLINT) $(MARKDOWNLINT_RULES) README.md docs --fix --ignore docs/fields.md --ignore docs/executor_swagger.md --ignore docs/cli --ignore docs/walk-through/the-structure-of-workflow-specs.md --ignore docs/tested-kubernetes-versions.md --ignore docs/go-sdk-guide.md --ignore docs/database-migrations.md
 
