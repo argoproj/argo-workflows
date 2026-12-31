@@ -305,6 +305,7 @@ PROTO_BINARIES := $(TOOL_PROTOC_GEN_GO) $(TOOL_PROTOC_GEN_GO_GRPC) $(TOOL_GOIMPO
 ifneq ($(USE_NIX), true)
 pkg/apiclient/%.swagger.json: $(PROTO_BINARIES)
 endif
+# docs-lint must not split lines in generated pages: also add new ones to hack/docs/markdownlint/one-sentence-per-line.js or to the docs-lint --ignore list
 QUICK_GENERATED_DOCS := docs/metrics.md docs/tracing.md docs/database-migrations.md docs/variable-flow/variables.md
 GENERATED_DOCS := $(QUICK_GENERATED_DOCS) docs/fields.md docs/cli/argo.md docs/workflow-controller-configmap.md docs/go-sdk-guide.md
 
@@ -1123,13 +1124,23 @@ ifneq ($(USE_NIX), true)
 	npm list -g markdownlint-cli@0.33.0 > /dev/null || npm i -g markdownlint-cli@0.33.0
 endif
 
+MARKDOWNLINT_RULES := --rules hack/docs/markdownlint/one-sentence-per-line.js
+
 .PHONY: docs-lint
 ifneq ($(USE_NIX), true)
 docs-lint: $(TOOL_MARKDOWNLINT)
 endif
 docs-lint: $(QUICK_GENERATED_DOCS)
+	# test the custom markdownlint rule: it splits lines in page.md, and skips README.md because docs/README.md is generated
+	# after an intended change to the rule: cp dist/docs/page.md hack/docs/markdownlint/testdata/want.md
+	mkdir -p dist/docs
+	cp hack/docs/markdownlint/testdata/input.md dist/docs/page.md
+	cp hack/docs/markdownlint/testdata/input.md dist/docs/README.md
+	$(TOOL_MARKDOWNLINT) $(MARKDOWNLINT_RULES) --fix dist/docs
+	diff -u hack/docs/markdownlint/testdata/want.md dist/docs/page.md
+	diff -u hack/docs/markdownlint/testdata/input.md dist/docs/README.md
 	# lint docs
-	$(TOOL_MARKDOWNLINT) docs --fix --ignore docs/fields.md --ignore docs/executor_swagger.md --ignore docs/cli --ignore docs/walk-through/the-structure-of-workflow-specs.md --ignore docs/tested-kubernetes-versions.md --ignore docs/go-sdk-guide.md --ignore docs/database-migrations.md
+	$(TOOL_MARKDOWNLINT) $(MARKDOWNLINT_RULES) README.md docs --fix --ignore docs/fields.md --ignore docs/executor_swagger.md --ignore docs/cli --ignore docs/walk-through/the-structure-of-workflow-specs.md --ignore docs/tested-kubernetes-versions.md --ignore docs/go-sdk-guide.md --ignore docs/database-migrations.md
 
 $(TOOL_PROPERDOCS): docs/requirements.txt
 # update this in Nix when upgrading it here
