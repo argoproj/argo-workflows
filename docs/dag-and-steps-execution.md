@@ -34,20 +34,26 @@ If you have tools that read `outboundNodes`, expect these nodes to be `Omitted`.
 ## When the `when` clause is evaluated
 
 The `when` clause decides only whether a step or task starts.
-After a step or task has started, it runs to its end, including its retries, even if the value of its `when` clause changes.
+After a step or task has started, it runs to its end, including its retries, even if the value of its `when` clause changes or the clause can no longer be evaluated.
 A step or task that waits for a mutex or semaphore has already started.
 
 The value can change while the workflow runs, for example when the clause uses `{{workflow.duration}}` or a global output parameter.
 `argo retry -p` can also change it.
-A step or task that `argo retry` runs again from its beginning is evaluated with the new value.
-A step or task that has a `retryStrategy`, or whose DAG or Steps template continues from where it failed, has already started, so it continues.
-With `-p`, `argo retry` runs all the steps of a failed step group, and all the items of a failed expanded task, again from their beginning.
-If their `when` clause is now false, they end `Skipped`.
+`argo resubmit --memoized` can change it even without `-p`, because the successful pods that it reuses become `Skipped`: a clause such as `{{tasks.build.status}} == Succeeded` is then false.
+
+After either command, a step or task that runs again from its beginning is evaluated with the new value.
+If the clause is now false, it ends `Skipped`.
+With `-p`, this applies to all the steps of a failed step group and to all the items of a failed expanded task, because both commands run them again from their beginning.
+Otherwise, a step or task that has a `retryStrategy`, or whose DAG or Steps template continues from where it failed, has already started, so it continues.
 
 In an expanded step or task, the clause decides separately for each item.
 If the value becomes false while some items wait for `parallelism`, those items end `Skipped`, and the items that have started run to their end.
 If the clause can no longer be evaluated, the items that have not started end `Error`.
-If the clause refers to an output that is not available, those items wait for it instead.
+If the clause refers to an output that was not reported, those items [wait for it](#when-a-step-waits-for-an-output-that-was-not-reported) instead.
+
+The arguments of an expanded step or task must resolve until all its items have finished.
+If an argument can no longer be resolved, the expanded step or task ends `Error`, or waits if the argument refers to an output that was not reported.
+The arguments are no longer needed when the clause is false without using `{{item}}` and all the items that have started have finished: the items that have not started then end `Skipped`.
 
 ## When a step or task fails before it runs
 

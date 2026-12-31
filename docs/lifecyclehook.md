@@ -29,7 +29,7 @@ A hook that ends `Failed` is ignored.
 These rules apply to the hooks of a step or task, in both DAG and Steps templates.
 
 A step or task that did not run does not run its lifecycle hooks or its exit hook.
-A step or task does not run when its `when` clause is false, or when its dependencies omit it.
+A step or task does not run when its `when` clause is false before it starts, or when its dependencies omit it.
 
 A step's or task's lifecycle hooks always run before its exit hook.
 This includes a step or task that finishes in the same reconciliation that starts it, for example a memoization cache hit.

@@ -193,6 +193,7 @@ References to its declared output parameters and `outputs.result` resolve as fol
 
 These rules apply wherever the reference appears: step and task arguments, `when` clauses, [`LifecycleHook`](lifecyclehook.md) and exit handler arguments and expressions, the enclosing template's `outputs.parameters`, `spec.volumes`, and artifact `subPath` fields.
 The exception is a step or task that has not started and whose own `when` evaluates to false: it does not run, so absent references in its body are left unresolved instead of failing the workflow.
+For an expanded step or task that has started, see [When the `when` clause is evaluated](dag-and-steps-execution.md#when-the-when-clause-is-evaluated).
 
 A legitimately empty output is **not** absent: if the producer ran and wrote an empty string, `??` does not fire and the empty string is substituted.
 For the same reason, an expression comparison such as `{{= steps.producer.outputs.parameters.msg == ''}}` is false when the producer was skipped, because `nil` is not equal to `''`.

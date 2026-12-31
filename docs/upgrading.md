@@ -138,11 +138,20 @@ Previously the workflow failed with `failed to resolve {{index}}`.
 
 When an expanded DAG task's `templateRef` refers to other tasks' outputs, its `TaskGroup` node (or its `Skipped` node when the expansion is empty) now records the resolved `templateRef`, as Steps templates already did.
 
-#### `when` clauses of steps
+#### `when` clauses
 
-A step's `when` clause now decides only whether the step starts, as a DAG task's already did.
-A step that has started runs to its end, even if the value of its `when` clause changes, for example because it uses `{{workflow.duration}}` or a global output parameter.
-Previously a running step with a DAG or Steps template or a `retryStrategy` could stay `Running` forever when its `when` clause became false, and its step group ended `Error` when the clause could no longer be evaluated.
+The `when` clause now decides only whether a step or task starts.
+A step or task that has started runs to its end, even if the value of its `when` clause changes, for example because it uses `{{workflow.duration}}` or a global output parameter.
+
+Previously, for a step that had started:
+
+* When its `when` clause became false, a step with a DAG or Steps template or a `retryStrategy`, or a step that waited for a mutex or semaphore, could stay unfinished forever.
+* When the clause could no longer be evaluated, the step group ended `Error`.
+
+Previously, for a DAG task that had started:
+
+* When its `when` clause became false, the task continued, but a task with a DAG or Steps template could stay `Running` forever if its arguments referred to another task.
+* When its `when` clause became false and its `withParam` or `withSequence` referred to another task, or when the clause could no longer be evaluated, the workflow ended `Error` with the message `node <node name> already initialized`.
 
 If the value of a step's `when` clause changes after the step has started:
 
