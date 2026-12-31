@@ -27,8 +27,7 @@ func NewK8sTaskReconciler(woc *wfOperationCtx, tmplCtx *templateresolution.Templ
 // Reconcile ensures the cluster state matches the desired tasks.
 //
 // Return contract:
-//   - nil: every desired task either materialized a node or was a no-op
-//     (e.g. Skipped re-entry where the node already exists).
+//   - nil: every desired task either materialized a node or was a no-op.
 //   - ErrParallelismReached / ErrResourceRateLimitReached / ErrDeadlineExceeded:
 //     returned at once, nothing recorded; the caller decides whether to keep
 //     dispatching.

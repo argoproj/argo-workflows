@@ -1,0 +1,50 @@
+# Every entrypoint runs a nested template and a leaf only when mode is full.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: when-retry
+  namespace: default
+spec:
+  entrypoint: dag-nested-dag
+  arguments:
+    parameters:
+    - name: mode
+      value: full
+  templates:
+  - name: dag-nested-dag
+    dag:
+      failFast: false
+      tasks:
+      - name: deploy
+        template: nested-dag
+        when: "{{workflow.parameters.mode}} == full"
+      - name: leaf
+        template: echo
+        when: "{{workflow.parameters.mode}} == full"
+  - name: dag-nested-steps
+    dag:
+      failFast: false
+      tasks:
+      - name: deploy
+        template: nested-steps
+        when: "{{workflow.parameters.mode}} == full"
+      - name: leaf
+        template: echo
+        when: "{{workflow.parameters.mode}} == full"
+  - name: nested-dag
+    dag:
+      tasks:
+      - name: first
+        template: echo
+      - name: second
+        template: echo
+        depends: first
+  - name: nested-steps
+    steps:
+    - - name: first
+        template: echo
+    - - name: second
+        template: echo
+  - name: echo
+    container:
+      image: argoproj/argosay:v2

@@ -1,0 +1,67 @@
+# parallelism starts one item at a time; the argument reads the result of gen,
+# and fails if it is not a number, and the items are the result of list. The two
+# entrypoints differ only in being a DAG or Steps.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: when-fan-argument
+  namespace: default
+spec:
+  entrypoint: dag
+  templates:
+  - name: dag
+    parallelism: 1
+    dag:
+      tasks:
+      - name: list
+        template: list
+      - name: gen
+        template: number
+        depends: list
+      - name: fan
+        template: work
+        depends: gen
+        when: "{{workflow.duration}} < 1000"
+        withParam: "{{tasks.list.outputs.result}}"
+        hooks:
+          exit:
+            template: number
+        arguments:
+          parameters:
+          - name: number
+            value: "{{=asInt(tasks.gen.outputs.result)}}"
+  - name: steps
+    parallelism: 1
+    steps:
+    - - name: list
+        template: list
+    - - name: gen
+        template: number
+    - - name: fan
+        template: work
+        when: "{{workflow.duration}} < 1000"
+        withParam: "{{steps.list.outputs.result}}"
+        hooks:
+          exit:
+            template: number
+        arguments:
+          parameters:
+          - name: number
+            value: "{{=asInt(steps.gen.outputs.result)}}"
+  - name: list
+    script:
+      image: argoproj/argosay:v2
+      command: [sh]
+      source: echo '["a","b"]'
+  - name: number
+    script:
+      image: argoproj/argosay:v2
+      command: [sh]
+      source: echo 1
+  - name: work
+    inputs:
+      parameters:
+      - name: number
+    container:
+      image: argoproj/argosay:v2
+      args: ["{{inputs.parameters.number}}"]

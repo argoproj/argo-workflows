@@ -69,6 +69,8 @@ spec:
       args: ["echo \"it was heads the first flip and tails the second. Or it was two times tails.\""]
 ```
 
+The `when` clause decides only whether a step or task starts; see [When the `when` clause is evaluated](../dag-and-steps-execution.md#when-the-when-clause-is-evaluated).
+
 !!! Warning "Nested Quotes"
     If the parameter value contains quotes, it may invalidate the `govaluate` expression.
     To handle parameters with quotes, embed an [`expr` expression](../variables.md#expression) in the conditional.
