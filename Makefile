@@ -1146,7 +1146,7 @@ docs-lint: $(TOOL_MARKDOWNLINT)
 endif
 docs-lint: docs-lint-rules $(QUICK_GENERATED_DOCS)
 	# lint docs
-	$(TOOL_MARKDOWNLINT) $(MARKDOWNLINT_RULES) README.md docs --fix --ignore docs/fields.md --ignore docs/executor_swagger.md --ignore docs/cli --ignore docs/walk-through/the-structure-of-workflow-specs.md --ignore docs/tested-kubernetes-versions.md --ignore docs/go-sdk-guide.md --ignore docs/database-migrations.md
+	$(TOOL_MARKDOWNLINT) $(MARKDOWNLINT_RULES) README.md docs --fix --ignore docs/fields.md --ignore docs/executor_swagger.md --ignore docs/cli --ignore docs/tested-kubernetes-versions.md --ignore docs/go-sdk-guide.md --ignore docs/database-migrations.md
 
 $(TOOL_PROPERDOCS): docs/requirements.txt
 # update this in Nix when upgrading it here

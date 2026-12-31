@@ -9,7 +9,7 @@ General guidelines:
 * Format code using back-ticks to avoid it being reported as a spelling error.
 * Put each sentence on its own line of markdown.
     * `make docs-lint` splits most lines that hold more than one sentence.
-      It does not check `docs/go-sdk-guide.md`, `docs/walk-through/the-structure-of-workflow-specs.md`, or generated pages and their sources, so split those by hand.
+      It does not check `docs/go-sdk-guide.md` or generated pages and their sources, so split those by hand.
       If it splits a line that it should not, reword the line, or put `<!-- markdownlint-disable-next-line one-sentence-per-line -->` above it.
       The comment also starts a new paragraph.
 * Follow the recommendations in the official [Kubernetes Documentation Style Guide](https://kubernetes.io/docs/contribute/style/style-guide/).
