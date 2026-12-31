@@ -40,7 +40,7 @@ A step or task that waits for a mutex or semaphore has already started.
 The value can change while the workflow runs, for example when the clause uses `{{workflow.duration}}` or a global output parameter.
 `argo retry -p` can also change it.
 A step or task that `argo retry` runs again from its beginning is evaluated with the new value.
-A step or task whose DAG or Steps template continues from where it failed has already started, so it continues.
+A step or task that has a `retryStrategy`, or whose DAG or Steps template continues from where it failed, has already started, so it continues.
 With `-p`, `argo retry` runs all the steps of a failed step group, and all the items of a failed expanded task, again from their beginning.
 If their `when` clause is now false, they end `Skipped`.
 
