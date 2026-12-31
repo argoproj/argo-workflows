@@ -35,7 +35,7 @@ const (
   workflow text,
   primary key (uid)
 );
-create index if not exists idx_instanceid on argo_workflows (instanceid);
+create index if not exists idx_instanceid on argo_workflows (instanceid, startedat);
 create table if not exists argo_workflows_labels (
   uid varchar(128) not null,
   name varchar(317) not null,
