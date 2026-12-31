@@ -275,12 +275,12 @@ func evalWhen(ctx context.Context, cron *v1alpha1.CronWorkflow) (bool, error) {
 	return shouldExecute(newCron.Spec.When)
 }
 
-// escapeWhenTags json-escapes the text of each tag, because the template replacer json-unescapes it. A tag that is
-// already valid json text, such as {{= cronworkflow.name == \"a\" }}, keeps its meaning.
+// escapeWhenTags json-escapes the text of each expression tag, because the template replacer json-unescapes it. A tag
+// that is already valid json text, such as {{= cronworkflow.name == \"a\" }}, keeps its meaning.
 func escapeWhenTags(when string) (string, error) {
 	var out strings.Builder
 	for {
-		start := strings.Index(when, "{{")
+		start := strings.Index(when, "{{=")
 		if start < 0 {
 			break
 		}
@@ -295,7 +295,8 @@ func escapeWhenTags(when string) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			tag = string(marshaled[1 : len(marshaled)-1])
+			// The replacer turns \u003c into < even after another backslash, so write a backslash as \u005c.
+			tag = strings.ReplaceAll(string(marshaled[1:len(marshaled)-1]), `\\`, `\u005c`)
 		}
 		out.WriteString(when[:start])
 		out.WriteString(tag)
