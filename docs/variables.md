@@ -221,9 +221,9 @@ Only available for `successCondition`
 | `cronworkflow.name` | Name of the CronWorkflow (`string`) |
 | `cronworkflow.namespace` | Namespace of the CronWorkflow (`string`) |
 | `cronworkflow.labels.<NAME>` | CronWorkflow labels (`string`) |
-| `cronworkflow.labels.json` | CronWorkflow labels as a JSON string (`string`) |
+| `cronworkflow.labels.json` | CronWorkflow labels as a JSON string (`string`). It is stored as a `json` entry in `cronworkflow.labels`, so `len(cronworkflow.labels)` and `keys(cronworkflow.labels)` include it |
 | `cronworkflow.annotations.<NAME>` | CronWorkflow annotations (`string`) |
-| `cronworkflow.annotations.json` | CronWorkflow annotations as a JSON string (`string`) |
+| `cronworkflow.annotations.json` | CronWorkflow annotations as a JSON string (`string`). It is stored as a `json` entry in `cronworkflow.annotations`, so `len(cronworkflow.annotations)` and `keys(cronworkflow.annotations)` include it |
 | `cronworkflow.lastScheduledTime` | The time since this workflow was last scheduled, value is nil on first run (`*time.Time`) |
 | `cronworkflow.failed` | Counts how many times child workflows failed |
 | `cronworkflow.succeeded` | Counts how many times child workflows succeeded |
