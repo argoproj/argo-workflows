@@ -215,6 +215,13 @@ Previously, a `timeout` longer than the template's `activeDeadlineSeconds`, the 
 Pods that relied on this now stop at the smaller deadline and fail with `DeadlineExceeded`.
 If you need the longer deadline, raise or remove the smaller `activeDeadlineSeconds`.
 
+### HTTP templates time out after 30 seconds by default
+
+The documentation says that `timeoutSeconds` of an `http` template defaults to 30, but a template without it had no request timeout at all.
+A server that never answered kept the request, and the agent's task worker that ran it, busy until the workflow ended.
+The default now applies: such a request fails after 30 seconds.
+Set `timeoutSeconds` on HTTP templates whose requests can take longer.
+
 ### Resource template output parameters no longer log the resource body at info level
 
 A resource template with output parameters previously ran `kubectl get` once per parameter, and logged each response in the executor log at info level.

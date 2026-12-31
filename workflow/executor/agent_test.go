@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/argoproj/argo-workflows/v4/util/logging"
@@ -241,4 +242,43 @@ func (a alwaysSucceededPlugin) ExecuteTemplate(_ context.Context, _ executorplug
 	}
 	reply.Requeue = &metav1.Duration{Duration: a.requeue}
 	return nil
+}
+
+// roundTripperFunc is an http.RoundTripper from a function.
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestHTTPTemplateTimeout runs an HTTP template against a server that never
+// answers: the request fails after timeoutSeconds, or after 30 seconds if
+// the template does not set it, so it can't hold a task worker forever.
+func TestHTTPTemplateTimeout(t *testing.T) {
+	original := httpClients[false]
+	t.Cleanup(func() { httpClients[false] = original })
+	httpClients[false] = &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})}
+
+	for name, tt := range map[string]struct {
+		timeoutSeconds *int64
+		want           time.Duration
+	}{
+		"Default": {want: 30 * time.Second},
+		"Set":     {timeoutSeconds: new(int64(5)), want: 5 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				we := &WorkflowExecutor{}
+				start := time.Now()
+				result, _, err := we.processTask(logging.TestContext(t.Context()), v1alpha1.Template{
+					HTTP: &v1alpha1.HTTP{URL: "http://my-server", TimeoutSeconds: tt.timeoutSeconds},
+				})
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, time.Since(start))
+				assert.Equal(t, v1alpha1.NodeFailed, result.Phase)
+				assert.Contains(t, result.Message, context.DeadlineExceeded.Error())
+			})
+		})
+	}
 }
