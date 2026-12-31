@@ -1,6 +1,7 @@
 # Plugin Directory
 
-⚠️ Disclaimer: We take only minimal action to verify the authenticity of plugins. Install at your own risk.
+⚠️ Disclaimer: We take only minimal action to verify the authenticity of plugins.
+Install at your own risk.
 
 | Name | Description |
 |---|---|

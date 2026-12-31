@@ -1,6 +1,7 @@
 # Recursion
 
-Templates can recursively invoke each other! In this variation of the above coin-flip template, we continue to flip coins until it comes up heads.
+Templates can recursively invoke each other!
+In this variation of the above coin-flip template, we continue to flip coins until it comes up heads.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -66,4 +67,5 @@ STEP                          PODNAME                              MESSAGE
                └─○ tails
 ```
 
-In the first run, the coin immediately comes up heads and we stop. In the second run, the coin comes up tail three times before it finally comes up heads and we stop.
+In the first run, the coin immediately comes up heads and we stop.
+In the second run, the coin comes up tail three times before it finally comes up heads and we stop.

@@ -1,6 +1,7 @@
 # Work Avoidance
 
-You can make workflows faster and more robust by employing **work avoidance**. A workflow that utilizes this is simply a workflow containing steps that do not run if the work has already been done.
+You can make workflows faster and more robust by employing **work avoidance**.
+A workflow that utilizes this is simply a workflow containing steps that do not run if the work has already been done.
 
 This technique is similar to [memoization](memoization.md).
 Work avoidance is totally in your control, and you decide how to skip the work.
@@ -13,7 +14,8 @@ Use cases:
 * An expensive step appears across multiple workflows - you want to avoid repeating them.
 * A workflow has unreliable tasks - you want to be able to resubmit the workflow.
 
-A **marker file** is a file that indicates the work has already been done. Before doing the work you check to see if the marker has already been done:
+A **marker file** is a file that indicates the work has already been done.
+Before doing the work you check to see if the marker has already been done:
 
 ```sh
 if [ -e /work/markers/name-of-task ]; then

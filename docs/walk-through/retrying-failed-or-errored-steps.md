@@ -33,6 +33,7 @@ spec:
   "Always" retries on both errors and failures.
   Also available: `OnFailure` (default), "`OnError`", and "`OnTransientError`".
 * `backoff` is an exponential back-off
-* `nodeAntiAffinity` prevents running steps on the same host.  Current implementation allows only empty `nodeAntiAffinity` (i.e. `nodeAntiAffinity: {}`) and by default it uses label `kubernetes.io/hostname` as the selector.
+* `nodeAntiAffinity` prevents running steps on the same host.
+  Current implementation allows only empty `nodeAntiAffinity` (i.e. `nodeAntiAffinity: {}`) and by default it uses label `kubernetes.io/hostname` as the selector.
 
 Providing an empty `retryStrategy` (i.e. `retryStrategy: {}`) will cause a container to retry until completion.

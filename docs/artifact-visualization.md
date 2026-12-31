@@ -29,8 +29,9 @@ An artifact may be a `.tgz`, file, or directory.
 
 ### `.tgz`
 
-Viewing of `.tgz` is not supported in the UI. By default artifacts are compressed as a `.tgz`. Only artifacts that were
-not compressed can be viewed.
+Viewing of `.tgz` is not supported in the UI.
+By default artifacts are compressed as a `.tgz`.
+Only artifacts that were not compressed can be viewed.
 
 To prevent compression, set `archive` to `none` to prevent compression:
 
@@ -43,8 +44,9 @@ To prevent compression, set `archive` to `none` to prevent compression:
 
 ### File
 
-Files may be shown in the UI. To determine if a file can be shown, the UI checks if the artifact's file extension is
-supported. The extension is found in the artifact's key.
+Files may be shown in the UI.
+To determine if a file can be shown, the UI checks if the artifact's file extension is supported.
+The extension is found in the artifact's key.
 
 To view a file, add the extension to the key:
 
@@ -56,7 +58,8 @@ To view a file, add the extension to the key:
 
 ### Directory
 
-Directories are shown in the UI. The UI considers any key with a trailing-slash to be a directory.
+Directories are shown in the UI.
+The UI considers any key with a trailing-slash to be a directory.
 
 To view a directory, add a trailing-slash:
 
@@ -68,8 +71,9 @@ To view a directory, add a trailing-slash:
 
 If the directory contains `index.html`, then that will be shown, otherwise a directory listing is displayed.
 
-⚠️ HTML files may contain CSS and images served from the same origin. Scripts are not allowed. Nothing may be remotely
-loaded.
+⚠️ HTML files may contain CSS and images served from the same origin.
+Scripts are not allowed.
+Nothing may be remotely loaded.
 
 ## Security
 
@@ -79,8 +83,8 @@ We assume that artifacts are not trusted, so by default, artifacts are served wi
 disables JavaScript and remote files.
 
 This is similar to what happens when you include third-party scripts, such as analytic tracking, in your website.
-However, those tracking codes are normally served from a different domain to your main website. Artifacts are served
-from the same origin, so normal browser controls are not secure enough.
+However, those tracking codes are normally served from a different domain to your main website.
+Artifacts are served from the same origin, so normal browser controls are not secure enough.
 
 ### Sub-Path Access
 
@@ -88,5 +92,5 @@ To allow HTML files to link to other files within their tree, you can access any
 
 Example:
 
-The artifact produces a folder in an S3 bucket named `my-bucket`, with a key `report/`. You can also access anything
-matching `report/*`.
+The artifact produces a folder in an S3 bucket named `my-bucket`, with a key `report/`.
+You can also access anything matching `report/*`.

@@ -13,10 +13,12 @@ Configure your IDE to reference the Argo schema and map it to your Argo YAML fil
 ![JetBrains IDEs Configure Schema](assets/jetbrains-ide-step-1-config.png)
 
 - The schema is located [here](https://raw.githubusercontent.com/argoproj/argo-workflows/main/api/jsonschema/schema.json).
-- Specify a file glob pattern that locates **your** Argo files. The example glob here is for the Argo Github project!
+- Specify a file glob pattern that locates **your** Argo files.
+  The example glob here is for the Argo Github project!
 - Note that you may need to restart IDEA to pick up the changes.
 
-That's it. Open an Argo YAML file and you should see smarter behavior, including type errors and context-sensitive auto-complete.
+That's it.
+Open an Argo YAML file and you should see smarter behavior, including type errors and context-sensitive auto-complete.
 
 ![JetBrains IDEs Example Functionality](assets/jetbrains-ide-step-1-example-functionality.png)
 
@@ -52,9 +54,11 @@ Add the Argo schema setting `yaml.schemas`:
 ![VSCode Specify Argo Schema](assets/vscode-ide-step-3-spec-schema.png)
 
 - The schema is located [here](https://raw.githubusercontent.com/argoproj/argo-workflows/main/api/jsonschema/schema.json).
-- Specify a file glob pattern that locates **your** Argo files. The example glob here is for the Argo Github project!
+- Specify a file glob pattern that locates **your** Argo files.
+  The example glob here is for the Argo Github project!
 - Note that other defined schema with overlapping glob patterns may cause errors.
 
-That's it. Open an Argo YAML file and you should see smarter behavior, including type errors and context-sensitive auto-complete.
+That's it.
+Open an Argo YAML file and you should see smarter behavior, including type errors and context-sensitive auto-complete.
 
 ![VScode Example Functionality](assets/vscode-ide-step-4-example-functionality.png)

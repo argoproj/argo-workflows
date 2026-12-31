@@ -1,6 +1,8 @@
 # Output Parameters
 
-Output parameters provide a general mechanism to use the result of a step as a parameter (and not just as an artifact). This allows you to use the result from any type of step, not just a `script`, for conditional tests, loops, and arguments. Output parameters work similarly to `script result` except that the value of the output parameter is set to the contents of a generated file rather than the contents of `stdout`.
+Output parameters provide a general mechanism to use the result of a step as a parameter (and not just as an artifact).
+This allows you to use the result from any type of step, not just a `script`, for conditional tests, loops, and arguments.
+Output parameters work similarly to `script result` except that the value of the output parameter is set to the contents of a generated file rather than the contents of `stdout`.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -56,12 +58,14 @@ It is accessible from the `outputs` map: `outputs.result`.
 
 ### Scripts
 
-Outputs of a `script` are assigned to standard output and captured in the `result` parameter. More details [here](scripts-and-results.md).
+Outputs of a `script` are assigned to standard output and captured in the `result` parameter.
+More details [here](scripts-and-results.md).
 
 ### Containers
 
 Container steps and tasks also have their standard output captured in the `result` parameter.
-Given a `task`, called `log-int`, `result` would then be accessible as `{{ tasks.log-int.outputs.result }}`. If using [steps](steps.md), substitute `tasks` for `steps`: `{{ steps.log-int.outputs.result }}`.
+Given a `task`, called `log-int`, `result` would then be accessible as `{{ tasks.log-int.outputs.result }}`.
+If using [steps](steps.md), substitute `tasks` for `steps`: `{{ steps.log-int.outputs.result }}`.
 
 ### HTTP
 

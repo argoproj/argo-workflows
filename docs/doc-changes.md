@@ -7,7 +7,12 @@ General guidelines:
 * Explain when you would want to use a feature.
 * Provide working examples.
 * Format code using back-ticks to avoid it being reported as a spelling error.
-* Prefer 1 sentence per line of markdown
+* Put each sentence on its own line of markdown.
+    * `make docs-lint` splits most lines that hold more than one sentence, in `docs/` and the root `README.md`.
+      It does not check `docs/go-sdk-guide.md`, so split lines there by hand.
+      It does not check generated pages either: split the lines in their source, then run `make codegen -B`.
+      If it splits a line that it should not, reword the line, or put `<!-- markdownlint-disable-next-line one-sentence-per-line -->` above it.
+      The comment also starts a new paragraph.
 * Follow the recommendations in the official [Kubernetes Documentation Style Guide](https://kubernetes.io/docs/contribute/style/style-guide/).
     * Particularly useful sections include [Content best practices](https://kubernetes.io/docs/contribute/style/style-guide/#content-best-practices) and [Patterns to avoid](https://kubernetes.io/docs/contribute/style/style-guide/#patterns-to-avoid).
     * **Note**: Argo does not use the same tooling, so the sections on "shortcodes" and "EditorConfig" are not relevant.
@@ -39,8 +44,7 @@ Use a service like [Grammarly](https://www.grammarly.com) to check your grammar.
 
 Having your computer read text out loud is a way to catch problems, e.g.:
 
-* Word substitutions (i.e. the wrong word is used, but spelled.
-correctly).
+* Word substitutions (i.e. the wrong word is used, but spelled correctly).
 * Sentences that do not read correctly will sound wrong.
 
 On Mac, to set-up:

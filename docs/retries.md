@@ -26,7 +26,9 @@ spec:
       args: ["import random; import sys; exit_code = random.choice([0, 1, 1]); sys.exit(exit_code)"]
 ```
 
-The `retryPolicy` and `expression` are re-evaluated after each attempt. For example, if you set `retryPolicy: OnFailure` and your first attempt produces a failure then a retry will be attempted. If the second attempt produces an error, then another attempt will not be made.
+The `retryPolicy` and `expression` are re-evaluated after each attempt.
+For example, if you set `retryPolicy: OnFailure` and your first attempt produces a failure then a retry will be attempted.
+If the second attempt produces an error, then another attempt will not be made.
 
 ## Retry policies
 
@@ -119,13 +121,16 @@ If the controller cannot evaluate `expression`, it does not retry the step or ta
 The retried node ends `Error`, and its message is the error from the expression.
 The last attempt keeps its own phase, for example `Failed`.
 
-The `expression` result will be logical *and* with the `retryPolicy`. Both must be true to retry.
+The `expression` result will be logical *and* with the `retryPolicy`.
+Both must be true to retry.
 
-Boolean operators can be used to combine multiple conditions. See [example](https://raw.githubusercontent.com/argoproj/argo-workflows/main/examples/retry-conditional.yaml) for usage.
+Boolean operators can be used to combine multiple conditions.
+See [example](https://raw.githubusercontent.com/argoproj/argo-workflows/main/examples/retry-conditional.yaml) for usage.
 
 ## Back-Off
 
-You can configure the delay between retries with `backoff`. See [example](https://raw.githubusercontent.com/argoproj/argo-workflows/main/examples/retry-backoff.yaml) for usage.
+You can configure the delay between retries with `backoff`.
+See [example](https://raw.githubusercontent.com/argoproj/argo-workflows/main/examples/retry-backoff.yaml) for usage.
 
 ### Maximum retry duration
 

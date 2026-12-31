@@ -41,7 +41,9 @@ There are two kinds of template tag:
 
 The tag is substituted with the variable that has a name the same as the tag.
 
-Simple tags **may** have white-space between the brackets and variable as seen below. However, there is a known issue where variables may fail to interpolate with white-space, so it is recommended to avoid using white-space until this issue is resolved. [Please report](https://github.com/argoproj/argo-workflows/issues/8960) unexpected behavior with reproducible examples.
+Simple tags **may** have white-space between the brackets and variable as seen below.
+However, there is a known issue where variables may fail to interpolate with white-space, so it is recommended to avoid using white-space until this issue is resolved.
+[Please report](https://github.com/argoproj/argo-workflows/issues/8960) unexpected behavior with reproducible examples.
 
 ```yaml
 args: [ "{{ inputs.parameters.message }}" ]
@@ -51,8 +53,8 @@ args: [ "{{ inputs.parameters.message }}" ]
 
 The tag is substituted with the result of evaluating the tag as an expression.
 
-Note that any hyphenated parameter names or step names will cause a parsing error. You can reference them by
-indexing into the parameter or step map, e.g. `inputs.parameters['my-param']` or `steps['my-step'].outputs.result`.
+Note that any hyphenated parameter names or step names will cause a parsing error.
+You can reference them by indexing into the parameter or step map, e.g. `inputs.parameters['my-param']` or `steps['my-step'].outputs.result`.
 
 [Learn more about the expression syntax](https://expr-lang.org/docs/language-definition).
 
@@ -185,9 +187,11 @@ A step or task that was Skipped (its `when` condition was false) or Omitted (its
 References to its declared output parameters and `outputs.result` resolve as follows:
 
 1. If the producing template declares a `valueFrom.default` for the output parameter, every reference resolves to that default.
-1. Otherwise the output is *absent*, which is not the same as an empty string. An absent output must be handled by one of the following, or the referencing node fails with a terminal error:
+1. Otherwise the output is *absent*, which is not the same as an empty string.
+   An absent output must be handled by one of the following, or the referencing node fails with a terminal error:
     * If an argument consists solely of such a reference and the consuming template's input parameter declares a `default`, the argument is omitted so that input default applies.
-    * An expression tag sees the value as `nil`. Use the `??` operator to choose a fallback, e.g. `{{= steps.producer.outputs.parameters.msg ?? 'fallback'}}`.
+    * An expression tag sees the value as `nil`.
+      Use the `??` operator to choose a fallback, e.g. `{{= steps.producer.outputs.parameters.msg ?? 'fallback'}}`.
     * In template outputs, a `valueFrom.default` declared on the aggregating output parameter applies when its `valueFrom.parameter` reference is absent or its `valueFrom.expression` fails.
 1. An unhandled reference to an absent output fails the node with a terminal error (it is not retried): a simple tag such as `{{steps.producer.outputs.parameters.msg}}` with no consumer input default, a bare `{{= steps.producer.outputs.parameters.msg}}`, or an operation on the `nil` such as `+ '-suffix'`.
 
@@ -239,7 +243,8 @@ When using the `expression` field within `retryStrategy`, special variables are 
 | `lastRetry.duration` | Duration in seconds of the last retry |
 | `lastRetry.message` | Message output from the last retry. For a failed DAG template, this is `child '<node ID>' failed`, where the node ID is the ID of the first failed task in the `tasks` list, whatever order the tasks failed in. |
 
-Note: These variables evaluate to a string type. If using advanced expressions, either cast them to int values (`expression: "{{=asInt(lastRetry.exitCode) >= 2}}"`) or compare them to string values (`expression: "{{=lastRetry.exitCode != '2'}}"`).
+Note: These variables evaluate to a string type.
+If using advanced expressions, either cast them to int values (`expression: "{{=asInt(lastRetry.exitCode) >= 2}}"`) or compare them to string values (`expression: "{{=lastRetry.exitCode != '2'}}"`).
 
 ### Container/Script Templates
 
@@ -279,9 +284,9 @@ step.
 
 ### Real-Time Metrics
 
-Some variables can be emitted in real-time (as opposed to just when the step/task completes). To emit these variables in
-real time, set `realtime: true` under `gauge` (note: only Gauge metrics allow for real time variable emission). Metrics
-currently available for real time emission:
+Some variables can be emitted in real-time (as opposed to just when the step/task completes).
+To emit these variables in real time, set `realtime: true` under `gauge` (note: only Gauge metrics allow for real time variable emission).
+Metrics currently available for real time emission:
 
 For `Workflow`-level metrics:
 
@@ -336,9 +341,12 @@ The outputs of a DAG or Steps template can refer to `workflow.outputs`, for exam
 
 ### Knowing where you are
 
-The idea with creating a `WorkflowTemplate` is that they are reusable bits of code you will use in many actual Workflows. Sometimes it is useful to know which workflow you are part of.
+The idea with creating a `WorkflowTemplate` is that they are reusable bits of code you will use in many actual Workflows.
+Sometimes it is useful to know which workflow you are part of.
 
-`workflow.mainEntrypoint` is one way you can do this. If each of your actual workflows has a differing entrypoint, you can identify the workflow you're part of. Given this use in a `WorkflowTemplate`:
+`workflow.mainEntrypoint` is one way you can do this.
+If each of your actual workflows has a differing entrypoint, you can identify the workflow you're part of.
+Given this use in a `WorkflowTemplate`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1

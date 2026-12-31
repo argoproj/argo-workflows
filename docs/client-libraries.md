@@ -3,7 +3,8 @@
 This page contains an overview of the client libraries for using the Argo API from various programming languages.
 
 To write applications using the REST API, you do not need to implement the API calls and request/response types
-yourself. You can use a client library for the programming language you are using.
+yourself.
+You can use a client library for the programming language you are using.
 
 Client libraries often handle common tasks such as authentication for you.
 
@@ -20,7 +21,8 @@ Please feel free to contribute more language libraries to help improve the Argo 
 
 ### Go SDK
 
-The [Go SDK](./go-sdk-guide.md) is a fully-featured client for Argo Workflows. It provides two client approaches:
+The [Go SDK](./go-sdk-guide.md) is a fully-featured client for Argo Workflows.
+It provides two client approaches:
 
 * **Kubernetes Client** - Direct CRD access for in-cluster applications
 * **Argo Server Client** - gRPC/HTTP access for remote applications
@@ -39,7 +41,8 @@ From v4.2.0 Argo Workflows publishes it to [Maven Central](https://central.sonat
 
 ### Hera Python SDK
 
-Hera is the recommended Python SDK for Argo Workflows. It makes Argo Workflows simple and intuitive, going beyond a basic REST interface to allow you to easily turn Python functions into script templates and write whole Workflows in Python:
+Hera is the recommended Python SDK for Argo Workflows.
+It makes Argo Workflows simple and intuitive, going beyond a basic REST interface to allow you to easily turn Python functions into script templates and write whole Workflows in Python:
 
 ```py
 from hera.workflows import DAG, Workflow, script
@@ -68,7 +71,8 @@ Learn more in the [Hera walk-through](https://hera.readthedocs.io/en/stable/walk
 
 ### Juno Typescript SDK
 
-Juno is a workflow generator that allows you to write your Workflows in Typescript. Juno reduces your usage of pass by string and provides types and validation to make writing complex Workflows just a little less painful.
+Juno is a workflow generator that allows you to write your Workflows in Typescript.
+Juno reduces your usage of pass by string and provides types and validation to make writing complex Workflows just a little less painful.
 
 Juno is a community-supported project
 

@@ -48,8 +48,8 @@ export ARGO_INSECURE_SKIP_VERIFY=true
 argo --secure --insecure-skip-verify list
 ```
 
-Tip: Don't forget to update your readiness probe to use HTTPS. To do so, edit your `argo-server`
-Deployment's `readinessProbe` spec:
+Tip: Don't forget to update your readiness probe to use HTTPS.
+To do so, edit your `argo-server` Deployment's `readinessProbe` spec:
 
 ```yaml
 readinessProbe:
@@ -61,8 +61,8 @@ readinessProbe:
 
 Recommended for: production environments.
 
-Run your HTTPS proxy in front of the Argo Server. You'll need to set-up your certificates (this is out of scope of this
-documentation).
+Run your HTTPS proxy in front of the Argo Server.
+You'll need to set-up your certificates (this is out of scope of this documentation).
 
 Start Argo Server with the `--secure` flag, e.g.:
 
@@ -104,7 +104,8 @@ Unlike `--secure` and `--insecure-skip-verify`, these flags do not have `ARGO_*`
 
 ### TLS Min Version
 
-Set `TLS_MIN_VERSION` to be the minimum TLS version to use. This is v1.2 by default.
+Set `TLS_MIN_VERSION` to be the minimum TLS version to use.
+This is v1.2 by default.
 
 This must be one of these [int values](https://golang.org/pkg/crypto/tls/).
 

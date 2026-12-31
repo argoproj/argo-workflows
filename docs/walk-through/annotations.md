@@ -27,7 +27,8 @@ In this example, the annotation `workflows.argoproj.io/display-name` is used to 
 
 ## Annotation Templates
 
-Annotations can also be created dynamically using parameters. This allows you to dynamically set annotation values based on input parameters.
+Annotations can also be created dynamically using parameters.
+This allows you to dynamically set annotation values based on input parameters.
 
 Here is an example:
 
@@ -55,7 +56,8 @@ spec:
       args: ["hello world"]
 ```
 
-In this example, the annotation `workflows.argoproj.io/display-name` is set using the `display-name` parameter. You can override this parameter when submitting the workflow to dynamically change the annotation value.
+In this example, the annotation `workflows.argoproj.io/display-name` is set using the `display-name` parameter.
+You can override this parameter when submitting the workflow to dynamically change the annotation value.
 
 ## Supported Annotation Types
 

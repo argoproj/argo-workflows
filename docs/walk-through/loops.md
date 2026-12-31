@@ -5,10 +5,12 @@ When writing workflows, it is often very useful to be able to iterate over a set
 There are three basic ways of running a template multiple times.
 
 - `withSequence` iterates over a sequence of numbers.
-- `withItems` takes a list of things to work on. Either
+- `withItems` takes a list of things to work on.
+  Either
     - plain, single values, which are then usable in your template as '{{item}}'
     - a JSON object where each element in the object can be addressed by it's key as '{{item.key}}'
-- `withParam` takes a JSON array of items, and iterates over it - again the items can be objects like with `withItems`. This is very powerful, as you can generate the JSON in another step in your workflow, so creating a dynamic workflow.
+- `withParam` takes a JSON array of items, and iterates over it - again the items can be objects like with `withItems`.
+  This is very powerful, as you can generate the JSON in another step in your workflow, so creating a dynamic workflow.
 
 A step or task that loops is called an expanded step or task, and it has a `TaskGroup` node.
 Each item has its own node, under the `TaskGroup` node.

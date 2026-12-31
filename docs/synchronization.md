@@ -198,7 +198,8 @@ For example using overriding the namespace to `global` and using the same lock n
 
 ## Understanding Database Lock Keys
 
-Lock keys are used to uniquely identify locks in the system. The format depends on the lock type and where it's used.
+Lock keys are used to uniquely identify locks in the system.
+The format depends on the lock type and where it's used.
 
 For database locks:
 
@@ -249,7 +250,8 @@ synchronization:
 The Workflow will block until all of these locks are available.
 
 !!! Warning
-    If a Workflow is at the front of the queue and it needs to acquire multiple locks, all other Workflows that also need those same locks will wait. This applies even if the other Workflows only wish to acquire a subset of those locks.
+    If a Workflow is at the front of the queue and it needs to acquire multiple locks, all other Workflows that also need those same locks will wait.
+    This applies even if the other Workflows only wish to acquire a subset of those locks.
 
 ## Workflow-level parallelism
 
@@ -341,7 +343,8 @@ This table stores the last heartbeat time-stamp for each controller.
 This table is created automatically when the controller starts.
 The table name is configured in the workflow-controller-configmap `controllerTableName` field, and defaults to `sync_controller`.
 
-Each controller maintains a heartbeat in the database to indicate it is active. If a controller stops updating its heartbeat, it is considered inactive.
+Each controller maintains a heartbeat in the database to indicate it is active.
+If a controller stops updating its heartbeat, it is considered inactive.
 Workflows from other controllers can then acquire locks that were previously held by the inactive controller.
 
 This prevents locks from being permanently blocked by inactive controllers.
@@ -349,12 +352,15 @@ Pending locks are only considered as being in the queue if the controller has up
 
 #### Heartbeat defaults
 
-- Heartbeat Interval: Every 60 seconds. `heartbeatSeconds`
-- Inactive Controller Timeout: 300 seconds without a heartbeat update. `inactiveControllerSeconds`
+- Heartbeat Interval: Every 60 seconds.
+  `heartbeatSeconds`
+- Inactive Controller Timeout: 300 seconds without a heartbeat update.
+  `inactiveControllerSeconds`
 
 These values can be configured in the workflow-controller-configmap ConfigMap.
 
-The `inactiveControllerSeconds` value also applies to entries in the Lock table, determining when locks from inactive controllers are considered stale and can be bypassed. These entries are just used whilst acquiring the lock along with a database transaction for the state.
+The `inactiveControllerSeconds` value also applies to entries in the Lock table, determining when locks from inactive controllers are considered stale and can be bypassed.
+These entries are just used whilst acquiring the lock along with a database transaction for the state.
 
 Held locks are never taken by another Workflow, even if the controller is inactive.
 You must manually intervene to release a held lock from a inactive controller.

@@ -1,6 +1,8 @@
 # Conditionals
 
-We also support conditional execution. The syntax is implemented by [`govaluate`](https://github.com/Knetic/govaluate) which offers the support for complex syntax. See in the example:
+We also support conditional execution.
+The syntax is implemented by [`govaluate`](https://github.com/Knetic/govaluate) which offers the support for complex syntax.
+See in the example:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1

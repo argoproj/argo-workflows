@@ -30,7 +30,8 @@ If the user only has permission to create workflows, then they will be typically
 This is useful when the user is a service.
 
 !!! Warning
-    If you allow users to create workflows in the controller's namespace (typically `argo`), it may be possible for users to modify the controller itself.  In a namespace-install the managed namespace should therefore not be the controller's namespace.
+    If you allow users to create workflows in the controller's namespace (typically `argo`), it may be possible for users to modify the controller itself.
+    In a namespace-install the managed namespace should therefore not be the controller's namespace.
 
 Permission to create WorkflowActions lets a user act on every Workflow in the namespace, including retrying one with different parameters or recreating one from the archive.
 See [Workflow Actions](workflow-actions.md#rbac) for how to allow only some actions.
@@ -95,7 +96,8 @@ This service account typically needs [permissions](workflow-rbac.md).
 Different service accounts should be used if a workflow pod needs to have elevated permissions, e.g. to create other resources.
 
 The main container will have the service account token mounted, allowing the main container to patch pods (among other permissions).
-Set `automountServiceAccountToken` to false to prevent this. See [fields](fields.md).
+Set `automountServiceAccountToken` to false to prevent this.
+See [fields](fields.md).
 
 By default, workflows pods run as `root`.
 To further secure workflow pods, set the [workflow pod security context](workflow-pod-security-context.md).

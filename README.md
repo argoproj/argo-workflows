@@ -125,7 +125,8 @@ An incomplete list of features Argo Workflows provides:
 
 ## Community Meetings
 
-We host monthly community meetings where we and the community showcase demos and discuss the current and future state of the project. Feel free to join us!
+We host monthly community meetings where we and the community showcase demos and discuss the current and future state of the project.
+Feel free to join us!
 For Community Meeting information, minutes and recordings, please [see here](https://bit.ly/argo-wf-cmty-mtng).
 
 Participation in Argo Workflows is governed by the [CNCF Code of Conduct](https://github.com/cncf/foundation/blob/main/code-of-conduct.md)

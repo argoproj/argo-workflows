@@ -1,6 +1,7 @@
 # Disaster Recovery (DR)
 
-We only store data in your Kubernetes cluster. You should consider backing this up regularly.
+We only store data in your Kubernetes cluster.
+You should consider backing this up regularly.
 
 Exporting example:
 

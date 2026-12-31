@@ -1,16 +1,19 @@
 # Key-Only Artifacts
 
-A key-only artifact is an input or output artifact where you only specify the key, omitting the bucket, secrets etc. When these are omitted, the bucket/secrets from the configured artifact repository is used.
+A key-only artifact is an input or output artifact where you only specify the key, omitting the bucket, secrets etc.
+When these are omitted, the bucket/secrets from the configured artifact repository is used.
 
 This allows you to move the configuration of the artifact repository out of the workflow specification.
 
-This is closely related to [artifact repository ref](artifact-repository-ref.md). You'll want to use them together for maximum benefit.
+This is closely related to [artifact repository ref](artifact-repository-ref.md).
+You'll want to use them together for maximum benefit.
 
 This should probably be your default:
 
 * Reduces the size of workflows (improved performance).
 * User owned artifact repository set-up configuration (simplified management).
-* Decouples the artifact location configuration from the workflow. Allowing you to re-configure the artifact repository without changing your workflows or templates.
+* Decouples the artifact location configuration from the workflow.
+  Allowing you to re-configure the artifact repository without changing your workflows or templates.
 
 Example:
 
@@ -54,4 +57,5 @@ spec:
 ```
 
 !!! WARNING
-    The location data is not longer stored in `/status/nodes`. Any tooling that relies on this will need to be updated.
+    The location data is not longer stored in `/status/nodes`.
+    Any tooling that relies on this will need to be updated.

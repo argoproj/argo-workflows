@@ -7,7 +7,8 @@ They can be enabled either globally via the Workflow Controller ConfigMap or per
 Use the corresponding flags to enable them:
 
 - `ARGO_EXECUTOR_PLUGINS=true` enables the use of Executor Plugins defined globally in the controller’s ConfigMap.
-- `ARGO_WORKFLOW_LEVEL_EXECUTOR_PLUGINS=true` allows using Executor Plugin settings specified directly in the workflow spec. These settings take precedence over the global ones.
+- `ARGO_WORKFLOW_LEVEL_EXECUTOR_PLUGINS=true` allows using Executor Plugin settings specified directly in the workflow spec.
+  These settings take precedence over the global ones.
 
 These two options are independent of each other: you can enable only the global plugins, only the workflow-level plugins, or both at the same time.
 

@@ -15,7 +15,8 @@ For quick testing, you can use a local cluster with:
 * [Docker Desktop](https://www.docker.com/products/docker-desktop/)
 
 !!! Warning "Development vs. Production"
-    These instructions are intended to help you get started quickly. They are not suitable for production.
+    These instructions are intended to help you get started quickly.
+    They are not suitable for production.
     For production installs, please refer to [the installation documentation](installation.md).
 
 ## Install Argo Workflows
@@ -86,7 +87,9 @@ argo logs -n argo @latest
         If you installed Argo Workflows using the [Helm chart](https://github.com/argoproj/argo-helm/tree/main/charts/argo-workflows), use `service/argo-workflows-server` instead of `service/argo-server`.
 
 1. Navigate your browser to <https://localhost:2746>.
-    * **Note**: The URL uses `https` and not `http`. Navigating to `http` will result in a server-side error.
+    * **Note**: The URL uses `https` and not `http`.
+      Navigating to `http` will result in a server-side error.
     * Due to the self-signed certificate, you will receive a TLS error which you will need to manually approve.
 1. Click `+ Submit New Workflow` and then `Edit using full workflow options`
-1. You can find an example workflow already in the text field. Press `+ Create` to start the workflow.
+1. You can find an example workflow already in the text field.
+   Press `+ Create` to start the workflow.

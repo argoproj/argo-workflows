@@ -1,6 +1,7 @@
 # Secrets
 
-Argo supports the same secrets syntax and mechanisms as Kubernetes Pod specs, which allows access to secrets as environment variables or volume mounts. See the [Kubernetes documentation](https://kubernetes.io/docs/concepts/configuration/secret/) for more information.
+Argo supports the same secrets syntax and mechanisms as Kubernetes Pod specs, which allows access to secrets as environment variables or volume mounts.
+See the [Kubernetes documentation](https://kubernetes.io/docs/concepts/configuration/secret/) for more information.
 
 ```yaml
 # To run this example, first create the secret by running:

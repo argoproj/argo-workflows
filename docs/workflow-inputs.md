@@ -2,15 +2,19 @@
 
 ## Introduction
 
-`Workflows` and `template`s operate on a set of defined parameters and arguments that are supplied to the running container. The precise details of how to manage the inputs can be confusing; this article attempts to clarify concepts and provide simple working examples to illustrate the various configuration options.
+`Workflows` and `template`s operate on a set of defined parameters and arguments that are supplied to the running container.
+The precise details of how to manage the inputs can be confusing; this article attempts to clarify concepts and provide simple working examples to illustrate the various configuration options.
 
 The examples below are limited to `DAGTemplate`s and mainly focused on `parameters`, but similar reasoning applies to the other types of `template`s.
 
 ### Parameter Inputs
 
-First, some clarification of terms is needed. For a glossary reference, see [Argo Core Concepts](workflow-concepts.md).
+First, some clarification of terms is needed.
+For a glossary reference, see [Argo Core Concepts](workflow-concepts.md).
 
-A `workflow` provides `arguments`, which are passed in to the entry point template. A `template` defines `inputs` which are then provided by template callers (such as `steps`, `dag`, or even a `workflow`). The structure of both is identical.
+A `workflow` provides `arguments`, which are passed in to the entry point template.
+A `template` defines `inputs` which are then provided by template callers (such as `steps`, `dag`, or even a `workflow`).
+The structure of both is identical.
 
 For example, in a `Workflow`, one parameter would look like this:
 
@@ -79,7 +83,9 @@ To run this example: `argo submit -n argo example.yaml -p 'workflow-param-1="abc
 
 ### Using Previous Step Outputs As Inputs
 
-In `DAGTemplate`s, it is common to want to take the output of one step and send it as the input to another step. However, there is a difference in how this works for artifacts vs parameters. Suppose our `step-template-a` defines some outputs:
+In `DAGTemplate`s, it is common to want to take the output of one step and send it as the input to another step.
+However, there is a difference in how this works for artifacts vs parameters.
+Suppose our `step-template-a` defines some outputs:
 
 ```yaml
 outputs:

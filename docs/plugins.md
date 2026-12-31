@@ -13,7 +13,8 @@ Each running workflow uses only one Agent pod, which can improve performance whe
 
 The same Agent pod also runs any [HTTP templates](http-template.md) that are part of the Workflow, offering additional performance advantages.
 
-You define [Executor plugin configuration](executor_plugins.md) as an `ExecutorPlugin` CustomResource. Both users and admins can write and install them.
+You define [Executor plugin configuration](executor_plugins.md) as an `ExecutorPlugin` CustomResource.
+Both users and admins can write and install them.
 
 ## Other Plugin Types
 

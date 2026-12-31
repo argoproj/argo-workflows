@@ -9,7 +9,8 @@ An expanded step or DAG task (one with `withItems`, `withParam` or `withSequence
 So a hook's `arguments` can use `{{item}}`.
 The hook runs in parallel to its step or template once the expression is satisfied.
 
-In other words, a `LifecycleHook` functions like an [exit handler](https://github.com/argoproj/argo-workflows/blob/main/examples/exit-handlers.yaml) with a conditional expression. You must not name a `LifecycleHook` `exit` or it becomes an exit handler; otherwise the hook name has no relevance.
+In other words, a `LifecycleHook` functions like an [exit handler](https://github.com/argoproj/argo-workflows/blob/main/examples/exit-handlers.yaml) with a conditional expression.
+You must not name a `LifecycleHook` `exit` or it becomes an exit handler; otherwise the hook name has no relevance.
 
 A step's or task's exit hook starts only after any of its lifecycle hooks that started have finished, and the steps or tasks that depend on it wait for all of its hooks.
 A step's or task's hook that ends `Error`, for example because it could not be started or it timed out while still `Pending`, fails its DAG or Steps template, and `continueOn` does not cover it.
@@ -102,7 +103,9 @@ Hook arguments and expressions that reference outputs of a skipped or omitted st
 
 ## Unsupported conditions
 
-- [`outputs`](fields.md#outputs) are not usable since `LifecycleHook` executes during execution time and `outputs` are not produced until the step is completed. You can use outputs from previous steps, just not the one you're hooking into. If you'd like to use outputs create an exit handler instead - all the status variable are available there so you can still conditionally decide what to do.
+- [`outputs`](fields.md#outputs) are not usable since `LifecycleHook` executes during execution time and `outputs` are not produced until the step is completed.
+  You can use outputs from previous steps, just not the one you're hooking into.
+  If you'd like to use outputs create an exit handler instead - all the status variable are available there so you can still conditionally decide what to do.
 
 ## Notification use case
 

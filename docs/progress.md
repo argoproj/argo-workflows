@@ -9,7 +9,8 @@ We define progress as two numbers, `N/M` such that `0 <= N <= M and 0 <= M`.
 
 E.g. `0/0`, `0/1` or `50/100`.
 
-Unlike [estimated duration](estimated-duration.md), progress is deterministic. I.e. it will be the same for each workflow, regardless of any problems.
+Unlike [estimated duration](estimated-duration.md), progress is deterministic.
+I.e. it will be the same for each workflow, regardless of any problems.
 
 Progress for each node is calculated as follows:
 
@@ -23,8 +24,8 @@ For a whole workflow's, progress is the sum of all its leaf nodes.
 
 ## Self reporting progress
 
-Pods in a workflow can report their own progress during their runtime. This self reported progress overrides the
-auto-generated progress.
+Pods in a workflow can report their own progress during their runtime.
+This self reported progress overrides the auto-generated progress.
 
 Reporting progress works as follows:
 
@@ -39,8 +40,8 @@ every 1m.
 These values can be fine tuned with the `ARGO_PROGRESS_PATCH_TICK_DURATION` and `ARGO_PROGRESS_FILE_TICK_DURATION`
 [environment variables](environment-variables.md).
 
-Initially the progress of a workflows' pod is always `0/1`. If you want to influence this, make sure to set an initial
-progress annotation on the pod:
+Initially the progress of a workflows' pod is always `0/1`.
+If you want to influence this, make sure to set an initial progress annotation on the pod:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1

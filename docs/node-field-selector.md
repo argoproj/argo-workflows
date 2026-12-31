@@ -29,7 +29,8 @@ The field can be any of:
 | `templateRef.template`| The template within the workflow template the node is referring to |
 | `inputs.parameters.<NAME>.value`| The value of input parameter NAME |
 
-The operator can be '=' or '!='. Multiple selectors can be combined with a comma, in which case they are anded together.
+The operator can be '=' or '!='.
+Multiple selectors can be combined with a comma, in which case they are anded together.
 
 ## Examples
 
@@ -62,9 +63,9 @@ Consider the following workflow:
    └─ǁ wait-approval       sample-template/waiting-for-approval
 ```
 
-Here we have two steps with the same `displayName`: `wait-approval`. To select one to suspend, we need to use their
-`name`, either `appr-promotion-ffsv4.app1.wait-approval` or `appr-promotion-ffsv4.app3.wait-approval`. If it is not clear
-what the full name of a node is, it can be found using `kubectl`:
+Here we have two steps with the same `displayName`: `wait-approval`.
+To select one to suspend, we need to use their `name`, either `appr-promotion-ffsv4.app1.wait-approval` or `appr-promotion-ffsv4.app3.wait-approval`.
+If it is not clear what the full name of a node is, it can be found using `kubectl`:
 
 ```bash
 $ kubectl get wf appr-promotion-ffsv4 -o yaml

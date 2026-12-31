@@ -1,7 +1,8 @@
 # Intermediate Parameters
 
 Traditionally, Argo workflows has supported input parameters from UI only when the workflow starts,
-and after that, it's pretty much on autopilot. But, there are a lot of use cases where human interaction is required.
+and after that, it's pretty much on autopilot.
+But, there are a lot of use cases where human interaction is required.
 
 This interaction is in the form of providing input text in the middle of the workflow, choosing from a dropdown of the options which a workflow step itself is intelligently generating.
 
@@ -73,7 +74,8 @@ spec:
 - The `generate-db-list` template generates an output called `db_list`.
 - This output is of type `json`.
 - Since this `json` has a `key` called `enum`, with an array of options, the UI will parse this and display it as a dropdown.
-- The output can be any string also, in which case the UI will display it as a text field. Which the user can later edit.
+- The output can be any string also, in which case the UI will display it as a text field.
+  Which the user can later edit.
 
 [![DB Schema Update Example Demo](assets/intermediate-inputs.png)](https://youtu.be/QgE-1782YJc)
 

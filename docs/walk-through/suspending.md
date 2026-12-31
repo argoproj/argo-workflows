@@ -41,7 +41,8 @@ spec:
       args: ["hello world"]
 ```
 
-Once suspended, a Workflow will not schedule any new steps until it is resumed. It can be resumed manually by
+Once suspended, a Workflow will not schedule any new steps until it is resumed.
+It can be resumed manually by
 
 ```bash
 argo resume WORKFLOW
