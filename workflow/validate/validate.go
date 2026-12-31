@@ -580,15 +580,24 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 		if !newTmpl.IsLeaf() {
 			return fmt.Errorf("%s template doesn't support timeout field", newTmpl.GetType())
 		}
+		if err := validateTimeoutDuration(newTmpl.Name, "timeout", newTmpl.Timeout); err != nil {
+			return err
+		}
 		// Check timeout should not be a whole number
+		// (also enforced by validateTimeoutDuration above)
 		_, atoiErr := strconv.Atoi(newTmpl.Timeout)
 		if atoiErr == nil {
 			return fmt.Errorf("%s has invalid duration format in timeout", newTmpl.Name)
 		}
 	}
 
-	if newTmpl.PendingTimeout != "" && !newTmpl.IsLeaf() {
+	if newTmpl.PendingTimeout != "" {
+		if !newTmpl.IsLeaf() {
 		return fmt.Errorf("%s template doesn't support pendingTimeout field", newTmpl.GetType())
+		}
+		if err := validateTimeoutDuration(newTmpl.Name, "pendingTimeout", newTmpl.PendingTimeout); err != nil {
+			return err
+		}
 	}
 
 	templateScope := tmplCtx.GetTemplateScope()
@@ -645,6 +654,24 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 				return errors.Errorf(errors.CodeBadRequest, "templates.%s metric '%s' error: %s", tmpl.Name, metric.Name, err)
 			}
 		}
+	}
+	return nil
+}
+
+// validateTimeoutDuration checks that a template timeout or pendingTimeout
+// value is a positive duration. Templated values and internal placeholders
+// are skipped, as they are only resolved at runtime. Bare integers are
+// rejected, matching the existing timeout validation.
+func validateTimeoutDuration(tmplName, field, value string) error {
+	if strings.Contains(value, "{{") || strings.Contains(value, template.PlaceholderPrefix) {
+		return nil
+	}
+	if _, atoiErr := strconv.Atoi(value); atoiErr == nil {
+		return fmt.Errorf("%s has invalid duration format in %s", tmplName, field)
+	}
+	duration, err := time.ParseDuration(value)
+	if err != nil || duration <= 0 {
+		return fmt.Errorf("%s has invalid duration format in %s", tmplName, field)
 	}
 	return nil
 }
