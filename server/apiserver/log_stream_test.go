@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 
 	eventsourcepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/eventsource"
@@ -23,7 +24,9 @@ import (
 	"github.com/argoproj/argo-workflows/v4/server/auth"
 	"github.com/argoproj/argo-workflows/v4/server/eventsource"
 	"github.com/argoproj/argo-workflows/v4/server/sensor"
+	servertypes "github.com/argoproj/argo-workflows/v4/server/types"
 	"github.com/argoproj/argo-workflows/v4/server/workflow"
+	grpcutil "github.com/argoproj/argo-workflows/v4/util/grpc"
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
@@ -33,14 +36,6 @@ import (
 // a string field that is not valid UTF-8, which ends the stream. These tests
 // run the production log services behind a real gRPC server, because the
 // failure is in the marshalling that calling a service directly skips.
-
-type contextStream struct {
-	grpc.ServerStream
-	//nolint: containedctx
-	ctx context.Context
-}
-
-func (s *contextStream) Context() context.Context { return s.ctx }
 
 // newLogServerConn serves the log services over gRPC, with one pod whose
 // container log is podLog, and returns a connection to them.
@@ -56,12 +51,13 @@ func newLogServerConn(t *testing.T, podLog string) *grpc.ClientConn {
 	})
 	wfClient := wffake.NewSimpleClientset(&wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{Name: "wf", Namespace: "ns"}})
 
-	grpcServer := grpc.NewServer(grpc.StreamInterceptor(func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		ctx := logging.WithLogger(ss.Context(), logging.RequireLoggerFromContext(logging.TestContext(t.Context())))
-		ctx = context.WithValue(ctx, auth.WfKey, wfClient)
-		ctx = context.WithValue(ctx, auth.KubeKey, kubeClient)
-		return handler(srv, &contextStream{ServerStream: ss, ctx: ctx})
-	}))
+	// Server auth mode hands the fake clients to every request.
+	gatekeeper, err := auth.NewGatekeeper(auth.Modes{auth.Server: true}, &servertypes.Clients{Workflow: wfClient, Kubernetes: kubeClient}, &rest.Config{}, nil, nil, nil, "", "", "", false, nil, time.Minute)
+	require.NoError(t, err)
+	grpcServer := grpc.NewServer(grpc.ChainStreamInterceptor(
+		grpcutil.LoggerStreamServerInterceptor(logging.RequireLoggerFromContext(logging.TestContext(t.Context()))),
+		gatekeeper.StreamServerInterceptor(),
+	))
 	workflowpkg.RegisterWorkflowServiceServer(grpcServer, workflow.NewServer(t.Context(), instanceid.NewService(""), nil, nil, wfClient, nil, nil, nil, nil, nil, nil, nil))
 	eventsourcepkg.RegisterEventSourceServiceServer(grpcServer, eventsource.NewEventSourceServer())
 	sensorpkg.RegisterSensorServiceServer(grpcServer, sensor.NewSensorServer())
