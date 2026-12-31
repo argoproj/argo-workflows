@@ -3170,26 +3170,18 @@ func (s *ArgoServerSuite) TestDatabaseCredentialRotation() {
 	changePassword("rotated")
 	closeOtherConnections()
 
-	// A suspend node completes without a pod.
-	wf := s.e().POST("/api/v1/workflows/" + fixtures.Namespace).
-		WithBytes([]byte(`{
-  "workflow": {
-    "metadata": {
-      "generateName": "db-credential-rotation-",
-      "labels": {"workflows.argoproj.io/test": "db-credential-rotation"}
-    },
-    "spec": {
-      "entrypoint": "main",
-      "templates": [{"name": "main", "suspend": {"duration": "1s"}}]
-    }
-  }
-}`)).
-		Expect().Status(200).JSON()
-	name := wf.Path("$.metadata.name").NotNull().String().Raw()
-	uid := wf.Path("$.metadata.uid").NotNull().String().Raw()
-
-	s.Given().When().
-		WaitForWorkflow(fixtures.ToBeArchived, metav1.ListOptions{FieldSelector: "metadata.name=" + name})
+	var uid types.UID
+	var name string
+	s.Given().
+		Workflow("@testdata/db-credential-rotation.yaml").
+		When().
+		SubmitWorkflow().
+		WaitForWorkflow(fixtures.ToBeArchived).
+		Then().
+		ExpectWorkflow(func(_ *testing.T, metadata *metav1.ObjectMeta, _ *wfv1.WorkflowStatus) {
+			name = metadata.Name
+			uid = metadata.UID
+		})
 	s.e().GET("/api/v1/archived-workflows/{uid}", uid).
 		Expect().Status(200).
 		JSON().Path("$.metadata.name").IsEqual(name)
