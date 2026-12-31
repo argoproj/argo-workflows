@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -548,23 +549,16 @@ func (woc *cronWfOperationCtx) updateWfPhaseCounter(phase v1alpha1.WorkflowPhase
 func expressionEnv(cron *v1alpha1.CronWorkflow, setField func(name string, value any)) error {
 	setField(varkeys.CronWorkflowName.Template(), cron.Name)
 	setField(varkeys.CronWorkflowNamespace.Template(), cron.Namespace)
-	setField(varkeys.CronWorkflowLabels.Template(), cron.Labels)
-	setField(varkeys.CronWorkflowAnnotations.Template(), cron.Labels)
+	err := setMetadataField(setField, varkeys.CronWorkflowLabels.Template(), varkeys.CronWorkflowLabelsJSON.Template(), cron.Labels)
+	if err != nil {
+		return err
+	}
+	err = setMetadataField(setField, varkeys.CronWorkflowAnnotations.Template(), varkeys.CronWorkflowAnnotationsJSON.Template(), cron.Annotations)
+	if err != nil {
+		return err
+	}
 	setField(varkeys.CronWorkflowFailed.Template(), cron.Status.Failed)
 	setField(varkeys.CronWorkflowSucceeded.Template(), cron.Status.Succeeded)
-
-	labelsStr, err := json.Marshal(&cron.Labels)
-	if err != nil {
-		return err
-	}
-
-	annotationsStr, err := json.Marshal(&cron.Annotations)
-	if err != nil {
-		return err
-	}
-
-	setField(varkeys.CronWorkflowAnnotationsJSON.Template(), annotationsStr)
-	setField(varkeys.CronWorkflowLabelsJSON.Template(), labelsStr)
 
 	var tm *time.Time
 	tm = nil
@@ -575,6 +569,23 @@ func expressionEnv(cron *v1alpha1.CronWorkflow, setField func(name string, value
 
 	setField(varkeys.CronWorkflowLastScheduledTime.Template(), tm)
 
+	return nil
+}
+
+// setMetadataField sets labels or annotations as a single map holding their JSON form under the JSON key.
+// Separate entries for the map and its JSON key would drop the map once names are expanded; an entry named like the JSON key wins.
+func setMetadataField(setField func(name string, value any), name, jsonName string, metadata map[string]string) error {
+	entries := make(map[string]string, len(metadata)+1)
+	maps.Copy(entries, metadata)
+	asJSON, err := json.Marshal(entries)
+	if err != nil {
+		return err
+	}
+	jsonKey := strings.TrimPrefix(jsonName, name+".")
+	if _, ok := entries[jsonKey]; !ok {
+		entries[jsonKey] = string(asJSON)
+	}
+	setField(name, entries)
 	return nil
 }
 

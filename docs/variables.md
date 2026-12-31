@@ -216,14 +216,17 @@ Only available for `successCondition`
 
 ### CronWorkflows
 
+In `when`, read labels and annotations in an expression tag, for example `{{= cronworkflow.labels.team == 'a' }}`.
+A simple tag such as `{{cronworkflow.labels.team}}` does not resolve there.
+
 | Variable | Description|
 |----------|------------|
 | `cronworkflow.name` | Name of the CronWorkflow (`string`) |
 | `cronworkflow.namespace` | Namespace of the CronWorkflow (`string`) |
 | `cronworkflow.labels.<NAME>` | CronWorkflow labels (`string`) |
-| `cronworkflow.labels.json` | CronWorkflow labels as a JSON string (`string`) |
+| `cronworkflow.labels.json` | CronWorkflow labels as a JSON string (`string`). It is stored as a `json` entry in `cronworkflow.labels`, so `len(cronworkflow.labels)` and `keys(cronworkflow.labels)` include it. A label named `json` replaces it |
 | `cronworkflow.annotations.<NAME>` | CronWorkflow annotations (`string`) |
-| `cronworkflow.annotations.json` | CronWorkflow annotations as a JSON string (`string`) |
+| `cronworkflow.annotations.json` | CronWorkflow annotations as a JSON string (`string`). It is stored as a `json` entry in `cronworkflow.annotations`, so `len(cronworkflow.annotations)` and `keys(cronworkflow.annotations)` include it. An annotation named `json` replaces it |
 | `cronworkflow.lastScheduledTime` | The time since this workflow was last scheduled, value is nil on first run (`*time.Time`) |
 | `cronworkflow.failed` | Counts how many times child workflows failed |
 | `cronworkflow.succeeded` | Counts how many times child workflows succeeded |
