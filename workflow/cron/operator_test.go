@@ -556,6 +556,22 @@ func TestEvaluateWhenQuotedStrings(t *testing.T) {
 		{"GreaterThanOutsideTag", `{{= cronworkflow.failed }} > 3`, false},
 		{"GreaterThanInsideTag", `{{= cronworkflow.failed > 3 }}`, false},
 		{"ExpressionWithoutQuotes", `{{= cronworkflow.failed == 0 }}`, true},
+		{"BacktickLiteral", "{{= cronworkflow.name == `hello-world` }}", true},
+		{"MultilineExpression", "{{= cronworkflow.failed == 0 &&\n cronworkflow.name == 'hello-world' }}", true},
+		{"NumberInsideQuotes", `"{{= cronworkflow.failed }}" == "0"`, true},
+		{"BoolInsideQuotes", `"{{= cronworkflow.failed == 0 }}" == "true"`, true},
+		{"QuotesInTagValueInsideDoubleQuotes", `"{{= toJson(cronworkflow.name) }}" == "{{= toJson(cronworkflow.name) }}"`, true},
+		{"QuotesInTagValueMatchEscapedLiteral", `"{{= toJson(cronworkflow.name) }}" == "\"hello-world\""`, true},
+		{"QuotesInTagValueInsideSingleQuotes", `'{{= toJson(cronworkflow.name) }}' == '\"hello-world\"'`, true},
+		{"QuotesInTagValueOutsideQuotes", `{{= toJson(cronworkflow.name) }} == "hello-world"`, true},
+		{"BackslashInTagValueInsideQuotes", `"{{= "a\\b" }}" == "a\\b"`, true},
+		{"BackslashInTagValueNotConsumed", `"{{= "a\\b" }}" == "ab"`, false},
+		{"SingleQuoteInTagValueInsideDoubleQuotes", `"{{= "it's" }}" == "it\'s"`, true},
+		{"NewlineInTagValueInsideQuotes", "\"{{= \"a\\nb\" }}\" == \"a\nb\"", true},
+		{"HTMLCharactersInTagValueInsideQuotes", `"{{= "a<b>&c" }}" == "a<b>&c"`, true},
+		{"UnicodeInTagValueInsideQuotes", "\"{{= \"h\u00e9llo\u2713\" }}\" == \"h\u00e9llo\u2713\"", true},
+		{"TagAfterClosedLiteral", `'x' == 'x' && {{= toJson(cronworkflow.name) }} == "hello-world"`, true},
+		{"TagAfterEscapedQuoteInLiteral", `"a\"{{= toJson(cronworkflow.name) }}" == "a\"\"hello-world\""`, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

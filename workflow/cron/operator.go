@@ -242,37 +242,83 @@ func shouldExecute(when string) (bool, error) {
 	return boolRes, nil
 }
 
+var whenLiteralEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, `'`, `\'`)
+
 func evalWhen(ctx context.Context, cron *v1alpha1.CronWorkflow) (bool, error) {
 	if cron.Spec.When == "" {
 		return true, nil
 	}
 
-	when, err := json.Marshal(cron.Spec.When)
-	if err != nil {
-		return false, err
-	}
 	env := make(map[string]any)
 	setField := func(name string, value any) {
 		// `name` is the full canonical "cronworkflow.X" — store flat for
 		// template substitution against {{cronworkflow.X}}.
 		env[name] = value
 	}
-	err = expressionEnv(cron, setField)
+	err := expressionEnv(cron, setField)
 	if err != nil {
 		return false, err
 	}
-	replaced, err := template.Replace(ctx, string(when), env, false)
+	newWhenStr, err := replaceWhenTags(ctx, cron.Spec.When, env)
 	if err != nil {
-		return false, err
-	}
-	var newWhenStr string
-	if err := json.Unmarshal([]byte(replaced), &newWhenStr); err != nil {
 		return false, err
 	}
 	newCron := cron.DeepCopy()
 	newCron.Spec.When = newWhenStr
 
 	return shouldExecute(newCron.Spec.When)
+}
+
+// replaceWhenTags substitutes each tag on its own, since the template replacer expects json-escaped text and the rest
+// of `when` is raw. A value inside a string literal is escaped for it: govaluate ends a literal at either quote and
+// treats a backslash as an escape.
+func replaceWhenTags(ctx context.Context, when string, env map[string]any) (string, error) {
+	var out strings.Builder
+	inLiteral := false
+	for i := 0; i < len(when); i++ {
+		c := when[i]
+		switch {
+		case strings.HasPrefix(when[i:], "{{"):
+			end := len(when)
+			if tagEnd := strings.Index(when[i:], "}}"); tagEnd >= 0 {
+				end = i + tagEnd + 2
+			}
+			value, err := replaceWhenTag(ctx, when[i:end], env)
+			if err != nil {
+				return "", err
+			}
+			if inLiteral {
+				value = whenLiteralEscaper.Replace(value)
+			}
+			out.WriteString(value)
+			i = end - 1
+			continue
+		case inLiteral && c == '\\' && i+1 < len(when):
+			out.WriteByte(c)
+			i++
+			c = when[i]
+		case c == '"' || c == '\'':
+			inLiteral = !inLiteral
+		}
+		out.WriteByte(c)
+	}
+	return out.String(), nil
+}
+
+func replaceWhenTag(ctx context.Context, tag string, env map[string]any) (string, error) {
+	marshaled, err := json.Marshal(tag)
+	if err != nil {
+		return "", err
+	}
+	replaced, err := template.Replace(ctx, string(marshaled), env, false)
+	if err != nil {
+		return "", err
+	}
+	var value string
+	if err := json.Unmarshal([]byte(replaced), &value); err != nil {
+		return "", err
+	}
+	return value, nil
 }
 
 func (woc *cronWfOperationCtx) enforceRuntimePolicy(ctx context.Context) (bool, error) {
