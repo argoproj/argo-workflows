@@ -1,7 +1,8 @@
 # Resource Duration
 
 Argo Workflows provides an indication of how much resource your workflow has used and saves this
-information. This is intended to be an **indicative but not accurate** value.
+information.
+This is intended to be an **indicative but not accurate** value.
 
 ## Calculation
 
@@ -29,11 +30,11 @@ runs 120sec, then the reported Resource Duration will be `60sec * (100Mi memory)
 
 ### Request Defaults
 
-If `requests` are not set for a container, Kubernetes defaults to `limits`. If `limits` are not set,
-Argo falls back to `100m` for CPU and `100Mi` for memory.
+If `requests` are not set for a container, Kubernetes defaults to `limits`.
+If `limits` are not set, Argo falls back to `100m` for CPU and `100Mi` for memory.
 
-**Note:** these are Argo's defaults, _not_ Kubernetes' defaults. For the most meaningful results,
-set `requests` and/or `limits` for all containers.
+**Note:** these are Argo's defaults, _not_ Kubernetes' defaults.
+For the most meaningful results, set `requests` and/or `limits` for all containers.
 
 ### Example
 
@@ -48,12 +49,13 @@ GPU:    3min * 1     / 1     = 3min * (1 nvidia.com/gpu)
 
 ### Web/CLI reporting
 
-Both the web and CLI give abbreviated usage, like `9m10s*cpu,6s*memory,2m31s*nvidia.com/gpu`. In
-this context, resources like `memory` refer to the "base amounts".
+Both the web and CLI give abbreviated usage, like `9m10s*cpu,6s*memory,2m31s*nvidia.com/gpu`.
+In this context, resources like `memory` refer to the "base amounts".
 
-For example, `memory` means "amount of time a resource requested `100Mi` of memory." If a container only
-uses `10Mi`, each second it runs will only count as a tenth-second of `memory`.
+For example, `memory` means "amount of time a resource requested `100Mi` of memory."
+If a container only uses `10Mi`, each second it runs will only count as a tenth-second of `memory`.
 
 ## Rounding Down
 
-For a short running pods (<10s), if the memory request is also small (for example, `10Mi`), then the memory value may be 0s. This is because the denominator is `100Mi`.
+For a short running pods (<10s), if the memory request is also small (for example, `10Mi`), then the memory value may be 0s.
+This is because the denominator is `100Mi`.

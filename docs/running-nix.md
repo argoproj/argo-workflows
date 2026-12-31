@@ -4,7 +4,8 @@ Nix is a package manager / build tool which focuses on reproducible build enviro
 Argo Workflows has some basic support for Nix which is enough to get Argo Workflows up and running with minimal effort.
 Here are the steps to follow:
 
-  1. Modify your hosts file and set up a Kubernetes cluster according to [Running Locally](running-locally.md). Don't worry about the other instructions.
+  1. Modify your hosts file and set up a Kubernetes cluster according to [Running Locally](running-locally.md).
+     Don't worry about the other instructions.
   2. Install [`Nix`](https://nixos.org/download.html).
   3. Install [`devenv`](https://devenv.sh/getting-started/)
   4. Enable nix flakes add the line `experimental-features = nix-command flakes` in either `~/.config/nix/nix.conf` (local install) or `/etc/nix/nix.conf` (global install).
@@ -35,5 +36,5 @@ The `vendorHash` is a hash of the vendored dependencies while the `sha256` is fo
 ### Why am I getting a `vendorSha256` mismatch ?
 
 Unfortunately, dependabot is not capable of upgrading flakes automatically, when the go modules are automatically upgraded the
-hash of the vendor dependencies changes but this change isn't automatically reflected in the nix file. The `vendorSha256` field that needs to
-be upgraded can be found by searching for `${package.name} = pkgs.buildGoModule` in the nix file.
+hash of the vendor dependencies changes but this change isn't automatically reflected in the nix file.
+The `vendorSha256` field that needs to be upgraded can be found by searching for `${package.name} = pkgs.buildGoModule` in the nix file.

@@ -1,6 +1,10 @@
 # Daemon Containers
 
-Argo workflows can start containers that run in the background (also known as `daemon containers`) while the workflow itself continues execution. Note that the daemons will be *automatically destroyed* when the workflow exits the template scope in which the daemon was invoked. Daemon containers are useful for starting up services to be tested or to be used in testing (e.g., fixtures). We also find it very useful when running large simulations to spin up a database as a daemon for collecting and organizing the results. The big advantage of daemons compared with sidecars is that their existence can persist across multiple steps or even the entire workflow.
+Argo workflows can start containers that run in the background (also known as `daemon containers`) while the workflow itself continues execution.
+Note that the daemons will be *automatically destroyed* when the workflow exits the template scope in which the daemon was invoked.
+Daemon containers are useful for starting up services to be tested or to be used in testing (e.g., fixtures).
+We also find it very useful when running large simulations to spin up a database as a daemon for collecting and organizing the results.
+The big advantage of daemons compared with sidecars is that their existence can persist across multiple steps or even the entire workflow.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -75,7 +79,8 @@ spec:
           cpu: 100m
 ```
 
-Step templates use the `steps` prefix to refer to another step: for example `{{steps.influx.ip}}`. In DAG templates, the `tasks` prefix is used instead: for example `{{tasks.influx.ip}}`.
+Step templates use the `steps` prefix to refer to another step: for example `{{steps.influx.ip}}`.
+In DAG templates, the `tasks` prefix is used instead: for example `{{tasks.influx.ip}}`.
 
 ## When a daemon dies
 

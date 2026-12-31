@@ -4,26 +4,42 @@
 
 You have two options for setting up your development environment:
 
-1. Use the [Dev Container](#development-container), either locally or via [GitHub Codespaces](https://github.com/codespaces). This is usually the fastest and easiest way to get started.
-1. [Manual installation](#manual-installation) of the necessary tooling. This requires a basic understanding of administering Kubernetes and package management for your OS.
+1. Use the [Dev Container](#development-container), either locally or via [GitHub Codespaces](https://github.com/codespaces).
+   This is usually the fastest and easiest way to get started.
+1. [Manual installation](#manual-installation) of the necessary tooling.
+   This requires a basic understanding of administering Kubernetes and package management for your OS.
 
 ### Initial Local Setup
 
-Unless you're using GitHub Codespaces, the first step is cloning the Git repo into `$GOPATH/src/github.com/argoproj/argo-workflows`. Any other path will break the code generation.
+Unless you're using GitHub Codespaces, the first step is cloning the Git repo into `$GOPATH/src/github.com/argoproj/argo-workflows`.
+Any other path will break the code generation.
 
 ### Development Container
 
-Prebuilt [development container](https://containers.dev/) images are provided for both `amd64` and `arm64` containing all you need to develop Argo Workflows, without installing tools on your local machine. Provisioning a dev container is fully automated and typically takes ~1 minute.
+Prebuilt [development container](https://containers.dev/) images are provided for both `amd64` and `arm64` containing all you need to develop Argo Workflows, without installing tools on your local machine.
+Provisioning a dev container is fully automated and typically takes ~1 minute.
 
 You can use the development container in a few different ways:
 
-1. [Visual Studio Code](https://code.visualstudio.com/) with [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers). Open your `argo-workflows` folder in VSCode and it should offer to use the development container automatically. VSCode will allow you to forward ports to allow your external browser to access the running components.
-1. [`devcontainer` CLI](https://github.com/devcontainers/cli). In your `argo-workflows` folder, run `make devcontainer-up`, which will automatically install the CLI and start the container. Then, use `devcontainer exec --workspace-folder . /bin/bash` to get a shell where you can build the code. You can use any editor outside the container to edit code; any changes will be mirrored inside the container. Unlike the VS Code extension, the CLI does not forward ports to your host. The dev stack binds its services (UI `8080`, server `2746`, metrics `9090`, Tilt UI `10350`) to `0.0.0.0`, so reach them via the container's IP — `docker inspect <container> --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'`, then e.g. `http://<ip>:8080`.
-1. [GitHub Codespaces](https://github.com/codespaces). You can start editing as soon as VSCode is open, though you may want to wait for `pre-build.sh` to finish installing dependencies, building binaries, and setting up the cluster before running any commands in the terminal. Once you start running services (see next steps below), you can click on the "PORTS" tab in the VSCode terminal to see all forwarded ports. You can open the Web UI in a new tab from there.
+1. [Visual Studio Code](https://code.visualstudio.com/) with [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
+   Open your `argo-workflows` folder in VSCode and it should offer to use the development container automatically.
+   VSCode will allow you to forward ports to allow your external browser to access the running components.
+1. [`devcontainer` CLI](https://github.com/devcontainers/cli).
+   In your `argo-workflows` folder, run `make devcontainer-up`, which will automatically install the CLI and start the container.
+   Then, use `devcontainer exec --workspace-folder . /bin/bash` to get a shell where you can build the code.
+   You can use any editor outside the container to edit code; any changes will be mirrored inside the container.
+   Unlike the VS Code extension, the CLI does not forward ports to your host.
+   The dev stack binds its services (UI `8080`, server `2746`, metrics `9090`, Tilt UI `10350`) to `0.0.0.0`, so reach them via the container's IP — `docker inspect <container> --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'`, then e.g. `http://<ip>:8080`.
+1. [GitHub Codespaces](https://github.com/codespaces).
+   You can start editing as soon as VSCode is open, though you may want to wait for `pre-build.sh` to finish installing dependencies, building binaries, and setting up the cluster before running any commands in the terminal.
+   Once you start running services (see next steps below), you can click on the "PORTS" tab in the VSCode terminal to see all forwarded ports.
+   You can open the Web UI in a new tab from there.
 
 Once you have entered the container, continue to [Developing Locally](#developing-locally).
 
-The container runs [k3d](https://k3d.io/) via [docker-in-docker](https://github.com/devcontainers/features/tree/main/src/docker-in-docker) so you have a cluster to test against. To communicate with services running either in other development containers or directly on the local machine (e.g. a database), the following URL can be used in the workflow spec: `host.docker.internal:<PORT>`. This facilitates the implementation of workflows which need to connect to a database or an API server.
+The container runs [k3d](https://k3d.io/) via [docker-in-docker](https://github.com/devcontainers/features/tree/main/src/docker-in-docker) so you have a cluster to test against.
+To communicate with services running either in other development containers or directly on the local machine (e.g. a database), the following URL can be used in the workflow spec: `host.docker.internal:<PORT>`.
+This facilitates the implementation of workflows which need to connect to a database or an API server.
 
 Note for Windows: configure [`.wslconfig`](https://docs.microsoft.com/en-us/windows/wsl/wsl-config#configuration-setting-for-wslconfig) to limit memory usage by the WSL2 to prevent VSCode OOM.
 
@@ -48,10 +64,11 @@ To build on your own machine without using the Dev Container you will need:
     127.0.0.1 azurite
     ```
 
-We use [k3d](https://k3d.io/) for the local Kubernetes cluster since it is fast and lets you test RBAC set-up. You don't
-need to create the cluster by hand — `make start` (below) runs `make k3d-up`, which creates it if needed (pinned to a
-supported Kubernetes version from `hack/k8s-versions.sh`) and wires up your kube config. No image registry is needed:
-Tilt delivers images straight to the cluster with `k3d image import`. To create or delete the cluster directly:
+We use [k3d](https://k3d.io/) for the local Kubernetes cluster since it is fast and lets you test RBAC set-up.
+You don't need to create the cluster by hand — `make start` (below) runs `make k3d-up`, which creates it if needed (pinned to a supported Kubernetes version from `hack/k8s-versions.sh`) and wires up your kube config.
+No image registry is needed:
+Tilt delivers images straight to the cluster with `k3d image import`.
+To create or delete the cluster directly:
 
 ```bash
 make k3d-up    # create the cluster
@@ -67,13 +84,15 @@ make k3d-down  # delete the cluster
 
 ## Developing locally
 
-Everything runs in your local k3d cluster via [Tilt](https://tilt.dev/). To start:
+Everything runs in your local k3d cluster via [Tilt](https://tilt.dev/).
+To start:
 
 ```bash
 make start
 ```
 
-This ensures the k3d cluster exists (`make k3d-up`) and runs `tilt up`. Tilt then:
+This ensures the k3d cluster exists (`make k3d-up`) and runs `tilt up`.
+Tilt then:
 
 * Builds the controller, server and executor images and runs them **in-cluster** (not as host processes).
 * Runs the UI (`yarn start`) with hot-reload on <http://localhost:8080>.
@@ -92,8 +111,9 @@ kubectl create -f examples/hello-world.yaml
 ### Inner loop
 
 When you edit Go source, Tilt recompiles the affected binary on the host, rebuilds its (small) image and recreates the
-pod — typically around ten seconds. UI edits hot-reload via webpack. There is no separate build step to run, and you do
-not need to build the executor image by hand (`make argoexec-image`) — Tilt builds and imports it for you.
+pod — typically around ten seconds.
+UI edits hot-reload via webpack.
+There is no separate build step to run, and you do not need to build the executor image by hand (`make argoexec-image`) — Tilt builds and imports it for you.
 
 !!! Note "Error `expected 'package', found signal_darwin`"
     You may see this error if symlinks are not configured for your `git` installation.
@@ -101,7 +121,8 @@ not need to build the executor image by hand (`make argoexec-image`) — Tilt bu
 
 ### Profiles
 
-Use `PROFILE` to choose what gets deployed; it is passed to Tilt as `--profile`. The default is `minimal`.
+Use `PROFILE` to choose what gets deployed; it is passed to Tilt as `--profile`.
+The default is `minimal`.
 
 To test the workflow archive, use `PROFILE=mysql` or `PROFILE=postgres`:
 
@@ -160,7 +181,8 @@ kubectl -n argo port-forward deploy/azurite 10000:10000
 
 #### Running One Test
 
-In most cases, you want to run the test that relates to your changes locally. You should not run all the tests suites.
+In most cases, you want to run the test that relates to your changes locally.
+You should not run all the tests suites.
 Our CI will run those concurrently when you create a PR, which will give you feedback much faster.
 
 Find the test that you want to run in `test/e2e`
@@ -185,14 +207,16 @@ make test-api
 
 #### Diagnosing Test Failure
 
-Tests often fail: that's good. To diagnose failure:
+Tests often fail: that's good.
+To diagnose failure:
 
 * Run `kubectl get pods`, are pods in the state you expect?
 * Run `kubectl get wf`, is your workflow in the state you expect?
-* What do the pod logs say? I.e. `kubectl logs`.
+* What do the pod logs say?
+  I.e. `kubectl logs`.
 * Check the controller and argo-server logs via `kubectl -n argo logs deploy/workflow-controller` and
-  `kubectl -n argo logs deploy/argo-server`, or in the Tilt web UI (<http://localhost:10350>). Is anything
-  logged at `level=error`?
+  `kubectl -n argo logs deploy/argo-server`, or in the Tilt web UI (<http://localhost:10350>).
+  Is anything logged at `level=error`?
 
 If tests run slowly or time out, factory reset your Kubernetes cluster.
 
@@ -221,7 +245,8 @@ The controller and the Argo Server don't handle `SIGTERM`, so they never write c
 ### Running UI E2E tests locally
 
 The UI has browser-level end-to-end tests written with [Playwright](https://playwright.dev), separate from the
-Jest unit tests (`yarn --cwd ui test`). They drive a real browser against a running stack.
+Jest unit tests (`yarn --cwd ui test`).
+They drive a real browser against a running stack.
 
 Start the dev stack in one terminal — Tilt serves the UI on <http://localhost:8080>:
 
@@ -253,9 +278,8 @@ Useful extras:
 * `yarn --cwd ui playwright show-report` — open the HTML report (including traces and videos for failures).
 
 The tests authenticate by reading the `argo-server` service-account token (the same secret the Go e2e suite uses)
-and log workflows in via the REST API, waiting for them to complete before making UI assertions. See
-`ui/e2e/README.md` for details, and `ARGO_TOKEN` / `ARGO_UI_BASE_URL` for pointing at a different cluster or URL
-(CI, for example, sets `ARGO_UI_BASE_URL=http://localhost:2746` to test the production UI bundle served in-cluster).
+and log workflows in via the REST API, waiting for them to complete before making UI assertions.
+See `ui/e2e/README.md` for details, and `ARGO_TOKEN` / `ARGO_UI_BASE_URL` for pointing at a different cluster or URL (CI, for example, sets `ARGO_UI_BASE_URL=http://localhost:2746` to test the production UI bundle served in-cluster).
 
 ### Database Tooling
 
@@ -285,20 +309,18 @@ Use "db [command] --help" for more information about a command.
 
 The controller and server run in-cluster, so debugging means running them under
 [Delve](https://github.com/go-delve/delve) and attaching from your IDE over a forwarded
-port. Start the dev stack naming the component(s) you want to debug:
+port.
+Start the dev stack naming the component(s) you want to debug:
 
 ```bash
 make start DEBUG=controller          # controller on :2345
 make start DEBUG=controller,server   # also server on :2346
 ```
 
-(equivalently, `tilt up -- --profile=minimal --debug=controller,server`). The `--debug`
-flag is dev-only (it is ignored under `tilt ci`). It does three things for each named
-component: rebuilds the binary with `-gcflags='all=-N -l'` (no optimisation/inlining, so the
-debugger can map source lines and locals), wraps its in-cluster command with
-`dlv exec --headless --listen=:<port> --continue --accept-multiclient`, and adds a port
-forward for the Delve port. `--continue` means the program starts immediately, so the pod
-stays Ready and you can attach whenever you like.
+(equivalently, `tilt up -- --profile=minimal --debug=controller,server`).
+The `--debug` flag is dev-only (it is ignored under `tilt ci`).
+It does three things for each named component: rebuilds the binary with `-gcflags='all=-N -l'` (no optimisation/inlining, so the debugger can map source lines and locals), wraps its in-cluster command with `dlv exec --headless --listen=:<port> --continue --accept-multiclient`, and adds a port forward for the Delve port.
+`--continue` means the program starts immediately, so the pod stays Ready and you can attach whenever you like.
 
 **Attach from your IDE** to `127.0.0.1:2345` (controller) or `127.0.0.1:2346` (server):
 
@@ -316,10 +338,11 @@ Two things to know:
 * While `--debug` is set, the component's compile step switches to **manual trigger mode**.
   Editing source no longer recreates the pod out from under your session; Tilt flags the
   change and you click the resource's update button when you are ready to rebuild and
-  re-attach. Non-debugged components (and the UI dev server) keep rebuilding automatically.
+  re-attach.
+  Non-debugged components (and the UI dev server) keep rebuilding automatically.
 * Debugging the controller sets `LEADER_ELECTION_DISABLE=true` (you will see it log
-  *"Running in single-instance mode"*). Without this, pausing at a breakpoint stalls lease
-  renewal and the controller exits when it loses leadership.
+  *"Running in single-instance mode"*).
+  Without this, pausing at a breakpoint stalls lease renewal and the controller exits when it loses leadership.
 * In dev the server pod serves the **API only** — the UI is a separate webpack dev server
   (`yarn start`, on <http://localhost:8080>) that proxies API calls to the server on `:2746`.
   So while the server is paused at a breakpoint, in-flight UI requests will hang until you

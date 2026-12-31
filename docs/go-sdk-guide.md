@@ -1,6 +1,7 @@
 # Argo Workflows Go SDK Guide
 
-The Argo Workflows Go SDK allows you to interact with Argo Workflows programmatically from Go applications. This guide covers installation, authentication, and common usage patterns.
+The Argo Workflows Go SDK allows you to interact with Argo Workflows programmatically from Go applications.
+This guide covers installation, authentication, and common usage patterns.
 
 ## Installation
 

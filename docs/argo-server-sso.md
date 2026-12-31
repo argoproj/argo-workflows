@@ -1,12 +1,19 @@
 # Argo Server SSO
 
-It is possible to use [Dex](https://github.com/dexidp/dex) for authentication. [This document](argo-server-sso-argocd.md) describes how to set up Argo Workflows and Argo CD so that Argo Workflows uses Argo CD's Dex server for authentication.
+It is possible to use [Dex](https://github.com/dexidp/dex) for authentication.
+[This document](argo-server-sso-argocd.md) describes how to set up Argo Workflows and Argo CD so that Argo Workflows uses Argo CD's Dex server for authentication.
 
 ## To start Argo Server with SSO
 
-Firstly, configure the settings [workflow-controller-configmap.yaml](workflow-controller-configmap.yaml) with the correct OAuth 2 values. If working towards an OIDC configuration the Argo CD project has [guides](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/) on its similar (though different) process for setting up OIDC providers. It also includes examples for specific providers. The main difference is that the Argo CD docs mention that their callback address endpoint is `/auth/callback`.  For Argo Workflows, the default format is `/oauth2/callback` as shown in [this comment](https://github.com/argoproj/argo-workflows/blob/93c11a24ff06049c2197149acd787f702e5c1f9b/docs/workflow-controller-configmap.yaml#L329) in the default `values.yaml` file in the helm chart.
+Firstly, configure the settings [workflow-controller-configmap.yaml](workflow-controller-configmap.yaml) with the correct OAuth 2 values.
+If working towards an OIDC configuration the Argo CD project has [guides](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/) on its similar (though different) process for setting up OIDC providers.
+It also includes examples for specific providers.
+The main difference is that the Argo CD docs mention that their callback address endpoint is `/auth/callback`.
+For Argo Workflows, the default format is `/oauth2/callback` as shown in [this comment](https://github.com/argoproj/argo-workflows/blob/93c11a24ff06049c2197149acd787f702e5c1f9b/docs/workflow-controller-configmap.yaml#L329) in the default `values.yaml` file in the helm chart.
 
-Next, create the Kubernetes secrets for holding the OAuth2 `client-id` and `client-secret`. You may refer to the kubernetes documentation on [Managing secrets](https://kubernetes.io/docs/tasks/configmap-secret/). For example by using `kubectl` with literals:
+Next, create the Kubernetes secrets for holding the OAuth2 `client-id` and `client-secret`.
+You may refer to the kubernetes documentation on [Managing secrets](https://kubernetes.io/docs/tasks/configmap-secret/).
+For example by using `kubectl` with literals:
 
 ```bash
 kubectl create secret -n argo generic client-id-secret \
@@ -36,9 +43,11 @@ kubectl delete secret sso
 ```
 
 !!! Warning
-    The old key will be in the memory the any running Argo Server, and they will therefore accept and user with token encrypted using the old key. Every Argo Server MUST be restarted.
+    The old key will be in the memory the any running Argo Server, and they will therefore accept and user with token encrypted using the old key.
+    Every Argo Server MUST be restarted.
 
-All users will need to log in again. Sorry.
+All users will need to log in again.
+Sorry.
 CLI users who logged in with `argo auth login` also need to run `argo auth login` again.
 
 ## Logout Redirect URL
@@ -48,7 +57,8 @@ CLI users who logged in with `argo auth login` also need to run `argo auth login
 By default, logout clears the Argo session and redirects users directly to the UI base href.
 This behavior does not log users out of their identity provider.
 
-The `sso.logoutRedirectUrl` setting configures the post-logout redirect and provider logout for SSO mode. In `client` and `server` modes, the setting is ignored; logout redirects to the UI base href.
+The `sso.logoutRedirectUrl` setting configures the post-logout redirect and provider logout for SSO mode.
+In `client` and `server` modes, the setting is ignored; logout redirects to the UI base href.
 
 The Argo Server logout endpoint is `/auth/logout`; ensure any proxy or ingress routes this path to Argo Server.
 
@@ -78,13 +88,18 @@ Okta provider logout is not supported because its end-session endpoint requires 
 
 ## SSO RBAC
 
-You can optionally add RBAC to SSO. This allows you to give different users different access levels. Except for `client` auth mode, all users of the Argo Server must ultimately use a service account. So we allow you to define rules that map a user (maybe using their OIDC groups) to a service account in the same namespace as argo server by annotating the service account.
+You can optionally add RBAC to SSO.
+This allows you to give different users different access levels.
+Except for `client` auth mode, all users of the Argo Server must ultimately use a service account.
+So we allow you to define rules that map a user (maybe using their OIDC groups) to a service account in the same namespace as argo server by annotating the service account.
 
 To allow service accounts to manage resources in other namespaces create a role and role binding in the target namespace.
 
-RBAC config is installation-level, so any changes will need to be made by the team that installed Argo. Many complex rules will be burdensome on that team.
+RBAC config is installation-level, so any changes will need to be made by the team that installed Argo.
+Many complex rules will be burdensome on that team.
 
-Firstly, enable the `rbac:` setting in [workflow-controller-configmap.yaml](workflow-controller-configmap.yaml). You likely want to configure RBAC using groups, so add `scopes:` to the SSO settings:
+Firstly, enable the `rbac:` setting in [workflow-controller-configmap.yaml](workflow-controller-configmap.yaml).
+You likely want to configure RBAC using groups, so add `scopes:` to the SSO settings:
 
 ```yaml
 sso:
@@ -96,7 +111,8 @@ sso:
 ```
 
 !!! Note
-    Not all OIDC providers support the `groups` scope. Please speak to your provider about their options.
+    Not all OIDC providers support the `groups` scope.
+    Please speak to your provider about their options.
 
 To configure a service account to be used, annotate it:
 
@@ -146,13 +162,17 @@ See [Service Account Secrets](service-account-secrets.md) for detailed instructi
 ## SSO RBAC Namespace Delegation
 
 You can optionally configure RBAC SSO per namespace.
-Typically, an organization has a Kubernetes cluster and a central team (the owner of the cluster) manages the cluster. Along with this, there are multiple namespaces which are owned by individual teams. This feature would help namespace owners to define RBAC for their own namespace.
+Typically, an organization has a Kubernetes cluster and a central team (the owner of the cluster) manages the cluster.
+Along with this, there are multiple namespaces which are owned by individual teams.
+This feature would help namespace owners to define RBAC for their own namespace.
 
 To enable the feature, set env variable `SSO_DELEGATE_RBAC_TO_NAMESPACE=true` in your argo-server deployment.
 
 ### Recommended usage
 
-Configure a default account in the installation namespace that allows access to all users of your organization. This service account allows a user to login to the cluster. You could optionally add a workflow read-only role and role-binding.
+Configure a default account in the installation namespace that allows access to all users of your organization.
+This service account allows a user to login to the cluster.
+You could optionally add a workflow read-only role and role-binding.
 
 ```yaml
 apiVersion: v1
@@ -169,7 +189,8 @@ metadata:
     Without a matching service account in the installation namespace, Argo Server denies the user every request that isn't in a namespace, such as ClusterWorkflowTemplates, and every request to a namespace where no service account matches.
 
 Now, for the namespace that you own, configure a service account that allows members of your team to perform operations in your namespace.
-Make sure that the precedence of the namespace service account is higher than the precedence of the login service account. Create an appropriate role for this service account and bind it with a role-binding.
+Make sure that the precedence of the namespace service account is higher than the precedence of the login service account.
+Create an appropriate role for this service account and bind it with a role-binding.
 
 ```yaml
 apiVersion: v1
@@ -182,11 +203,13 @@ metadata:
     workflows.argoproj.io/rbac-rule-precedence: "1"
 ```
 
-With this configuration, when a user is logged in via SSO, makes a request in `my-namespace`, and the `rbac-rule` matches, this service account allows the user to perform that operation. If no service account matches in the namespace, the first service account (`user-default-login`) and its associated role will be used to perform the operation.
+With this configuration, when a user is logged in via SSO, makes a request in `my-namespace`, and the `rbac-rule` matches, this service account allows the user to perform that operation.
+If no service account matches in the namespace, the first service account (`user-default-login`) and its associated role will be used to perform the operation.
 
 ## SSO Login Time
 
-By default, your SSO session will expire after 10 hours. You can change this by adding a `sessionExpiry` to your [workflow-controller-configmap.yaml](workflow-controller-configmap.yaml) under the SSO heading.
+By default, your SSO session will expire after 10 hours.
+You can change this by adding a `sessionExpiry` to your [workflow-controller-configmap.yaml](workflow-controller-configmap.yaml) under the SSO heading.
 
 ```yaml
 sso:
@@ -279,10 +302,12 @@ workflows.argoproj.io/rbac-rule: "'argo_admins' in groups"
 
 ## Filtering groups
 
-You can configure `filterGroupsRegex` to filter the groups returned by the OIDC provider. Some use-cases for this include:
+You can configure `filterGroupsRegex` to filter the groups returned by the OIDC provider.
+Some use-cases for this include:
 
 * You have multiple applications using the same OIDC provider, and you only want to use groups that are relevant to Argo Workflows.
-* You have many groups and exceed the [4KB cookie size limit](https://chromestatus.com/feature/4946713618939904) (cookies are used to store authentication tokens). If this occurs, login will fail.
+* You have many groups and exceed the [4KB cookie size limit](https://chromestatus.com/feature/4946713618939904) (cookies are used to store authentication tokens).
+  If this occurs, login will fail.
 
 ```yaml
 sso:
@@ -297,13 +322,15 @@ sso:
 
 > v4.0 and after
 
-You can configure custom TLS settings for OIDC provider connections. This is useful when your OIDC provider uses self-signed certificates or custom Certificate Authorities.
+You can configure custom TLS settings for OIDC provider connections.
+This is useful when your OIDC provider uses self-signed certificates or custom Certificate Authorities.
 
 ### Custom CA Certificate
 
 You can specify a custom CA certificate in several ways:
 
-**Default system CA path** - The system automatically loads CA certificates from paths specified by the `SSL_CERT_DIR` and `SSL_CERT_FILE` environment variables. See the [Go documentation](https://pkg.go.dev/crypto/x509#SystemCertPool) for more details.
+**Default system CA path** - The system automatically loads CA certificates from paths specified by the `SSL_CERT_DIR` and `SSL_CERT_FILE` environment variables.
+See the [Go documentation](https://pkg.go.dev/crypto/x509#SystemCertPool) for more details.
 
 **Explicit configuration** - You can also explicitly specify custom CA certificates:
 
@@ -330,4 +357,5 @@ sso:
 ```
 
 !!! Warning
-Using `insecureSkipVerify: true` disables TLS certificate verification and should only be used in development environments. For production, always use proper CA certificates.
+Using `insecureSkipVerify: true` disables TLS certificate verification and should only be used in development environments.
+For production, always use proper CA certificates.

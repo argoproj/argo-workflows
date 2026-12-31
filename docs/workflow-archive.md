@@ -149,7 +149,8 @@ It does not run the garbage collection function immediately and the first garbag
 
 ## Cluster Name
 
-Optionally you can set a unique name of your Kubernetes cluster. This name will populate the `clustername` field in the `argo_archived_workflows` table.
+Optionally you can set a unique name of your Kubernetes cluster.
+This name will populate the `clustername` field in the `argo_archived_workflows` table.
 
 Example:
 

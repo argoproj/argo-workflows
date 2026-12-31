@@ -29,7 +29,8 @@ spec:
 ```
 
 !!! Warning "It is easy to make a workflow need root unintentionally"
-    You may find that user's workflows have been written to require root with seemingly innocuous code. E.g. `mkdir /my-dir` would require root.
+    You may find that user's workflows have been written to require root with seemingly innocuous code.
+    E.g. `mkdir /my-dir` would require root.
 
 ## Global Configuration
 

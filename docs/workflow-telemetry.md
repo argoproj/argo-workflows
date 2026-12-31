@@ -23,7 +23,8 @@ All metrics can also be conditionally emitted by defining a `when` clause.
 This `when` clause works the same as elsewhere in a workflow.
 
 A metric must also have a type, it can be one of `gauge`, `histogram`, and `counter` ([see below](#metric-spec)).
-Within the metric type a `value` must be specified. This value can be either a literal value or be an [Argo variable](variables.md).
+Within the metric type a `value` must be specified.
+This value can be either a literal value or be an [Argo variable](variables.md).
 
 When defining a `histogram`, `buckets` must also be provided (see below).
 
@@ -56,7 +57,8 @@ spec:
 ...
 ```
 
-Gauges take an optional `operation` flag which must be one of `Set`, `Add` or `Sub`. If this is unspecified it as though you have used `operation: Set`.
+Gauges take an optional `operation` flag which must be one of `Set`, `Add` or `Sub`.
+If this is unspecified it as though you have used `operation: Set`.
 
 - `Set`: makes the gauge report the `value`
 - `Add`: increases the current value of the gauge by `value`
@@ -153,7 +155,8 @@ Real-time metrics are only available on Gauge type metrics and with a [limited n
 In a real-time metric of a template with a `retryStrategy`, `{{pod.name}}` is the pod name of the first attempt.
 In the completion metrics of the same template, each attempt is counted with its own pod name.
 
-To define a real-time metric simply add `realtime: true` to a gauge metric with a valid real-time variable. For example:
+To define a real-time metric simply add `realtime: true` to a gauge metric with a valid real-time variable.
+For example:
 
 ```yaml
   gauge:

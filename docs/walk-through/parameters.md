@@ -27,15 +27,18 @@ spec:
       args: ["{{inputs.parameters.message}}"]
 ```
 
-This time, the `print-message` template takes an input parameter named `message` that is passed as the `args` to the `echo` command. In order to reference parameters (e.g., ``"{{inputs.parameters.message}}"``), the parameters must be enclosed in double quotes to escape the curly braces in YAML.
+This time, the `print-message` template takes an input parameter named `message` that is passed as the `args` to the `echo` command.
+In order to reference parameters (e.g., ``"{{inputs.parameters.message}}"``), the parameters must be enclosed in double quotes to escape the curly braces in YAML.
 
-The argo CLI provides a convenient way to override parameters used to invoke the entrypoint. For example, the following command would bind the `message` parameter to "goodbye world" instead of the default "hello world".
+The argo CLI provides a convenient way to override parameters used to invoke the entrypoint.
+For example, the following command would bind the `message` parameter to "goodbye world" instead of the default "hello world".
 
 ```bash
 argo submit arguments-parameters.yaml -p message="goodbye world"
 ```
 
-In case of multiple parameters that can be overridden, the argo CLI provides a command to load parameters files in YAML or JSON format. Here is an example of that kind of parameter file:
+In case of multiple parameters that can be overridden, the argo CLI provides a command to load parameters files in YAML or JSON format.
+Here is an example of that kind of parameter file:
 
 ```yaml
 message: goodbye world
@@ -47,7 +50,8 @@ To run use following command:
 argo submit arguments-parameters.yaml --parameter-file params.yaml
 ```
 
-Command-line parameters can also be used to override the default entrypoint and invoke any template in the workflow spec. For example, if you add a new version of the `print-message` template called `print-message-caps` but you don't want to change the default entrypoint, you can invoke this from the command line as follows:
+Command-line parameters can also be used to override the default entrypoint and invoke any template in the workflow spec.
+For example, if you add a new version of the `print-message` template called `print-message-caps` but you don't want to change the default entrypoint, you can invoke this from the command line as follows:
 
 ```bash
 argo submit arguments-parameters.yaml --entrypoint print-message-caps
@@ -55,7 +59,9 @@ argo submit arguments-parameters.yaml --entrypoint print-message-caps
 
 By using a combination of the `--entrypoint` and `-p` parameters, you can call any template in the workflow spec with any parameter that you like.
 
-The values set in the `spec.arguments.parameters` are globally scoped and can be accessed via `{{workflow.parameters.parameter_name}}`. This can be useful to pass information to multiple steps in a workflow. For example, if you wanted to run your workflows with different logging levels that are set in the environment of each container, you could have a YAML file similar to this one:
+The values set in the `spec.arguments.parameters` are globally scoped and can be accessed via `{{workflow.parameters.parameter_name}}`.
+This can be useful to pass information to multiple steps in a workflow.
+For example, if you wanted to run your workflows with different logging levels that are set in the environment of each container, you could have a YAML file similar to this one:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1

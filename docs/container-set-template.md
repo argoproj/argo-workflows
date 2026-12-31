@@ -53,7 +53,8 @@ spec:
 There are a few caveats:
 
 1. You cannot use [enhanced depends logic](enhanced-depends-logic.md).
-1. The ContainerSet uses the sum total of all resource requests, which may cost more than using the same DAG template. This can be problematic if your [resource requests](#resource-requests) are already high.
+1. The ContainerSet uses the sum total of all resource requests, which may cost more than using the same DAG template.
+   This can be problematic if your [resource requests](#resource-requests) are already high.
 1. ContainerSet templates can only run container templates.
 
 You can arrange the containers as a graph by specifying dependencies.
@@ -87,7 +88,8 @@ If your requests are large, set the resource requests so the sum total is the mo
 * `b` needs 2Gi memory
 * `c` needs 1Gi memory
 
-You need a maximum of 2Gi. You could set the requests as follows:
+You need a maximum of 2Gi.
+You could set the requests as follows:
 
 * `a` requests 512Mi memory
 * `b` requests 1Gi memory
@@ -102,7 +104,8 @@ The total is 2Gi, which is enough for `b`.
 * `c` needs 1000 CPU
 * `d` needs 1000 CPU
 
-You know that `b` and `c` will run at the same time. So you need to make sure the total is 3000 CPU.
+You know that `b` and `c` will run at the same time.
+So you need to make sure the total is 3000 CPU.
 
 * `a` requests 500 CPU
 * `b` requests 1000 CPU
@@ -116,7 +119,9 @@ The total is 3000 CPU, which is enough for `b + c`.
 * `a` needs 100 CPU, 1Mi memory, runs for 10h
 * `b` needs 8Ki GPU, 100Gi memory, 200Ki GPU, runs for 5m
 
-In this case, `a` only has small requests, but the ContainerSet uses the total of all requests. So it's as if you're using all that GPU for 10h. This will be expensive.
+In this case, `a` only has small requests, but the ContainerSet uses the total of all requests.
+So it's as if you're using all that GPU for 10h.
+This will be expensive.
 This is a good example of when using a ContainerSet template would not be efficient.
 
 ## Inner `retryStrategy` usage
@@ -166,7 +171,8 @@ spec:
 
     1. The Executor re-runs your `command` inside the same container if it fails.
 
-        - Since no new containers are created, the nodes in the UI remain the same, and the retried logs are appended to the original container's logs. For example, your container logs may look like:
+        - Since no new containers are created, the nodes in the UI remain the same, and the retried logs are appended to the original container's logs.
+          For example, your container logs may look like:
           ```text
           time="2024-03-29T06:40:25 UTC" level=info msg="capturing logs" argo=true
           intentional failure

@@ -1,9 +1,8 @@
 # About
 
-Argo Workflows is implemented as a Kubernetes CRD (Custom Resource Definition) which are defined in YAML files. As a
-result, Argo `workflows` can be managed using `kubectl` and natively integrate with other Kubernetes services such as
-volumes, secrets, and RBAC. The Argo Workflows software is light-weight and installs in under a minute, and provides
-complete workflow features including parameter substitution, artifacts, fixtures, loops and recursive workflows.
+Argo Workflows is implemented as a Kubernetes CRD (Custom Resource Definition) which are defined in YAML files.
+As a result, Argo `workflows` can be managed using `kubectl` and natively integrate with other Kubernetes services such as volumes, secrets, and RBAC.
+The Argo Workflows software is light-weight and installs in under a minute, and provides complete workflow features including parameter substitution, artifacts, fixtures, loops and recursive workflows.
 
 Dozens of examples are available in
 the [`examples` directory](https://github.com/argoproj/argo-workflows/tree/main/examples) on GitHub.

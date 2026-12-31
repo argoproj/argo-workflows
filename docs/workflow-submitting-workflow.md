@@ -1,6 +1,8 @@
 # One Workflow Submitting Another
 
-If you want one workflow to create another, you can do this using `curl`. You'll need an [access token](access-token.md). Typically the best way is to submit from a workflow template:
+If you want one workflow to create another, you can do this using `curl`.
+You'll need an [access token](access-token.md).
+Typically the best way is to submit from a workflow template:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1

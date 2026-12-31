@@ -19,7 +19,8 @@ Available task results are:
 | `.Omitted`   | Task's `depends` condition evaluated to `false` |
 | `.Daemoned`  | Task is [daemoned](walk-through/daemon-containers.md) and is not `Pending` |
 
-For compatibility with `dependencies`, an unspecified result is equivalent to `(task.Succeeded || task.Skipped || task.Daemoned)`. For example:
+For compatibility with `dependencies`, an unspecified result is equivalent to `(task.Succeeded || task.Skipped || task.Daemoned)`.
+For example:
 
 ```yaml
 depends: "task || task-2.Failed"
@@ -43,7 +44,8 @@ Example:
 depends: "(task-2.Succeeded || task-2.Skipped) && !task-3.Failed"
 ```
 
-If you depend on a task that uses `withItems`, you can use `.AnySucceeded` and `.AllFailed`. For example:
+If you depend on a task that uses `withItems`, you can use `.AnySucceeded` and `.AllFailed`.
+For example:
 
 ```yaml
 depends: "task-1.AnySucceeded || task-2.AllFailed"
@@ -61,7 +63,8 @@ A daemon task that is running counts as finished.
 
 You cannot use both `dependencies` and `depends` in the same task group.
 
-To convert from `dependencies` to `depends`, join your array into a string with `&&`. For example:
+To convert from `dependencies` to `depends`, join your array into a string with `&&`.
+For example:
 
 ```yaml
 dependencies: ["A", "B", "C"]

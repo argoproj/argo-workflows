@@ -8,12 +8,12 @@ This allows you to create a library of frequently-used templates and reuse them 
 ### `WorkflowTemplate` vs `template`
 
 The terms `WorkflowTemplate` and `template` have created an unfortunate naming collision and have created some confusion
-in the past. However, a quick description should clarify each and their differences.
+in the past.
+However, a quick description should clarify each and their differences.
 
-- A `template` (lower-case) is a task within a `Workflow` or (confusingly) a `WorkflowTemplate` under the field `templates`. Whenever you define a
-`Workflow`, you must define at least one (but usually more than one) `template` to run. This `template` can be of type
-`container`, `script`, `dag`, `steps`, `resource`, or `suspend` and can be referenced by an `entrypoint` or by other
-`dag`, and `step` templates.
+- A `template` (lower-case) is a task within a `Workflow` or (confusingly) a `WorkflowTemplate` under the field `templates`.
+  Whenever you define a `Workflow`, you must define at least one (but usually more than one) `template` to run.
+This `template` can be of type `container`, `script`, `dag`, `steps`, `resource`, or `suspend` and can be referenced by an `entrypoint` or by other `dag`, and `step` templates.
 
 Here is an example of a `Workflow` with two `templates`:
 
@@ -43,9 +43,10 @@ spec:
       args: ["{{inputs.parameters.message}}"]
 ```
 
-- A `WorkflowTemplate` is a definition of a `Workflow` that lives in your cluster. Since it is a definition of a `Workflow`
-it also contains `templates`. These `templates` can be referenced from within the `WorkflowTemplate` and from other `Workflows`
-and `WorkflowTemplates` on your cluster. To see how, please see [Referencing Other `WorkflowTemplates`](#referencing-other-workflowtemplates).
+- A `WorkflowTemplate` is a definition of a `Workflow` that lives in your cluster.
+  Since it is a definition of a `Workflow` it also contains `templates`.
+These `templates` can be referenced from within the `WorkflowTemplate` and from other `Workflows` and `WorkflowTemplates` on your cluster.
+To see how, please see [Referencing Other `WorkflowTemplates`](#referencing-other-workflowtemplates).
 
 ## `WorkflowTemplate` Spec
 
@@ -72,7 +73,8 @@ spec:
 When working with parameters in a `WorkflowTemplate`, please note the following:
 
 - When working with global parameters, you can instantiate your global variables in your `Workflow`
-and then directly reference them in your `WorkflowTemplate`. Below is a working example:
+and then directly reference them in your `WorkflowTemplate`.
+Below is a working example:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -107,7 +109,8 @@ spec:
 ```
 
 - When working with local parameters, the values of local parameters must be supplied at the template definition inside
-the `WorkflowTemplate`. Below is a working example:
+the `WorkflowTemplate`.
+Below is a working example:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -193,7 +196,8 @@ spec:
 
 ### Create `Workflow` from `WorkflowTemplate` Spec
 
-You can create `Workflow` from `WorkflowTemplate` spec using `workflowTemplateRef`. If you pass the arguments to created `Workflow`, it will be merged with workflow template arguments.
+You can create `Workflow` from `WorkflowTemplate` spec using `workflowTemplateRef`.
+If you pass the arguments to created `Workflow`, it will be merged with workflow template arguments.
 Here is an example for referring `WorkflowTemplate` as Workflow with passing `entrypoint` and `Workflow Arguments` to `WorkflowTemplate`
 
 ```yaml

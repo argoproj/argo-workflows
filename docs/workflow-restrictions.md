@@ -7,12 +7,15 @@ Workflow Restrictions allow you to set requirements for all Workflows.
 
 ## Available Restrictions
 
-* `templateReferencing: Strict`: Only process Workflows using `workflowTemplateRef`. You can use this to require usage of WorkflowTemplates, disallowing arbitrary Workflow execution.
-* `templateReferencing: Secure`: Same as `Strict` _plus_ enforce that a referenced WorkflowTemplate hasn't changed between operations. If a running Workflow's underlying WorkflowTemplate changes, the Workflow will error out.
+* `templateReferencing: Strict`: Only process Workflows using `workflowTemplateRef`.
+  You can use this to require usage of WorkflowTemplates, disallowing arbitrary Workflow execution.
+* `templateReferencing: Secure`: Same as `Strict` _plus_ enforce that a referenced WorkflowTemplate hasn't changed between operations.
+  If a running Workflow's underlying WorkflowTemplate changes, the Workflow will error out.
 
 ## Allowed Workflow Fields Under `templateReferencing`
 
-When `templateReferencing` is set to `Strict` or `Secure`, the submitted `Workflow` may only set fields that are explicitly allowed on top of the referenced `WorkflowTemplate`. Any other field present on the submission is rejected and the Workflow errors out.
+When `templateReferencing` is set to `Strict` or `Secure`, the submitted `Workflow` may only set fields that are explicitly allowed on top of the referenced `WorkflowTemplate`.
+Any other field present on the submission is rejected and the Workflow errors out.
 
 This prevents users from overriding security-sensitive fields defined in the `WorkflowTemplate` (such as `serviceAccountName`, `securityContext`, `volumes`, `hostNetwork`, `podSpecPatch`, or injecting additional `templates`) via their submission.
 

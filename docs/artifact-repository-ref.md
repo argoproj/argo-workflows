@@ -1,6 +1,7 @@
 # Artifact Repository Ref
 
-You can reduce duplication in your templates by configuring repositories that can be accessed by any workflow. This can also remove sensitive information from your templates.
+You can reduce duplication in your templates by configuring repositories that can be accessed by any workflow.
+This can also remove sensitive information from your templates.
 
 Create a suitable config map in either (a) your workflows namespace or (b) in the managed namespace:
 

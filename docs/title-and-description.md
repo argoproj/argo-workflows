@@ -66,7 +66,8 @@ metadata:
 The above examples will render as rows like the below image:
 ![More Markdown Examples](assets/title-and-description-markdown-complex-workflow.png)
 
-The `title` and `description` annotations also support multi-line values. Longer values will be truncated in the workflow list view, but can be seen in the `DESCRIPTION` section when the workflow row is expanded to display the workflow drawer.
+The `title` and `description` annotations also support multi-line values.
+Longer values will be truncated in the workflow list view, but can be seen in the `DESCRIPTION` section when the workflow row is expanded to display the workflow drawer.
 
 Below is an example:
 

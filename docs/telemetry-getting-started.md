@@ -65,7 +65,8 @@ Port-forward to the Grafana service:
 kubectl port-forward svc/grafana -n argo 3000:3000
 ```
 
-Open [`http://localhost:3000`](http://localhost:3000). Anonymous admin access is enabled -- no login required.
+Open [`http://localhost:3000`](http://localhost:3000).
+Anonymous admin access is enabled -- no login required.
 
 The Tempo and Prometheus data sources are already provisioned.
 
