@@ -197,3 +197,29 @@ func TestDurationForPodTerminatedContainerTimes(t *testing.T) {
 		})
 	}
 }
+
+func TestDurationForPodDoesNotMutateInitContainersBackingArray(t *testing.T) {
+	initBacking := make([]corev1.Container, 2)
+	initBacking[0] = corev1.Container{Name: "init"}
+	initBacking[1] = corev1.Container{Name: "sentinel"}
+
+	statusBacking := make([]corev1.ContainerStatus, 2)
+	statusBacking[0] = corev1.ContainerStatus{Name: "init"}
+	statusBacking[1] = corev1.ContainerStatus{Name: "sentinel"}
+
+	pod := &corev1.Pod{
+		Spec: corev1.PodSpec{
+			InitContainers: initBacking[:1],
+			Containers:     []corev1.Container{{Name: "main"}},
+		},
+		Status: corev1.PodStatus{
+			InitContainerStatuses: statusBacking[:1],
+			ContainerStatuses:     []corev1.ContainerStatus{{Name: "main"}},
+		},
+	}
+
+	_ = DurationForPod(pod)
+
+	assert.Equal(t, "sentinel", initBacking[1].Name)
+	assert.Equal(t, "sentinel", statusBacking[1].Name)
+}

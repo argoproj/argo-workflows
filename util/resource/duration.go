@@ -2,6 +2,7 @@ package resource
 
 import (
 	"maps"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -16,7 +17,7 @@ func DurationForPod(pod *corev1.Pod) wfv1.ResourcesDuration {
 	// own — rather than to every such container, which would multiply the one
 	// budget by the number of containers.
 	podLevelAttributed := false
-	for _, c := range append(pod.Spec.InitContainers, pod.Spec.Containers...) {
+	for _, c := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
 		// Initialize summaries with default limits for CPU and memory.
 		summaries[c.Name] = Summary{ResourceList: map[corev1.ResourceName]resource.Quantity{
 			// https://medium.com/@betz.mark/understanding-resource-limits-in-kubernetes-cpu-time-9eff74d3161b
@@ -33,7 +34,7 @@ func DurationForPod(pod *corev1.Pod) wfv1.ResourcesDuration {
 		maps.Copy(summaries[c.Name].ResourceList, c.Resources.Limits)
 		maps.Copy(summaries[c.Name].ResourceList, c.Resources.Requests)
 	}
-	for _, c := range append(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses...) {
+	for _, c := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
 		summaries[c.Name] = Summary{ResourceList: summaries[c.Name].ResourceList, ContainerState: c.State}
 	}
 	return summaries.Duration()
