@@ -1,7 +1,5 @@
 # Conditionals
 
-The `when` clause decides only whether a step or task starts; see [When the `when` clause is evaluated](../dag-and-steps-execution.md#when-the-when-clause-is-evaluated).
-
 We also support conditional execution. The syntax is implemented by [`govaluate`](https://github.com/Knetic/govaluate) which offers the support for complex syntax. See in the example:
 
 ```yaml
@@ -70,6 +68,8 @@ spec:
       command: [sh, -c]
       args: ["echo \"it was heads the first flip and tails the second. Or it was two times tails.\""]
 ```
+
+The `when` clause decides only whether a step or task starts; see [When the `when` clause is evaluated](../dag-and-steps-execution.md#when-the-when-clause-is-evaluated).
 
 !!! Warning "Nested Quotes"
     If the parameter value contains quotes, it may invalidate the `govaluate` expression.
