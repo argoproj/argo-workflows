@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
+	"github.com/lib/pq/pqerror"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/stretchr/testify/assert"
@@ -150,6 +152,12 @@ func TestIsNetworkErrorIgnoresContextErrors(t *testing.T) {
 	assert.False(t, sp.isNetworkError(context.DeadlineExceeded))
 	assert.False(t, sp.isNetworkError(fmt.Errorf("query: %w", context.DeadlineExceeded)))
 	assert.True(t, sp.isNetworkError(errors.New("read tcp: i/o timeout")))
+}
+
+func TestIsNetworkErrorIgnoresLoginErrors(t *testing.T) {
+	sp := &SessionProxy{}
+	loginErr := &pq.Error{Code: pqerror.InvalidPassword, Message: `password authentication failed for user "timeout"`}
+	assert.False(t, sp.isNetworkError(loginErr))
 }
 
 func TestSessionWithCancelsStatement(t *testing.T) {

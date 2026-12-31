@@ -51,6 +51,17 @@ The following tables will be created in the database when you start the workflow
 The workflow controller does this, so it must be running, with archiving enabled.
 You can also request it with `kubectl` by creating a [WorkflowAction](workflow-actions.md#retry).
 
+## Rotating Database Credentials
+
+> v4.2 and after
+
+You can rotate the database username and password without restarting the workflow controller or the Argo Server.
+Update the secret when you change the credentials in the database.
+When the database rejects a login, Argo reads the secret again and reconnects.
+If the secret still has the old credentials at that point, operations that need a new database connection fail until you update it.
+After a failed attempt, Argo waits 10 seconds before a rejected login makes it read the secret again.
+This also applies to the databases used for [synchronization](synchronization.md#database-configuration), [node status offloading](offloading-large-workflows.md) and [memoization](memoization.md#sql-database).
+
 ## IAM-based Authentication
 
 > v4.1 and after
