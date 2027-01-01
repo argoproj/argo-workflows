@@ -54,8 +54,8 @@ func ParseObjects(ctx context.Context, body []byte, strict bool) []ParseResult {
 			continue
 		}
 		v, err := toWorkflowTypeYAML([]byte(text), un.GetKind(), strict)
-		if v != nil {
-			// only append when this is a Kubernetes object
+		if v != nil || (un.GetKind() != "" && err != nil) {
+			// only append when this is a Kubernetes object, including parse errors on recognized kinds
 			res = append(res, ParseResult{v, err})
 		}
 	}

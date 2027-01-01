@@ -150,6 +150,11 @@ func lintData(ctx context.Context, src string, data []byte, opts *Options) *Resu
 	for i, pr := range common.ParseObjects(ctx, data, opts.Strict) {
 		obj, err := pr.Object, pr.Err
 		if obj == nil {
+			if err != nil {
+				// YAML parse error on a recognized kind — report it instead of silently skipping
+				res.Errs = append(res.Errs, fmt.Errorf("yaml: %w", err))
+				res.Linted = true
+			}
 			continue // could not parse to kubernetes object
 		}
 		// we should prefer the object's namespace

@@ -114,6 +114,32 @@ func TestParseObjects(t *testing.T) {
 	assert.Empty(t, ParseObjects(ctx, invalidObj, false))
 }
 
+func TestParseObjectsDuplicateKeys(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+
+	duplicateKeyWf := `
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: debug-template
+spec:
+  entrypoint: failing-template
+  templates:
+  - name: failing-template
+    container:
+      image: alpine:latest
+      command: [sh, -c]
+      args: ["echo some random text"]
+      command: [bash, -c]
+`
+
+	res := ParseObjects(ctx, []byte(duplicateKeyWf), true)
+	assert.Len(t, res, 1)
+	assert.Nil(t, res[0].Object)
+	require.Error(t, res[0].Err)
+	assert.Contains(t, res[0].Err.Error(), "command")
+}
+
 func TestGetTemplateHolderString(t *testing.T) {
 	assert.Equal(t, "*v1alpha1.DAGTask invalid (https://argo-workflows.readthedocs.io/en/latest/templates/)", GetTemplateHolderString(&wfv1.DAGTask{}))
 	assert.Equal(t, "*v1alpha1.DAGTask inlined", GetTemplateHolderString(&wfv1.DAGTask{Inline: &wfv1.Template{}}))
