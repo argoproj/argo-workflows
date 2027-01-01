@@ -3474,7 +3474,7 @@ type PluginArtifact struct {
 }
 
 func (p *PluginArtifact) ConnectionTimeout() time.Duration {
-	if p.ConnectionTimeoutSeconds != 0 {
+	if p.ConnectionTimeoutSeconds > 0 {
 		return time.Duration(p.ConnectionTimeoutSeconds) * time.Second
 	}
 	return 5 * time.Second
