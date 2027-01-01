@@ -580,7 +580,7 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 		if !newTmpl.IsLeaf() {
 			return fmt.Errorf("%s template doesn't support timeout field", newTmpl.GetType())
 		}
-		if err := validateTimeoutDuration(newTmpl.Name, "timeout", newTmpl.Timeout); err != nil {
+		if err = validateTimeoutDuration(newTmpl.Name, "timeout", newTmpl.Timeout); err != nil {
 			return err
 		}
 		// Check timeout should not be a whole number
@@ -595,7 +595,7 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 		if !newTmpl.IsLeaf() {
 		return fmt.Errorf("%s template doesn't support pendingTimeout field", newTmpl.GetType())
 		}
-		if err := validateTimeoutDuration(newTmpl.Name, "pendingTimeout", newTmpl.PendingTimeout); err != nil {
+		if err = validateTimeoutDuration(newTmpl.Name, "pendingTimeout", newTmpl.PendingTimeout); err != nil {
 			return err
 		}
 	}
