@@ -593,7 +593,7 @@ func (tctx *templateValidationCtx) validateTemplate(ctx context.Context, tmpl *w
 
 	if newTmpl.PendingTimeout != "" {
 		if !newTmpl.IsLeaf() {
-		return fmt.Errorf("%s template doesn't support pendingTimeout field", newTmpl.GetType())
+			return fmt.Errorf("%s template doesn't support pendingTimeout field", newTmpl.GetType())
 		}
 		if err = validateTimeoutDuration(newTmpl.Name, "pendingTimeout", newTmpl.PendingTimeout); err != nil {
 			return err
