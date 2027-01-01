@@ -273,6 +273,52 @@ func TestGetFormatter(t *testing.T) {
 	}
 }
 
+func TestLintDuplicateKeys(t *testing.T) {
+	// YAML with duplicate "command" key — strict mode should detect it and report a clear error
+	duplicateKeyYAML := []byte(`
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: debug-template
+spec:
+  entrypoint: failing-template
+  templates:
+  - name: failing-template
+    container:
+      image: alpine:latest
+      command: [sh, -c]
+      args: ["echo some random text"]
+      command: [bash, -c]
+`)
+	file, err := os.CreateTemp(t.TempDir(), "*.yaml")
+	require.NoError(t, err)
+	file.Close()
+	err = os.WriteFile(file.Name(), duplicateKeyYAML, 0o600)
+	require.NoError(t, err)
+
+	fmtr, err := GetFormatter("simple")
+	require.NoError(t, err)
+
+	wftServiceSclientMock := &wftemplatemocks.WorkflowTemplateServiceClient{}
+
+	ctx := logging.TestContext(t.Context())
+	res, err := Lint(ctx, &Options{
+		Files:  []string{file.Name()},
+		Strict: true,
+		ServiceClients: ServiceClients{
+			WorkflowTemplatesClient: wftServiceSclientMock,
+		},
+		Formatter: fmtr,
+	})
+
+	require.NoError(t, err)
+	assert.False(t, res.Success)
+	// The error message should mention the duplicate key, not "found nothing to lint"
+	assert.Contains(t, res.msg, "command")
+	assert.NotContains(t, res.msg, "found nothing to lint")
+	wftServiceSclientMock.AssertNotCalled(t, "LintWorkflowTemplate")
+}
+
 func TestGetObjectName(t *testing.T) {
 	tests := map[string]struct {
 		kind     string
