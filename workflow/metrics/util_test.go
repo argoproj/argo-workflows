@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,7 +13,7 @@ import (
 func TestValidateMetricValuesRequiresExactlyOneType(t *testing.T) {
 	gauge := &wfv1.Gauge{Value: "1"}
 	counter := &wfv1.Counter{Value: "1"}
-	histogram := &wfv1.Histogram{Value: "1", Buckets: []float64{0.5, 1}}
+	histogram := &wfv1.Histogram{Value: "1", Buckets: []wfv1.Amount{{Value: json.Number("0.5")}, {Value: json.Number("1")}}}
 
 	t.Run("no type", func(t *testing.T) {
 		assert.EqualError(t, ValidateMetricValues(&wfv1.Prometheus{}), "exactly one of gauge, counter or histogram must be specified")
