@@ -73,6 +73,24 @@ func unmarshalWftmpl(yamlStr string) *wfv1.WorkflowTemplate {
 
 const invalidErr = "is invalid"
 
+func TestNegativeTTLStrategy(t *testing.T) {
+	err := validate(context.Background(), `
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: negative-ttl-
+spec:
+  entrypoint: main
+  ttlStrategy:
+    secondsAfterCompletion: -1
+  templates:
+  - name: main
+    container:
+      image: busybox
+`)
+	require.ErrorContains(t, err, "spec.ttlStrategy.secondsAfterCompletion must not be negative")
+}
+
 func TestDuplicateOrEmptyNames(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
 	err := validate(ctx, "@testdata/basic/dup-template-names.yaml")
