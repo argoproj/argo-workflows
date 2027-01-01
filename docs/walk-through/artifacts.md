@@ -209,6 +209,10 @@ Here are two examples:
 - (B) When keeping the default archive option to `.tgz`, in this case, it is important that it does NOT end with "/".
   Otherwise, Argo will fail to create the archive file.
 
+For GCS, garbage collection deletes a directory whether or not its key ends with a "/".
+It deletes everything stored under the directory, including any other artifact saved there, even if that artifact's own strategy is `Never`.
+It has to list the objects first, so the service account needs the `storage.objects.list` permission as well as `storage.objects.delete`.
+
 Example (A) without packaging as `.tgz`
 
 ```yaml
