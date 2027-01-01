@@ -1272,7 +1272,7 @@ func (e *Engine) itemNodes(tg *wfv1.NodeStatus) []*wfv1.NodeStatus {
 // reconcile and kept in e.finished.
 func (e *Engine) addTaskNodeToScope(ctx context.Context, scope *wfScope, ref varkeys.NodeRefKeys, agg varkeys.AggregateKeys, refName, taskName string, node *wfv1.NodeStatus, includeArtifacts bool) error {
 	scopeNode := e.scopeNodeForTask(taskName, node)
-	if !node.Fulfilled() || node.IsDaemoned() || !scopeNode.Fulfilled() {
+	if !node.Fulfilled() || node.IsDaemoned() || !scopeNode.Fulfilled() || !common.CheckAllHooksFullfilled(node, e.woc.wf.Status.Nodes) {
 		return e.buildTaskNodeScope(ctx, scope, ref, agg, refName, taskName, node, scopeNode, includeArtifacts)
 	}
 	own, ok := e.finished[taskName]
@@ -1310,6 +1310,7 @@ func (e *Engine) buildTaskNodeScope(ctx context.Context, scope *wfScope, ref var
 		holder = t.GetTemplateReferenceHolder()
 	}
 	e.woc.addSkippedNodeOutputsToScope(ctx, e.tmplCtx, scope, ref, refName, node, holder, includeArtifacts)
+	e.woc.addFailedBoundaryAbsentOutputsToScope(ctx, e.tmplCtx, scope, ref, refName, node, holder)
 	return nil
 }
 

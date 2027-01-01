@@ -170,6 +170,60 @@ func (woc *wfOperationCtx) addSkippedNodeOutputsToScope(ctx context.Context, tmp
 	}
 }
 
+// addFailedBoundaryAbsentOutputsToScope marks any declared output parameter of a
+// terminally failed or errored Steps/DAG boundary that was not produced (including
+// outputs suppressed by a hook error) as an absent optional (nil via SetSkipped),
+// so downstream consumers fail terminally or apply an input default / `??` fallback
+// instead of requeuing forever.
+//
+// Unlike addSkippedNodeOutputsToScope, this never falls back to the producer's
+// valueFrom.default: when the boundary finalized without hookErr,
+// setFailedBoundaryOutputs already populated every resolvable output and producer
+// default on node.Outputs; when hookErr suppressed boundary outputs, producer
+// defaults must remain suppressed. Artifacts have no absent-optional sentinel and
+// are left untouched.
+func (woc *wfOperationCtx) addFailedBoundaryAbsentOutputsToScope(ctx context.Context, tmplCtx *templateresolution.TemplateContext, scope *wfScope, ref varkeys.NodeRefKeys, name string, node *wfv1.NodeStatus, tmplHolder wfv1.TemplateReferenceHolder) {
+	if node == nil || !node.Fulfilled() || !node.Phase.FailedOrError() {
+		return
+	}
+	if !common.CheckAllHooksFullfilled(node, woc.wf.Status.Nodes) {
+		return
+	}
+	effNode := node
+	if lastChild := woc.possiblyGetRetryChildNode(node); lastChild != nil {
+		if !lastChild.Fulfilled() || !common.CheckAllHooksFullfilled(lastChild, woc.wf.Status.Nodes) {
+			return
+		}
+		effNode = lastChild
+	}
+	if effNode.Type != wfv1.NodeTypeSteps && effNode.Type != wfv1.NodeTypeDAG {
+		return
+	}
+	_, tmpl, _, err := tmplCtx.ResolveTemplate(ctx, tmplHolder)
+	if err != nil {
+		woc.log.WithError(err).Debug(ctx, "failed to resolve template for failed boundary node, missing outputs will not be marked absent")
+		return
+	}
+	if tmpl == nil || len(tmpl.Outputs.Parameters) == 0 {
+		return
+	}
+	var produced map[string]struct{}
+	if effNode.Outputs != nil && len(effNode.Outputs.Parameters) > 0 {
+		produced = make(map[string]struct{}, len(effNode.Outputs.Parameters))
+		for _, p := range effNode.Outputs.Parameters {
+			if p.Value != nil {
+				produced[p.Name] = struct{}{}
+			}
+		}
+	}
+	for _, param := range tmpl.Outputs.Parameters {
+		if _, ok := produced[param.Name]; ok {
+			continue
+		}
+		ref.OutputsParameterByName.SetSkipped(scope.scope, nil, name, param.Name)
+	}
+}
+
 // resolveVar resolves a parameter or artifact and additionally returns the unwrapped tag
 // (v with the surrounding "{{" / "}}" stripped) so callers can reuse it without re-parsing.
 func (s *wfScope) resolveVar(v string) (string, any, error) {

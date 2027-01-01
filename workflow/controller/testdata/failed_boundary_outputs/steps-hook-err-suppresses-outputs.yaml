@@ -1,0 +1,58 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: steps-hook-err-suppresses-outputs
+  namespace: default
+spec:
+  entrypoint: consume
+  templates:
+    - name: consume
+      steps:
+        - - name: run-steps-template
+            continueOn:
+              failed: true
+              error: true
+            template: steps-with-hook-err
+        - - name: print-output
+            template: print-value
+            arguments:
+              parameters:
+                - name: value
+                  value: "{{steps.run-steps-template.outputs.parameters.message}}"
+
+    - name: steps-with-hook-err
+      outputs:
+        parameters:
+          - name: message
+            valueFrom:
+              parameter: "{{steps.run-step.outputs.parameters.message}}"
+              default: "should-not-leak"
+      steps:
+        - - name: run-step
+            template: normal-container
+            hooks:
+              running:
+                expression: "steps['run-step'].status == 'Running'"
+                template: hook-pod
+
+    - name: normal-container
+      outputs:
+        parameters:
+          - name: message
+            valueFrom:
+              path: /tmp/message
+      container:
+        image: argoproj/argosay:v2
+
+    - name: hook-pod
+      container:
+        image: argoproj/argosay:v2
+        command: [echo, hook]
+
+    - name: print-value
+      inputs:
+        parameters:
+          - name: value
+      container:
+        image: argoproj/argosay:v2
+        command: [echo, "{{inputs.parameters.value}}"]
