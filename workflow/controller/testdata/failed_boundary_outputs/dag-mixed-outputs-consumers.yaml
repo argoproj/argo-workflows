@@ -1,0 +1,74 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: dag-mixed-outputs-consumers
+  namespace: default
+spec:
+  entrypoint: consume
+  templates:
+    - name: consume
+      dag:
+        failFast: false
+        tasks:
+          - name: run-dag-template
+            template: dag-with-mixed-outputs
+          - name: use-fallback
+            depends: "run-dag-template.Failed"
+            template: print-two
+            arguments:
+              parameters:
+                - name: a
+                  value: "{{tasks.run-dag-template.outputs.parameters.defaulted}}"
+                - name: b
+                  value: "{{= tasks['run-dag-template'].outputs.parameters.missing ?? 'expr-fallback' }}"
+          - name: use-missing
+            depends: "run-dag-template.Failed"
+            template: print-one
+            arguments:
+              parameters:
+                - name: value
+                  value: "{{tasks.run-dag-template.outputs.parameters.missing}}"
+
+    - name: dag-with-mixed-outputs
+      outputs:
+        parameters:
+          - name: defaulted
+            valueFrom:
+              parameter: "{{tasks.step-a.outputs.parameters.msg}}"
+              default: "dag-fallback"
+          - name: missing
+            valueFrom:
+              parameter: "{{tasks.step-b.outputs.parameters.msg}}"
+      dag:
+        tasks:
+          - name: step-a
+            template: failing-container
+          - name: step-b
+            dependencies: [step-a]
+            template: failing-container
+
+    - name: failing-container
+      outputs:
+        parameters:
+          - name: msg
+            valueFrom:
+              path: /tmp/msg
+      container:
+        image: argoproj/argosay:v2
+
+    - name: print-two
+      inputs:
+        parameters:
+          - name: a
+          - name: b
+      container:
+        image: argoproj/argosay:v2
+        command: [echo, "{{inputs.parameters.a}}-{{inputs.parameters.b}}"]
+
+    - name: print-one
+      inputs:
+        parameters:
+          - name: value
+      container:
+        image: argoproj/argosay:v2
+        command: [echo, "{{inputs.parameters.value}}"]
