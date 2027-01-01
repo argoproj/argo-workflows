@@ -1442,11 +1442,18 @@ func (e *Engine) setDAGOutputs(ctx context.Context) error {
 	}
 	scope, err := e.buildTemplateOutputsScope(ctx, false)
 	if err != nil {
+		// Preserve any outputs/defaults that can still be resolved before the
+		// caller marks the boundary Error, mirroring failed-boundary handling.
+		e.setFailedBoundaryOutputs(ctx)
 		return err
 	}
 
 	outputs, err := e.woc.getTemplateOutputsFromScope(ctx, e.tmpl, scope)
 	if err != nil {
+		if partial := e.woc.getFailedTemplateOutputsFromScope(ctx, e.tmpl, scope); partial != nil {
+			node.Outputs = partial
+			e.woc.wf.Status.Nodes.Set(ctx, node.ID, *node)
+		}
 		return err
 	}
 	if outputs != nil {

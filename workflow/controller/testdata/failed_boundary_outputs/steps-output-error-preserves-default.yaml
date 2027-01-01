@@ -1,0 +1,59 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: steps-output-error-preserves-default
+  namespace: default
+spec:
+  entrypoint: consume
+  templates:
+    - name: consume
+      steps:
+        - - name: run-steps-template
+            continueOn:
+              error: true
+            template: steps-with-output-error
+        - - name: print-defaulted
+            template: print-value
+            arguments:
+              parameters:
+                - name: value
+                  value: "{{steps.run-steps-template.outputs.parameters.defaulted}}"
+          - name: print-missing
+            template: print-value
+            arguments:
+              parameters:
+                - name: value
+                  value: "{{steps.run-steps-template.outputs.parameters.missing}}"
+
+    - name: steps-with-output-error
+      outputs:
+        parameters:
+          - name: missing
+            valueFrom:
+              parameter: "{{steps.step-a.outputs.parameters.msg}}"
+          - name: defaulted
+            valueFrom:
+              parameter: "{{steps.step-a.outputs.parameters.msg}}"
+              default: "steps-fallback"
+      steps:
+        - - name: step-a
+            continueOn:
+              failed: true
+            template: failing-container
+
+    - name: failing-container
+      outputs:
+        parameters:
+          - name: msg
+            valueFrom:
+              path: /tmp/msg
+      container:
+        image: argoproj/argosay:v2
+
+    - name: print-value
+      inputs:
+        parameters:
+          - name: value
+      container:
+        image: argoproj/argosay:v2
+        command: [echo, "{{inputs.parameters.value}}"]

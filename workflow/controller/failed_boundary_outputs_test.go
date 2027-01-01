@@ -367,3 +367,45 @@ func TestAddFailedBoundaryAbsentOutputsToScopeGating(t *testing.T) {
 		assert.False(t, scope.scope.IsSkipped("steps.s.outputs.parameters.msg"))
 	})
 }
+
+func TestBoundaryOutputResolutionErrorPreservesAvailableDefaults(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/failed_boundary_outputs/steps-output-error-preserves-default.yaml")
+	require.NoError(t, validate.Workflow(ctx, nil, nil, wf.DeepCopy(), nil, validate.Opts{}))
+	controller, woc := operateWorkflow(ctx, t, wf)
+
+	makePodsPhase(ctx, woc, apiv1.PodFailed)
+	woc = operate(ctx, woc.wf, controller)
+
+	nested := woc.wf.Status.Nodes.FindByDisplayName("run-steps-template")
+	require.NotNil(t, nested)
+	assert.Equal(t, wfv1.NodeError, nested.Phase)
+	assert.NotEmpty(t, nested.Message)
+	require.NotNil(t, nested.Outputs)
+	require.Len(t, nested.Outputs.Parameters, 1)
+	assert.Equal(t, "defaulted", nested.Outputs.Parameters[0].Name)
+	assert.Equal(t, "steps-fallback", nested.Outputs.Parameters[0].Value.String())
+
+	defaulted := woc.wf.Status.Nodes.FindByDisplayName("print-defaulted")
+	require.NotNil(t, defaulted)
+	require.NotNil(t, defaulted.Inputs)
+	require.Len(t, defaulted.Inputs.Parameters, 1)
+	assert.Equal(t, "steps-fallback", defaulted.Inputs.Parameters[0].Value.String())
+
+	missing := woc.wf.Status.Nodes.FindByDisplayName("print-missing")
+	require.NotNil(t, missing)
+	assert.Equal(t, wfv1.NodeError, missing.Phase)
+	assert.Contains(t, missing.Message, "absent optional")
+
+	setPodPhases(ctx, woc, func(node *wfv1.NodeStatus) apiv1.PodPhase {
+		if node.DisplayName == "print-defaulted" {
+			return apiv1.PodSucceeded
+		}
+		return ""
+	})
+	woc = operate(ctx, woc.wf, controller)
+	defaulted = woc.wf.Status.Nodes.FindByDisplayName("print-defaulted")
+	require.NotNil(t, defaulted)
+	assert.Equal(t, wfv1.NodeSucceeded, defaulted.Phase)
+	assert.Equal(t, wfv1.WorkflowFailed, woc.wf.Status.Phase)
+}
