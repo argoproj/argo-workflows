@@ -339,6 +339,49 @@ func deleteObject(ctx context.Context, client *storage.Client, bucket, key strin
 	return nil
 }
 
+// deleteDirectory deletes every object of a directory artifact, which uploadObjects stores under key + "/"
+func deleteDirectory(ctx context.Context, client *storage.Client, bucket, key string) error {
+	prefix := normalizeGCSKey(filepath.Clean(key)) + "/"
+	it := client.Bucket(bucket).Objects(ctx, &storage.Query{Prefix: prefix})
+	// listByPrefix is for loading: it skips "folder" objects, which have to be deleted as well
+	var objNames []string
+	for {
+		attrs, err := it.Next()
+		if errors.Is(err, iterator.Done) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("list objects under %s: %w", prefix, err)
+		}
+		objNames = append(objNames, attrs.Name)
+	}
+	if len(objNames) == 0 {
+		return fmt.Errorf("delete %s: %w", key, storage.ErrObjectNotExist)
+	}
+	for _, objName := range objNames {
+		err := deleteObject(ctx, client, bucket, objName)
+		// the object may have been deleted since it was listed
+		if err != nil && !errors.Is(err, storage.ErrObjectNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// deleteObjects deletes the file or directory at the key
+func deleteObjects(ctx context.Context, client *storage.Client, bucket, key string) error {
+	if strings.HasSuffix(key, "/") {
+		return deleteDirectory(ctx, client, bucket, key)
+	}
+	// A directory has no object at the key itself, so only list after a "not found": deleting a file,
+	// which is the most common case, stays a single request.
+	err := deleteObject(ctx, client, bucket, key)
+	if errors.Is(err, storage.ErrObjectNotExist) {
+		return deleteDirectory(ctx, client, bucket, key)
+	}
+	return err
+}
+
 // Delete deletes an artifact from GCS
 func (h *ArtifactDriver) Delete(ctx context.Context, s *wfv1.Artifact) error {
 	err := waitutil.Backoff(defaultRetry,
@@ -348,7 +391,7 @@ func (h *ArtifactDriver) Delete(ctx context.Context, s *wfv1.Artifact) error {
 				return !isTransientGCSErr(ctx, err), err
 			}
 			defer client.Close()
-			err = deleteObject(ctx, client, s.GCS.Bucket, s.GCS.Key)
+			err = deleteObjects(ctx, client, s.GCS.Bucket, s.GCS.Key)
 			if err != nil {
 				return !isTransientGCSErr(ctx, err), err
 			}
