@@ -21,6 +21,19 @@ func IsValidMetricName(name string) bool {
 }
 
 func ValidateMetricValues(metric *wfv1.Prometheus) error {
+	types := 0
+	if metric.Gauge != nil {
+		types++
+	}
+	if metric.Counter != nil {
+		types++
+	}
+	if metric.Histogram != nil {
+		types++
+	}
+	if types != 1 {
+		return errors.New("exactly one of gauge, counter or histogram must be specified")
+	}
 	if metric.Gauge != nil {
 		if metric.Gauge.Value == "" {
 			return errors.New("missing gauge.value")
