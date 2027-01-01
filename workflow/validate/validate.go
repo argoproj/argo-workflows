@@ -161,6 +161,18 @@ func validateHooks(hooks wfv1.LifecycleHooks, hookBaseName string) error {
 func Workflow(ctx context.Context, wftmplGetter templateresolution.WorkflowTemplateNamespacedGetter, cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter, wf *wfv1.Workflow, wfDefaults *wfv1.Workflow, opts Opts) error {
 	tctx := newTemplateValidationCtx(wf, opts)
 
+	if ttl := wf.Spec.TTLStrategy; ttl != nil {
+		for name, seconds := range map[string]*int32{
+			"secondsAfterCompletion": ttl.SecondsAfterCompletion,
+			"secondsAfterSuccess":    ttl.SecondsAfterSuccess,
+			"secondsAfterFailure":    ttl.SecondsAfterFailure,
+		} {
+			if seconds != nil && *seconds < 0 {
+				return errors.Errorf(errors.CodeBadRequest, "spec.ttlStrategy.%s must not be negative", name)
+			}
+		}
+	}
+
 	tmplCtx := templateresolution.NewContext(wftmplGetter, cwftmplGetter, wf, wf, logging.RequireLoggerFromContext(ctx))
 	var wfSpecHolder wfv1.WorkflowSpecHolder
 	var wfTmplRef *wfv1.TemplateRef
