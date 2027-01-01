@@ -169,7 +169,7 @@ func WorkflowLogs(ctx context.Context, wfClient versioned.Interface, kubeClient 
 						}
 					}
 				}
-				if scanErr := scanner.Err(); scanErr != nil {
+				if scanErr := scanner.Err(); scanErr != nil && ctx.Err() == nil {
 					podLogger.WithError(scanErr).Warn(ctx, "Error scanning pod logs stream")
 				}
 				podLogger.Debug(ctx, "No more log lines to stream")
