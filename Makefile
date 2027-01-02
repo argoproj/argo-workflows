@@ -418,24 +418,20 @@ clis: dist/argo-linux-amd64.gz dist/argo-linux-arm64.gz dist/argo-linux-ppc64le.
 .PHONY: controller
 controller: dist/workflow-controller ## Build the workflow controller
 
-dist/workflow-controller: $(CONTROLLER_PKG_FILES) vendor/modules.txt
+# The controller and executor only run in a cluster (the Tilt dev images), so build for Linux on macOS.
 ifeq ($(shell uname -s),Darwin)
-	# The controller only runs in a cluster (the Tilt dev image), so build for Linux.
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(TARGET_ARCH) go build -gcflags '${GCFLAGS}' -v -ldflags '${LDFLAGS} -extldflags -static' -o $@ ./cmd/workflow-controller
-else
-	CGO_ENABLED=0 go build -gcflags '${GCFLAGS}' -v -ldflags '${LDFLAGS} -extldflags -static' -o $@ ./cmd/workflow-controller
+dist/workflow-controller dist/argoexec: GOARGS = GOOS=linux GOARCH=$(TARGET_ARCH)
 endif
+
+dist/workflow-controller: $(CONTROLLER_PKG_FILES) vendor/modules.txt
+	CGO_ENABLED=0 $(GOARGS) go build -gcflags '${GCFLAGS}' -v -ldflags '${LDFLAGS} -extldflags -static' -o $@ ./cmd/workflow-controller
 
 workflow-controller-image:
 
 # argoexec
 
 dist/argoexec: $(ARGOEXEC_PKG_FILES) vendor/modules.txt $(call cover_changed,dist/argoexec)
-ifeq ($(shell uname -s),Darwin)
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(TARGET_ARCH) go build $(GOBUILD_COVER) -gcflags '${GCFLAGS}' -v -ldflags '${LDFLAGS} -extldflags -static' -o $@ ./cmd/argoexec
-else
-	CGO_ENABLED=0 go build $(GOBUILD_COVER) -v -gcflags '${GCFLAGS}' -ldflags '${LDFLAGS} -extldflags -static' -o $@ ./cmd/argoexec
-endif
+	CGO_ENABLED=0 $(GOARGS) go build $(GOBUILD_COVER) -v -gcflags '${GCFLAGS}' -ldflags '${LDFLAGS} -extldflags -static' -o $@ ./cmd/argoexec
 	echo $(COVER) > $@.cover
 
 argoexec-image: ## Build the executor image

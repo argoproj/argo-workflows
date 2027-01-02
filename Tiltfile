@@ -307,7 +307,10 @@ else:
         'docker build -f Dockerfile %s %s --target %s -t %s .' % (PLATFORM_ARG, BUILD_ARGS, cli_target, CLI_CANONICAL),
         k3d_import(CLI_CANONICAL),
     ])
-    local_resource('argocli-image', cmd=cli_cmd, deps=cli_deps, labels=['images'])
+    # In dev this resource also compiles the binary, so watch the sources:
+    # watching the binary would make every run trigger the next.
+    cli_image_deps = cli_deps if is_ci else cli_src + ['hack/ssh_known_hosts', 'hack/nsswitch.conf', 'Dockerfile']
+    local_resource('argocli-image', cmd=cli_cmd, deps=cli_image_deps, labels=['images'])
 
 exec_cmd = ' && '.join(([exec_prebuild] if exec_prebuild else []) + [
     'docker build -f Dockerfile %s %s --target %s -t %s/argoexec:latest .' % (PLATFORM_ARG, EXEC_BUILD_ARGS, exec_target, IMAGE_NS),
