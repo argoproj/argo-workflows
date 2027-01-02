@@ -19,7 +19,6 @@ import (
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/argoproj/argo-workflows/v4/persist/sqldb"
 	"github.com/argoproj/argo-workflows/v4/persist/sqldb/mocks"
 	"github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto"
 	workflowarchivepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/workflowarchive"
@@ -27,6 +26,7 @@ import (
 	argofake "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
 	sutils "github.com/argoproj/argo-workflows/v4/server/utils"
+	"github.com/argoproj/argo-workflows/v4/util/instanceid"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
@@ -34,10 +34,7 @@ func Test_archivedWorkflowServer(t *testing.T) {
 	repo := &mocks.WorkflowArchive{}
 	kubeClient := &kubefake.Clientset{}
 	wfClient := &argofake.Clientset{}
-	offloadNodeStatusRepo := &mocks.OffloadNodeStatusRepo{}
-	offloadNodeStatusRepo.On("IsEnabled", mock.Anything).Return(true)
-	offloadNodeStatusRepo.On("List", mock.Anything).Return(map[sqldb.UUIDVersion]v1alpha1.Nodes{}, nil)
-	w := NewWorkflowArchiveServer(repo, offloadNodeStatusRepo, nil)
+	w := NewWorkflowArchiveServer(repo, nil, instanceid.NewService("my-instanceid"))
 	allowed := true
 	// when set, only access reviews for this namespace are allowed, whatever allowed says
 	allowedNamespace := ""
@@ -288,13 +285,102 @@ func Test_archivedWorkflowServer(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, resp.Items)
 	})
-	t.Run("RetryArchivedWorkflow", func(t *testing.T) {
-		_, err := w.RetryArchivedWorkflow(ctx, &workflowarchivepkg.RetryArchivedWorkflowRequest{Uid: "failed-uid"})
-		assert.Equal(t, err, status.Error(codes.AlreadyExists, "Workflow already exists on cluster, use argo retry {name} instead"))
-	})
 	t.Run("ResubmitArchivedWorkflow", func(t *testing.T) {
 		wf, err := w.ResubmitArchivedWorkflow(ctx, &workflowarchivepkg.ResubmitArchivedWorkflowRequest{Uid: "resubmit-uid", Memoized: false})
 		require.NoError(t, err)
 		assert.NotNil(t, wf)
+	})
+}
+
+func TestRetryArchivedWorkflow(t *testing.T) {
+	setup := func(t *testing.T, allowed bool, live ...runtime.Object) (workflowarchivepkg.ArchivedWorkflowServiceServer, context.Context, *argofake.Clientset) {
+		t.Helper()
+		repo := &mocks.WorkflowArchive{}
+		archived := &v1alpha1.Workflow{
+			ObjectMeta: metav1.ObjectMeta{Name: "failed-wf", Namespace: "my-ns", UID: "failed-uid"},
+			Status:     v1alpha1.WorkflowStatus{Phase: v1alpha1.WorkflowFailed},
+		}
+		repo.On("GetWorkflow", mock.Anything, "failed-uid", mock.Anything, "").Return(archived, nil)
+		repo.On("GetWorkflow", mock.Anything, "", "my-ns", "failed-wf").Return(archived, nil)
+		kubeClient := kubefake.NewClientset()
+		kubeClient.PrependReactor("create", "selfsubjectaccessreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, &authorizationv1.SelfSubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: allowed}}, nil
+		})
+		wfClient := argofake.NewClientset(live...)
+		// the workflow controller: it recreates the workflow before the server looks at the action
+		wfClient.PrependReactor("get", "workflowactions", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			recreated := archived.DeepCopy()
+			recreated.UID = "new-uid"
+			if err := wfClient.Tracker().Add(recreated); err != nil {
+				return true, nil, err
+			}
+			return true, &v1alpha1.WorkflowAction{Status: v1alpha1.WorkflowActionStatus{
+				Phase:             v1alpha1.WorkflowActionSucceeded,
+				ResultingWorkflow: &v1alpha1.WorkflowActionRef{Name: "failed-wf", UID: "new-uid"},
+			}}, nil
+		})
+		ctx := context.WithValue(context.WithValue(logging.TestContext(t.Context()), auth.WfKey, wfClient), auth.KubeKey, kubeClient)
+		return NewWorkflowArchiveServer(repo, nil, instanceid.NewService("my-instanceid")), ctx, wfClient
+	}
+	requested := func(ctx context.Context, t *testing.T, wfClient *argofake.Clientset) []v1alpha1.WorkflowAction {
+		t.Helper()
+		actions, err := wfClient.ArgoprojV1alpha1().WorkflowActions("").List(ctx, metav1.ListOptions{})
+		require.NoError(t, err)
+		return actions.Items
+	}
+
+	for name, req := range map[string]*workflowarchivepkg.RetryArchivedWorkflowRequest{
+		"ByUID":  {Uid: "failed-uid", Namespace: "my-ns"},
+		"ByName": {Name: "failed-wf", Namespace: "my-ns"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, ctx, wfClient := setup(t, true)
+			req.Parameters = []string{"a=b"}
+
+			wf, err := w.RetryArchivedWorkflow(ctx, req)
+
+			require.NoError(t, err)
+			assert.Equal(t, "new-uid", string(wf.UID), "the recreated workflow")
+			actions := requested(ctx, t, wfClient)
+			require.Len(t, actions, 1)
+			a := actions[0]
+			assert.Equal(t, "my-ns", a.Namespace)
+			assert.Equal(t, v1alpha1.WorkflowActionRef{Name: "failed-wf", UID: "failed-uid"}, a.Spec.WorkflowRef)
+			assert.Equal(t, v1alpha1.ActionTypeRetry, a.Spec.Action)
+			assert.Equal(t, &v1alpha1.RetryAction{Archived: true, Parameters: map[string]string{"a": "b"}}, a.Spec.Retry)
+			assert.Equal(t, "my-instanceid", a.Labels[common.LabelKeyControllerInstanceID])
+		})
+	}
+	t.Run("NotAllowedToGetIt", func(t *testing.T) {
+		w, ctx, wfClient := setup(t, false)
+		_, err := w.RetryArchivedWorkflow(ctx, &workflowarchivepkg.RetryArchivedWorkflowRequest{Uid: "failed-uid"})
+		assert.Equal(t, codes.PermissionDenied, status.Code(err))
+		assert.Empty(t, requested(ctx, t, wfClient))
+	})
+	t.Run("NameInUse", func(t *testing.T) {
+		w, ctx, wfClient := setup(t, true, &v1alpha1.Workflow{ObjectMeta: metav1.ObjectMeta{Name: "failed-wf", Namespace: "my-ns", UID: "live-uid"}})
+		_, err := w.RetryArchivedWorkflow(ctx, &workflowarchivepkg.RetryArchivedWorkflowRequest{Uid: "failed-uid"})
+		assert.Equal(t, status.Error(codes.AlreadyExists, "Workflow already exists on cluster, use argo retry {name} instead"), err)
+		assert.Empty(t, requested(ctx, t, wfClient))
+	})
+	t.Run("ReplacedSince", func(t *testing.T) {
+		w, ctx, wfClient := setup(t, true)
+		// deleted, and another created under the name, before the server looks at the result
+		looks := 0
+		wfClient.PrependReactor("get", "workflows", func(k8stesting.Action) (bool, runtime.Object, error) {
+			looks++
+			if looks == 1 {
+				return false, nil, nil
+			}
+			return true, &v1alpha1.Workflow{ObjectMeta: metav1.ObjectMeta{Name: "failed-wf", Namespace: "my-ns", UID: "other-uid"}}, nil
+		})
+		_, err := w.RetryArchivedWorkflow(ctx, &workflowarchivepkg.RetryArchivedWorkflowRequest{Uid: "failed-uid"})
+		assert.Equal(t, codes.NotFound, status.Code(err))
+	})
+	t.Run("InvalidParameter", func(t *testing.T) {
+		w, ctx, wfClient := setup(t, true)
+		_, err := w.RetryArchivedWorkflow(ctx, &workflowarchivepkg.RetryArchivedWorkflowRequest{Uid: "failed-uid", Parameters: []string{"novalue"}})
+		assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		assert.Empty(t, requested(ctx, t, wfClient))
 	})
 }

@@ -541,6 +541,7 @@ func artifactLocationSecrets(l *wfv1.ArtifactLocation) []*apiv1.SecretKeySelecto
 			auth.BasicAuth.UsernameSecret, auth.BasicAuth.PasswordSecret,
 			auth.ClientCert.ClientCertSecret, auth.ClientCert.ClientKeySecret,
 			auth.OAuth2.ClientIDSecret, auth.OAuth2.ClientSecretSecret, auth.OAuth2.TokenURLSecret,
+			auth.Bearer.TokenSecret,
 		}
 	case l.Azure != nil:
 		return []*apiv1.SecretKeySelector{l.Azure.AccountKeySecret}

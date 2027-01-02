@@ -808,21 +808,32 @@ func TestArtifactServer_httpFromError(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, recorder.Result().StatusCode)
 }
 
-// TestArtifactServer_GetArtifactByUID_WorkflowNotInArchive verifies that querying an artifact
-// by UID for a workflow that is not yet in the archive returns 404 instead of panicking
-// with a nil pointer dereference. This covers the race window between workflow completion
-// and the archiver persisting the record.
-func TestArtifactServer_GetArtifactByUID_WorkflowNotInArchive(t *testing.T) {
-	gatekeeper := &authmocks.Gatekeeper{}
+// newArchiveServer returns a server whose archive holds "known-uid" (in my-ns) and
+// "other-ns-uid" (in other-ns) but not "unknown-uid", and whose access reviews answer
+// allow(namespace), where namespace is "" for a cluster-wide review. The caller sets up the
+// gatekeeper to return ctx.
+func newArchiveServer(t *testing.T, allow func(namespace string) bool) (*ArtifactServer, *authmocks.Gatekeeper, *sqldbmocks.WorkflowArchive, context.Context) {
+	t.Helper()
 	kube := kubefake.NewClientset()
-	instanceID := "my-instanceid"
-	argo := fakewfv1.NewClientset()
-	ctx := context.WithValue(context.WithValue(logging.TestContext(t.Context()), auth.KubeKey, kube), auth.WfKey, argo)
-	gatekeeper.On("ContextWithRequest", mock.Anything, mock.Anything).Return(ctx, nil)
+	kube.PrependReactor("create", "selfsubjectaccessreviews", func(action ktesting.Action) (bool, runtime.Object, error) {
+		sar := action.(ktesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+		return true, &authorizationv1.SelfSubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: allow(sar.Spec.ResourceAttributes.Namespace)}}, nil
+	})
+	ctx := context.WithValue(context.WithValue(logging.TestContext(t.Context()), auth.KubeKey, kube), auth.WfKey, fakewfv1.NewClientset())
 
-	a := &sqldbmocks.WorkflowArchive{}
-	// Simulate the race: workflow exists but is not yet archived — GetWorkflow returns (nil, nil).
-	a.On("GetWorkflow", mock.Anything, "not-yet-archived-uid", "", "").Return((*wfv1.Workflow)(nil), nil)
+	archived := func(namespace string) *wfv1.Workflow {
+		artifacts := wfv1.Artifacts{{Name: "my-artifact", ArtifactLocation: wfv1.ArtifactLocation{S3: &wfv1.S3Artifact{Key: "my-wf/my-node-1/my-s3-artifact.tgz"}}}}
+		return &wfv1.Workflow{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "my-wf"},
+			Status:     wfv1.WorkflowStatus{Nodes: wfv1.Nodes{"my-node-1": {Inputs: &wfv1.Inputs{Artifacts: artifacts}, Outputs: &wfv1.Outputs{Artifacts: artifacts}}}},
+		}
+	}
+	gatekeeper := authmocks.NewGatekeeper(t)
+	archive := sqldbmocks.NewWorkflowArchive(t)
+	archive.On("GetWorkflow", mock.Anything, "known-uid", "", "").Return(archived("my-ns"), nil).Maybe()
+	archive.On("GetWorkflow", mock.Anything, "other-ns-uid", "", "").Return(archived("other-ns"), nil).Maybe()
+	// (nil, nil) is also what a workflow that has finished but is not archived yet returns.
+	archive.On("GetWorkflow", mock.Anything, "unknown-uid", "", "").Return((*wfv1.Workflow)(nil), nil).Maybe()
 
 	fakeArtifactDriverFactory := func(_ context.Context, _ *wfv1.Artifact, _ resource.Interface) (artifactscommon.ArtifactDriver, error) {
 		return &fakeArtifactDriver{data: []byte("my-data")}, nil
@@ -832,11 +843,21 @@ func TestArtifactServer_GetArtifactByUID_WorkflowNotInArchive(t *testing.T) {
 			S3Bucket: wfv1.S3Bucket{Endpoint: "my-endpoint", Bucket: "my-bucket"},
 		},
 	})
-	s := newArtifactServer(gatekeeper, hydratorfake.Noop, a, instanceid.NewService(instanceID), fakeArtifactDriverFactory, artifactRepositories, logging.RequireLoggerFromContext(ctx))
+	s := newArtifactServer(gatekeeper, hydratorfake.Noop, archive, instanceid.NewService("my-instanceid"), fakeArtifactDriverFactory, artifactRepositories, logging.RequireLoggerFromContext(ctx))
+	return s, gatekeeper, archive, ctx
+}
+
+// TestArtifactServer_GetArtifactByUID_WorkflowNotInArchive verifies that querying an artifact
+// by UID for a workflow that is not yet in the archive returns 404 instead of panicking
+// with a nil pointer dereference. This covers the race window between workflow completion
+// and the archiver persisting the record.
+func TestArtifactServer_GetArtifactByUID_WorkflowNotInArchive(t *testing.T) {
+	s, gatekeeper, _, ctx := newArchiveServer(t, func(string) bool { return true })
+	gatekeeper.On("ContextWithRequest", mock.Anything, mock.Anything).Return(ctx, nil)
 
 	t.Run("GetOutputArtifactByUID", func(t *testing.T) {
 		r := &http.Request{}
-		r.URL = mustParse("/artifacts/not-yet-archived-uid/my-node-1/my-artifact")
+		r.URL = mustParse("/artifacts/unknown-uid/my-node-1/my-artifact")
 		recorder := httptest.NewRecorder()
 		s.GetOutputArtifactByUID(recorder, r)
 		assert.Equal(t, http.StatusNotFound, recorder.Result().StatusCode)
@@ -844,7 +865,7 @@ func TestArtifactServer_GetArtifactByUID_WorkflowNotInArchive(t *testing.T) {
 
 	t.Run("GetInputArtifactByUID", func(t *testing.T) {
 		r := &http.Request{}
-		r.URL = mustParse("/input-artifacts/not-yet-archived-uid/my-node-1/my-artifact")
+		r.URL = mustParse("/input-artifacts/unknown-uid/my-node-1/my-artifact")
 		recorder := httptest.NewRecorder()
 		s.GetInputArtifactByUID(recorder, r)
 		assert.Equal(t, http.StatusNotFound, recorder.Result().StatusCode)
@@ -852,34 +873,37 @@ func TestArtifactServer_GetArtifactByUID_WorkflowNotInArchive(t *testing.T) {
 }
 
 // TestArtifactServer_GetArtifactFile_ArchivedWorkflowNotFound verifies that the
-// archived-workflows branch of GetArtifactFile returns 404 when GetWorkflow returns
-// (nil, nil) instead of panicking with a nil pointer dereference.
+// archived-workflows branch of GetArtifactFile authorizes in the URL's namespace before it
+// reads the archive, and then answers 404, rather than panicking or answering 400, for a UID
+// that is not archived in that namespace.
 func TestArtifactServer_GetArtifactFile_ArchivedWorkflowNotFound(t *testing.T) {
-	gatekeeper := &authmocks.Gatekeeper{}
-	kube := kubefake.NewClientset()
-	instanceID := "my-instanceid"
-	argo := fakewfv1.NewClientset()
-	ctx := context.WithValue(context.WithValue(logging.TestContext(t.Context()), auth.KubeKey, kube), auth.WfKey, argo)
-	gatekeeper.On("ContextWithRequest", mock.Anything, mock.Anything).Return(ctx, nil)
-
-	a := &sqldbmocks.WorkflowArchive{}
-	a.On("GetWorkflow", mock.Anything, "not-yet-archived-uid", "", "").Return((*wfv1.Workflow)(nil), nil)
-
-	fakeArtifactDriverFactory := func(_ context.Context, _ *wfv1.Artifact, _ resource.Interface) (artifactscommon.ArtifactDriver, error) {
-		return &fakeArtifactDriver{data: []byte("my-data")}, nil
+	for _, tc := range []struct {
+		name  string
+		allow func(namespace string) bool
+		want  map[string]int // status code by uid
+	}{
+		{"access review denied", func(string) bool { return false }, map[string]int{"known-uid": http.StatusUnauthorized, "other-ns-uid": http.StatusUnauthorized, "unknown-uid": http.StatusUnauthorized}},
+		{"reader in my-ns", func(namespace string) bool { return namespace == "my-ns" }, map[string]int{"known-uid": http.StatusOK, "other-ns-uid": http.StatusNotFound, "unknown-uid": http.StatusNotFound}},
+	} {
+		for uid, want := range tc.want {
+			t.Run(tc.name+" "+uid, func(t *testing.T) {
+				s, gatekeeper, archive, ctx := newArchiveServer(t, tc.allow)
+				gatekeeper.On("ContextWithRequest", mock.Anything, mock.Anything).Return(ctx, nil).Once()
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/artifact-files/my-ns/archived-workflows/"+uid+"/my-node-1/outputs/my-artifact", nil)
+				recorder := httptest.NewRecorder()
+				s.GetArtifactFile(recorder, r)
+				assert.Equal(t, want, recorder.Result().StatusCode)
+				if want == http.StatusUnauthorized {
+					archive.AssertNotCalled(t, "GetWorkflow", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+				} else {
+					archive.AssertCalled(t, "GetWorkflow", mock.Anything, uid, "", "")
+				}
+				if want == http.StatusOK {
+					assert.Equal(t, "my-data", recorder.Body.String())
+				}
+			})
+		}
 	}
-	artifactRepositories := armocks.DummyArtifactRepositories(&wfv1.ArtifactRepository{
-		S3: &wfv1.S3ArtifactRepository{
-			S3Bucket: wfv1.S3Bucket{Endpoint: "my-endpoint", Bucket: "my-bucket"},
-		},
-	})
-	s := newArtifactServer(gatekeeper, hydratorfake.Noop, a, instanceid.NewService(instanceID), fakeArtifactDriverFactory, artifactRepositories, logging.RequireLoggerFromContext(ctx))
-
-	r := &http.Request{}
-	r.URL = mustParse("/artifact-files/my-ns/archived-workflows/not-yet-archived-uid/my-node-1/outputs/my-artifact")
-	recorder := httptest.NewRecorder()
-	s.GetArtifactFile(recorder, r)
-	assert.Equal(t, http.StatusNotFound, recorder.Result().StatusCode)
 }
 
 // newServerForUpload creates a test server with WorkflowTemplate for upload tests
@@ -1272,4 +1296,55 @@ func TestArtifactServer_GateKeepingForwardsHeaders(t *testing.T) {
 	assert.Equal(t, []string{"pradeep"}, md.Get("x-forwarded-user"))
 	assert.Equal(t, []string{"secret"}, md.Get("x-proxy-auth"))
 	assert.Equal(t, []string{"admin"}, md.Get("x-forwarded-groups"))
+}
+
+// TestArtifactServer_GetArtifactByUID_DoesNotRevealExistence verifies that the by-uid routes
+// authenticate before they read the archive, and that a caller who cannot get workflows
+// cluster-wide gets the same 401 for an archived UID and a made-up one. Only a cluster-wide
+// reader gets 404 for a UID that is not archived.
+func TestArtifactServer_GetArtifactByUID_DoesNotRevealExistence(t *testing.T) {
+	unauthenticated := errors.New("unauthenticated")
+	inNamespace := func(namespace string) any {
+		return mock.MatchedBy(func(req servertypes.NamespacedRequest) bool { return req.GetNamespace() == namespace })
+	}
+	for _, tc := range []struct {
+		name string
+		// gatekeeping error by namespace: "" before the archive is read, "my-ns" once the workflow is known
+		gateErr map[string]error
+		allow   func(namespace string) bool
+		want    map[string]int // status code by uid
+	}{
+		{"gatekeeper rejects", map[string]error{"": unauthenticated}, func(string) bool { return true }, map[string]int{"known-uid": http.StatusUnauthorized, "unknown-uid": http.StatusUnauthorized}},
+		{"gatekeeper rejects in the workflow namespace", map[string]error{"my-ns": unauthenticated}, func(string) bool { return true }, map[string]int{"known-uid": http.StatusUnauthorized}},
+		{"access review denied", nil, func(string) bool { return false }, map[string]int{"known-uid": http.StatusUnauthorized, "unknown-uid": http.StatusUnauthorized}},
+		{"reader in my-ns only", nil, func(namespace string) bool { return namespace == "my-ns" }, map[string]int{"known-uid": http.StatusOK, "unknown-uid": http.StatusUnauthorized}},
+		{"cluster-wide reader", nil, func(string) bool { return true }, map[string]int{"known-uid": http.StatusOK, "unknown-uid": http.StatusNotFound}},
+	} {
+		for prefix, handler := range map[string]func(*ArtifactServer, http.ResponseWriter, *http.Request){
+			"/artifacts-by-uid/":       (*ArtifactServer).GetOutputArtifactByUID,
+			"/input-artifacts-by-uid/": (*ArtifactServer).GetInputArtifactByUID,
+		} {
+			for uid, want := range tc.want {
+				t.Run(tc.name+" "+prefix+uid, func(t *testing.T) {
+					s, gatekeeper, archive, ctx := newArchiveServer(t, tc.allow)
+					gatekeeper.On("ContextWithRequest", mock.Anything, inNamespace("")).Return(ctx, tc.gateErr[""]).Once()
+					if tc.gateErr[""] == nil && uid == "known-uid" {
+						gatekeeper.On("ContextWithRequest", mock.Anything, inNamespace("my-ns")).Return(ctx, tc.gateErr["my-ns"]).Once()
+					}
+					r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, prefix+uid+"/my-node-1/my-artifact", nil)
+					recorder := httptest.NewRecorder()
+					handler(s, recorder, r)
+					assert.Equal(t, want, recorder.Result().StatusCode)
+					if tc.gateErr[""] != nil {
+						archive.AssertNotCalled(t, "GetWorkflow", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+					} else {
+						archive.AssertCalled(t, "GetWorkflow", mock.Anything, uid, "", "")
+					}
+					if want == http.StatusOK {
+						assert.Equal(t, "my-data", recorder.Body.String())
+					}
+				})
+			}
+		}
+	}
 }

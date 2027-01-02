@@ -1,6 +1,7 @@
 package common
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,45 +13,6 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/template"
-)
-
-const (
-	validWf = `apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: test-custom-enforcer
-spec:
-  entrypoint: test-custom-enforcer
-  templates:
-  - name: test-custom-enforcer
-    steps:
-    - - name: crawl-tables
-        template: echo
-  - name: echo
-    container:
-      image: docker/whalesay:latest
-      command: [cowsay]
-      args: ["hello world"]
-`
-	invalidWf = `apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
-  name: test-custom-enforcer
-spec:
-  entrypoint: test-custom-enforcer
-  templates:
-  - name: test-custom-enforcer
-    steps:
-    - - name: crawl-tables
-        doesNotExist: 10
-        template: echo
-  - name: echo
-    container:
-      image: docker/whalesay:latest
-      command: [cowsay]
-      args: ["hello world"]
-
-`
 )
 
 // TestFindOverlappingVolume tests logic of TestFindOverlappingVolume
@@ -122,18 +84,28 @@ func TestFindVolumeMountNestedUnderPath(t *testing.T) {
 
 func TestUnknownFieldEnforcerForWorkflowStep(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	_, err := SplitWorkflowYAMLFile(ctx, []byte(validWf), false)
+	validWf, err := os.ReadFile("testdata/util/valid-workflow.yaml")
+	require.NoError(t, err)
+	invalidWf, err := os.ReadFile("testdata/util/invalid-workflow.yaml")
 	require.NoError(t, err)
 
-	_, err = SplitWorkflowYAMLFile(ctx, []byte(invalidWf), false)
+	_, err = SplitWorkflowYAMLFile(ctx, validWf, false)
+	require.NoError(t, err)
+
+	_, err = SplitWorkflowYAMLFile(ctx, invalidWf, false)
 	require.EqualError(t, err, `json: unknown field "doesNotExist"`)
 }
 
 func TestParseObjects(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	assert.Len(t, ParseObjects(ctx, []byte(validWf), false), 1)
+	validWf, err := os.ReadFile("testdata/util/valid-workflow.yaml")
+	require.NoError(t, err)
+	invalidWf, err := os.ReadFile("testdata/util/invalid-workflow.yaml")
+	require.NoError(t, err)
 
-	res := ParseObjects(ctx, []byte(invalidWf), false)
+	assert.Len(t, ParseObjects(ctx, validWf, false), 1)
+
+	res := ParseObjects(ctx, invalidWf, false)
 	assert.Len(t, res, 1)
 	assert.NotNil(t, res[0].Object)
 	require.EqualError(t, res[0].Err, "json: unknown field \"doesNotExist\"")

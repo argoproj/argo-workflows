@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ClusterWorkflowTemplate
+metadata:
+  name: hello-world-cluster
+spec:
+  templates:
+  - name: hello-world
+    inputs:
+      parameters:
+        - name: msg
+          value: hello world
+    container:
+      image: docker/whalesay
+      command:
+        - cowsay
+      args:
+        - '{{inputs.parameters.msg}}'

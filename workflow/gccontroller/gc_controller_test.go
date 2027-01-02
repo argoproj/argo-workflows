@@ -2,21 +2,30 @@ package gccontroller
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
+	fcache "k8s.io/client-go/tools/cache/testing"
 	"k8s.io/client-go/util/workqueue"
 	testingclock "k8s.io/utils/clock/testing"
 
+	"github.com/argoproj/argo-workflows/v4/config"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	fakewfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
+	testutil "github.com/argoproj/argo-workflows/v4/test/util"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/telemetry"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
 	"github.com/argoproj/argo-workflows/v4/workflow/util"
 )
@@ -255,4 +264,123 @@ func TestGetTTLStrategy(t *testing.T) {
 		ttl = wf1.GetTTLStrategy()
 		assert.Nil(t, ttl)
 	})
+}
+
+// A Retry that waits leaves the workflow completed until it is applied.
+func TestDeleteWorkflowWithPendingRetry(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	controller := newTTLController(t)
+	wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: failed
+  namespace: argo
+  labels:
+    workflows.argoproj.io/completed: "true"
+status:
+  phase: Failed
+`)
+	_, err := controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Create(ctx, wf, metav1.CreateOptions{})
+	require.NoError(t, err)
+	un, err := util.ToUnstructured(wf)
+	require.NoError(t, err)
+	require.NoError(t, controller.wfInformer.GetStore().Add(un))
+	key := wf.Namespace + "/" + wf.Name
+	retryPending := true
+	controller.retryPending = func(k string) bool { return k == key && retryPending }
+
+	require.NoError(t, controller.deleteWorkflow(ctx, key))
+	_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	require.NoError(t, err, "kept for its retry")
+
+	// the retry failed, so the workflow is still completed
+	retryPending = false
+	require.NoError(t, controller.deleteWorkflow(ctx, key))
+	_, err = controller.wfclientset.ArgoprojV1alpha1().Workflows(wf.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	assert.True(t, apierr.IsNotFound(err))
+}
+
+// The informer can still hold the completed copy of a workflow that a Retry has reset since.
+func TestDeleteWorkflowChangedSinceTheInformer(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	controller := newTTLController(t)
+	wf := wfv1.MustUnmarshalWorkflow(`
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: failed
+  namespace: argo
+  uid: failed-uid
+  resourceVersion: "5"
+  labels:
+    workflows.argoproj.io/completed: "true"
+status:
+  phase: Failed
+`)
+	un, err := util.ToUnstructured(wf)
+	require.NoError(t, err)
+	require.NoError(t, controller.wfInformer.GetStore().Add(un))
+	var got *metav1.Preconditions
+	controller.wfclientset.(*fakewfclientset.Clientset).PrependReactor("delete", "workflows", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		got = action.(k8stesting.DeleteAction).GetDeleteOptions().Preconditions
+		return true, nil, apierr.NewConflict(schema.GroupResource{Group: "argoproj.io", Resource: "workflows"}, wf.Name, errors.New("the ResourceVersion in the precondition does not match"))
+	})
+
+	require.NoError(t, controller.deleteWorkflow(ctx, wf.Namespace+"/"+wf.Name))
+
+	require.NotNil(t, got)
+	assert.Equal(t, wf.UID, *got.UID)
+	assert.Equal(t, "5", *got.ResourceVersion)
+	assert.Eventually(t, func() bool { return controller.workqueue.Len() == 1 }, 5*time.Second, 10*time.Millisecond, "looked at again")
+}
+
+// A workflow which something else deleted, or which was retried, must not use up the retention limit.
+func TestRetentionCountsOnlyCompletedWorkflows(t *testing.T) {
+	completed := func(name string, age time.Duration) *unstructured.Unstructured {
+		un := testutil.MustUnmarshalUnstructured("@testdata/succeeded-workflow.yaml")
+		un.SetName(name)
+		un.SetCreationTimestamp(metav1.NewTime(time.Now().Add(-age)))
+		return un
+	}
+	tests := map[string]func(source *fcache.FakeControllerSource, un *unstructured.Unstructured){
+		"Deleted": func(source *fcache.FakeControllerSource, un *unstructured.Unstructured) {
+			source.Delete(un)
+		},
+		"DeletedDuringWatchGap": func(source *fcache.FakeControllerSource, un *unstructured.Unstructured) {
+			source.DeleteDropWatch(un)
+			source.ResetWatch()
+		},
+		"Retried": func(source *fcache.FakeControllerSource, un *unstructured.Unstructured) {
+			un.SetLabels(map[string]string{common.LabelKeyCompleted: "false", common.LabelKeyPhase: "Running"})
+			source.Modify(un)
+		},
+	}
+	for name, stopCounting := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := logging.TestContext(t.Context())
+			source := fcache.NewFakeControllerSource()
+			informer := cache.NewSharedIndexInformer(source, &unstructured.Unstructured{}, 0, nil)
+			policy := &config.RetentionPolicy{Completed: 2, Failed: 0}
+			controller := NewController(ctx, fakewfclientset.NewClientset(), informer, newTTLController(t).metrics, policy, nil)
+			go informer.Run(ctx.Done())
+
+			source.Add(completed("oldest", 3*time.Hour))
+			source.Add(completed("middle", 2*time.Hour))
+			require.Eventually(t, func() bool { return len(informer.GetStore().ListKeys()) == 2 }, 10*time.Second, 10*time.Millisecond)
+			stopCounting(source, completed("middle", 2*time.Hour))
+			require.Eventually(t, func() bool {
+				obj, exists, _ := informer.GetStore().GetByKey("default/middle")
+				return !exists || !common.IsDone(obj.(*unstructured.Unstructured))
+			}, 10*time.Second, 10*time.Millisecond)
+			source.Add(completed("newest", time.Hour))
+
+			// events are handled in order, so this is queued only once "newest" has been counted
+			failed := completed("failed", time.Hour)
+			failed.SetLabels(map[string]string{common.LabelKeyCompleted: "true", common.LabelKeyPhase: "Failed"})
+			source.Add(failed)
+			key, _ := controller.workqueue.Get()
+			assert.Equal(t, "default/failed", key, "no succeeded workflow is over the limit")
+		})
+	}
 }

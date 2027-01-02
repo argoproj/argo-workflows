@@ -59,7 +59,7 @@
       "rangeStrategy": "bump"
     },
     {
-      "description": "Move Go everywhere in one PR: go directives, golang images, the devcontainer, setup-go, the Nix goVersion and the docs",
+      "description": "Move Go everywhere in one PR: go directives, golang images, the devcontainer, setup-go and the Nix goVersion",
       "matchDepNames": ["go", "golang", "docker.io/library/golang"],
       "groupName": "go"
     },
@@ -273,16 +273,6 @@
       ],
       "depNameTemplate": "golang",
       "datasourceTemplate": "docker"
-    },
-    {
-      "description": "Minimum Go version in the Go SDK guide",
-      "customType": "regex",
-      "managerFilePatterns": ["/^docs/go-sdk-guide\\.md$/"],
-      "matchStrings": [
-        "- Go (?<currentValue>\\d+\\.\\d+\\.\\d+) or later"
-      ],
-      "depNameTemplate": "go",
-      "datasourceTemplate": "golang-version"
     }
   ],
   "osvVulnerabilityAlerts": true,

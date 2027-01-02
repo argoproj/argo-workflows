@@ -392,7 +392,7 @@ func (wfc *WorkflowController) newThrottler() sync.Throttler {
 // runGCcontroller runs the workflow garbage collector controller
 func (wfc *WorkflowController) runGCcontroller(ctx context.Context, workflowTTLWorkers int) {
 	defer runtimeutil.HandleCrashWithContext(ctx, runtimeutil.PanicHandlers...)
-	gcCtrl := gccontroller.NewController(ctx, wfc.wfclientset, wfc.wfInformer, wfc.metrics, wfc.Config.RetentionPolicy)
+	gcCtrl := gccontroller.NewController(ctx, wfc.wfclientset, wfc.wfInformer, wfc.metrics, wfc.Config.RetentionPolicy, wfc.retryPending)
 	err := gcCtrl.Run(ctx, workflowTTLWorkers)
 	if err != nil {
 		panic(err)
@@ -688,14 +688,28 @@ func (wfc *WorkflowController) initManagers(ctx context.Context) error {
 	// possibly acquired by someone else since). The database is the source of
 	// truth, so these workflows must not keep running on a hold it does not
 	// back: fail them; persistUpdates releases any locks they still hold.
+	failed := make(map[string]bool)
 	for _, stale := range staleHolds {
 		woc := newWorkflowOperationCtx(ctx, stale.WF, wfc)
 		wocCtx := logging.WithLogger(ctx, woc.log)
 		wocCtx = woc.markWorkflowFailed(wocCtx, fmt.Sprintf("Failed to re-establish synchronization lock at controller startup: %s", stale.Reason))
 		woc.persistUpdates(wocCtx)
+		if !woc.reapplyFailed && woc.wf.Status.Fulfilled() && !reconciliationNeeded(woc.wf) {
+			failed[woc.wf.Namespace+"/"+woc.wf.Name] = true
+		}
 	}
 
-	if err := wfc.throttler.Init(wfList.Items); err != nil {
+	// Workflows saved as failed above are completed, so nothing would ever remove
+	// them from the throttler: leave them out rather than count them as running.
+	// One that still needs artifact cleanup keeps its slot so the cleanup is not
+	// held back by admission, and is removed once the cleanup is done.
+	running := make([]wfv1.Workflow, 0, len(wfList.Items))
+	for _, wf := range wfList.Items {
+		if !failed[wf.Namespace+"/"+wf.Name] {
+			running = append(running, wf)
+		}
+	}
+	if err := wfc.throttler.Init(running); err != nil {
 		return err
 	}
 
@@ -1107,6 +1121,11 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 	wfc.outdatedRetries.clearSkipped(key)
 	obj, ok := wfc.getWorkflowByKey(ctx, key)
 	if !ok {
+		// Deleting a completed workflow reaches none of the informer's handlers, so a Retry waiting
+		// on this key would stay pending: hand what is left back to the binder to settle.
+		for _, a := range wfc.pendingActionsForKey(key) {
+			wfc.enqueueAction(a)
+		}
 		return true
 	}
 	reconcileStart := time.Now()
@@ -1123,6 +1142,10 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 	if outdated, completed := wfc.isOutdated(ctx, un); outdated {
 		if completed {
 			logger.WithField("key", key).Warn(ctx, "Rejecting stale copy of a completed workflow")
+			if len(wfc.pendingActionsForKey(key)) > 0 {
+				// the informer does not enqueue a completed workflow when it catches up
+				wfc.wfQueue.AddRateLimited(key)
+			}
 			return true
 		}
 		logger.WithField("key", key).Debug(ctx, "Skipping outdated workflow event")
@@ -1132,11 +1155,17 @@ func (wfc *WorkflowController) processNextItem(ctx context.Context) bool {
 		return true
 	}
 
+	// The action binder enqueues a workflow it saw as incomplete, or that has a Retry pending. A
+	// completed workflow either never reaches operate(), or does so only for artifact GC, so its
+	// actions are settled here.
+	if common.UnstructuredHasCompletedLabel(un) && wfc.completedActionReconciliation(ctx, key, un) {
+		return true
+	}
+	if wfc.awaitingOffloadedNodes(ctx, key, un) {
+		return true
+	}
 	if !reconciliationNeeded(un) {
 		logger.WithField("key", key).Debug(ctx, "Won't process Workflow since it's completed")
-		// The action binder enqueues a workflow it saw as incomplete; if it completed in the
-		// meantime, operate() never runs and nothing else would settle those actions.
-		wfc.settlePendingActions(ctx, un, wfv1.WorkflowActionReasonWorkflowCompleted)
 		return true
 	}
 

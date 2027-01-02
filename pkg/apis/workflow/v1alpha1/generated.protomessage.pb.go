@@ -54,6 +54,8 @@ func (*Backoff) ProtoMessage() {}
 
 func (*BasicAuth) ProtoMessage() {}
 
+func (*BearerAuth) ProtoMessage() {}
+
 func (*Cache) ProtoMessage() {}
 
 func (*ClientCertAuth) ProtoMessage() {}
@@ -226,6 +228,8 @@ func (*ResourceTemplate) ProtoMessage() {}
 
 func (*ResumeAction) ProtoMessage() {}
 
+func (*RetryAction) ProtoMessage() {}
+
 func (*RetryAffinity) ProtoMessage() {}
 
 func (*RetryNodeAntiAffinity) ProtoMessage() {}
@@ -249,6 +253,8 @@ func (*SemaphoreRef) ProtoMessage() {}
 func (*SemaphoreStatus) ProtoMessage() {}
 
 func (*Sequence) ProtoMessage() {}
+
+func (*SetAction) ProtoMessage() {}
 
 func (*StopAction) ProtoMessage() {}
 

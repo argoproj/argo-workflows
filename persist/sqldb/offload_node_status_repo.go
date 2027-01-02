@@ -25,6 +25,9 @@ type UUIDVersion struct {
 type OffloadNodeStatusRepo interface {
 	Save(ctx context.Context, uid, namespace string, nodes wfv1.Nodes) (string, error)
 	Get(ctx context.Context, uid, version string) (wfv1.Nodes, error)
+	// GetInNamespace is Get for a uid that isn't trusted to be of a workflow in the namespace: the
+	// nodes of a workflow in another are not found.
+	GetInNamespace(ctx context.Context, uid, namespace, version string) (wfv1.Nodes, error)
 	List(ctx context.Context, namespace string) (map[UUIDVersion]wfv1.Nodes, error)
 	ListOldOffloads(ctx context.Context, namespace string) (map[string][]string, error)
 	Delete(ctx context.Context, uid, version string) error
@@ -146,6 +149,14 @@ func (wdc *nodeOffloadRepo) Save(ctx context.Context, uid, namespace string, nod
 }
 
 func (wdc *nodeOffloadRepo) Get(ctx context.Context, uid, version string) (wfv1.Nodes, error) {
+	return wdc.get(ctx, uid, version, db.Cond{})
+}
+
+func (wdc *nodeOffloadRepo) GetInNamespace(ctx context.Context, uid, namespace, version string) (wfv1.Nodes, error) {
+	return wdc.get(ctx, uid, version, db.Cond{"namespace": namespace})
+}
+
+func (wdc *nodeOffloadRepo) get(ctx context.Context, uid, version string, also db.Cond) (wfv1.Nodes, error) {
 	wdc.log.WithFields(logging.Fields{"uid": uid, "version": version}).Debug(ctx, "Getting offloaded nodes")
 	var nodes wfv1.Nodes
 	err := wdc.sessionProxy.With(ctx, func(s db.Session) error {
@@ -155,6 +166,7 @@ func (wdc *nodeOffloadRepo) Get(ctx context.Context, uid, version string) (wfv1.
 			Where(db.Cond{"clustername": wdc.clusterName}).
 			And(db.Cond{"uid": uid}).
 			And(db.Cond{"version": version}).
+			And(also).
 			One(r)
 		if err != nil {
 			return err

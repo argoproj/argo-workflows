@@ -102,3 +102,44 @@ export function cronWorkflow(schedule = '0 0 1 1 *', generateName = 'e2e-cron-')
 export function withLabels(resource: TestResource, labels: Record<string, string>): TestResource {
     return {...resource, metadata: {...resource.metadata, labels: {...resource.metadata.labels, ...labels}}};
 }
+
+/** The node name, and its intermediate parameter, of `approvalWorkflow`'s suspend step. */
+export const APPROVAL_NODE = 'approve';
+export const APPROVAL_PARAMETER = 'message';
+
+/**
+ * A workflow that suspends at `approve` for an intermediate parameter (an input
+ * the UI offers when resuming, supplied back as the node's output) and then
+ * echoes it in `release`.
+ */
+export function approvalWorkflow(generateName = 'e2e-approval-'): TestResource {
+    const param = APPROVAL_PARAMETER;
+    return {
+        ...base(generateName),
+        spec: {
+            entrypoint: 'main',
+            templates: [
+                {
+                    name: 'main',
+                    steps: [
+                        [{name: APPROVAL_NODE, template: 'approve'}],
+                        [
+                            {
+                                name: 'release',
+                                template: 'release',
+                                arguments: {parameters: [{name: param, value: `{{steps.${APPROVAL_NODE}.outputs.parameters.${param}}}`}]}
+                            }
+                        ]
+                    ]
+                },
+                {
+                    name: 'approve',
+                    suspend: {},
+                    inputs: {parameters: [{name: param, default: 'unset'}]},
+                    outputs: {parameters: [{name: param, valueFrom: {supplied: {}}}]}
+                },
+                {name: 'release', inputs: {parameters: [{name: param}]}, container: {image: ARGOSAY, args: ['echo', `{{inputs.parameters.${param}}}`]}}
+            ]
+        }
+    };
+}

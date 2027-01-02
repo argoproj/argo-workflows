@@ -421,8 +421,10 @@ type WorkflowResumeRequest struct {
 	Name              string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Namespace         string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	NodeFieldSelector string                 `protobuf:"bytes,3,opt,name=nodeFieldSelector,proto3" json:"nodeFieldSelector,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// outputParameters sets supplied output parameters of the resumed nodes; requires nodeFieldSelector
+	OutputParameters map[string]string `protobuf:"bytes,4,rep,name=outputParameters,proto3" json:"outputParameters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *WorkflowResumeRequest) Reset() {
@@ -474,6 +476,13 @@ func (x *WorkflowResumeRequest) GetNodeFieldSelector() string {
 		return x.NodeFieldSelector
 	}
 	return ""
+}
+
+func (x *WorkflowResumeRequest) GetOutputParameters() map[string]string {
+	if x != nil {
+		return x.OutputParameters
+	}
+	return nil
 }
 
 type WorkflowTerminateRequest struct {
@@ -1356,11 +1365,15 @@ const file_pkg_apiclient_workflow_workflow_proto_rawDesc = "" +
 	"\x11nodeFieldSelector\x18\x04 \x01(\tR\x11nodeFieldSelector\x12\x1e\n" +
 	"\n" +
 	"parameters\x18\x05 \x03(\tR\n" +
-	"parameters\"w\n" +
+	"parameters\"\x9f\x02\n" +
 	"\x15WorkflowResumeRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1c\n" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12,\n" +
-	"\x11nodeFieldSelector\x18\x03 \x01(\tR\x11nodeFieldSelector\"L\n" +
+	"\x11nodeFieldSelector\x18\x03 \x01(\tR\x11nodeFieldSelector\x12a\n" +
+	"\x10outputParameters\x18\x04 \x03(\v25.workflow.WorkflowResumeRequest.OutputParametersEntryR\x10outputParameters\x1aC\n" +
+	"\x15OutputParametersEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"L\n" +
 	"\x18WorkflowTerminateRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1c\n" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\"\x8f\x01\n" +
@@ -1449,7 +1462,7 @@ func file_pkg_apiclient_workflow_workflow_proto_rawDescGZIP() []byte {
 	return file_pkg_apiclient_workflow_workflow_proto_rawDescData
 }
 
-var file_pkg_apiclient_workflow_workflow_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_pkg_apiclient_workflow_workflow_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_pkg_apiclient_workflow_workflow_proto_goTypes = []any{
 	(*WorkflowCreateRequest)(nil),    // 0: workflow.WorkflowCreateRequest
 	(*WorkflowGetRequest)(nil),       // 1: workflow.WorkflowGetRequest
@@ -1471,68 +1484,70 @@ var file_pkg_apiclient_workflow_workflow_proto_goTypes = []any{
 	(*LogEntry)(nil),                 // 17: workflow.LogEntry
 	(*WorkflowLintRequest)(nil),      // 18: workflow.WorkflowLintRequest
 	(*WorkflowSubmitRequest)(nil),    // 19: workflow.WorkflowSubmitRequest
-	(*v1alpha1.Workflow)(nil),        // 20: github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	(*k8sproto.CreateOptions)(nil),   // 21: k8s.io.apimachinery.pkg.apis.meta.v1.CreateOptions
-	(*k8sproto.GetOptions)(nil),      // 22: k8s.io.apimachinery.pkg.apis.meta.v1.GetOptions
-	(*k8sproto.ListOptions)(nil),     // 23: k8s.io.apimachinery.pkg.apis.meta.v1.ListOptions
-	(*k8sproto.PodLogOptions)(nil),   // 24: k8s.io.api.core.v1.PodLogOptions
-	(*k8sproto.DeleteOptions)(nil),   // 25: k8s.io.apimachinery.pkg.apis.meta.v1.DeleteOptions
-	(*k8sproto.Event)(nil),           // 26: k8s.io.api.core.v1.Event
-	(*v1alpha1.SubmitOpts)(nil),      // 27: github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.SubmitOpts
-	(*v1alpha1.WorkflowList)(nil),    // 28: github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.WorkflowList
+	nil,                              // 20: workflow.WorkflowResumeRequest.OutputParametersEntry
+	(*v1alpha1.Workflow)(nil),        // 21: github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	(*k8sproto.CreateOptions)(nil),   // 22: k8s.io.apimachinery.pkg.apis.meta.v1.CreateOptions
+	(*k8sproto.GetOptions)(nil),      // 23: k8s.io.apimachinery.pkg.apis.meta.v1.GetOptions
+	(*k8sproto.ListOptions)(nil),     // 24: k8s.io.apimachinery.pkg.apis.meta.v1.ListOptions
+	(*k8sproto.PodLogOptions)(nil),   // 25: k8s.io.api.core.v1.PodLogOptions
+	(*k8sproto.DeleteOptions)(nil),   // 26: k8s.io.apimachinery.pkg.apis.meta.v1.DeleteOptions
+	(*k8sproto.Event)(nil),           // 27: k8s.io.api.core.v1.Event
+	(*v1alpha1.SubmitOpts)(nil),      // 28: github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.SubmitOpts
+	(*v1alpha1.WorkflowList)(nil),    // 29: github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.WorkflowList
 }
 var file_pkg_apiclient_workflow_workflow_proto_depIdxs = []int32{
-	20, // 0: workflow.WorkflowCreateRequest.workflow:type_name -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	21, // 1: workflow.WorkflowCreateRequest.createOptions:type_name -> k8s.io.apimachinery.pkg.apis.meta.v1.CreateOptions
-	22, // 2: workflow.WorkflowGetRequest.getOptions:type_name -> k8s.io.apimachinery.pkg.apis.meta.v1.GetOptions
-	23, // 3: workflow.WorkflowListRequest.listOptions:type_name -> k8s.io.apimachinery.pkg.apis.meta.v1.ListOptions
-	24, // 4: workflow.WorkflowLogRequest.logOptions:type_name -> k8s.io.api.core.v1.PodLogOptions
-	25, // 5: workflow.WorkflowDeleteRequest.deleteOptions:type_name -> k8s.io.apimachinery.pkg.apis.meta.v1.DeleteOptions
-	23, // 6: workflow.WatchWorkflowsRequest.listOptions:type_name -> k8s.io.apimachinery.pkg.apis.meta.v1.ListOptions
-	20, // 7: workflow.WorkflowWatchEvent.object:type_name -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	23, // 8: workflow.WatchEventsRequest.listOptions:type_name -> k8s.io.apimachinery.pkg.apis.meta.v1.ListOptions
-	26, // 9: workflow.EventWatchEvent.object:type_name -> k8s.io.api.core.v1.Event
-	20, // 10: workflow.WorkflowLintRequest.workflow:type_name -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	27, // 11: workflow.WorkflowSubmitRequest.submitOptions:type_name -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.SubmitOpts
-	0,  // 12: workflow.WorkflowService.CreateWorkflow:input_type -> workflow.WorkflowCreateRequest
-	1,  // 13: workflow.WorkflowService.GetWorkflow:input_type -> workflow.WorkflowGetRequest
-	2,  // 14: workflow.WorkflowService.ListWorkflows:input_type -> workflow.WorkflowListRequest
-	13, // 15: workflow.WorkflowService.WatchWorkflows:input_type -> workflow.WatchWorkflowsRequest
-	15, // 16: workflow.WorkflowService.WatchEvents:input_type -> workflow.WatchEventsRequest
-	11, // 17: workflow.WorkflowService.DeleteWorkflow:input_type -> workflow.WorkflowDeleteRequest
-	4,  // 18: workflow.WorkflowService.RetryWorkflow:input_type -> workflow.WorkflowRetryRequest
-	3,  // 19: workflow.WorkflowService.ResubmitWorkflow:input_type -> workflow.WorkflowResubmitRequest
-	5,  // 20: workflow.WorkflowService.ResumeWorkflow:input_type -> workflow.WorkflowResumeRequest
-	9,  // 21: workflow.WorkflowService.SuspendWorkflow:input_type -> workflow.WorkflowSuspendRequest
-	6,  // 22: workflow.WorkflowService.TerminateWorkflow:input_type -> workflow.WorkflowTerminateRequest
-	7,  // 23: workflow.WorkflowService.StopWorkflow:input_type -> workflow.WorkflowStopRequest
-	8,  // 24: workflow.WorkflowService.SetWorkflow:input_type -> workflow.WorkflowSetRequest
-	18, // 25: workflow.WorkflowService.LintWorkflow:input_type -> workflow.WorkflowLintRequest
-	10, // 26: workflow.WorkflowService.PodLogs:input_type -> workflow.WorkflowLogRequest
-	10, // 27: workflow.WorkflowService.WorkflowLogs:input_type -> workflow.WorkflowLogRequest
-	19, // 28: workflow.WorkflowService.SubmitWorkflow:input_type -> workflow.WorkflowSubmitRequest
-	20, // 29: workflow.WorkflowService.CreateWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	20, // 30: workflow.WorkflowService.GetWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	28, // 31: workflow.WorkflowService.ListWorkflows:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.WorkflowList
-	14, // 32: workflow.WorkflowService.WatchWorkflows:output_type -> workflow.WorkflowWatchEvent
-	16, // 33: workflow.WorkflowService.WatchEvents:output_type -> workflow.EventWatchEvent
-	12, // 34: workflow.WorkflowService.DeleteWorkflow:output_type -> workflow.WorkflowDeleteResponse
-	20, // 35: workflow.WorkflowService.RetryWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	20, // 36: workflow.WorkflowService.ResubmitWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	20, // 37: workflow.WorkflowService.ResumeWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	20, // 38: workflow.WorkflowService.SuspendWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	20, // 39: workflow.WorkflowService.TerminateWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	20, // 40: workflow.WorkflowService.StopWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	20, // 41: workflow.WorkflowService.SetWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	20, // 42: workflow.WorkflowService.LintWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	17, // 43: workflow.WorkflowService.PodLogs:output_type -> workflow.LogEntry
-	17, // 44: workflow.WorkflowService.WorkflowLogs:output_type -> workflow.LogEntry
-	20, // 45: workflow.WorkflowService.SubmitWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
-	29, // [29:46] is the sub-list for method output_type
-	12, // [12:29] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	21, // 0: workflow.WorkflowCreateRequest.workflow:type_name -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	22, // 1: workflow.WorkflowCreateRequest.createOptions:type_name -> k8s.io.apimachinery.pkg.apis.meta.v1.CreateOptions
+	23, // 2: workflow.WorkflowGetRequest.getOptions:type_name -> k8s.io.apimachinery.pkg.apis.meta.v1.GetOptions
+	24, // 3: workflow.WorkflowListRequest.listOptions:type_name -> k8s.io.apimachinery.pkg.apis.meta.v1.ListOptions
+	20, // 4: workflow.WorkflowResumeRequest.outputParameters:type_name -> workflow.WorkflowResumeRequest.OutputParametersEntry
+	25, // 5: workflow.WorkflowLogRequest.logOptions:type_name -> k8s.io.api.core.v1.PodLogOptions
+	26, // 6: workflow.WorkflowDeleteRequest.deleteOptions:type_name -> k8s.io.apimachinery.pkg.apis.meta.v1.DeleteOptions
+	24, // 7: workflow.WatchWorkflowsRequest.listOptions:type_name -> k8s.io.apimachinery.pkg.apis.meta.v1.ListOptions
+	21, // 8: workflow.WorkflowWatchEvent.object:type_name -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	24, // 9: workflow.WatchEventsRequest.listOptions:type_name -> k8s.io.apimachinery.pkg.apis.meta.v1.ListOptions
+	27, // 10: workflow.EventWatchEvent.object:type_name -> k8s.io.api.core.v1.Event
+	21, // 11: workflow.WorkflowLintRequest.workflow:type_name -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	28, // 12: workflow.WorkflowSubmitRequest.submitOptions:type_name -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.SubmitOpts
+	0,  // 13: workflow.WorkflowService.CreateWorkflow:input_type -> workflow.WorkflowCreateRequest
+	1,  // 14: workflow.WorkflowService.GetWorkflow:input_type -> workflow.WorkflowGetRequest
+	2,  // 15: workflow.WorkflowService.ListWorkflows:input_type -> workflow.WorkflowListRequest
+	13, // 16: workflow.WorkflowService.WatchWorkflows:input_type -> workflow.WatchWorkflowsRequest
+	15, // 17: workflow.WorkflowService.WatchEvents:input_type -> workflow.WatchEventsRequest
+	11, // 18: workflow.WorkflowService.DeleteWorkflow:input_type -> workflow.WorkflowDeleteRequest
+	4,  // 19: workflow.WorkflowService.RetryWorkflow:input_type -> workflow.WorkflowRetryRequest
+	3,  // 20: workflow.WorkflowService.ResubmitWorkflow:input_type -> workflow.WorkflowResubmitRequest
+	5,  // 21: workflow.WorkflowService.ResumeWorkflow:input_type -> workflow.WorkflowResumeRequest
+	9,  // 22: workflow.WorkflowService.SuspendWorkflow:input_type -> workflow.WorkflowSuspendRequest
+	6,  // 23: workflow.WorkflowService.TerminateWorkflow:input_type -> workflow.WorkflowTerminateRequest
+	7,  // 24: workflow.WorkflowService.StopWorkflow:input_type -> workflow.WorkflowStopRequest
+	8,  // 25: workflow.WorkflowService.SetWorkflow:input_type -> workflow.WorkflowSetRequest
+	18, // 26: workflow.WorkflowService.LintWorkflow:input_type -> workflow.WorkflowLintRequest
+	10, // 27: workflow.WorkflowService.PodLogs:input_type -> workflow.WorkflowLogRequest
+	10, // 28: workflow.WorkflowService.WorkflowLogs:input_type -> workflow.WorkflowLogRequest
+	19, // 29: workflow.WorkflowService.SubmitWorkflow:input_type -> workflow.WorkflowSubmitRequest
+	21, // 30: workflow.WorkflowService.CreateWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	21, // 31: workflow.WorkflowService.GetWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	29, // 32: workflow.WorkflowService.ListWorkflows:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.WorkflowList
+	14, // 33: workflow.WorkflowService.WatchWorkflows:output_type -> workflow.WorkflowWatchEvent
+	16, // 34: workflow.WorkflowService.WatchEvents:output_type -> workflow.EventWatchEvent
+	12, // 35: workflow.WorkflowService.DeleteWorkflow:output_type -> workflow.WorkflowDeleteResponse
+	21, // 36: workflow.WorkflowService.RetryWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	21, // 37: workflow.WorkflowService.ResubmitWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	21, // 38: workflow.WorkflowService.ResumeWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	21, // 39: workflow.WorkflowService.SuspendWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	21, // 40: workflow.WorkflowService.TerminateWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	21, // 41: workflow.WorkflowService.StopWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	21, // 42: workflow.WorkflowService.SetWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	21, // 43: workflow.WorkflowService.LintWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	17, // 44: workflow.WorkflowService.PodLogs:output_type -> workflow.LogEntry
+	17, // 45: workflow.WorkflowService.WorkflowLogs:output_type -> workflow.LogEntry
+	21, // 46: workflow.WorkflowService.SubmitWorkflow:output_type -> github.com.argoproj.argo_workflows.v4.pkg.apis.workflow.v1alpha1.Workflow
+	30, // [30:47] is the sub-list for method output_type
+	13, // [13:30] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_pkg_apiclient_workflow_workflow_proto_init() }
@@ -1546,7 +1561,7 @@ func file_pkg_apiclient_workflow_workflow_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pkg_apiclient_workflow_workflow_proto_rawDesc), len(file_pkg_apiclient_workflow_workflow_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -2,6 +2,7 @@ package util
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,7 +26,6 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	argofake "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
 )
 
 // TestSubmitDryRun
@@ -672,37 +672,30 @@ func TestAddParamToGlobalScopeValueNil(t *testing.T) {
 	assert.False(t, p)
 }
 
-func TestUpdateSuspendedNode(t *testing.T) {
-	wfIf := argofake.NewClientset().ArgoprojV1alpha1().Workflows("")
-	origWf := wfv1.MustUnmarshalWorkflow("@testdata/util/sus-workflow.yaml")
-
+func TestApplySuspendedNodeSetOperationOutputParameters(t *testing.T) {
 	ctx := logging.TestContext(t.Context())
-	_, err := wfIf.Create(ctx, origWf, metav1.CreateOptions{})
-	require.NoError(t, err)
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "does-not-exist", "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
-	require.EqualError(t, err, "workflows.argoproj.io \"does-not-exist\" not found")
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template", "displayName=does-not-exists", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
-	require.EqualError(t, err, "currently, set only targets suspend nodes: no suspend nodes matching nodeFieldSelector: displayName=does-not-exists")
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template", "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"does-not-exist": "Hello World"}})
-	require.EqualError(t, err, "node is not expecting output parameter 'does-not-exist'")
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template", "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
-	require.NoError(t, err)
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template", "name=suspend-template-kgfn7[0].approve", SetOperationValues{OutputParameters: map[string]string{"message2": "Hello World 2"}})
-	require.NoError(t, err)
+	wf := wfv1.MustUnmarshalWorkflow("@testdata/util/sus-workflow.yaml")
+	set := func(selector string, outputs map[string]string) error {
+		_, err := ApplySuspendedNodeSetOperation(ctx, wf, selector, SetOperationValues{OutputParameters: outputs})
+		return err
+	}
 
-	// make sure global variable was updated
-	wf, err := wfIf.Get(ctx, "suspend-template", metav1.GetOptions{})
-	require.NoError(t, err)
+	require.EqualError(t, set("displayName=does-not-exists", map[string]string{"message": "Hello World"}),
+		"currently, set only targets suspend nodes: no suspend nodes matching nodeFieldSelector: displayName=does-not-exists")
+	require.EqualError(t, set("displayName=approve", map[string]string{"does-not-exist": "Hello World"}),
+		"node is not expecting output parameter 'does-not-exist'")
+	require.NoError(t, set("displayName=approve", map[string]string{"message": "Hello World"}))
+	require.EqualError(t, set("displayName=approve", map[string]string{"message": "again"}),
+		"cannot set output parameter 'message' because it does not use valueFrom.raw or it was already set")
+	// a selector on the bracketed node name, setting the parameter exported as a global output
+	require.NoError(t, set("name=suspend-template-kgfn7[0].approve", map[string]string{"message2": "Hello World 2"}))
 	assert.Equal(t, "Hello World 2", wf.Status.Outputs.Parameters[0].Value.String())
 
-	noSpaceWf := wfv1.MustUnmarshalWorkflow("@testdata/util/sus-workflow.yaml")
-	noSpaceWf.Name = "suspend-template-no-outputs"
-	node := noSpaceWf.Status.Nodes["suspend-template-kgfn7-2667278707"]
+	noOutputs := wfv1.MustUnmarshalWorkflow("@testdata/util/sus-workflow.yaml")
+	node := noOutputs.Status.Nodes["suspend-template-kgfn7-2667278707"]
 	node.Outputs = nil
-	noSpaceWf.Status.Nodes["suspend-template-kgfn7-2667278707"] = node
-	_, err = wfIf.Create(ctx, noSpaceWf, metav1.CreateOptions{})
-	require.NoError(t, err)
-	err = updateSuspendedNode(ctx, wfIf, hydratorfake.Noop, "suspend-template-no-outputs", "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
+	noOutputs.Status.Nodes["suspend-template-kgfn7-2667278707"] = node
+	_, err := ApplySuspendedNodeSetOperation(ctx, noOutputs, "displayName=approve", SetOperationValues{OutputParameters: map[string]string{"message": "Hello World"}})
 	require.EqualError(t, err, "cannot set output parameters because node is not expecting any raw parameters")
 }
 
@@ -2947,4 +2940,112 @@ func TestApplySuspendedNodeSetOperationStop(t *testing.T) {
 	node := wf.Status.Nodes.FindByDisplayName("approve")
 	assert.Equal(t, wfv1.NodeFailed, node.Phase)
 	assert.Equal(t, "stopped", node.Message)
+}
+
+func TestValidateSetAction(t *testing.T) {
+	for name, tt := range map[string]struct {
+		set     wfv1.SetAction
+		wantErr string
+	}{
+		"NoSelector":       {set: wfv1.SetAction{Phase: wfv1.NodeSucceeded}, wantErr: "use a node field selector"},
+		"NothingToSet":     {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve"}, wantErr: "set requires at least one of phase, message or outputParameters"},
+		"InvalidPhase":     {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve", Phase: wfv1.NodeRunning}, wantErr: "Running is an invalid phase to set to"},
+		"BadSelector":      {set: wfv1.SetAction{NodeFieldSelector: "displayName", Phase: wfv1.NodeSucceeded}, wantErr: "invalid selector"},
+		"Succeeded":        {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve", Phase: wfv1.NodeSucceeded}},
+		"Failed":           {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve", Phase: wfv1.NodeFailed}},
+		"Error":            {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve", Phase: wfv1.NodeError}},
+		"MessageOnly":      {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve", Message: "m"}},
+		"OutputParameters": {set: wfv1.SetAction{NodeFieldSelector: "displayName=approve", OutputParameters: map[string]string{"a": "b"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := ValidateSetAction(&tt.set)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// graphWorkflow is a failed workflow whose entrypoint node is its name, with the given children and
+// boundaries by node ID. Every node but the root has failed.
+func graphWorkflow(children map[string][]string, boundaries map[string]string) *wfv1.Workflow {
+	wf := &wfv1.Workflow{ObjectMeta: metav1.ObjectMeta{Name: "graph", Namespace: "argo"}, Status: wfv1.WorkflowStatus{Phase: wfv1.WorkflowFailed, Nodes: wfv1.Nodes{}}}
+	for id, ids := range children {
+		node := wfv1.NodeStatus{ID: id, Name: "graph." + id, Type: wfv1.NodeTypePod, Phase: wfv1.NodeFailed, Children: ids, BoundaryID: boundaries[id]}
+		if id == "graph" {
+			node.Name, node.Type = "graph", wfv1.NodeTypeDAG
+		}
+		wf.Status.Nodes[id] = node
+	}
+	return wf
+}
+
+func TestFormulateRetryWorkflowInvalidNodeGraph(t *testing.T) {
+	for name, tt := range map[string]struct {
+		wf      *wfv1.Workflow
+		wantErr string
+	}{
+		"MissingChild":       {wf: graphWorkflow(map[string][]string{"graph": {"a"}, "a": {"gone"}}, nil), wantErr: "node a has a child gone that does not exist"},
+		"OwnChild":           {wf: graphWorkflow(map[string][]string{"graph": {"a"}, "a": {"a"}}, nil), wantErr: "cycle"},
+		"Cycle":              {wf: graphWorkflow(map[string][]string{"graph": {"a"}, "a": {"b"}, "b": {"c"}, "c": {"a"}}, nil), wantErr: "cycle"},
+		"UnreachableCycle":   {wf: graphWorkflow(map[string][]string{"graph": {"a"}, "a": nil, "b": {"c"}, "c": {"b"}}, nil), wantErr: "cycle"},
+		"OwnBoundary":        {wf: graphWorkflow(map[string][]string{"graph": {"a"}, "a": nil}, map[string]string{"graph": "graph"}), wantErr: "node graph is its own boundary"},
+		"ParentlessSelected": {wf: graphWorkflow(map[string][]string{"graph": nil, "a": nil}, nil), wantErr: "couldn't find parent node for a"},
+		"IDIsNotItsKey": {wf: func() *wfv1.Workflow {
+			// by key there is no cycle, but by ID b is its own child
+			wf := graphWorkflow(map[string][]string{"graph": {"b"}, "b": nil}, nil)
+			wf.Status.Nodes["z"] = wfv1.NodeStatus{ID: "b", Name: "graph.z", Type: wfv1.NodeTypePod, Phase: wfv1.NodeFailed, Children: []string{"b"}}
+			return wf
+		}(), wantErr: `node z has the ID "b"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := FormulateRetryWorkflow(logging.TestContext(t.Context()), tt.wf, false, "", nil)
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+// Each task of a layer depends on every task of the layer before, so the number of paths through
+// the graph grows with the power of its depth: a walk has to visit each node once, not each path.
+// One that doesn't hangs until the test binary times out.
+func TestFormulateRetryWorkflowManyPaths(t *testing.T) {
+	const layers, width = 30, 4
+	// addLayers adds them below parent, with IDs that start with prefix
+	addLayers := func(children map[string][]string, parent, prefix string) {
+		id := func(layer, i int) string { return fmt.Sprintf("%s%d-%d", prefix, layer, i) }
+		for i := range width {
+			children[parent] = append(children[parent], id(0, i))
+			for layer := range layers {
+				children[id(layer, i)] = nil
+				for next := range width {
+					if layer < layers-1 {
+						children[id(layer, i)] = append(children[id(layer, i)], id(layer+1, next))
+					}
+				}
+			}
+		}
+	}
+	children := map[string][]string{"graph": {}, "exit": {}}
+	addLayers(children, "graph", "n")
+	addLayers(children, "exit", "x")
+	wf := graphWorkflow(children, nil)
+	exit := wf.Status.Nodes["exit"]
+	exit.Name = "graph.onExit"
+	wf.Status.Nodes["exit"] = exit
+
+	_, pods, err := FormulateRetryWorkflow(logging.TestContext(t.Context()), wf, false, "", nil)
+
+	require.NoError(t, err)
+	assert.Len(t, pods, 2*layers*width+1, "those of every failed node, and of the exit handler")
+}
+
+func TestParseParameter(t *testing.T) {
+	name, value, err := ParseParameter("a=b=c")
+	require.NoError(t, err)
+	assert.Equal(t, "a", name)
+	assert.Equal(t, "b=c", value)
+	_, _, err = ParseParameter("novalue")
+	require.EqualError(t, err, "expected parameter of the form: NAME=VALUE. Received: novalue")
 }

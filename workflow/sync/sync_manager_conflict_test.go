@@ -17,28 +17,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/sqldb"
 )
 
-const wfWithTwoDBSemaphores = `
-apiVersion: argoproj.io/v1alpha1
-kind: Workflow
-metadata:
- name: hello-world-two-db-sems
- namespace: default
-spec:
- entrypoint: whalesay
- synchronization:
-   semaphores:
-     - database:
-         key: sem-a
-     - database:
-         key: sem-b
- templates:
- - name: whalesay
-   container:
-     image: docker/whalesay:latest
-     command: [cowsay]
-     args: ["hello world"]
-`
-
 // stubLock reuses poisonedLock's inert semaphore implementation, overriding
 // just the acquisition path so a test can drive TryAcquire's database retry
 // loop into exactly the failure it wants while the transaction itself runs
@@ -115,7 +93,7 @@ func TestTryAcquireSurfacesSerializationConflict(t *testing.T) {
 			t.Run("ConflictRetriesThenSurfacesClassifiable", func(t *testing.T) {
 				syncManager, semA, semB, requeued := newManagerWithStubs(conflictErrForDBType(dbType))
 
-				wf := wfv1.MustUnmarshalWorkflow(wfWithTwoDBSemaphores)
+				wf := wfv1.MustUnmarshalWorkflow("@testdata/sync_manager_conflict/wf-with-two-db-semaphores.yaml")
 				acquired, _, _, _, err := syncManager.TryAcquire(ctx, wf, "", wf.Spec.Synchronization)
 
 				require.Error(t, err, "an exhausted conflict must surface to the caller")
@@ -134,7 +112,7 @@ func TestTryAcquireSurfacesSerializationConflict(t *testing.T) {
 			t.Run("NonRetryableErrorSurfacesWithoutRetries", func(t *testing.T) {
 				syncManager, _, semB, requeued := newManagerWithStubs(errors.New("duplicate key value violates unique constraint"))
 
-				wf := wfv1.MustUnmarshalWorkflow(wfWithTwoDBSemaphores)
+				wf := wfv1.MustUnmarshalWorkflow("@testdata/sync_manager_conflict/wf-with-two-db-semaphores.yaml")
 				acquired, _, _, _, err := syncManager.TryAcquire(ctx, wf, "", wf.Spec.Synchronization)
 
 				require.Error(t, err)
@@ -142,6 +120,23 @@ func TestTryAcquireSurfacesSerializationConflict(t *testing.T) {
 				assert.False(t, acquired)
 				assert.Equal(t, 1, semB.tryAcquireN, "a non-retryable error must fail fast")
 				assert.Empty(t, *requeued)
+			})
+
+			t.Run("FailedTransactionReleasesInMemoryLock", func(t *testing.T) {
+				syncManager, _, _, _ := newManagerWithStubs(errors.New("duplicate key value violates unique constraint"))
+				mem := newInternalMutex("default/ConfigMap/my-config/workflow", func(string) {})
+				syncManager.syncLockMap["default/ConfigMap/my-config/workflow"] = mem
+
+				wf := wfv1.MustUnmarshalWorkflow("@testdata/sync_manager_conflict/wf-with-mixed-semaphores.yaml")
+				acquired, _, _, _, err := syncManager.TryAcquire(ctx, wf, "", wf.Spec.Synchronization)
+
+				require.Error(t, err)
+				assert.False(t, acquired)
+				holderKey := getHolderKey(wf, "")
+				assert.NotContains(t, mem.lockHolder, holderKey, "a failed transaction must not keep the in-memory lock")
+				pending, err := mem.getCurrentPending(ctx)
+				require.NoError(t, err)
+				assert.NotContains(t, pending, holderKey, "a failed acquire must not leave an unrecorded queue entry")
 			})
 		})
 	}

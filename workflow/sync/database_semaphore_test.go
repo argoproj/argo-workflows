@@ -1,6 +1,8 @@
 package sync
 
 import (
+	"context"
+	"fmt"
 	"runtime"
 	"testing"
 	"time"
@@ -179,6 +181,41 @@ func TestDifferentSemaphoreDBSemaphore(t *testing.T) {
 			require.NoError(t, err)
 			assert.Len(t, holders, 1, "Should have one holder")
 			assert.Equal(t, "foo/our-wf-01", holders[0], "Our workflow should be the holder")
+		})
+	}
+}
+
+// replayedInsertQueries runs AddToQueue twice, as SessionProxy.With does when
+// the reply to an applied insert is lost and the statement is run again.
+type replayedInsertQueries struct {
+	syncdb.SyncQueries
+}
+
+func (q *replayedInsertQueries) AddToQueue(ctx context.Context, record *syncdb.StateRecord) error {
+	if err := q.SyncQueries.AddToQueue(ctx, record); err != nil {
+		return err
+	}
+	if err := q.SyncQueries.AddToQueue(ctx, record); err != nil {
+		return fmt.Errorf("operation failed after reconnection: %w", err)
+	}
+	return nil
+}
+
+// TestAddToQueueReplayedInsertDBSemaphore tests that a replayed queue insert leaves the workflow waiting in the queue
+func TestAddToQueueReplayedInsertDBSemaphore(t *testing.T) {
+	ctx := logging.TestContext(t.Context())
+	for _, dbType := range testDBTypes {
+		t.Run(string(dbType), func(t *testing.T) {
+			nextWorkflow := func(key string) {}
+			s, _, deferfunc := createTestDatabaseSemaphore(ctx, t, "bar", "foo", 1, 0, nextWorkflow, dbType)
+			defer deferfunc()
+			s.queries = &replayedInsertQueries{SyncQueries: s.queries}
+
+			require.NoError(t, s.addToQueue(ctx, "foo/wf-01", 0, time.Now()))
+
+			pending, err := s.getCurrentPending(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"foo/wf-01"}, pending)
 		})
 	}
 }

@@ -21,6 +21,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	wfclientset "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	commonutil "github.com/argoproj/argo-workflows/v4/util"
+	informerutil "github.com/argoproj/argo-workflows/v4/util/informer"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/metrics"
@@ -38,11 +39,17 @@ type Controller struct {
 	orderedQueueLock sync.Mutex
 	orderedQueue     map[wfv1.WorkflowPhase]Heap
 	retentionPolicy  *config.RetentionPolicy
+	retryPending     func(key string) bool
 	log              logging.Logger
 }
 
-// NewController returns a new workflow ttl controller
-func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInformer cache.SharedIndexInformer, metrics *metrics.Metrics, retentionPolicy *config.RetentionPolicy) *Controller {
+// pendingRetryRecheck is how long to keep a workflow that is due for deletion but has a Retry
+// pending, before looking at it again.
+const pendingRetryRecheck = time.Minute
+
+// NewController returns a new workflow ttl controller. retryPending reports whether the workflow with
+// the given namespace/name is completed only until a pending Retry is applied to it.
+func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInformer cache.SharedIndexInformer, metrics *metrics.Metrics, retentionPolicy *config.RetentionPolicy, retryPending func(key string) bool) *Controller {
 	ctx, log := logging.RequireLoggerFromContext(ctx).WithField("component", "gc_controller").InContext(ctx)
 	orderedQueue := map[wfv1.WorkflowPhase]Heap{
 		wfv1.WorkflowFailed:    NewHeap(),
@@ -58,6 +65,7 @@ func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInf
 		metrics:         metrics,
 		orderedQueue:    orderedQueue,
 		retentionPolicy: retentionPolicy,
+		retryPending:    retryPending,
 		log:             log,
 	}
 
@@ -82,7 +90,7 @@ func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInf
 
 	_, err = wfInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj any) bool {
-			un, ok := obj.(*unstructured.Unstructured)
+			un, ok := informerutil.Untombstone(obj).(*unstructured.Unstructured)
 			return ok && common.IsDone(un)
 		},
 		Handler: cache.ResourceEventHandlerFuncs{
@@ -92,6 +100,8 @@ func NewController(ctx context.Context, wfClientset wfclientset.Interface, wfInf
 			AddFunc: func(obj any) {
 				controller.retentionEnqueue(ctx, obj)
 			},
+			// also called when a completed workflow is retried, as it no longer passes the filter
+			DeleteFunc: controller.retentionDequeue,
 		},
 	})
 	if err != nil {
@@ -119,6 +129,16 @@ func (c *Controller) retentionEnqueue(ctx context.Context, obj any) {
 		heap.Push(c.orderedQueue[phase], un)
 		c.runGC(ctx, phase)
 		c.orderedQueueLock.Unlock()
+	}
+}
+
+// retentionDequeue stops counting a workflow towards the retention policy.
+func (c *Controller) retentionDequeue(obj any) {
+	key, _ := cache.DeletionHandlingMetaNamespaceKeyFunc(obj)
+	c.orderedQueueLock.Lock()
+	defer c.orderedQueueLock.Unlock()
+	for _, queue := range c.orderedQueue {
+		queue.Remove(key)
 	}
 }
 
@@ -226,17 +246,33 @@ func (c *Controller) deleteWorkflow(ctx context.Context, key string) error {
 		//nolint: nilerr
 		return nil
 	}
+	options := metav1.DeleteOptions{PropagationPolicy: commonutil.GetDeletePropagation()}
 	if exists {
 		un, ok := obj.(*unstructured.Unstructured)
 		if ok && !common.IsDone(un) {
 			c.log.WithField("workflow", key).Info(ctx, "Workflow is not completed due to a retry operation, ignore deletion")
 			return nil
 		}
+		if ok {
+			// a Retry may have been applied since, which the informer has yet to see
+			options.Preconditions = &metav1.Preconditions{UID: new(un.GetUID()), ResourceVersion: new(un.GetResourceVersion())}
+		}
+	}
+
+	if c.retryPending != nil && c.retryPending(key) {
+		c.log.WithField("workflow", key).Info(ctx, "Workflow is about to be retried, delaying its deletion")
+		c.workqueue.AddAfter(key, pendingRetryRecheck)
+		return nil
 	}
 
 	// Any workflow that was queued must need deleting, therefore we do not check the expiry again.
 	c.log.WithField("workflow", key).Info(ctx, "Deleting garbage collected workflow")
-	err = c.wfclientset.ArgoprojV1alpha1().Workflows(namespace).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: commonutil.GetDeletePropagation()})
+	err = c.wfclientset.ArgoprojV1alpha1().Workflows(namespace).Delete(ctx, name, options)
+	if apierr.IsConflict(err) {
+		c.log.WithField("workflow", key).Info(ctx, "Workflow has changed, checking again whether to delete it")
+		c.workqueue.AddAfter(key, time.Second)
+		return nil
+	}
 	if err != nil {
 		if !apierr.IsNotFound(err) {
 			return err
